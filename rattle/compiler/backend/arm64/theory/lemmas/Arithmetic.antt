@@ -10,7 +10,7 @@ from Prim.Native.Nat use
     bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_theory.specs.Chip use arm64_chip, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Decoding use
-    is_add, is_adds, is_ands, is_cfinv, is_eor, is_mul, is_orr, is_subs, number-lt
+    is_adcs, is_add, is_adds, is_ands, is_cfinv, is_eor, is_mul, is_orr, is_sbcs, is_subs, number-lt
 from Rattle.arm64_theory.specs.Lemmas.Operands use
     immediate_is, moves_on, run_constant, run_source, scratch_isn't_ours
 from Rattle.arm64_theory.specs.Lemmas.Registers use DoesIn, Site, after_write, is_done, sets
@@ -19,15 +19,15 @@ from Rattle.arm64_theory.specs.Lemmas.Steps use
     reads_register, register-lt, then, word_at, writes_aside
 from Rattle.assembler.specs.Encoding use
     FitsTypes, IsI32, SourceFitsTypes, alu_words, condition_code, constant_words, number,
-    sign_extended, source_words, three_registers, supports, supports_alu, supports_source, words_of
+    sign_extended, source_words, three_registers, supports, supports_source, words_of
 from Rattle.assembler.specs.Follows use Allows, HasExecuted, Runs
 from Rattle.assembler.specs.Instructions use
-    AboveOrEqual, Adc, Add, Address, Below, Alu, AluOp, And, Cmp, Condition, Equal, Imm, Imul, Instruction, Lea, Mov, MovAbs, NoParity,
+    AboveOrEqual, Adc, Add, Address, Below, Alu, AluOp, And, Cmp, Condition, Equal, GreaterOrEqual, Imm, Imul, Instruction, Lea, Less, Mov, MovAbs, NoParity,
     NotEqual, Or, Parity,
     Register, Sbb, Source, Sub, Xor
 use Rattle.assembler.specs.Machine as Small
 from Rattle.assembler.specs.Machine use
-    Core, Flags, carried, compared, effective, exchanged, immediate_word, is_known, set_register,
+    Core, Flags, borrowed, carried, compared, effective, exchanged, immediate_word, is_known, set_register,
     source_access, source_word, test, unknown_flags
 from RattleFunction.Processor use Cpu, Image, Rights, plain
 from native.Bits use bit_and-le_left, bit_and_self, bit_or-lt-two-pow, bit_xor-lt-two-pow
@@ -86,6 +86,46 @@ carries registers a b Below _ _ _ _ = grind_qf only
 carries registers a b AboveOrEqual _ _ _ _ = grind_qf only
 carries registers a b _ _ _ _ never = absurd (cc only never)
 
+carries_in : (registers : Registers) (a b k : ℕ) (condition : Condition) (n z v : Bool)
+    → is_known condition (carried (leb (2 ^ 64) (a + b + k))) ≡ true
+    → holds (condition_code condition)
+        (record registers { n = n; z = z; c = not (leb (2 ^ 64) (total a b k)); v = v })
+      ≡ test condition (carried (leb (2 ^ 64) (a + b + k)))
+carries_in registers a b k Below _ _ _ _ = grind_qf only
+carries_in registers a b k AboveOrEqual _ _ _ _ = grind_qf only
+carries_in registers a b k _ _ _ _ never = absurd (cc only never)
+
+borrow_is : (borrow c : Bool) → not c ≡ borrow → cond c 1 0 ≡ 1 - Small.bit borrow
+borrow_is borrow c same = grind_qf only same
+
+borrowed_word : {a b : ℕ} (borrow : Bool)
+    → (a < 2 ^ 64) × (b < 2 ^ 64)
+    → wrap (total a (invert b) (1 - Small.bit borrow)) % 2 ^ 64
+      ≡ Small.wrap (a + Small.negate (b + Small.bit borrow))
+borrowed_word true sizes = omega only sizes
+borrowed_word false sizes = omega only sizes
+
+borrows_in : (registers : Registers) (a b : ℕ) (borrow : Bool) (condition : Condition)
+    → (a < 2 ^ 64) × (b < 2 ^ 64)
+    → is_known condition
+        (borrowed (ltb a (b + Small.bit borrow))
+          (ltb (Small.flip_sign a) (Small.flip_sign b + Small.bit borrow)))
+      ≡ true
+    → holds (condition_code condition) (with_flags a (invert b) (1 - Small.bit borrow) registers)
+      ≡ test condition
+        (borrowed (ltb a (b + Small.bit borrow))
+          (ltb (Small.flip_sign a) (Small.flip_sign b + Small.bit borrow)))
+borrows_in registers a b true Below sizes _ = grind_qf only sizes
+borrows_in registers a b true AboveOrEqual sizes _ = grind_qf only sizes
+borrows_in registers a b true Less sizes _ = grind_qf only sizes
+borrows_in registers a b true GreaterOrEqual sizes _ = grind_qf only sizes
+borrows_in registers a b false Below sizes _ = grind_qf only sizes
+borrows_in registers a b false AboveOrEqual sizes _ = grind_qf only sizes
+borrows_in registers a b false Less sizes _ = grind_qf only sizes
+borrows_in registers a b false GreaterOrEqual sizes _ = grind_qf only sizes
+borrows_in registers a b true _ _ never = absurd (cc only never)
+borrows_in registers a b false _ _ never = absurd (cc only never)
+
 is_zero : (registers : Registers) (result : ℕ) (condition : Condition)
     → is_known condition (exchanged (eqb result 0)) ≡ true
     → holds (condition_code condition) (with_logic_flags result registers)
@@ -103,11 +143,11 @@ or_fits a b first second = omega only (bit_or-lt-two-pow 64 a b first second)
 xor_fits : (a b : ℕ) → a < 2 ^ 64 → b < 2 ^ 64 → bit_xor a b % 2 ^ 64 ≡ bit_xor a b
 xor_fits a b first second = omega only (bit_xor-lt-two-pow 64 a b first second)
 
-own_register : (r : Register) (word : ℕ) (s : Core) → (set_register r word s).register r ≡ word
+pub own_register : (r : Register) (word : ℕ) (s : Core) → (set_register r word s).register r ≡ word
 own_register r word s = grind_qf only
 
 -- An instruction that changes only flags.
-moves_flags : {s : Core} {pc : ℕ} {now : Cpu Registers} (n z c v : Bool) (to : ℕ) (flags : Flags)
+pub moves_flags : {s : Core} {pc : ℕ} {now : Cpu Registers} (n z c v : Bool) (to : ℕ) (flags : Flags)
     → wrap (now.registers.pc + 4) ≡ to
     → ((condition : Condition)
         → is_known condition flags ≡ true
@@ -213,11 +253,11 @@ pub record Ready (image : Image) (pc : ℕ) (left : List ℕ) (s : Core) (right 
   pub words : HasWords image pc left
 
 mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
-  abbrev Here : (i : Instruction) (to : ℕ) (s : Core) → Cpu Registers → Type 0
+  abbrev pub Here : (i : Instruction) (to : ℕ) (s : Core) → Cpu Registers → Type 0
   Here = DoesIn image readable writable
 
   -- The steps after the right operand is in X17.
-  after_source : {i : Instruction} {pc to : ℕ} {s : Core} {now : Cpu Registers} (from : Source)
+  pub after_source : {i : Instruction} {pc to : ℕ} {s : Core} {now : Cpu Registers} (from : Source)
       (rest : List ℕ)
       → words_of i ≡ source_words from ++ rest
       → (Small.access_of i s ≡ source_access from s) × source_fits from
@@ -245,14 +285,14 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
 
   -- ## The operators
 
-  abbrev flagged : Register → (value : ℕ) (n z c v : Bool) → Cpu Registers → Cpu Registers
+  abbrev pub flagged : Register → (value : ℕ) (n z c v : Bool) → Cpu Registers → Cpu Registers
   flagged r value n z c v now = record {
     registers = with_pc (wrap (now.registers.pc + 4))
       (record (with_reg (number r) value now.registers) { n = n; z = z; c = c; v = v });
     bytes = now.bytes;
   }
 
-  sets_flags : (i : Instruction) {pc to : ℕ} {s : Core} {now : Cpu Registers}
+  pub sets_flags : (i : Instruction) {pc to : ℕ} {s : Core} {now : Cpu Registers}
       (r : Register) (word value : ℕ) (n z c v : Bool) (flags : Flags)
       → Small.MayGive i s 0
       → (Small.destination i to s ≡ to)
@@ -487,3 +527,77 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
                     (has_flags _ _ _ _ (exchanged (eqb word 0))
                       (λ condition is_known. rw (read, bit_and_self word) (is_zero after.registers word condition is_known))
                       aside)))))
+
+  -- What the last instruction carried, which is the flag's opposite.
+  carry_is : {s : Core} {pc : ℕ} {now : Cpu Registers}
+      → Stands no_hole s pc now
+      → is_known Below s.flags ≡ true
+      → cond (not now.registers.c) 1 0 ≡ Small.bit (test Below s.flags)
+  carry_is old is_known = ap (λ b. cond b 1 0) (old.flags Below is_known)
+
+  pub does_add_carry : (r : Register) (from : Source) (pc to : ℕ) (s : Core) (now : Cpu Registers)
+      → source_fits from
+      → Site image readable writable (Alu Adc r from) pc to s now
+      → Here (Alu Adc r from) to s now
+  does_add_carry r from pc to s now fits site =
+      after_source from _ refl (refl, fits) (omega only) site λ after last is_end is_aligned ready.
+        by_words after last is_end is_aligned ready ready.words
+    where
+      by_words : (after : Cpu Registers) (last : ℕ)
+          → to ≡ last + 12
+          → last % 4 ≡ 0
+          → Ready image last (alu_words Adc (number r)) s (source_word from s) after
+          → HasWords image last (alu_words Adc (number r))
+          → Here (Alu Adc r from) to s after
+      by_words after last is_end is_aligned ready (then first (then second (then third _))) =
+          let left = reads_register r (is_no_hole r) ready.stands in
+          let here = ready.stands.is_at in
+          let k = cond (not after.registers.c) 1 0 in
+          let carry = carry_is ready.stands site.can_execute in
+          let sum = s.register r + source_word from s + Small.bit (test Below s.flags) in
+          let one = moves_flags {now = after} after.registers.n after.registers.z (not after.registers.c) after.registers.v
+            (last + 4) unknown_flags (omega only (here, is_end, site.sizes)) (λ _ never. absurd (cc only never))
+            ready.stands in
+          let raw = wrap (total (reg after.registers (number r)) (after.registers.x 17 % 2 ^ 64) k) in
+          let same : raw % 2 ^ 64 ≡ Small.wrap sum = rw (left, ready.has_right, carry) (omega only) in
+          let added = sets r (Small.wrap sum) raw refl (omega only (is_end, site.sizes)) same one in
+          first_step (word_at here first) (omega only (here, is_aligned)) is_cfinv refl tt (on (
+            first_step (word_at one.is_at second) (omega only (one.is_at, is_aligned))
+              (is_adcs (number r) (number r) 17 (omega only (number-lt r))) refl tt (on (
+                first_step (word_at added.is_at third) (omega only (added.is_at, is_aligned)) is_cfinv refl tt (
+                  is_done (Alu Adc r from) to s tt refl (
+                    moves_flags _ _ _ _ to (carried (leb (2 ^ 64) sum)) (omega only (added.is_at, is_end, site.sizes))
+                      (λ condition is_known.
+                        rw (left, ready.has_right, carry)
+                          (carries_in after.registers _ _ _ condition _ _ _ is_known))
+                      added))))))
+
+  pub does_subtract_borrow : (r : Register) (from : Source) (pc to : ℕ) (s : Core) (now : Cpu Registers)
+      → source_fits from
+      → Site image readable writable (Alu Sbb r from) pc to s now
+      → Here (Alu Sbb r from) to s now
+  does_subtract_borrow r from pc to s now fits site =
+      after_source from _ refl (refl, fits) (omega only) site λ after last is_end is_aligned ready.
+        by_words after last is_end is_aligned ready ready.words
+    where
+      by_words : (after : Cpu Registers) (last : ℕ)
+          → to ≡ last + 4
+          → last % 4 ≡ 0
+          → Ready image last (alu_words Sbb (number r)) s (source_word from s) after
+          → HasWords image last (alu_words Sbb (number r))
+          → Here (Alu Sbb r from) to s after
+      by_words after last is_end is_aligned ready (then first _) =
+          let left = reads_register r (is_no_hole r) ready.stands in
+          let sizes : (s.register r < 2 ^ 64) × (source_word from s < 2 ^ 64) =
+            (register-lt r ready.stands, omega only ready.has_right) in
+          let borrow = borrow_is (test Below s.flags) after.registers.c (ready.stands.flags Below site.can_execute) in
+          first_step (word_at ready.stands.is_at first) (omega only (ready.stands.is_at, is_aligned))
+            (is_sbcs (number r) (number r) 17 (omega only (number-lt r))) refl tt
+            (sets_flags (Alu Sbb r from) r
+              (Small.wrap (s.register r + Small.negate (source_word from s + Small.bit (test Below s.flags)))) _ _ _ _ _
+              _ tt (refl, refl) (is_end, site.sizes.1)
+              (rw (left, ready.has_right, borrow) (borrowed_word (test Below s.flags) sizes))
+              (λ condition is_known.
+                rw (left, ready.has_right, borrow)
+                  (borrows_in after.registers _ _ (test Below s.flags) condition sizes is_known))
+              ready.stands)

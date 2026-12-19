@@ -4,17 +4,18 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
 from native.Bool use eqb
-from std.Bool use Bool, cond, ◌&&◌
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 
 pub data Logic : Type 0 where
   and orr eor ands : Logic
 
 pub data Sum : Type 0 where
-  add adds sub subs : Sum
+  add adds sub subs adcs sbcs : Sum
 
 pub data ShiftBy : Type 0 where
-  lslv lsrv asrv : ShiftBy
+  lslv lsrv asrv rorv : ShiftBy
 
 pub data Size : Type 0 where
   bits8 bits16 bits32 bits64 : Size
@@ -28,9 +29,13 @@ pub data Instr : Type 0 where
   sum : Sum → (d n m : ℕ) → Instr
   shift_by : ShiftBy → (d n m : ℕ) → Instr
   madd : (d n m a : ℕ) → Instr
-  csel : (d n m condition : ℕ) → Instr
+  msub : (d n m a : ℕ) → Instr
+  umulh sdiv udiv : (d n m : ℕ) → Instr
+  csel csinc : (d n m condition : ℕ) → Instr
+  clz rbit : (d n : ℕ) → Instr
+  extr : (d n m low : ℕ) → Instr
   movz movk : (d imm16 part : ℕ) → Instr
-  ubfm sbfm : (d n imms : ℕ) → Instr  -- with `immr` 0
+  ubfm sbfm bfm : (d n imms : ℕ) → Instr  -- with `immr` 0
   ldr : Size → Index → (t n imm9 : ℕ) → Instr
   str : Size → Index → (t n imm9 : ℕ) → Instr
   ldrsw_literal : (t imm19 : ℕ) → Instr
@@ -39,6 +44,13 @@ pub data Instr : Type 0 where
   branch_if : (condition imm19 : ℕ) → Instr
   br : (n : ℕ) → Instr
   cfinv : Instr
+  hint : Instr  -- `NOP` and `YIELD`
+  -- On the vector registers.
+  ldur_q stur_q : (t n imm9 : ℕ) → Instr
+  cmeq_2d : (d n m : ℕ) → Instr
+  dup_2d : (d n : ℕ) → Instr  -- of the low half
+  umov_d : (d n half : ℕ) → Instr
+  fmov_to_d fmov_from_d fmov_from_s : (d n : ℕ) → Instr
 
 abbrev pub bits_from : (word low count : ℕ) → ℕ
 bits_from word low count = word / 2 ^ low % 2 ^ count
@@ -57,6 +69,46 @@ indexed w make =
         (bits_from w 12 9) in
     let mode = bits_from w 10 2 in
     when (eqb mode 0) (it unscaled) (when (eqb mode 1) (it post) (when (eqb mode 3) (it pre) none))
+
+-- The first that fits.
+abbrev pub choose : List (Bool × Instr) → Option Instr
+choose [] = none
+choose ((fits, it) ∷ rest) = cond fits (some it) (choose rest)
+
+unfoldable pub decode_more : (word : ℕ) → Option Instr
+decode_more w =
+    let d = bits_from w 0 5 in
+    let n = bits_from w 5 5 in
+    let m = bits_from w 16 5 in
+    let imm9 = bits_from w 12 9 in
+    let top = λ (code : ℕ). eqb (bits_from w 21 11) code in
+    let low = λ (code : ℕ). eqb (bits_from w 10 6) code in
+    let mode = λ (code : ℕ). eqb (bits_from w 10 2) code in
+    let all = λ (code : ℕ). eqb (bits_from w 10 22) code in
+    choose [
+      (top 0b10111010000 && low 0, sum adcs d n m),
+      (top 0b11111010000 && low 0, sum sbcs d n m),
+      (top 0b10011010110 && low 0b001011, shift_by rorv d n m),
+      (top 0b10011010110 && low 0b000010, udiv d n m),
+      (top 0b10011010110 && low 0b000011, sdiv d n m),
+      (top 0b10011011000 && eqb (bits_from w 15 1) 1, msub d n m (bits_from w 10 5)),
+      (top 0b10011011110 && low 0b011111, umulh d n m),
+      (top 0b10011010100 && mode 1, csinc d n m (bits_from w 12 4)),
+      (top 0b10010011110, extr d n m (bits_from w 10 6)),
+      (all 0b1101101011000000000100, clz d n),
+      (all 0b1101101011000000000000, rbit d n),
+      (eqb (bits_from w 16 16) 0b1011001101000000, bfm d n (bits_from w 10 6)),
+      (eqb w 0xD503201F || eqb w 0xD503203F, hint),
+      (top 0b00111100110 && mode 0, ldur_q d n imm9),
+      (top 0b00111100100 && mode 0, stur_q d n imm9),
+      (top 0b01101110111 && low 0b100011, cmeq_2d d n m),
+      (all 0b0100111000001000000001, dup_2d d n),
+      (all 0b0100111000001000001111, umov_d d n 0),
+      (all 0b0100111000011000001111, umov_d d n 1),
+      (all 0b1001111001100111000000, fmov_to_d d n),
+      (all 0b1001111001100110000000, fmov_from_d d n),
+      (all 0b0001111000100110000000, fmov_from_s d n)
+    ]
 
 unfoldable pub decode : (word : ℕ) → Option Instr
 decode w =
@@ -111,4 +163,4 @@ decode w =
                                                   cond (eqb (bits_from w 21 9) 0b111000010)
                                                     (indexed w ldr)
                                                     (cond (eqb (bits_from w 21 9) 0b111000000)
-                                                      (indexed w str) none))))))))))))))))))))))))
+                                                      (indexed w str) (decode_more w)))))))))))))))))))))))))

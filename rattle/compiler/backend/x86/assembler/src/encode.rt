@@ -10,7 +10,7 @@ use crate::fields::*;
 use crate::instruction::Instruction::*;
 use crate::instruction::Source::{Imm, Mem, Reg};
 use crate::instruction::Width::Bits64;
-use crate::instruction::{AluOp, Instruction, RelativeOp, Source, Width};
+use crate::instruction::{AluOp, BitsOp, Instruction, Precision, RelativeOp, Source, Width};
 
 /// X16 and X17 stand for no register of ours.
 const X16: u8 = 16;
@@ -59,7 +59,8 @@ pub fn encode(out: &mut Vec<u8>, instruction: Instruction) -> bool
 
         Alu(op, r, from) => {
             let is_near = source(out, from);
-            return alu(out, op, number(r)) && is_near;
+            alu(out, op, number(r));
+            return is_near;
         }
         Imul(r, from) => {
             let is_near = source(out, from);
@@ -71,6 +72,83 @@ pub fn encode(out: &mut Vec<u8>, instruction: Instruction) -> bool
             let opcode = three_registers(0x9A80_0000, number(r), number(from), number(r));
             word(out, opcode + condition_code(condition) as u32 * 4096);
         }
+
+        LeaWide(r, n) => {
+            let distance = if n < 1 << 31 {
+                n as u64
+            } else {
+                n as u64 + 0xFFFF_FFFF_0000_0000
+            };
+            constant(out, X16, distance);
+            word(out, three_registers(0x8B00_0000, number(r), number(r), X16));
+        }
+        ShiftImm(op, r, count) => {
+            small(out, count);
+            word(out, three_registers(shift_opcode(op), number(r), number(r), X17));
+        }
+        Rorx(r, count) => {
+            small(out, count);
+            word(out, three_registers(0x9AC0_2C00, number(r), number(r), X17));
+        }
+        Set(condition, r) => {
+            let opcode = three_registers(0x9A80_0400, X17, XZR, XZR);
+            word(out, opcode + inverted_code(condition) as u32 * 4096);
+            word(out, three_registers(0xB340_1C00, number(r), X17, 0));
+        }
+        Cqo => {
+            small(out, 63);
+            word(out, three_registers(0x9AC0_2800, 2, 0, X17));
+        }
+        Mul(r) => {
+            word(out, three_registers(0x9BC0_7C00, X17, 0, number(r)));
+            word(out, three_registers(0x9B00_7C00, 0, 0, number(r)));
+            move_word(out, 2, X17);
+        }
+        Idiv(r) => {
+            word(out, three_registers(0x9AC0_0C00, X17, 0, number(r)));
+            word(out, three_registers(0x9B00_8000, 2, X17, number(r)));
+            move_word(out, 0, X17);
+        }
+        Bits(BitsOp::Lzcnt, r, from) => {
+            word(out, three_registers(0xDAC0_1000, number(r), number(from), 0));
+        }
+        Bits(BitsOp::Tzcnt, r, from) => {
+            word(out, three_registers(0xDAC0_0000, X17, number(from), 0));
+            word(out, three_registers(0xDAC0_1000, number(r), X17, 0));
+        }
+
+        ToXmm(x, r) => word(out, three_registers(0x9E67_0000, xmm_number(x), number(r), 0)),
+        FromXmm(Precision::Single, r, x) => {
+            word(out, three_registers(0x1E26_0000, number(r), xmm_number(x), 0));
+        }
+        FromXmm(Precision::Double, r, x) => {
+            word(out, three_registers(0x9E66_0000, number(r), xmm_number(x), 0));
+        }
+
+        LoadWide(from) => {
+            word(out, wide_word(0x3CC0_0000, 16, 0, from));
+            word(out, wide_word(0x3CC0_0000, 17, 16, from));
+            return is_near_wide(from);
+        }
+        StoreWide(to) => {
+            word(out, wide_word(0x3C80_0000, 16, 0, to));
+            word(out, wide_word(0x3C80_0000, 17, 16, to));
+            return is_near_wide(to);
+        }
+        EqualWide(with) => {
+            word(out, wide_word(0x3CC0_0000, 18, 0, with));
+            word(out, wide_word(0x3CC0_0000, 19, 16, with));
+            word(out, three_registers(0x6EE0_8C00, 16, 16, 18));
+            word(out, three_registers(0x6EE0_8C00, 17, 17, 19));
+            return is_near_wide(with);
+        }
+        SignsWide(r) => signs_wide(out, number(r)),
+        SpreadWide(x) => {
+            word(out, three_registers(0x4E08_0400, 16, xmm_number(x), 0));
+            word(out, three_registers(0x4E08_0400, 17, xmm_number(x), 0));
+        }
+        ClearHighHalves => word(out, 0xD503_201F),
+        Pause => word(out, 0xD503_203F),
 
         Relative(op, distance) => {
             relative_words(out, op);
@@ -113,12 +191,9 @@ fn source(out: &mut Vec<u8>, from: Source) -> bool
 }
 
 /// The right operand is in X17.
-fn alu(out: &mut Vec<u8>, op: AluOp, r: u8) -> bool
+fn alu(out: &mut Vec<u8>, op: AluOp, r: u8)
     requires { r < 32 }
-    ensures bytes { out.new ≡ out.old ++ spec.code_bytes (spec.alu_words op r) }
-    ensures has {
-        result ≡ spec.supports_alu op
-    }
+    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.alu_words op r) }
 {
     match op {
         AluOp::Add => {
@@ -133,12 +208,47 @@ fn alu(out: &mut Vec<u8>, op: AluOp, r: u8) -> bool
             word(out, three_registers(0xEA00_0000, XZR, r, r));
         }
         AluOp::Xor => word(out, three_registers(0xCA00_0000, r, r, X17)),
-        AluOp::Adc | AluOp::Sbb => {
-            word(out, 0);
-            return false;
+        AluOp::Adc => {
+            word(out, 0xD500_401F);
+            word(out, three_registers(0xBA00_0000, r, r, X17));
+            word(out, 0xD500_401F);
         }
+        AluOp::Sbb => word(out, three_registers(0xFA00_0000, r, r, X17)),
     }
-    true
+}
+
+/// Puts a small number in X17.
+fn small(out: &mut Vec<u8>, n: u8)
+    ensures { out.new ≡ out.old ++ spec.code_bytes [ spec.small_word n ] }
+{
+    part(out, 0xD280_0000, X17, n as u32);
+}
+
+/// Moves the top bit of half a vector register into `r`, from below.
+fn top_bit(out: &mut Vec<u8>, opcode: u32, v: u8, r: u8)
+    requires { (opcode ≤ 0x4E183C00) × (v < 32) × (r < 32) }
+    ensures {
+        out.new ≡ out.old ++ spec.code_bytes [ spec.three_registers opcode 16 v 0, spec.top_word r ]
+    }
+{
+    word(out, three_registers(opcode, X16, v, 0));
+    word(out, three_registers(0x93C0_FC00, r, r, X16));
+}
+
+fn signs_wide(out: &mut Vec<u8>, r: u8)
+    requires { r < 32 }
+    ensures {
+        out.new ≡ out.old ++ spec.code_bytes [ spec.part_word 0xD2800000 r 0 0,
+          spec.three_registers 0x4E183C00 16 17 0, spec.top_word r, spec.three_registers 0x4E083C00 16 17 0,
+          spec.top_word r, spec.three_registers 0x4E183C00 16 16 0, spec.top_word r,
+          spec.three_registers 0x4E083C00 16 16 0, spec.top_word r ]
+    }
+{
+    part(out, 0xD280_0000, r, 0);
+    top_bit(out, 0x4E18_3C00, 17, r);
+    top_bit(out, 0x4E08_3C00, 17, r);
+    top_bit(out, 0x4E18_3C00, 16, r);
+    top_bit(out, 0x4E08_3C00, 16, r);
 }
 
 fn move_word(out: &mut Vec<u8>, d: u8, m: u8)

@@ -58,10 +58,10 @@ signs Bits16 n = grind_qf only
 signs Bits32 n = grind_qf only
 signs Bits64 n = grind_qf only
 
-is_fitting : {m n : ℕ} → m ≤ n → n < 2 ^ 64 → m % 2 ^ 64 ≡ m
+pub is_fitting : {m n : ℕ} → m ≤ n → n < 2 ^ 64 → m % 2 ^ 64 ≡ m
 is_fitting is_less fits = omega only (is_less, fits)
 
-shifts_sign : (a amount : ℕ)
+pub shifts_sign : (a amount : ℕ)
     → a < 2 ^ 64
     → Execute.shifted asrv a amount % 2 ^ 64 ≡ Small.signed_shr a amount
 unfolding Small.signed_shr

@@ -17,7 +17,7 @@ The assembler in `../x86/assembler` writes A64 here, and is proved to. `prove.py
 ## What isn't
 
 - **That theorem states the contract again by hand.** It doesn't follow from the proof of the Rattle source. The backend's general theorem (`compiled_implements`) would join the two, and it holds here, but says nothing yet: its `Host` has to have the routine that copies memory, which needs instructions that have no encoding here. So no `Host` exists for arm64.
-- The instructions without an encoding: divisions, shifts by a constant, `Set`, bit counts, locked updates, all floats and all vectors. Loads and stores reach only 256 bytes from their base. The assembler refuses code that needs more, so the generator does too.
+- The instructions without an encoding: `Div` (128 bits by 64), `Popcnt`, locked updates and float arithmetic. Loads and stores reach only 256 bytes from their base. The assembler refuses code that needs more, so the generator does too. The routines that copy, fill and compare memory need none of these; the float remainder and the tables' runtime do.
 - **Threads.** `refinement/threads` assumes x86's memory order. Plain `LDUR` and `STUR` don't give that.
 - The start code, system calls, the linker's far jumps and Linux itself. The crates that join those to the x86 model don't check on this branch.
 - `abi/tables/lemmas/Running/Shared.antt` still has the old form of `Follows`.

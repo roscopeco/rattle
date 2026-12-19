@@ -59,16 +59,6 @@ number R13 = 13
 number R14 = 14
 number R15 = 15
 
-abbrev pub xmm_number : Xmm → ℕ
-xmm_number Xmm0 = 0
-xmm_number Xmm1 = 1
-xmm_number Xmm2 = 2
-xmm_number Xmm3 = 3
-xmm_number Xmm4 = 4
-xmm_number Xmm5 = 5
-xmm_number Xmm6 = 6
-xmm_number Xmm7 = 7
-
 -- An `i32` in two's complement.
 abbrev pub low_bits : ℤ → ℕ
 low_bits n = of_ℤ w32 n
@@ -152,6 +142,28 @@ shift_opcode Shl = 0x9AC02000
 shift_opcode Shr = 0x9AC02400
 shift_opcode Sar = 0x9AC02800
 
+-- The second half of 32 bytes.
+abbrev pub wide_word : (opcode : ℕ) → (t ahead : ℕ) → Address → ℕ
+wide_word opcode t ahead a =
+    opcode + (low_bits a.offset + ahead) % 2 ^ 9 * 2 ^ 12 + number a.base * 2 ^ 5 + t
+
+abbrev pub small_word : (n : ℕ) → ℕ
+small_word n = part_word 0xD2800000 17 n 0
+
+abbrev pub xmm_number : Xmm → ℕ
+xmm_number Xmm0 = 0
+xmm_number Xmm1 = 1
+xmm_number Xmm2 = 2
+xmm_number Xmm3 = 3
+xmm_number Xmm4 = 4
+xmm_number Xmm5 = 5
+xmm_number Xmm6 = 6
+xmm_number Xmm7 = 7
+
+-- `EXTR`, which doubles a register and adds the top bit of X16.
+abbrev pub top_word : (r : ℕ) → ℕ
+top_word r = three_registers 0x93C0FC00 r r 16
+
 -- ## Instructions
 
 -- Puts an operand in X17.
@@ -169,7 +181,8 @@ alu_words Cmp r = [ three_registers 0xEB000000 31 r 17 ]
 alu_words And r = [ three_registers 0xEA000000 r r 17 ]
 alu_words Or r = [ three_registers 0xAA000000 r r 17, three_registers 0xEA000000 31 r r ]
 alu_words Xor r = [ three_registers 0xCA000000 r r 17 ]
-alu_words _ _ = [ 0 ]
+alu_words Adc r = [ 0xD500401F, three_registers 0xBA000000 r r 17, 0xD500401F ]
+alu_words Sbb r = [ three_registers 0xFA000000 r r 17 ]
 
 -- `ADR X16, next`, for a sequence that ends this many words later.
 abbrev pub next_word : (words : ℕ) → ℕ
@@ -219,6 +232,41 @@ words_of (Imul r from) = source_words from ++ [ three_registers 0x9B007C00 (numb
 words_of (Shift op r) = [ three_registers (shift_opcode op) (number r) (number r) 1 ]
 words_of (Cmov c r from) =
     [ three_registers 0x9A800000 (number r) (number from) (number r) + condition_code c * 2 ^ 12 ]
+words_of (LeaWide r n) =
+    constant_words 16 (if ltb n (2 ^ 31) then n else n + (2 ^ 64 - 2 ^ 32))
+    ++ [ three_registers 0x8B000000 (number r) (number r) 16 ]
+words_of (ShiftImm op r count) =
+    [ small_word count, three_registers (shift_opcode op) (number r) (number r) 17 ]
+words_of (Rorx r count) =
+    [ small_word count, three_registers 0x9AC02C00 (number r) (number r) 17 ]
+words_of (Set c r) =
+    [ three_registers 0x9A800400 17 31 31 + inverted_code c * 2 ^ 12,
+      three_registers 0xB3401C00 (number r) 17 0 ]
+words_of Cqo = [ small_word 63, three_registers 0x9AC02800 2 0 17 ]
+words_of (Mul r) =
+    [ three_registers 0x9BC07C00 17 0 (number r), three_registers 0x9B007C00 0 0 (number r),
+      move_word 2 17 ]
+words_of (Idiv r) =
+    [ three_registers 0x9AC00C00 17 0 (number r), three_registers 0x9B008000 2 17 (number r),
+      move_word 0 17 ]
+words_of (Bits Lzcnt r from) = [ three_registers 0xDAC01000 (number r) (number from) 0 ]
+words_of (Bits Tzcnt r from) =
+    [ three_registers 0xDAC00000 17 (number from) 0, three_registers 0xDAC01000 (number r) 17 0 ]
+words_of (ToXmm x r) = [ three_registers 0x9E670000 (xmm_number x) (number r) 0 ]
+words_of (FromXmm Single r x) = [ three_registers 0x1E260000 (number r) (xmm_number x) 0 ]
+words_of (FromXmm Double r x) = [ three_registers 0x9E660000 (number r) (xmm_number x) 0 ]
+words_of (LoadWide a) = [ wide_word 0x3CC00000 16 0 a, wide_word 0x3CC00000 17 16 a ]
+words_of (StoreWide a) = [ wide_word 0x3C800000 16 0 a, wide_word 0x3C800000 17 16 a ]
+words_of (EqualWide a) = [ wide_word 0x3CC00000 18 0 a, wide_word 0x3CC00000 19 16 a,
+    three_registers 0x6EE08C00 16 16 18, three_registers 0x6EE08C00 17 17 19 ]
+words_of (SignsWide r) = [ part_word 0xD2800000 (number r) 0 0, three_registers 0x4E183C00 16 17 0,
+    top_word (number r), three_registers 0x4E083C00 16 17 0, top_word (number r),
+    three_registers 0x4E183C00 16 16 0, top_word (number r), three_registers 0x4E083C00 16 16 0,
+    top_word (number r) ]
+words_of (SpreadWide x) =
+    [ three_registers 0x4E080400 16 (xmm_number x) 0, three_registers 0x4E080400 17 (xmm_number x) 0 ]
+words_of ClearHighHalves = [ 0xD503201F ]
+words_of Pause = [ 0xD503203F ]
 words_of (Relative op distance) = relative_words op ++ [ distance ]
 words_of (CallIndirect r) = [ move_word 17 (number r), next_word 3, push_word, 0xD61F0220 ]
 words_of (JumpIndirect r) = [ 0xD61F0000 + number r * 2 ^ 5 ]
@@ -243,14 +291,12 @@ encode i = code_bytes (words_of i)
 abbrev pub is_near_base : Address → Bool
 is_near_base a = ltb (low_bits a.offset) 256 || leb (2 ^ 32 - 256) (low_bits a.offset)
 
+abbrev pub is_near_wide : Address → Bool
+is_near_wide a = ltb (low_bits a.offset) 240 || leb (2 ^ 32 - 256) (low_bits a.offset)
+
 abbrev pub supports_source : Source → Bool
 supports_source (Mem a) = is_near_base a
 supports_source _ = true
-
-abbrev pub supports_alu : AluOp → Bool
-supports_alu Adc = false
-supports_alu Sbb = false
-supports_alu _ = true
 
 abbrev pub supports : Instruction → Bool
 supports (Mov _ from) = supports_source from
@@ -260,10 +306,28 @@ supports (Load _ _ a) = is_near_base a
 supports (Store _ a _) = is_near_base a
 supports (ZeroExtend _ _) = true
 supports (SignExtend _ _) = true
-supports (Alu op _ from) = supports_alu op && supports_source from
+supports (Alu _ _ from) = supports_source from
 supports (Imul _ from) = supports_source from
 supports (Shift _ _) = true
 supports (Cmov _ _ _) = true
+supports (LeaWide _ _) = true
+supports (ShiftImm _ _ _) = true
+supports (Rorx _ _) = true
+supports (Set _ _) = true
+supports Cqo = true
+supports (Mul _) = true
+supports (Idiv _) = true
+supports (Bits Lzcnt _ _) = true
+supports (Bits Tzcnt _ _) = true
+supports (ToXmm _ _) = true
+supports (FromXmm _ _ _) = true
+supports (LoadWide a) = is_near_wide a
+supports (StoreWide a) = is_near_wide a
+supports (EqualWide a) = is_near_wide a
+supports (SignsWide _) = true
+supports (SpreadWide _) = true
+supports ClearHighHalves = true
+supports Pause = true
 supports (Relative _ _) = true
 supports (CallIndirect _) = true
 supports (JumpIndirect _) = true

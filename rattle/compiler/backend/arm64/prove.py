@@ -47,7 +47,10 @@ def run(name,st,args,o):
 def ifs(n): return [w for d in C[n][1:] for w in('--interface',f'{out}/{d}.interface','--codegen-interface',f'{out}/{d}.codegen-interface')]
 J=os.environ.get('J','4')
 if step=='logic':
-    hashes(); sys.exit(run('checked','logic',['--threads','12',*L],out+'/logic'))
+    old=open(out+'/hashes').read() if os.path.exists(out+'/hashes') else ''
+    hashes()
+    if old!=open(out+'/hashes').read(): subprocess.run(f'rm -rf {out}/logic {out}/*.contracts* {out}/*.theorem*',shell=True)
+    sys.exit(run('checked','logic',['--threads','12',*L],out+'/logic'))
 order=[]
 for n in names:
     for d in closure(n)+[n]:

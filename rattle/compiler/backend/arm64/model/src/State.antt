@@ -33,5 +33,14 @@ with_base number word s = record s {
   sp = cond (eqb number 31) word s.sp;
 }
 
+-- A vector register, of which an instruction writes all 128 bits.
+abbrev pub vector : Registers → (number : ℕ) → ℕ
+vector s number = s.q number % 2 ^ 128
+
+abbrev pub with_vector : (number word : ℕ) → Registers → Registers
+with_vector number word s = record s {
+  q = λ other. cond (eqb other number) word (s.q other);
+}
+
 abbrev pub with_pc : (address : ℕ) → Registers → Registers
 with_pc address s = record s { pc = address }

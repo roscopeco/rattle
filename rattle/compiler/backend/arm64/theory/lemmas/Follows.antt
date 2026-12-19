@@ -3,15 +3,21 @@
 -- The arm64 processor follows the assembler's instructions.
 
 from Arm64.State use Registers
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.arm64_theory.specs.Lemmas.Arithmetic use
-    does_add, does_and, does_cmp, does_constant, does_immediate, does_imul, does_lea, does_or, does_sub,
+    does_add, does_add_carry, does_subtract_borrow, does_and, does_cmp, does_constant, does_immediate, does_imul, does_lea, does_or, does_sub,
     does_xor
 from Rattle.arm64_theory.specs.Lemmas.Control use
     does_call, does_call_to, does_jump, does_jump_if, does_jump_to, does_load_address, does_return
 from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
 from Rattle.arm64_theory.specs.Lemmas.Memory use DoesAtOnce, Place, does_load, does_move_load, does_store
+from Rattle.arm64_theory.specs.Lemmas.More use
+    does_count_leading, does_count_trailing, does_divide, does_lea_wide, does_multiply, does_rotate, does_set,
+    does_shift_by, does_spread_sign
+from Rattle.arm64_theory.specs.Lemmas.Vectors use
+    does_clear, does_equal_wide, does_from_xmm, does_load_wide, does_pause, does_signs, does_spread,
+    does_store_wide, does_to_xmm
 from Rattle.arm64_theory.specs.Lemmas.Registers use
     DoesIn, Site, does_choose, does_move, does_shift, does_sign_extend, does_zero_extend
 from Rattle.arm64_theory.specs.Lemmas.Steps use
@@ -19,20 +25,23 @@ from Rattle.arm64_theory.specs.Lemmas.Steps use
 from Rattle.assembler.specs.Assembler use Is, Placement
 from Rattle.assembler.specs.Encoding use
     FitsTypes, InRange, alu_words, code_bytes, condition_code, constant_words, encode, extension_word, inverted_code,
-    memory_word, number, relative_words, sign_extended, source_words, supports, three_registers, words_of
+    memory_word, number, relative_words, sign_extended, source_words, supports, three_registers, words_of, xmm_number
 from Rattle.assembler.specs.Follows use
     Allows, Follows, HasCode, HasExecuted, HasImage, IsOneStep, ReadsImage, Runs, Shows, Suits
 from Rattle.assembler.specs.Instructions use
     Adc, Add, Address, Alu, AluOp, And, Bits16, Bits32, Bits64, Bits8, Call, CallIndirect, Cmov, Cmp,
     Condition, Equal, Imm, Imul, Instruction, Jump, JumpIf, JumpIndirect, Lea, Load, LoadAddress, Mem,
     Mov, MovAbs, Or, Reg, Register, Relative, Ret, Sar, Sbb, Shift, Shl, Shr, SignExtend, Source, Store,
-    Sub, Ud2, Width, Xor, ZeroExtend
+    ClearHighHalves, Pause, Sub, Ud2, Width, Xor, ZeroExtend, Bits, Cqo, Double, EqualWide, FromXmm, Idiv, LeaWide, LoadWide,
+    Lzcnt, Mul, Rorx, Set, ShiftImm, SignsWide, Single, SpreadWide, StoreWide, ToXmm, Tzcnt, Xmm, Xmm0
 from Rattle.assembler.specs.Lemmas.Running use end_is_low
 from Rattle.assembler.specs.Lemmas.Words use length-words
 from Rattle.assembler.specs.Loaded use HasText
 from Rattle.assembler.specs.Machine use CanExecute, Core, access_of
 from RattleFunction.Processor use Access, Cpu, Image, Rights, atomic, plain
+from native.Bool use ltb
 from native.List use length
+from RattleLemmas.Tests use if◌then◌else◌
 from std.Bool use Bool, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
@@ -78,8 +87,8 @@ operators Or r =
     and_word (omega only (number-lt r))
       (and_word (omega only (number-lt r)) no_words)
 operators Xor r = and_word (omega only (number-lt r)) no_words
-operators Adc r = and_word (omega only) no_words
-operators Sbb r = and_word (omega only) no_words
+operators Adc r = and_word (omega only) (and_word (omega only (number-lt r)) (and_word (omega only) no_words))
+operators Sbb r = and_word (omega only (number-lt r)) no_words
 
 inverted-lt : (c : Condition) → inverted_code c < 14
 inverted-lt Equal = omega
@@ -93,6 +102,10 @@ tail_words : {distance : ℕ} → distance < 2 ^ 32 → AreWords (relative_words
 tail_words is_word =
     and_word (omega only) (and_word (omega only) (and_word (omega only) (
       and_word (omega only) (and_word is_word no_words))))
+
+xmm-lt : (x : Xmm) → xmm_number x < 8
+xmm-lt Xmm0 = omega
+xmm-lt _ = omega
 
 are_words : (i : Instruction) → InRange i → AreWords (words_of i)
 are_words (Mov r (Reg from)) _ =
@@ -129,6 +142,39 @@ are_words (CallIndirect r) _ =
       (and_word (omega only) (and_word (omega only) (and_word (omega only) no_words)))
 are_words (JumpIndirect r) _ = and_word (omega only (number-lt r)) no_words
 are_words Ret _ = and_word (omega only) (and_word (omega only) no_words)
+are_words (LeaWide r n) _ =
+    append_words (constants 16 (if ltb n (2 ^ 31) then n else n + (2 ^ 64 - 2 ^ 32)) (omega only))
+      (and_word (omega only (number-lt r)) no_words)
+are_words (ShiftImm Shl r _) _ = and_word (omega only) (and_word (omega only (number-lt r)) no_words)
+are_words (ShiftImm Shr r _) _ = and_word (omega only) (and_word (omega only (number-lt r)) no_words)
+are_words (ShiftImm Sar r _) _ = and_word (omega only) (and_word (omega only (number-lt r)) no_words)
+are_words (Rorx r _) _ = and_word (omega only) (and_word (omega only (number-lt r)) no_words)
+are_words (Set c r) _ =
+    and_word (omega only (inverted-lt c)) (and_word (omega only (number-lt r)) no_words)
+are_words Cqo _ = and_word (omega only) (and_word (omega only) no_words)
+are_words (Mul r) _ =
+    and_word (omega only (number-lt r)) (and_word (omega only (number-lt r)) (and_word (omega only) no_words))
+are_words (Idiv r) _ =
+    and_word (omega only (number-lt r)) (and_word (omega only (number-lt r)) (and_word (omega only) no_words))
+are_words (Bits Lzcnt r from) _ = and_word (omega only (number-lt r, number-lt from)) no_words
+are_words (Bits Tzcnt r from) _ =
+    and_word (omega only (number-lt from)) (and_word (omega only (number-lt r)) no_words)
+are_words (ToXmm x r) _ = and_word (omega only (number-lt r, xmm-lt x)) no_words
+are_words (FromXmm Single r x) _ = and_word (omega only (number-lt r, xmm-lt x)) no_words
+are_words (FromXmm Double r x) _ = and_word (omega only (number-lt r, xmm-lt x)) no_words
+are_words (LoadWide a) _ =
+    and_word (omega only (number-lt a.base)) (and_word (omega only (number-lt a.base)) no_words)
+are_words (StoreWide a) _ =
+    and_word (omega only (number-lt a.base)) (and_word (omega only (number-lt a.base)) no_words)
+are_words (EqualWide a) _ =
+    and_word (omega only (number-lt a.base)) (and_word (omega only (number-lt a.base)) (
+      and_word (omega only) (and_word (omega only) no_words)))
+are_words (SignsWide r) _ =
+    let n = number-lt r in
+    and_word (omega only n) (and_word (omega only) (and_word (omega only n) (and_word (omega only) (
+      and_word (omega only n) (and_word (omega only) (and_word (omega only n) (and_word (omega only) (
+        and_word (omega only n) no_words))))))))
+are_words (SpreadWide x) _ = and_word (omega only (xmm-lt x)) (and_word (omega only (xmm-lt x)) no_words)
 are_words _ _ = and_word (omega only) no_words
 
 -- ## One instruction
@@ -189,6 +235,46 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
   does (JumpIndirect r) pc to s now _ _ site = few_steps (JumpIndirect r) to s (does_jump_to r pc to s now site)
   does Ret pc to s now _ _ site = few_steps Ret to s (does_return pc to s now site)
   does Ud2 pc to s now _ _ site = absurd site.can_execute
+  does (Alu Adc r from) pc to s now fits _ site =
+      few_steps (Alu Adc r from) to s (does_add_carry r from pc to s now fits site)
+  does (Alu Sbb r from) pc to s now fits _ site =
+      few_steps (Alu Sbb r from) to s (does_subtract_borrow r from pc to s now fits site)
+  does (ShiftImm op r n) pc to s now fits _ site =
+      few_steps (ShiftImm op r n) to s (does_shift_by op r n pc to s now fits.0 site)
+  does (Rorx r n) pc to s now fits _ site =
+      few_steps (Rorx r n) to s (does_rotate r n pc to s now fits.0 site)
+  does (LeaWide r n) pc to s now fits _ site =
+      few_steps (LeaWide r n) to s (does_lea_wide r n pc to s now fits.0 site)
+  does (Set c r) pc to s now _ _ site =
+      few_steps (Set c r) to s (does_set c r pc to s now site)
+  does Cqo pc to s now _ _ site =
+      few_steps Cqo to s (does_spread_sign pc to s now site)
+  does (Mul r) pc to s now _ _ site =
+      few_steps (Mul r) to s (does_multiply r pc to s now site)
+  does (Idiv r) pc to s now _ _ site =
+      few_steps (Idiv r) to s (does_divide r pc to s now site)
+  does (Bits Lzcnt r from) pc to s now _ _ site =
+      few_steps (Bits Lzcnt r from) to s (does_count_leading r from pc to s now site)
+  does (Bits Tzcnt r from) pc to s now _ _ site =
+      few_steps (Bits Tzcnt r from) to s (does_count_trailing r from pc to s now site)
+  does (ToXmm x r) pc to s now _ _ site =
+      few_steps (ToXmm x r) to s (does_to_xmm x r pc to s now site)
+  does (FromXmm p r x) pc to s now _ _ site =
+      few_steps (FromXmm p r x) to s (does_from_xmm p r x pc to s now site)
+  does (LoadWide a) pc to s now fits _ site =
+      few_steps (LoadWide a) to s (does_load_wide a pc to s now fits site)
+  does (StoreWide a) pc to s now fits _ site =
+      few_steps (StoreWide a) to s (does_store_wide a pc to s now fits site)
+  does (EqualWide a) pc to s now fits _ site =
+      few_steps (EqualWide a) to s (does_equal_wide a pc to s now fits site)
+  does (SignsWide r) pc to s now _ _ site =
+      few_steps (SignsWide r) to s (does_signs r pc to s now site)
+  does (SpreadWide x) pc to s now _ _ site =
+      few_steps (SpreadWide x) to s (does_spread x pc to s now site)
+  does ClearHighHalves pc to s now _ _ site =
+      few_steps ClearHighHalves to s (does_clear pc to s now site)
+  does Pause pc to s now _ _ site =
+      few_steps Pause to s (does_pause pc to s now site)
   does _ pc to s now fits _ site = absurd (cc only fits.1)
 
 -- What is known as an instruction starts, under any rights.

@@ -5,6 +5,9 @@ pub mod Steps
 pub mod Operands
 pub mod Registers
 pub mod Arithmetic
+pub mod Counting
+pub mod More
+pub mod Vectors
 pub mod Memory
 pub mod Control
 pub mod Follows

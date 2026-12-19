@@ -38,7 +38,7 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
-inverts : (c : Condition) (registers : Registers)
+pub inverts : (c : Condition) (registers : Registers)
     → holds (inverted_code c) registers ≡ not (holds (condition_code c) registers)
 inverts Equal registers = refl
 inverts _ registers = grind_qf only

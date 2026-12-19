@@ -13,7 +13,8 @@ reg = lambda: random.choice(usable + [31])
 def case():
     x = [f"{value():x}" for _ in range(30)]
     if random.random() < .2: x[random.choice(usable)] = x[random.choice(usable)]
-    d, n, m, a = reg(), reg(), reg(), reg(); kind = random.choice("logic sum shift madd csel movz movk ubfm sbfm memory memory memory literal adr branch if if br cfinv".split())
+    d, n, m, a = reg(), reg(), reg(), reg(); kind = random.choice("logic sum shift madd csel movz movk ubfm sbfm memory memory memory literal adr branch if if br cfinv adc adc ror div div msub umulh csinc extr clz rbit bfm hint q q cmeq cmeq dup umov fmov".split())
+    v = [f"{value():016x}{value():016x}" for _ in range(32)]
     R = lambda top, low: top << 21 | m << 16 | low << 10 | n << 5 | d
     if kind == "logic": w = R(random.choice([0b10001010000, 0b10101010000, 0b11001010000, 0b11101010000]), 0)
     elif kind == "sum": w = R(random.choice([0b10001011000, 0b10101011000, 0b11001011000, 0b11101011000]), 0)
@@ -33,16 +34,37 @@ def case():
     elif kind == "branch": w = 5 << 26 | (random.randrange(-200, 200) or 1) % 2**26
     elif kind == "if": w = 0x54 << 24 | ((random.randrange(-200, 200) or 1) % 2**19) << 5 | random.randrange(16)
     elif kind == "br": n = random.choice(usable); x[n] = f"C+{random.choice([i for i in range(500) if i != 256])}"; w = 0b1101011000011111000000 << 10 | n << 5
+    elif kind == "adc": w = R(random.choice([0b10111010000, 0b11111010000]), 0)
+    elif kind == "ror": w = R(0b10011010110, 11)
+    elif kind == "div": w = R(0b10011010110, random.choice([2, 3]))
+    elif kind == "msub": w = R(0b10011011000, 32 | a)
+    elif kind == "umulh": w = R(0b10011011110, 31)
+    elif kind == "csinc": w = R(0b10011010100, random.randrange(16) << 2 | 1)
+    elif kind == "extr": w = R(0b10010011110, random.randrange(64))
+    elif kind == "clz": w = 0xDAC01000 | n << 5 | d
+    elif kind == "rbit": w = 0xDAC00000 | n << 5 | d
+    elif kind == "bfm": w = 0b1011001101000000 << 16 | random.randrange(64) << 10 | n << 5 | d
+    elif kind == "hint": w = random.choice([0xD503201F, 0xD503203F])
+    elif kind == "q":
+        n = random.choice(usable); x[n] = f"D+{random.randrange(64, 170)}"
+        w = random.choice([0x3CC00000, 0x3C800000]) | (random.randrange(-60, 60) % 512) << 12 | n << 5 | random.randrange(32)
+    elif kind in ("cmeq", "dup", "umov", "fmov"):
+        n, m, e = (random.randrange(32) for _ in range(3))
+        if kind == "cmeq" and random.random() < .7: v[m] = v[n][:16] + v[m][16:] if random.random() < .5 else v[m][:16] + v[n][16:]
+        if kind == "cmeq": w = 0x6EE08C00 | m << 16 | n << 5 | e
+        elif kind == "dup": w = 0x4E080400 | n << 5 | e
+        elif kind == "umov": w = random.choice([0x4E083C00, 0x4E183C00]) | n << 5 | d
+        else: w = random.choice([0x9E670000 | reg() << 5 | e, 0x9E660000 | n << 5 | d, 0x1E260000 | n << 5 | d])
     else: w = 0xD500401F
-    return f"{w:x} {random.randrange(16):x} " + " ".join(x)
+    return f"{w:x} {random.randrange(16):x} " + " ".join(x + v)
 with tempfile.TemporaryDirectory() as t:
     subprocess.run(["clang", "-O1", "-o", f"{t}/cpu", f"{here}/cpu.c"], check=True)
     cases = [case() for _ in range(count)]
     out = subprocess.run([f"{t}/cpu"], input="\n".join(cases) + "\n", text=True, capture_output=True, check=True).stdout.splitlines()
     assert len(out) == count, (len(out), count)
     # The literal loads read the code around the instruction: BL to slot 516 from each slot, and the word itself.
-    text = """from Arm64.Decode use decode
-from Arm64.Execute use Machine, execute, is_predictable, load, stored
+    text = """from Arm64.Decode use decode, decode_more
+from Arm64.Execute use Machine, execute, is_predictable, load, reversed, stored, zeros_above
 from Arm64.State use Registers
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌
 from native.Bool use eqb, leb, ltb
@@ -64,9 +86,9 @@ memory pc place word a =
 numbers : ℕ → List ℕ
 numbers place = map (λ i. place + i) [ """ + ", ".join(map(str, range(256))) + """ ]
 
-start : (pc place word : ℕ) (n z c v : Bool) → List ℕ → Machine
-start pc place word n z c v xs = record {
-  registers = record { x = get_or' xs; sp = 0; pc = pc; n = n; z = z; c = c; v = v; q = λ _. 0 };
+start : (pc place word : ℕ) (n z c v : Bool) → (xs vs : List ℕ) → Machine
+start pc place word n z c v xs vs = record {
+  registers = record { x = get_or' xs; sp = 0; pc = pc; n = n; z = z; c = c; v = v; q = get_or' vs };
   bytes = memory pc place word;
 }
   where
@@ -81,22 +103,23 @@ same _ _ = false
 flag : Bool → ℕ
 flag b = cond b 1 0
 
-ends : (word pc place : ℕ) (n z c v : Bool) (xs : List ℕ) (next flags : ℕ) (after bytes : List ℕ) → Bool
-ends word pc place n z c v xs next flags after bytes = elim (decode word) [
+ends : (word pc place : ℕ) (n z c v : Bool) (xs vs : List ℕ) (next flags : ℕ) (after vectors bytes : List ℕ) → Bool
+ends word pc place n z c v xs vs next flags after vectors bytes = elim (decode word) [
   | none ↦ false
   | some i ↦
-    let last = execute i (start pc place word n z c v xs) in
+    let last = execute i (start pc place word n z c v xs vs) in
     let r = last.registers in
     is_predictable i && eqb r.pc next && eqb (flag r.n * 8 + flag r.z * 4 + flag r.c * 2 + flag r.v) flags
-    && same (map r.x [ """ + ", ".join(str(i) for i in range(30) if i != 18) + """ ]) after && same (map last.bytes (numbers place)) bytes
+    && same (map r.x [ """ + ", ".join(str(i) for i in range(30) if i != 18) + """ ]) after
+    && same (map r.q [ """ + ", ".join(map(str, range(32))) + """ ]) vectors && same (map last.bytes (numbers place)) bytes
 ]
 
 """
     for k, (given, line) in enumerate(zip(cases, out)):
-        f = line.split(); word, pc, data, after_pc, nzcv = (int(v, 16) for v in f[:5]); start = [int(v, 16) for v in f[5:35]]; end = [int(v, 16) for v in f[35:65]]; mem = bytes.fromhex(f[65])
+        f = line.split(); word, pc, data, after_pc, nzcv = (int(v, 16) for v in f[:5]); start = [int(v, 16) for v in f[5:35]]; end = [int(v, 16) for v in f[35:65]]; vs = [int(v, 16) for v in f[65:97]]; ve = [int(v, 16) for v in f[97:129]]; mem = bytes.fromhex(f[129])
         flags = int(given.split()[1], 16); b = lambda i: "true" if flags >> i & 1 else "false"
         L = lambda xs: "[ " + ", ".join(map(str, xs)) + " ]"
-        text += f"case{k}_{word:08x} : ends {word} {pc} {data} {b(3)} {b(2)} {b(1)} {b(0)} {L(start)} {after_pc} {nzcv} {L([v for i, v in enumerate(end) if i != 18])} {L(mem)} ≡ true\nunfolding ends decode start memory numbers same flag code_word load stored\ncase{k}_{word:08x} = refl\n\n"
+        text += f"case{k}_{word:08x} : ends {word} {pc} {data} {b(3)} {b(2)} {b(1)} {b(0)} {L(start)} {L(vs)} {after_pc} {nzcv} {L([v for i, v in enumerate(end) if i != 18])} {L(ve)} {L(mem)} ≡ true\nunfolding ends decode start memory numbers same flag code_word load stored decode_more zeros_above reversed\ncase{k}_{word:08x} = refl\n\n"
     os.makedirs(f"{t}/src"); open(f"{t}/src/Lib.antt", "w").write(text)
     root = os.path.realpath(f"{here}/../../../../../../antt/lib")
     open(f"{t}/antt-project.json", "w").write(f'{{"name": "Compare", "mounts": {{"std": "{root}", "native": "{root}/native", "Arm64": "{here}/.."}}, "native-extensions": ["nat"]}}')

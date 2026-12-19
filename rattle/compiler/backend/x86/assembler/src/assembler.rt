@@ -114,7 +114,7 @@ impl Assembler {
     pub fn emit(&mut self, instruction: Instruction)
         ensures appends { Appends self.old self.new (Is instruction) }
         ensures labels { Settles self.old self.new }
-        ensures size { AddsAtMost self.old self.new 24 }
+        ensures size { AddsAtMost self.old self.new 45 }
     {
         let is_supported = encode::encode(&mut self.bytes, instruction);
         self.is_supported = self.is_supported & is_supported;
@@ -125,7 +125,7 @@ impl Assembler {
     pub fn refer(&mut self, op: RelativeOp, symbol: Symbol)
         ensures appends { Appends self.old self.new (RefersToSymbol op symbol) }
         ensures labels { Settles self.old self.new }
-        ensures size { AddsAtMost self.old self.new 24 }
+        ensures size { AddsAtMost self.old self.new 45 }
     {
         encode::relative_opcode(&mut self.bytes, op);
         encode::four_bytes(&mut self.bytes, 0);
@@ -142,7 +142,7 @@ impl Assembler {
         requires { IsMade self.old label }
         ensures appends { Appends self.old self.new (RefersToLabel op label) }
         ensures labels { Settles self.old self.new }
-        ensures size { AddsAtMost self.old self.new 24 }
+        ensures size { AddsAtMost self.old self.new 45 }
     {
         encode::relative_opcode(&mut self.bytes, op);
         let offset = self.bytes.len();

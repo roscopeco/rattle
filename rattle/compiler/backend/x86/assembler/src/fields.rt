@@ -5,7 +5,7 @@
 
 ghost { use Rattle.assembler.specs.Encoding as spec };
 
-use crate::instruction::{Address, Condition, Register, ShiftOp, Width};
+use crate::instruction::{Address, Condition, Register, ShiftOp, Width, Xmm};
 
 #[inline(always)]
 pub fn number(r: Register) -> u8
@@ -15,10 +15,18 @@ pub fn number(r: Register) -> u8
     r as u8
 }
 
+#[inline(always)]
+pub fn xmm_number(x: Xmm) -> u8
+    ensures value { result ≡ spec.xmm_number x }
+    ensures range { result < 8 }
+{
+    x as u8
+}
+
 /// An instruction on three registers.
 #[inline(always)]
 pub fn three_registers(opcode: u32, d: u8, n: u8, m: u8) -> u32
-    requires { (opcode ≤ 0xEB000000) × (d < 32) × (n < 32) × (m < 32) }
+    requires { (opcode ≤ 0xFA000000) × (d < 32) × (n < 32) × (m < 32) }
     ensures value { result ≡ spec.three_registers opcode d n m }
     ensures range { result ≤ opcode + 0x1FFFFF }
 {
@@ -136,6 +144,24 @@ pub fn sign_extended(n: i32) -> u64
     } else {
         low + 0xFFFF_FFFF_0000_0000
     }
+}
+
+/// A load or a store of half of `ymm15`. The other half is 16 bytes ahead.
+#[inline(always)]
+pub fn wide_word(opcode: u32, t: u8, ahead: u32, address: Address) -> u32
+    requires { (opcode ≤ 0x3CC00000) × (t < 32) × (ahead ≤ 16) }
+    ensures { result ≡ spec.wide_word opcode t ahead address }
+{
+    let offset = (low_bits(address.offset) % 512 + ahead) % 512;
+    opcode + offset * 4096 + number(address.base) as u32 * 32 + t as u32
+}
+
+#[inline(always)]
+pub fn is_near_wide(address: Address) -> bool
+    ensures { result ≡ spec.is_near_wide address }
+{
+    let offset = low_bits(address.offset);
+    offset < 240 || offset >= 0xFFFF_FF00
 }
 
 /// Whether a load or a store has room for the offset.

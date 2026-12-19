@@ -3,14 +3,16 @@
 -- The words that the assembler writes mean what they should.
 
 from Arm64.Decode use
-    Instr, Logic, ShiftBy, Size, Sum, add, adds, adr, ands, asrv, bits16, bits32, bits64, bits8,
-    br, branch, branch_if, cfinv, csel, decode, eor, ldr, ldrsw_literal, logic, lslv, lsrv, madd,
-    movk, movz, orr, post, pre, sbfm, shift_by, str, subs, sum, ubfm, unscaled
+    Instr, Logic, ShiftBy, Size, Sum, adcs, add, adds, adr, ands, asrv, bfm, bits16, bits32, bits64,
+    bits8, br, branch, branch_if, cfinv, clz, cmeq_2d, csel, csinc, decode, decode_more, dup_2d, eor,
+    extr, fmov_from_d, fmov_from_s, fmov_to_d, hint, ldr, ldrsw_literal, ldur_q, logic, lslv, lsrv,
+    madd, movk, movz, msub, orr, post, pre, rbit, rorv, sbcs, sbfm, sdiv, shift_by, str, stur_q, subs,
+    sum, ubfm, umov_d, umulh, unscaled
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.assembler.specs.Encoding use
     condition_code, extension_word, inverted_code, jump_word, last_bit, load_word, low_bits,
     memory_word, move_word, next_word, number, part_word, pop_word, push_word, shift_opcode,
-    size_code, store_word, three_registers
+    size_code, store_word, three_registers, wide_word
 from Rattle.assembler.specs.Instructions use
     Address, Bits16, Bits32, Bits64, Bits8, Condition, Equal, Rax, Register, Sar, Shl, ShiftOp, Shr, Width
 from std.Option use some
@@ -159,3 +161,97 @@ mod _ where
       → decode (0x540000C0 + inverted_code c) ≡ some (branch_if (inverted_code c) 6)
   is_branch_if Equal = refl
   is_branch_if _ = refl
+
+-- ## More words
+--
+-- `decode` tries these after the words above, so each needs `decode_more` too.
+
+mod _ (d n m : ℕ) (are_numbers : (d < 32) × (n < 32) × (m < 32)) where
+  unfolding decode decode_more
+
+  pub is_adcs : decode (three_registers 0xBA000000 d n m) ≡ some (sum adcs d n m)
+  is_adcs = grind_qf only are_numbers
+
+  pub is_sbcs : decode (three_registers 0xFA000000 d n m) ≡ some (sum sbcs d n m)
+  is_sbcs = grind_qf only are_numbers
+
+  pub is_rorv : decode (three_registers 0x9AC02C00 d n m) ≡ some (shift_by rorv d n m)
+  is_rorv = grind_qf only are_numbers
+
+  pub is_umulh : decode (three_registers 0x9BC07C00 d n m) ≡ some (umulh d n m)
+  is_umulh = grind_qf only are_numbers
+
+  pub is_sdiv : decode (three_registers 0x9AC00C00 d n m) ≡ some (sdiv d n m)
+  is_sdiv = grind_qf only are_numbers
+
+  pub is_msub : decode (three_registers 0x9B008000 d n m) ≡ some (msub d n m 0)
+  is_msub = grind_qf only are_numbers
+
+  pub is_extr : decode (three_registers 0x93C0FC00 d n m) ≡ some (extr d n m 63)
+  is_extr = grind_qf only are_numbers
+
+  pub is_csinc : (c : ℕ)
+      → c < 16
+      → decode (three_registers 0x9A800400 d n m + c * 2 ^ 12) ≡ some (csinc d n m c)
+  is_csinc c is_condition = grind_qf only (are_numbers, is_condition)
+
+  pub is_cmeq : decode (three_registers 0x6EE08C00 d n m) ≡ some (cmeq_2d d n m)
+  is_cmeq = grind_qf only are_numbers
+
+mod _ (d n : ℕ) (are_numbers : (d < 32) × (n < 32)) where
+  unfolding decode decode_more
+
+  pub is_bfm : decode (three_registers 0xB3401C00 d n 0) ≡ some (bfm d n 7)
+  is_bfm = grind_qf only are_numbers
+
+  pub is_clz : decode (three_registers 0xDAC01000 d n 0) ≡ some (clz d n)
+  is_clz = grind_qf only are_numbers
+
+  pub is_rbit : decode (three_registers 0xDAC00000 d n 0) ≡ some (rbit d n)
+  is_rbit = grind_qf only are_numbers
+
+  pub is_dup : decode (three_registers 0x4E080400 d n 0) ≡ some (dup_2d d n)
+  is_dup = grind_qf only are_numbers
+
+  pub is_umov : (decode (three_registers 0x4E083C00 d n 0) ≡ some (umov_d d n 0))
+      × (decode (three_registers 0x4E183C00 d n 0) ≡ some (umov_d d n 1))
+  is_umov = (grind_qf only are_numbers, grind_qf only are_numbers)
+
+  pub is_to_xmm : decode (three_registers 0x9E670000 d n 0) ≡ some (fmov_to_d d n)
+  is_to_xmm = grind_qf only are_numbers
+
+  pub is_from_double : decode (three_registers 0x9E660000 d n 0) ≡ some (fmov_from_d d n)
+  is_from_double = grind_qf only are_numbers
+
+  pub is_from_single : decode (three_registers 0x1E260000 d n 0) ≡ some (fmov_from_s d n)
+  is_from_single = grind_qf only are_numbers
+
+mod _ where
+  unfolding decode decode_more
+
+  load_q : (t n imm9 : ℕ)
+      → (t < 32) × (n < 32) × (imm9 < 512)
+      → decode (0x3CC00000 + imm9 * 2 ^ 12 + n * 2 ^ 5 + t) ≡ some (ldur_q t n imm9)
+  load_q t n imm9 are_numbers = grind_qf only are_numbers
+
+  store_q : (t n imm9 : ℕ)
+      → (t < 32) × (n < 32) × (imm9 < 512)
+      → decode (0x3C800000 + imm9 * 2 ^ 12 + n * 2 ^ 5 + t) ≡ some (stur_q t n imm9)
+  store_q t n imm9 are_numbers = grind_qf only are_numbers
+
+  pub is_wide_load : (t ahead : ℕ) (a : Address)
+      → t < 32
+      → decode (wide_word 0x3CC00000 t ahead a)
+        ≡ some (ldur_q t (number a.base) ((low_bits a.offset + ahead) % 2 ^ 9))
+  is_wide_load t ahead a is_number = load_q t (number a.base) ((low_bits a.offset + ahead) % 2 ^ 9)
+      (omega only (is_number, number-lt a.base))
+
+  pub is_wide_store : (t ahead : ℕ) (a : Address)
+      → t < 32
+      → decode (wide_word 0x3C800000 t ahead a)
+        ≡ some (stur_q t (number a.base) ((low_bits a.offset + ahead) % 2 ^ 9))
+  is_wide_store t ahead a is_number = store_q t (number a.base) ((low_bits a.offset + ahead) % 2 ^ 9)
+      (omega only (is_number, number-lt a.base))
+
+  pub is_nop : (decode 0xD503201F ≡ some hint) × (decode 0xD503203F ≡ some hint)
+  is_nop = (refl, refl)

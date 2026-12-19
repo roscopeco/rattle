@@ -41,9 +41,9 @@ pub encode-encode-returns-2-clause-bytes : goal.encode-encode-returns-2-clause-b
 unfolding code_bytes encode
 encode-encode-returns-2-clause-bytes known = grind (usual, encoding, code_bytes-append)
 
-pub encode-alu-returns-clause-bytes : goal.encode-alu-returns-clause-bytes-goal
+pub encode-alu-returns : goal.encode-alu-returns-goal
 unfolding code_bytes
-encode-alu-returns-clause-bytes known = grind (usual, encoding, code_bytes-append)
+encode-alu-returns known = grind (usual, encoding, code_bytes-append)
 
 pub encode-constant-returns : goal.encode-constant-returns-goal
 unfolding code_bytes
@@ -69,3 +69,23 @@ pub encode-four_bytes-returns : goal.encode-four_bytes-returns-goal
 encode-four_bytes-returns known = rw (little_endian-4,
     bridge.appended known.extend_from_slice.ensures.value,
     bridge.as_bytes_4 known.to_le_bytes.ensures.value)
+
+pub encode-encode-returns-in-StoreWide-clause-bytes : goal.encode-encode-returns-in-StoreWide-clause-bytes-goal
+unfolding code_bytes encode
+encode-encode-returns-in-StoreWide-clause-bytes known = grind (usual, encoding, code_bytes-append)
+
+pub encode-encode-returns-in-LoadWide-clause-bytes : goal.encode-encode-returns-in-LoadWide-clause-bytes-goal
+unfolding code_bytes encode
+encode-encode-returns-in-LoadWide-clause-bytes known = grind (usual, encoding, code_bytes-append)
+
+pub encode-encode-returns-in-EqualWide-clause-bytes : goal.encode-encode-returns-in-EqualWide-clause-bytes-goal
+unfolding code_bytes encode
+encode-encode-returns-in-EqualWide-clause-bytes known = grind (usual, encoding, code_bytes-append)
+
+pub encode-top_bit-returns : goal.encode-top_bit-returns-goal
+unfolding code_bytes
+encode-top_bit-returns known = grind (usual, encoding, code_bytes-append)
+
+pub encode-signs_wide-returns : goal.encode-signs_wide-returns-goal
+unfolding code_bytes
+encode-signs_wide-returns known = grind (usual, encoding, code_bytes-append)
