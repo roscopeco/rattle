@@ -1,0 +1,5 @@
+{
+  "name": "Arm64",
+  "mounts": {"std": "../../../../../antt/lib", "native": "../../../../../antt/lib/native"},
+  "native-extensions": ["nat"]
+}

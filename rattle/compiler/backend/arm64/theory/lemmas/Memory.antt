@@ -1,0 +1,184 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Loads and stores of one word, which may be atomic.
+
+from Arm64.Decode use Instr, decode, ldr, str, unscaled
+use Arm64.Execute
+from Arm64.Execute use access_of, byte_count, execute, is_predictable, wrap
+from Arm64.State use Registers, reg, with_pc, with_reg
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip, cpu_of, machine_of, wanted
+from Rattle.arm64_theory.specs.Lemmas.Decoding use is_load, is_store, number-lt, size_for
+from Rattle.arm64_theory.specs.Lemmas.Operands use near_address, same_load, same_store
+from Rattle.arm64_theory.specs.Lemmas.Registers use sets
+from Rattle.arm64_theory.specs.Lemmas.Steps use
+    HasWords, Stands, ends, goes_one_way, is_no_hole, may_run, no_hole, reads_register, shows, then,
+    word_at
+from Rattle.assembler.specs.Encoding use
+    IsI32, is_near_base, load_word, low_bits, number, store_word, words_of
+use Rattle.assembler.specs.Follows
+from Rattle.assembler.specs.Follows use Allows, HasExecuted, IsOneStep, Runs
+from Rattle.assembler.specs.Instructions use
+    Address, Bits16, Bits32, Bits64, Bits8, Instruction, Load, Mem, Mov, Register, Store, Width
+from Rattle.assembler.specs.Lemmas.Bytes use load-lt
+use Rattle.assembler.specs.Machine as Small
+from Rattle.assembler.specs.Machine use Core, effective, set_register
+from RattleFunction.Processor use Access, Cpu, Image, Rights, reads, writes
+from RattleLanguage.Bytes use range
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- The processor does the whole instruction in one step, under any rights.
+abbrev pub DoesAtOnce : Image → Rights → (i : Instruction) (to : ℕ) (s : Core) → Cpu Registers → Type 0
+DoesAtOnce image rights i to s now =
+    arm64_chip.MayRun image rights now
+    × ((after : Cpu Registers)
+        → arm64_chip.Step image rights now after
+        → Runs arm64_chip image rights (HasExecuted arm64_chip i to s) after
+          × (IsOneStep rights → HasExecuted arm64_chip i to s after))
+
+pub record Place (image : Image) (rights : Rights) (i : Instruction) (pc to : ℕ) (s : Core)
+    (now : Cpu Registers) : Type 0 where
+  pub words : HasWords image pc (words_of i)
+  pub ends : to ≡ pc + 4
+  pub sizes : (pc % 4 ≡ 0) × (to < 2 ^ 47)
+  pub allowed : Allows rights (Small.access_of i s)
+  pub stands : Stands no_hole s pc now
+
+at_once : {image : Image} {rights : Rights} {i : Instruction} {to : ℕ} {s : Core}
+    {now : Cpu Registers} {j : Instr} {word : ℕ}
+    → HasWord image now.registers.pc word
+    → now.registers.pc % 4 ≡ 0
+    → decode word ≡ some j
+    → is_predictable j ≡ true
+    → Allows rights (wanted (access_of j now.registers))
+    → HasExecuted arm64_chip i to s (cpu_of (execute j (machine_of now)))
+    → DoesAtOnce image rights i to s now
+at_once {rights = rights} {i = i} {to} {s} {now} has_word is_aligned means can_predict allowed done =
+    (may_run {now = now} has_word is_aligned means can_predict allowed, λ after went.
+      let last =
+        subst⁻¹ (HasExecuted arm64_chip i to s)
+          (goes_one_way {rights = rights} {now = now} has_word is_aligned means can_predict after went) done in
+      (Runs.arrives last, λ _. last))
+
+-- Whatever the processor has come to stand for, if that is what the instruction gives.
+pub finished : (i : Instruction) (to : ℕ) (s core : Core) {after : Cpu Registers}
+    → Small.MayGive i s 0
+    → Small.execute i to 0 s ≡ core
+    → Stands no_hole core (Small.destination i to s) after
+    → HasExecuted arm64_chip i to s after
+finished i to s core {after} gives same stands =
+    let there =
+      subst⁻¹ (λ it. Stands no_hole it (Small.destination i to s) after) same stands in
+    (0, gives, shows there, there.bytes)
+
+same_count : (w : Width) → byte_count (size_for w) ≡ Small.byte_count w
+same_count Bits8 = refl
+same_count _ = refl
+
+fitting : (w : Width) (address : ℕ) (bytes : ℕ → ℕ)
+    → Small.load (Small.byte_count w) address bytes % 2 ^ 64
+      ≡ Small.load (Small.byte_count w) address bytes
+fitting Bits8 address bytes = omega only (load-lt 1 address bytes)
+fitting Bits16 address bytes = omega only (load-lt 2 address bytes)
+fitting Bits32 address bytes = omega only (load-lt 4 address bytes)
+fitting Bits64 address bytes = omega only (load-lt 8 address bytes)
+
+mod _ {image : Image} {rights : Rights} where
+  loads : (i : Instruction) (r : Register) (w : Width) (a : Address) (pc to : ℕ) (s : Core)
+      (now : Cpu Registers)
+      → words_of i ≡ [ load_word w (number r) a ]
+      → (Small.access_of i s ≡ some (reads (range (effective a s) (Small.byte_count w))))
+      → Small.MayGive i s 0
+      → (Small.destination i to s ≡ to)
+        × (Small.execute i to 0 s
+            ≡ set_register r (Small.load (Small.byte_count w) (effective a s) s.bytes) s)
+      → IsI32 a.offset × (is_near_base a ≡ true)
+      → Place image rights i pc to s now
+      → DoesAtOnce image rights i to s now
+  loads i r w a pc to s now is_word accesses gives goes fits place =
+      by_words (subst (HasWords image pc) is_word place.words)
+    where
+      address : Execute.access_address unscaled (number a.base) (low_bits a.offset % 2 ^ 9) now.registers
+          ≡ effective a s
+      address = near_address a fits.0 fits.1 place.stands (is_no_hole a.base)
+
+      word : ℕ
+      word = Small.load (Small.byte_count w) (effective a s) s.bytes
+
+      loaded : Execute.load (byte_count (size_for w))
+            (Execute.access_address unscaled (number a.base) (low_bits a.offset % 2 ^ 9) now.registers)
+            now.bytes
+          ≡ Small.load (Small.byte_count w) (effective a s) s.bytes
+      loaded =
+          rw (same_count w, address) (
+            same_load (Small.byte_count w) (effective a s) now.bytes
+            ∙ ap (Small.load (Small.byte_count w) (effective a s)) place.stands.bytes)
+
+      loads_to : Width → Cpu Registers
+      loads_to w = cpu_of (
+        execute (ldr (size_for w) unscaled (number r) (number a.base) (low_bits a.offset % 2 ^ 9))
+          (machine_of now))
+
+      by_words : HasWords image pc [ load_word w (number r) a ] → DoesAtOnce image rights i to s now
+      by_words (then first _) =
+          at_once {i = i} {to = to} {s = s} (word_at place.stands.is_at first)
+            (omega only (place.stands.is_at, place.sizes)) (is_load w (number r) a (omega only (number-lt r)))
+            refl
+            (rw (same_count w, address) (subst (Allows rights) accesses place.allowed))
+            (finished i to s _ gives goes.1
+              (subst⁻¹ (λ at. Stands no_hole (set_register r word s) at (loads_to w))
+                goes.0
+                ((sets {now = now} r word _ place.ends place.sizes.1
+                    (ap (◌% 2 ^ 64) loaded ∙ fitting w (effective a s) s.bytes) place.stands))))
+
+  pub does_move_load : (r : Register) (a : Address) (pc to : ℕ) (s : Core) (now : Cpu Registers)
+      → IsI32 a.offset × (is_near_base a ≡ true)
+      → Place image rights (Mov r (Mem a)) pc to s now
+      → DoesAtOnce image rights (Mov r (Mem a)) to s now
+  does_move_load r a pc to s now fits place =
+      loads (Mov r (Mem a)) r Bits64 a pc to s now refl refl tt (refl, refl) fits place
+
+  pub does_load : (r : Register) (w : Width) (a : Address) (pc to : ℕ) (s : Core) (now : Cpu Registers)
+      → IsI32 a.offset × (is_near_base a ≡ true)
+      → Place image rights (Load r w a) pc to s now
+      → DoesAtOnce image rights (Load r w a) to s now
+  does_load r w a pc to s now fits place =
+      loads (Load r w a) r w a pc to s now refl refl tt (refl, refl) fits place
+
+  pub does_store : (w : Width) (a : Address) (r : Register) (pc to : ℕ) (s : Core)
+      (now : Cpu Registers)
+      → IsI32 a.offset × (is_near_base a ≡ true)
+      → Place image rights (Store w a r) pc to s now
+      → DoesAtOnce image rights (Store w a r) to s now
+  does_store w a r pc to s now fits place = by_words place.words
+    where
+      address : Execute.access_address unscaled (number a.base) (low_bits a.offset % 2 ^ 9) now.registers
+          ≡ effective a s
+      address = near_address a fits.0 fits.1 place.stands (is_no_hole a.base)
+
+      written : Execute.stored (byte_count (size_for w))
+            (Execute.access_address unscaled (number a.base) (low_bits a.offset % 2 ^ 9) now.registers)
+            (reg now.registers (number r))
+            now.bytes
+          ≡ Small.stored (Small.byte_count w) (effective a s) (s.register r) s.bytes
+      written =
+          rw (same_count w, address, reads_register r (is_no_hole r) place.stands, place.stands.bytes)
+            (same_store (Small.byte_count w) (effective a s) (s.register r) s.bytes)
+
+      by_words : HasWords image pc (words_of (Store w a r)) → DoesAtOnce image rights (Store w a r) to s now
+      by_words (then first _) =
+          at_once {i = Store w a r} {to = to} {s = s} (word_at place.stands.is_at first)
+            (omega only (place.stands.is_at, place.sizes)) (is_store w (number r) a (omega only (number-lt r)))
+            refl
+            (rw (same_count w, address) place.allowed)
+            (finished (Store w a r) to s _ tt refl (record {
+              is_at = omega only (place.stands.is_at, place.ends, place.sizes);
+              register = place.stands.register;
+              xmm = place.stands.xmm;
+              wide = place.stands.wide;
+              flags = place.stands.flags;
+              bytes = written;
+            }))

@@ -211,10 +211,7 @@ mod _ {at : Placement} {this : Activation at.image} {aim : Aim this} (h : Heap) 
                     wide = shows.wide;
                     flags = shows.flags;
                   })
-                  well_formed.has_bytes
-                  λ address n found.
-                    subst (λ it. it < 256) (well_formed.has_image address n found)
-                      (well_formed.has_bytes address) in
+                  well_formed.has_bytes well_formed.has_image tt in
             by_atomic is_one_access frame.in_frame.agree
               (λ state next memory synchronized.
                 synchronizing
@@ -230,7 +227,7 @@ mod _ {at : Placement} {this : Activation at.image} {aim : Aim this} (h : Heap) 
                       executes before.memory bytes well_formed it.can_execute it.is_allowed suits in
                     (may_run,
                       λ cpu went.
-                        let (result, _, _, has_bytes) = goes cpu went in
+                        let (result, _, _, has_bytes) = (goes cpu went).1 tt in
                         subst⁻¹ (Agree (DescribedIn this before.tables) memory) has_bytes
                           (it.frame result).in_frame.agree))
               λ state last next memory cpu synchronized.
@@ -248,9 +245,9 @@ mod _ {at : Placement} {this : Activation at.image} {aim : Aim this} (h : Heap) 
                     let it =
                       matches before bytes next memory advances new_frame well_formed performed in
                     let (result, may_give, now_shows, has_bytes) =
-                      (executes before.memory bytes well_formed it.can_execute it.is_allowed
+                      ((executes before.memory bytes well_formed it.can_execute it.is_allowed
                           suits).1
-                        cpu went in
+                        cpu went).1 tt in
                     synchronizing {scope = scope} {locals = locals}
                       (Reaches processor this.host.setting aim.goal.Holds) _ last again
                       (subst⁻¹ (IsFrame scope locals (record before { memory = memory })) has_bytes

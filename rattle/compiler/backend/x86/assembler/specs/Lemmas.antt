@@ -5,10 +5,10 @@
 pub mod Labels
 pub mod Joins
 pub mod Encoding
-pub mod Stubs
 pub mod Appends
 pub mod Symbols
 pub mod Bytes
+pub mod Words
 pub mod Lengths
 pub mod Detours
 pub mod Running

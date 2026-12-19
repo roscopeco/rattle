@@ -1,0 +1,58 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Every instruction has at least one word, and at most 6.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.assembler.specs.Encoding use
+    alu_words, code_bytes, encode, number, relative_opcode, relative_words, source_words,
+    three_registers, words_of
+from Rattle.assembler.specs.Instructions use
+    Alu, AluOp, Imul, Instruction, Jump, Mov, Or, Reg, Relative, RelativeOp, Source
+from Rattle.object.specs.Code use little_endian
+from Rattle.object.specs.Lemmas.Relocate use length-little_endian
+from native.List use length, length-append
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+pub length-words : (words : List ℕ) → length (code_bytes words) ≡ 4 * length words
+unfolding code_bytes
+length-words [] = refl
+length-words (word ∷ rest) =
+    omega only (length-words rest, length-append (little_endian 4 word) (code_bytes rest),
+      length-little_endian 4 word)
+
+few_source : (from : Source) → length (source_words from) ≤ 4
+few_source (Reg _) = omega
+few_source _ = omega
+
+few_relative : (op : RelativeOp) → length (relative_words op) ≤ 5
+few_relative Jump = omega
+few_relative _ = omega
+
+few_alu : (op : AluOp) (r : ℕ) → (0 < length (alu_words op r)) × (length (alu_words op r) ≤ 2)
+few_alu Or _ = (omega, omega)
+few_alu _ _ = (omega, omega)
+
+pub few_words : (i : Instruction) → (0 < length (words_of i)) × (length (words_of i) ≤ 6)
+few_words (Mov _ (Reg _)) = (omega, omega)
+few_words (Alu op r (Reg from)) = omega only (few_alu op (number r))
+few_words (Alu op r from) = omega only (few_alu op (number r), few_source from,
+    length-append (source_words from) (alu_words op (number r)))
+few_words (Imul r from) = omega only (few_source from,
+    length-append (source_words from) [ three_registers 0x9B007C00 (number r) (number r) 17 ])
+few_words (Relative op distance) =
+    omega only (few_relative op, length-append (relative_words op) [ distance ])
+few_words _ = (omega, omega)
+
+pub has_bytes : (i : Instruction) → 0 < length (encode i)
+unfolding encode
+has_bytes i = omega only (length-words (words_of i), few_words i)
+
+pub is_brief : (i : Instruction) → length (encode i) ≤ 24
+unfolding encode
+is_brief i = omega only (length-words (words_of i), few_words i)
+
+pub opcode_is_brief : (op : RelativeOp) → length (relative_opcode op) ≤ 20
+unfolding relative_opcode
+opcode_is_brief op = omega only (length-words (relative_words op), few_relative op)

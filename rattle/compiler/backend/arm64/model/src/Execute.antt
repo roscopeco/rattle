@@ -1,0 +1,200 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What each instruction does.
+
+from Arm64.Decode use
+    Index, Instr, Logic, ShiftBy, Size, Sum, add, adds, adr, and, ands, asrv, bits16, bits32,
+    bits64, bits8, br, branch, branch_if, cfinv, csel, eor, ldr, ldrsw_literal, logic, lslv, lsrv,
+    madd, movk, movz, orr, post, pre, sbfm, shift_by, str, sub, subs, sum, ubfm, unscaled
+from Arm64.State use Registers, base, reg, with_base, with_pc, with_reg
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Option use Option, none, some
+
+-- ## Numbers
+
+abbrev pub wrap : ℕ → ℕ
+wrap n = n % 2 ^ 64
+
+abbrev pub invert : ℕ → ℕ
+invert n = 2 ^ 64 - 1 - n
+
+abbrev pub is_negative : ℕ → Bool
+is_negative n = leb (2 ^ 63) n
+
+-- A field of this many bits, as a signed number in 64 bits.
+abbrev pub signed : (bits n : ℕ) → ℕ
+signed bits n =
+    cond (ltb (n % 2 ^ bits) (2 ^ (bits - 1))) (n % 2 ^ bits) (n % 2 ^ bits + (2 ^ 64 - 2 ^ bits))
+
+abbrev pub differ : Bool → Bool → Bool
+differ a b = cond a (not b) b
+
+-- ## Memory, low byte first
+
+abbrev pub Bytes : Type 0
+Bytes = (address : ℕ) → ℕ
+
+unfoldable pub load : (count address : ℕ) → Bytes → ℕ
+load zero address bytes = 0
+load (suc count) address bytes = bytes address % 256 + 256 * load count (address + 1) bytes
+
+unfoldable pub stored : (count address word : ℕ) → Bytes → Bytes
+stored zero address word bytes a = bytes a
+stored (suc count) address word bytes a =
+    cond (eqb a address) (word % 256) (stored count (address + 1) (word / 256) bytes a)
+
+abbrev pub byte_count : Size → ℕ
+byte_count bits8 = 1
+byte_count bits16 = 2
+byte_count bits32 = 4
+byte_count bits64 = 8
+
+-- ## Flags
+
+-- `AddWithCarry`.
+abbrev pub total : (a b carry : ℕ) → ℕ
+total a b carry = a + b + carry
+
+abbrev pub with_flags : (a b carry : ℕ) → Registers → Registers
+with_flags a b carry s =
+    let result = wrap (total a b carry) in
+    record s {
+      n = is_negative result;
+      z = eqb result 0;
+      c = leb (2 ^ 64) (total a b carry);
+      v =
+          not (differ (is_negative a) (is_negative b))
+          && differ (is_negative a) (is_negative result);
+    }
+
+abbrev pub with_logic_flags : (result : ℕ) → Registers → Registers
+with_logic_flags result s = record s {
+  n = is_negative result;
+  z = eqb result 0;
+  c = false;
+  v = false;
+}
+
+-- `ConditionHolds`. The low bit inverts a test, but for 15.
+abbrev pub test : (kind : ℕ) → Registers → Bool
+test kind s =
+    let same = not (differ s.n s.v) in
+    cond (eqb kind 0) s.z (
+      cond (eqb kind 1) s.c (
+        cond (eqb kind 2) s.n (
+          cond (eqb kind 3) s.v (
+            cond (eqb kind 4) (s.c && not s.z)
+              (cond (eqb kind 5) same (cond (eqb kind 6) (same && not s.z) true))))))
+
+abbrev pub holds : (condition : ℕ) → Registers → Bool
+holds condition s =
+    differ (eqb (condition % 2) 1 && not (eqb condition 15)) (test (condition / 2) s)
+
+-- ## Instructions
+
+-- The processor, as one thread sees it.
+pub record Machine : Type 0 where
+  pub registers : Registers
+  pub bytes : Bytes
+
+abbrev pub logic_result : Logic → ℕ → ℕ → ℕ
+logic_result and a b = bit_and a b
+logic_result ands a b = bit_and a b
+logic_result orr a b = bit_or a b
+logic_result eor a b = bit_xor a b
+
+abbrev pub shifted : ShiftBy → (a amount : ℕ) → ℕ
+shifted lslv a amount = wrap (a * 2 ^ amount)
+shifted lsrv a amount = a / 2 ^ amount
+shifted asrv a amount = cond (is_negative a) (invert (invert a / 2 ^ amount)) (a / 2 ^ amount)
+
+-- All but `MOVK`'s part.
+abbrev pub keep_rest : (old imm16 part : ℕ) → ℕ
+keep_rest old imm16 part =
+    old / 2 ^ (16 * part + 16) * 2 ^ (16 * part + 16)
+    + imm16 * 2 ^ (16 * part)
+    + old % 2 ^ (16 * part)
+
+abbrev pub access_address : Index → (n imm9 : ℕ) → Registers → ℕ
+access_address post n _ s = base s n
+access_address _ n imm9 s = wrap (base s n + signed 9 imm9)
+
+abbrev pub indexed_base : Index → (n imm9 : ℕ) → Registers → Registers
+indexed_base unscaled _ _ s = s
+indexed_base _ n imm9 s = with_base n (wrap (base s n + signed 9 imm9)) s
+
+-- The registers after all instructions but stores and branches, with the old program counter.
+abbrev pub set_registers : Instr → Bytes → Registers → Registers
+set_registers (logic ands d n m) _ s =
+    let result = bit_and (reg s n) (reg s m) in with_logic_flags result (with_reg d result s)
+set_registers (logic op d n m) _ s = with_reg d (logic_result op (reg s n) (reg s m)) s
+set_registers (sum add d n m) _ s = with_reg d (wrap (total (reg s n) (reg s m) 0)) s
+set_registers (sum sub d n m) _ s = with_reg d (wrap (total (reg s n) (invert (reg s m)) 1)) s
+set_registers (sum adds d n m) _ s =
+    with_flags (reg s n) (reg s m) 0 (with_reg d (wrap (total (reg s n) (reg s m) 0)) s)
+set_registers (sum subs d n m) _ s =
+    with_flags (reg s n) (invert (reg s m)) 1
+      (with_reg d (wrap (total (reg s n) (invert (reg s m)) 1)) s)
+set_registers (shift_by op d n m) _ s = with_reg d (shifted op (reg s n) (reg s m % 64)) s
+set_registers (madd d n m a) _ s = with_reg d (wrap (reg s a + reg s n * reg s m)) s
+set_registers (csel d n m condition) _ s =
+    with_reg d (cond (holds condition s) (reg s n) (reg s m)) s
+set_registers (movz d imm16 part) _ s = with_reg d (imm16 * 2 ^ (16 * part)) s
+set_registers (movk d imm16 part) _ s = with_reg d (keep_rest (reg s d) imm16 part) s
+set_registers (ubfm d n imms) _ s = with_reg d (reg s n % 2 ^ (imms + 1)) s
+set_registers (sbfm d n imms) _ s = with_reg d (signed (imms + 1) (reg s n)) s
+set_registers (ldr size index t n imm9) bytes s =
+    with_reg t (load (byte_count size) (access_address index n imm9 s) bytes)
+      (indexed_base index n imm9 s)
+set_registers (str _ index _ n imm9) _ s = indexed_base index n imm9 s
+set_registers (ldrsw_literal t imm19) bytes s =
+    with_reg t (signed 32 (load 4 (wrap (s.pc + signed 21 (4 * imm19))) bytes)) s
+set_registers (adr d imm21) _ s = with_reg d (wrap (s.pc + signed 21 imm21)) s
+set_registers cfinv _ s = record s { c = not s.c }
+set_registers _ _ s = s
+
+abbrev pub next_pc : Instr → Registers → ℕ
+next_pc (branch imm26) s = wrap (s.pc + signed 28 (4 * imm26))
+next_pc (branch_if condition imm19) s =
+    cond (holds condition s) (wrap (s.pc + signed 21 (4 * imm19))) (wrap (s.pc + 4))
+next_pc (br n) s = reg s n
+next_pc _ s = wrap (s.pc + 4)
+
+abbrev pub set_bytes : Instr → Registers → Bytes → Bytes
+set_bytes (str size index t n imm9) s bytes =
+    stored (byte_count size) (access_address index n imm9 s) (reg s t) bytes
+set_bytes _ _ bytes = bytes
+
+abbrev pub execute : Instr → Machine → Machine
+execute i now = record {
+  registers = with_pc (next_pc i now.registers) (set_registers i now.bytes now.registers);
+  bytes = set_bytes i now.registers now.bytes;
+}
+
+-- ## What it touches
+
+pub data Access : Type 0 where
+  reads writes : (address size : ℕ) → Access
+
+abbrev pub access_of : Instr → Registers → Option Access
+access_of (ldr size index _ n imm9) s =
+    some (reads (access_address index n imm9 s) (byte_count size))
+access_of (str size index _ n imm9) s =
+    some (writes (access_address index n imm9 s) (byte_count size))
+access_of (ldrsw_literal _ imm19) s = some (reads (wrap (s.pc + signed 21 (4 * imm19))) 4)
+access_of _ _ = none
+
+-- A load or a store that changes its base can't also use that register for its data: the manual leaves the
+-- result open. Nor is a field of 64 bits or more one that `UBFM` with no rotation has.
+abbrev pub is_predictable : Instr → Bool
+is_predictable (ldr _ index t n _) = elim index [
+  | unscaled ↦ true
+  | _ ↦ not (eqb t n && not (eqb n 31))
+]
+is_predictable (str _ index t n _) = elim index [
+  | unscaled ↦ true
+  | _ ↦ not (eqb t n && not (eqb n 31))
+]
+is_predictable _ = true

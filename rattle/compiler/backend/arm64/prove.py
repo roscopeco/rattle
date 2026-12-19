@@ -1,0 +1,74 @@
+"""prove.py STEP CRATE...   STEP: logic | iface | contracts | theorem | all"""
+import os,sys,subprocess,hashlib,struct,time
+from concurrent.futures import ThreadPoolExecutor
+# Proves single crates of the arm64 backend, with a native compiler: RATTLE=... prove.py STEP CRATE...
+S=os.path.realpath(os.path.dirname(os.path.abspath(__file__))+'/../../../..'); P=S+'/port-macos'; R=os.environ.get('RATTLE',P+'/dist/bin/rattle')
+step,*names=sys.argv[1:]; tree=S+'/rattle'; out=os.environ.get('OUT',P+'/build/proved'); os.makedirs(out,exist_ok=True)
+C={l.split()[0]:l.split()[1:] for l in open(P+'/seed/crates.txt')}
+C['arm64_theory']=['compiler/backend/arm64/theory/src/lib.rt','core','os','access','heap','global','alloc','std','std_lemmas','goal_lemmas','limits','base','object','assembler']
+libs=[(l.split()[1],l.split()[2]) for l in open(P+'/seed/logic.txt') if l.startswith('FOLDER')]
+b='compiler/backend/'
+libs+=[(n,p+'/src') for n,p in [('RattleBehavior',b+'refinement/behavior'),('RattleInstances',b+'refinement/instances'),('RattleFunction',b+'refinement/function'),('RattleThreads',b+'refinement/threads'),('RattleUsable',b+'abi/layout/usable'),('RattleTables',b+'abi/tables/model'),('RattleTableRuntime',b+'abi/tables/runtime'),('RattleTableAssembly',b+'abi/tables/assembly'),('RattleTableCache',b+'abi/tables/cache'),('RattleLists','compiler/base/lists'),('RattleLemmas','compiler/lemmas'),('Arm64',b+'arm64/model')]]
+def hashes():
+    r=[]
+    for n,p in libs:
+        fs=sorted((os.path.relpath(os.path.join(d,f),f'{tree}/{p}') for d,_,ff in os.walk(f'{tree}/{p}') for f in ff if f.endswith('.antt')),key=lambda s:s.encode())
+        b=b''.join(open(f'{tree}/{p}/{f}','rb').read()+b'\0' for f in fs)
+        r.append(f'{n} {hashlib.sha256(struct.pack("<Q",len(b))+b).hexdigest()} {" ".join(fs)}\n')
+    open(out+'/hashes','w').write(''.join(r))
+L=['--logic-hashes',out+'/hashes']+[w for n,p in libs for w in('--logic',f'{n}={p}')]
+def closure(n,s=None):
+    s=[] if s is None else s
+    for d in C[n][1:]:
+        closure(d,s)
+        if d not in s: s.append(d)
+    return s
+lib='core,os,access,heap,global,alloc,std'
+import re
+def unproved(n):
+    f=f'{tree}/{os.path.dirname(os.path.dirname(C[n][0]))}/BUILD.bazel'; m=re.search(r'\n    unproved = \[(.*?)\]',open(f).read(),re.S)
+    return [w for x in re.findall(r'"([^"]+)"',m[1]) for w in('--unproved-module',x)] if m else []
+def antt(opt,n,which):
+    base=os.path.dirname(os.path.dirname(C[n][0])); r=[]
+    for d,pre in which:
+        for q,_,ff in os.walk(f'{tree}/{base}/{d}'):
+            for f in sorted(ff):
+                if f.endswith('.antt'):
+                    full=os.path.join(q,f); rel=os.path.relpath(full,f'{tree}/{base}/{d}')
+                    if opt=='P-impls' and not(rel=='Impls.antt' or rel.startswith('Impls/')): continue
+                    key='../proofs/'+rel if opt=='P-impls' else pre+rel
+                    r+=['--antt',f'{key}={os.path.relpath(full,tree)}']
+    return r
+def run(name,st,args,o):
+    t=time.time(); r=subprocess.run([R,st,'--library-crates',lib,'--crate-name',name,'--output',o,*args],cwd=tree,capture_output=True,text=True)
+    print(f'{name} {st} exit {r.returncode} {time.time()-t:.0f}s',flush=True)
+    if r.returncode or r.stderr: open(f'{o}.log','w').write(r.stdout+r.stderr); print((r.stdout+r.stderr)[:int(os.environ.get("SHOW","1500"))],flush=True)
+    return r.returncode
+def ifs(n): return [w for d in C[n][1:] for w in('--interface',f'{out}/{d}.interface','--codegen-interface',f'{out}/{d}.codegen-interface')]
+J=os.environ.get('J','4')
+if step=='logic':
+    hashes(); sys.exit(run('checked','logic',['--threads','12',*L],out+'/logic'))
+order=[]
+for n in names:
+    for d in closure(n)+[n]:
+        if d not in order: order.append(d)
+if step=='iface':
+    for n in order:
+        for k in('interface','codegen-interface'):
+            if run(n,k,[*ifs(n),C[n][0]],f'{out}/{n}.{k}'): sys.exit(1)
+ck=['--checked-logic',out+'/logic']
+def cons(n): return [w for d in closure(n) for w in('--contracts',f'{out}/{d}.contracts')]
+def newest(n):
+    base=f'{tree}/{os.path.dirname(os.path.dirname(C[n][0]))}'
+    return max([os.path.getmtime(os.path.join(d,f)) for k in('src','specs','lemmas','proofs') for d,_,ff in os.walk(f'{base}/{k}') for f in ff]+[0])
+def fresh(n):
+    f=f'{out}/{n}.contracts'
+    return os.path.exists(f) and os.path.getmtime(f)>max([newest(n)]+[os.path.getmtime(f'{out}/{d}.contracts') for d in closure(n)])
+if step=='contracts':
+    for n in order:
+        if fresh(n): continue
+        subprocess.run(f'rm -rf {out}/{n}.contracts* {out}/{n}.theorem*',shell=True)
+        if run(n,'contracts',['--threads','12',*ck,*L,*ifs(n),*cons(n),*antt('S',n,[('specs',''),('lemmas','Lemmas/')]),*antt('P-impls',n,[('proofs','')]),'--untracked',C[n][0]],f'{out}/{n}.contracts'): sys.exit(1)
+if step=='theorem':
+    for n in names:
+        if run(n,'theorem',['--threads','12',*ck,*L,*ifs(n),*cons(n),'--contracts',f'{out}/{n}.contracts',*unproved(n),*antt('T',n,[('proofs','')]),'--untracked',C[n][0]],f'{out}/{n}.theorem'): sys.exit(1)

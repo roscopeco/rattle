@@ -12,7 +12,7 @@ from Rattle.object.types use
     relocation-Relocation as Relocation, symbol-Symbol as Symbol
 from native.Bool use eqb, leb, ltb
 from native.List use length
-from std.Bool use Bool, cond, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 
 -- ## One stub
@@ -59,8 +59,7 @@ or_stub _ field = field
 
 -- `rsp` can't be an index.
 abbrev pub suits_stub : Field → Bool
-suits_stub (Address r) = ltb r 16 && not (eqb r 4)
-suits_stub _ = true
+suits_stub _ = false  -- There are none for arm64 yet, so code can only reach 2 GiB.
 
 -- ## A stub for each near relocation, the first of which is at `start`
 

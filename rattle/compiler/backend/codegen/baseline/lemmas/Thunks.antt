@@ -7,7 +7,7 @@ from Prim use omega, rw
 from Prim.Native.Char use code
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
 from Rattle.assembler.specs.Assembler use Appends, Draft, Fragment, Is, IsValid, Meets, Placement
-from Rattle.assembler.specs.Encoding use encode, head, opcode_bytes, rex_prefix
+from Rattle.assembler.specs.Encoding use code_bytes, encode
 from Rattle.assembler.specs.Lemmas.Appends use given, has_bytes, weaken
 from Rattle.assembler.types use instruction-Instruction as Instruction
 from Rattle.layout.specs.Types.Layouts use Layouts
@@ -16,7 +16,7 @@ from Rattle.mir.specs.Meaning use term_of
 from Rattle.mir.specs.Types.Items.ItemEntry use Entry
 from Rattle.mir.specs.Types.Items.ItemFunction use Function
 from Rattle.mir.types use item-Entry as Entry-variants
-from Rattle.object.specs.Code use Code
+from Rattle.object.specs.Code use Code, little_endian
 from Rattle.x64_backend.specs.Thunks use
     AreOrdered, HasTerms, OpensFrame, move_from, plan_of, shaped, typed
 from Rattle.x64_backend.types use thunks-short-Move as Move
@@ -44,7 +44,7 @@ pub ends_by_returning : {before finished : Draft}
     → Appends before finished (Is Instruction.Ret)
     → IsValid finished
     → 0 < length finished.code.bytes
-unfolding encode head rex_prefix opcode_bytes
+unfolding code_bytes encode little_endian
 ends_by_returning appends valid = has_bytes Instruction.Ret appends valid omega
 
 pub meets_less : {it : Code} {Strong Weak : Fragment}

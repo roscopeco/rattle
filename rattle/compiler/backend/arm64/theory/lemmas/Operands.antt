@@ -1,0 +1,192 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Constants, addresses and operands.
+
+from Arm64.Decode use Size, bits16, bits32, bits64, bits8, ldr, unscaled
+use Arm64.Execute
+from Arm64.Execute use byte_count, signed, wrap
+from Arm64.State use Registers, reg, with_pc, with_reg
+from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Lemmas.Decoding use
+    is_load, is_movk, is_movz, is_orr, number-lt, size_for
+from Rattle.arm64_theory.specs.Lemmas.Steps use
+    AreWords, Goes, HasWords, Stands, and_word, ends, first_step, is_no_hole, no_hole, no_words, on, reads_register, register-lt, then,
+    word_at, writes_aside
+from Rattle.assembler.specs.Encoding use
+    IsI32, SourceFitsTypes, constant_words, is_near_base, load_word, low_bits, move_word, number,
+    sign_extended, source_words, supports_source
+from Rattle.assembler.specs.Follows use Allows, IsOneStep, Runs
+from Rattle.assembler.specs.Instructions use
+    Address, Bits16, Bits32, Bits64, Bits8, Imm, Mem, Reg, Register, Source, Width
+from Rattle.assembler.specs.Lemmas.Bytes use load-lt
+use Rattle.assembler.specs.Machine as Small
+from Rattle.assembler.specs.Machine use
+    Core, effective, immediate_word, source_access, source_word
+from RattleFunction.Processor use Cpu, Image, Rights, plain, reads
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Bytes use range
+from RattleLemmas.Widths use FitsSigned
+from native.Bits use zero-bit_or
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, fun_ext, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## Memory
+
+pub same_load : (count address : ℕ) (bytes : ℕ → ℕ)
+    → Execute.load count address bytes ≡ Small.load count address bytes
+unfolding Execute.load Small.load
+same_load zero _ _ = refl
+same_load (suc count) address bytes =
+    ap (λ rest. bytes address % 256 + 256 * rest) (same_load count (address + 1) bytes)
+
+stored_at : (count address word : ℕ) (bytes : ℕ → ℕ) (a : ℕ)
+    → Execute.stored count address word bytes a ≡ Small.stored count address word bytes a
+unfolding Execute.stored Small.stored
+stored_at zero _ _ _ _ = refl
+stored_at (suc count) address word bytes a =
+    grind_qf only (stored_at count (address + 1) (word / 256) bytes a)
+
+pub same_store : (count address word : ℕ) (bytes : ℕ → ℕ)
+    → Execute.stored count address word bytes ≡ Small.stored count address word bytes
+same_store count address word bytes = fun_ext (stored_at count address word bytes)
+
+-- ## Numbers
+
+pub immediate_is : (n : ℤ) → IsI32 n → (sign_extended n ≡ immediate_word n) × (immediate_word n < 2 ^ 64)
+immediate_is (pos n) fits = (grind_qf only fits, grind_qf only fits)
+immediate_is (negsuc n) fits = (grind_qf only fits, grind_qf only fits)
+
+pub near_offset : (a : Address)
+    → IsI32 a.offset
+    → is_near_base a ≡ true
+    → signed 9 (low_bits a.offset % 2 ^ 9) ≡ immediate_word a.offset
+near_offset a fits is_near = by_sign a.offset fits is_near
+  where
+    by_sign : (n : ℤ)
+        → IsI32 n
+        → is_near_base (record a { offset = n }) ≡ true
+        → signed 9 (low_bits n % 2 ^ 9) ≡ immediate_word n
+    by_sign (pos n) fits is_near = grind_qf only (fits, is_near)
+    by_sign (negsuc n) fits is_near = grind_qf only (fits, is_near)
+
+pub near_address : {hole pc : ℕ} {s : Core} {now : Cpu Registers} (a : Address)
+    → IsI32 a.offset
+    → is_near_base a ≡ true
+    → Stands hole s pc now
+    → eqb (number a.base) hole ≡ false
+    → Execute.access_address unscaled (number a.base) (low_bits a.offset % 2 ^ 9) now.registers
+      ≡ effective a s
+near_address a fits is_near old is_ours =
+    let is_no_stack : eqb (number a.base) 31 ≡ false = grind_qf only (number-lt a.base) in
+    rw (is_no_stack, old.register a.base is_ours, near_offset a fits is_near) refl
+
+-- ## Constants
+
+mod _ {hole pc : ℕ} {s : Core}
+    {now : Cpu Registers} where
+  -- A register operation on registers that aren't ours.
+  pub moves_on : (d word : ℕ)
+      → ((r : Register) → eqb (number r) hole ≡ false → eqb (number r) d ≡ false)
+      → pc + 4 < 2 ^ 64
+      → (old : Stands hole s pc now)
+      → Stands hole s (pc + 4) (record {
+        registers = with_pc (wrap (now.registers.pc + 4)) (with_reg d word now.registers);
+        bytes = now.bytes;
+      })
+  moves_on d word is_aside is_low old =
+      let is_there : wrap (now.registers.pc + 4) ≡ pc + 4 = omega only (old.is_at, is_low) in
+      subst⁻¹
+        (λ next. Stands hole s (pc + 4)
+          (record { registers = with_pc next (with_reg d word now.registers); bytes = now.bytes }))
+        is_there (writes_aside d word (pc + 4) is_aside old)
+
+pub run_constant :
+    {image : Image} {readable writable : (address : ℕ) → Bool} {Then : Cpu Registers → Type 0}
+    {hole : ℕ} {s : Core} {now : Cpu Registers} {more : List ℕ}
+    (d n pc : ℕ)
+    → d < 31
+    → ((r : Register) → eqb (number r) hole ≡ false → eqb (number r) d ≡ false)
+    → (n < 2 ^ 64) × (pc % 4 ≡ 0) × (pc + 16 < 2 ^ 64)
+    → HasWords image pc (constant_words d n ++ more)
+    → Stands hole s pc now
+    → ((after : Cpu Registers) (last : ℕ)
+        → last ≡ pc + 16
+        → Stands hole s last after
+        → after.registers.x d ≡ n
+        → HasWords image last more
+        → Runs arm64_chip image (plain readable writable) Then after)
+    → Goes image (plain readable writable) Then now
+run_constant {image} {readable} {writable} {Then} {hole} {s} {now} d n pc is_number is_aside sizes
+      (then first (then second (then third (then fourth more)))) old rest =
+    let at_first = old.is_at in
+    let one = moves_on d _ is_aside (omega only sizes) old in
+    let two = moves_on d _ is_aside (omega only sizes) one in
+    let three = moves_on d _ is_aside (omega only sizes) two in
+    let four = moves_on d _ is_aside (omega only sizes) three in
+    first_step (word_at at_first first) (omega only (at_first, sizes))
+      (is_movz d n (omega only is_number)) refl tt (on (
+        first_step (word_at one.is_at second) (omega only (one.is_at, sizes))
+          (is_movk d n 1 (omega only is_number) (omega only)) refl tt (on (
+            first_step (word_at two.is_at third) (omega only (two.is_at, sizes))
+              (is_movk d n 2 (omega only is_number) (omega only)) refl tt (on (
+                first_step (word_at three.is_at fourth)
+                  (omega only (three.is_at, sizes)) (is_movk d n 3 (omega only is_number) (omega only)) refl tt
+                  (rest _ _ (omega only) four (grind_qf only (is_number, sizes)) more)))))))
+
+-- ## Operands
+
+pub scratch_isn't_ours : {hole d : ℕ} → 16 ≤ d → (r : Register) → eqb (number r) hole ≡ false → eqb (number r) d ≡ false
+scratch_isn't_ours is_high r _ = grind_qf only (number-lt r, is_high)
+
+pub run_source :
+    {image : Image} {readable writable : (address : ℕ) → Bool} {Then : Cpu Registers → Type 0}
+    {s : Core} {now : Cpu Registers} {more : List ℕ}
+    (from : Source) (pc : ℕ)
+    → SourceFitsTypes from × (supports_source from ≡ true)
+    → Allows (plain readable writable) (source_access from s)
+    → (pc % 4 ≡ 0) × (pc + 16 < 2 ^ 64)
+    → HasWords image pc (source_words from ++ more)
+    → Stands no_hole s pc now
+    → ((after : Cpu Registers) (last : ℕ)
+        → last ≡ pc + 4 * length (source_words from)
+        → Stands no_hole s last after
+        → after.registers.x 17 % 2 ^ 64 ≡ source_word from s
+        → HasWords image last more
+        → Runs arm64_chip image (plain readable writable) Then after)
+    → Goes image (plain readable writable) Then now
+run_source {s} {now} (Reg r) pc _ _ sizes (then first more) old rest =
+    first_step (word_at old.is_at first) (omega only (old.is_at, sizes))
+      (is_orr 17 31 (number r) (omega only (number-lt r))) refl tt
+      (rest _ _ refl (moves_on 17 _ (scratch_isn't_ours (omega only)) (omega only sizes) old)
+        (moved r) more)
+  where
+    moved : (r : Register) → bit_or 0 (reg now.registers (number r)) % 2 ^ 64 ≡ s.register r
+    moved r =
+        rw (zero-bit_or (reg now.registers (number r)), reads_register r (is_no_hole r) old)
+          (omega only (register-lt r old))
+run_source {readable = readable} {writable = writable} {s = s} {now = now} (Mem a) pc fits allowed sizes (then first more) old rest =
+    let address = near_address a fits.0 fits.1 old (grind_qf only (number-lt a.base)) in
+    first_step (word_at old.is_at first) (omega only (old.is_at, sizes))
+      (is_load Bits64 17 a (omega only)) refl
+      (subst⁻¹ (λ it. Allows (plain readable writable) (some (reads (range it 8)))) address allowed)
+      (rest _ _ refl (moves_on 17 _ (scratch_isn't_ours (omega only)) (omega only sizes) old)
+        (ap (◌% 2 ^ 64) (
+            ap (λ it. Execute.load 8 it now.bytes) address
+            ∙ same_load 8 (effective a s) now.bytes
+            ∙ ap (Small.load 8 (effective a s)) old.bytes)
+          ∙ small (load-lt 8 (effective a s) s.bytes))
+        more)
+  where
+    small : {n : ℕ} → n < 256 ^ 8 → n % 2 ^ 64 ≡ n
+    small is_low = omega only is_low
+run_source {s} (Imm n) pc fits _ sizes words old rest =
+    let (same, is_word) = immediate_is n fits.0 in
+    run_constant 17 (sign_extended n) pc (omega only) (scratch_isn't_ours (omega only))
+      (rw same is_word, sizes.0, omega only sizes) words old
+      λ after last is_last stands has more_words.
+        rest after last is_last stands (grind_qf only (has, same, is_word)) more_words

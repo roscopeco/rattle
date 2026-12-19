@@ -74,7 +74,7 @@ Subtract first =
 abbrev pub JumpToEntry : Fragment
 JumpToEntry = WithLabel λ table.
     RefersToLabel (LoadAddress Rcx) table
-    ▹ Is (Imul Rax (small 5))
+    ▹ Is (Imul Rax (small 20))
     ▹ Is (Alu Add Rax (Reg Rcx))
     ▹ Is (JumpIndirect Rax)
     ▹ Binds table

@@ -87,6 +87,9 @@ Arrives image detours base r =
 pub record IsLoaded (image : Linked) (base : ℕ) (code : Code) : Type 0 where
   pub detours : Detours
   pub is_inside : (image.start ≤ base) × (base + length code.bytes ≤ image.end)
+  -- Code is made of words. So none of it can be loaded if its size is odd, as the assembler makes it when an
+  -- instruction has no encoding.
+  pub is_aligned : (base % 4 ≡ 0) × (length code.bytes % 4 ≡ 0)
   pub has_text : HasText image.text base (linked_bytes image detours base code)
   pub reaches : All (Arrives image detours base) code.relocations
 

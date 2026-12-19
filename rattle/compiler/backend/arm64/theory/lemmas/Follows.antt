@@ -1,0 +1,259 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The arm64 processor follows the assembler's instructions.
+
+from Arm64.State use Registers
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Lemmas.Arithmetic use
+    does_add, does_and, does_cmp, does_constant, does_immediate, does_imul, does_lea, does_or, does_sub,
+    does_xor
+from Rattle.arm64_theory.specs.Lemmas.Control use
+    does_call, does_call_to, does_jump, does_jump_if, does_jump_to, does_load_address, does_return
+from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
+from Rattle.arm64_theory.specs.Lemmas.Memory use DoesAtOnce, Place, does_load, does_move_load, does_store
+from Rattle.arm64_theory.specs.Lemmas.Registers use
+    DoesIn, Site, does_choose, does_move, does_shift, does_sign_extend, does_zero_extend
+from Rattle.arm64_theory.specs.Lemmas.Steps use
+    AreWords, Stands, no_hole, HasWords, and_word, has_words, no_words, stands
+from Rattle.assembler.specs.Assembler use Is, Placement
+from Rattle.assembler.specs.Encoding use
+    FitsTypes, InRange, alu_words, code_bytes, condition_code, constant_words, encode, extension_word, inverted_code,
+    memory_word, number, relative_words, sign_extended, source_words, supports, three_registers, words_of
+from Rattle.assembler.specs.Follows use
+    Allows, Follows, HasCode, HasExecuted, HasImage, IsOneStep, ReadsImage, Runs, Shows, Suits
+from Rattle.assembler.specs.Instructions use
+    Adc, Add, Address, Alu, AluOp, And, Bits16, Bits32, Bits64, Bits8, Call, CallIndirect, Cmov, Cmp,
+    Condition, Equal, Imm, Imul, Instruction, Jump, JumpIf, JumpIndirect, Lea, Load, LoadAddress, Mem,
+    Mov, MovAbs, Or, Reg, Register, Relative, Ret, Sar, Sbb, Shift, Shl, Shr, SignExtend, Source, Store,
+    Sub, Ud2, Width, Xor, ZeroExtend
+from Rattle.assembler.specs.Lemmas.Running use end_is_low
+from Rattle.assembler.specs.Lemmas.Words use length-words
+from Rattle.assembler.specs.Loaded use HasText
+from Rattle.assembler.specs.Machine use CanExecute, Core, access_of
+from RattleFunction.Processor use Access, Cpu, Image, Rights, atomic, plain
+from native.List use length
+from std.Bool use Bool, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+-- ## Every word fits in 32 bits
+
+append_words : {first rest : List ℕ} → AreWords first → AreWords rest → AreWords (first ++ rest)
+append_words no_words rest = rest
+append_words (and_word is_word more) rest = and_word is_word (append_words more rest)
+
+constants : (d n : ℕ) → d < 32 → AreWords (constant_words d n)
+constants d n is_number =
+    and_word (omega only is_number)
+      (and_word (omega only is_number) (and_word (omega only is_number) (and_word (omega only is_number) no_words)))
+
+memories : (opcode : ℕ) (w : Width) (t : ℕ) (a : Address)
+    → (opcode ≤ 0x38400000) × (t < 32)
+    → memory_word opcode w t a < 2 ^ 32
+memories opcode Bits8 t a fits = omega only (fits, number-lt a.base)
+memories opcode Bits16 t a fits = omega only (fits, number-lt a.base)
+memories opcode Bits32 t a fits = omega only (fits, number-lt a.base)
+memories opcode Bits64 t a fits = omega only (fits, number-lt a.base)
+
+extensions : (opcode : ℕ) (w : Width) (r : Register)
+    → opcode ≤ 0xD3400000
+    → extension_word opcode w (number r) < 2 ^ 32
+extensions opcode Bits8 r fits = omega only (fits, number-lt r)
+extensions opcode Bits16 r fits = omega only (fits, number-lt r)
+extensions opcode Bits32 r fits = omega only (fits, number-lt r)
+extensions opcode Bits64 r fits = omega only (fits, number-lt r)
+
+sources : (from : Source) → AreWords (source_words from)
+sources (Reg r) = and_word (omega only (number-lt r)) no_words
+sources (Mem a) = and_word (memories 0x38400000 Bits64 17 a (omega only)) no_words
+sources (Imm n) = constants 17 (sign_extended n) (omega only)
+
+operators : (op : AluOp) (r : Register) → AreWords (alu_words op (number r))
+operators Add r = and_word (omega only (number-lt r)) (and_word (omega only) no_words)
+operators Sub r = and_word (omega only (number-lt r)) no_words
+operators Cmp r = and_word (omega only (number-lt r)) no_words
+operators And r = and_word (omega only (number-lt r)) no_words
+operators Or r =
+    and_word (omega only (number-lt r))
+      (and_word (omega only (number-lt r)) no_words)
+operators Xor r = and_word (omega only (number-lt r)) no_words
+operators Adc r = and_word (omega only) no_words
+operators Sbb r = and_word (omega only) no_words
+
+inverted-lt : (c : Condition) → inverted_code c < 14
+inverted-lt Equal = omega
+inverted-lt _ = omega
+
+condition-lt : (c : Condition) → condition_code c < 14
+condition-lt Equal = omega
+condition-lt _ = omega
+
+tail_words : {distance : ℕ} → distance < 2 ^ 32 → AreWords (relative_words Jump ++ [ distance ])
+tail_words is_word =
+    and_word (omega only) (and_word (omega only) (and_word (omega only) (
+      and_word (omega only) (and_word is_word no_words))))
+
+are_words : (i : Instruction) → InRange i → AreWords (words_of i)
+are_words (Mov r (Reg from)) _ =
+    and_word (omega only (number-lt r, number-lt from)) no_words
+are_words (Mov r (Mem a)) _ = and_word (memories 0x38400000 Bits64 (number r) a (omega only (number-lt r))) no_words
+are_words (Mov r (Imm n)) _ = constants (number r) (sign_extended n) (omega only (number-lt r))
+are_words (MovAbs r n) _ = constants (number r) n (omega only (number-lt r))
+are_words (Lea r a) _ =
+    append_words (constants 16 (sign_extended a.offset) (omega only))
+      (and_word (omega only (number-lt r, number-lt a.base)) no_words)
+are_words (Load r w a) _ = and_word (memories 0x38400000 w (number r) a (omega only (number-lt r))) no_words
+are_words (Store w a r) _ = and_word (memories 0x38000000 w (number r) a (omega only (number-lt r))) no_words
+are_words (ZeroExtend r w) _ = and_word (extensions 0xD3400000 w r (omega only)) no_words
+are_words (SignExtend r w) _ = and_word (extensions 0x93400000 w r (omega only)) no_words
+are_words (Alu op r from) _ = append_words (sources from) (operators op r)
+are_words (Imul r from) _ =
+    append_words (sources from) (and_word (omega only (number-lt r)) no_words)
+are_words (Shift Shl r) _ = and_word (omega only (number-lt r)) no_words
+are_words (Shift Shr r) _ = and_word (omega only (number-lt r)) no_words
+are_words (Shift Sar r) _ = and_word (omega only (number-lt r)) no_words
+are_words (Cmov c r from) _ =
+    and_word (omega only (number-lt r, number-lt from, condition-lt c)) no_words
+are_words (Relative Jump distance) fits = tail_words fits.0
+are_words (Relative (JumpIf c) distance) fits = and_word (omega only (inverted-lt c)) (tail_words fits.0)
+are_words (Relative Call distance) fits =
+    and_word (omega only) (and_word (omega only) (and_word (omega only) (and_word (omega only) (
+      and_word (omega only) (and_word fits.0 no_words)))))
+are_words (Relative (LoadAddress r) distance) fits =
+    and_word (omega only) (and_word (omega only) (
+      and_word (omega only (number-lt r))
+        (and_word (omega only) (and_word fits.0 no_words))))
+are_words (CallIndirect r) _ =
+    and_word (omega only (number-lt r))
+      (and_word (omega only) (and_word (omega only) (and_word (omega only) no_words)))
+are_words (JumpIndirect r) _ = and_word (omega only (number-lt r)) no_words
+are_words Ret _ = and_word (omega only) (and_word (omega only) no_words)
+are_words _ _ = and_word (omega only) no_words
+
+-- ## One instruction
+
+abbrev pub DoesIt : Image → Rights → (i : Instruction) (to : ℕ) (s : Core) → Cpu Registers → Type 0
+DoesIt = DoesAtOnce
+
+mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
+  pub few_steps : (i : Instruction) (to : ℕ) (s : Core) {now : Cpu Registers}
+      → DoesIn image readable writable i to s now
+      → DoesIt image (plain readable writable) i to s now
+  few_steps _ _ _ (may, goes) = (may, λ after went. (goes after went, λ never. absurd never))
+
+  pub placed : {i : Instruction} {pc to : ℕ} {s : Core} {now : Cpu Registers}
+      → Site image readable writable i pc to s now
+      → length (words_of i) ≡ 1
+      → Place image (plain readable writable) i pc to s now
+  placed site is_one = record {
+    words = site.words;
+    ends = omega only (site.ends, is_one);
+    sizes = site.sizes;
+    allowed = site.allowed;
+    stands = site.stands;
+  }
+
+  does : (i : Instruction) (pc to : ℕ) (s : Core) (now : Cpu Registers)
+      → InRange i
+      → HasImage image s.bytes × ReadsImage image (plain readable writable)
+      → Site image readable writable i pc to s now
+      → DoesIt image (plain readable writable) i to s now
+  does (Mov r (Reg from)) pc to s now _ _ site = few_steps (Mov r (Reg from)) to s (does_move r from pc to s now site)
+  does (Mov r (Mem a)) pc to s now fits _ site = does_move_load r a pc to s now fits (placed site refl)
+  does (Mov r (Imm n)) pc to s now fits _ site = few_steps (Mov r (Imm n)) to s (does_immediate r n pc to s now fits.0 site)
+  does (MovAbs r n) pc to s now fits _ site = few_steps (MovAbs r n) to s (does_constant r n pc to s now fits.0 site)
+  does (Lea r a) pc to s now fits _ site = few_steps (Lea r a) to s (does_lea r a pc to s now fits.0 site)
+  does (Load r w a) pc to s now fits _ site = does_load r w a pc to s now fits (placed site refl)
+  does (Store w a r) pc to s now fits _ site = does_store w a r pc to s now fits (placed site refl)
+  does (ZeroExtend r w) pc to s now _ _ site = few_steps (ZeroExtend r w) to s (does_zero_extend r w pc to s now site)
+  does (SignExtend r w) pc to s now _ _ site = few_steps (SignExtend r w) to s (does_sign_extend r w pc to s now site)
+  does (Alu Add r from) pc to s now fits _ site = few_steps (Alu Add r from) to s (does_add r from pc to s now fits site)
+  does (Alu Sub r from) pc to s now fits _ site = few_steps (Alu Sub r from) to s (does_sub r from pc to s now fits site)
+  does (Alu Cmp r from) pc to s now fits _ site = few_steps (Alu Cmp r from) to s (does_cmp r from pc to s now fits site)
+  does (Alu And r from) pc to s now fits _ site = few_steps (Alu And r from) to s (does_and r from pc to s now fits site)
+  does (Alu Or r from) pc to s now fits _ site = few_steps (Alu Or r from) to s (does_or r from pc to s now fits site)
+  does (Alu Xor r from) pc to s now fits _ site = few_steps (Alu Xor r from) to s (does_xor r from pc to s now fits site)
+  does (Imul r from) pc to s now fits _ site = few_steps (Imul r from) to s (does_imul r from pc to s now fits site)
+  does (Shift op r) pc to s now _ _ site = few_steps (Shift op r) to s (does_shift op r pc to s now site)
+  does (Cmov c r from) pc to s now _ _ site = few_steps (Cmov c r from) to s (does_choose c r from pc to s now site)
+  does (Relative Jump distance) pc to s now _ images site =
+      few_steps (Relative Jump distance) to s (does_jump distance pc to s now images site)
+  does (Relative (JumpIf c) distance) pc to s now _ images site =
+      few_steps (Relative (JumpIf c) distance) to s (does_jump_if c distance pc to s now images site)
+  does (Relative Call distance) pc to s now _ images site =
+      few_steps (Relative Call distance) to s (does_call distance pc to s now images site)
+  does (Relative (LoadAddress r) distance) pc to s now _ images site =
+      few_steps (Relative (LoadAddress r) distance) to s (does_load_address r distance pc to s now images site)
+  does (CallIndirect r) pc to s now _ _ site = few_steps (CallIndirect r) to s (does_call_to r pc to s now site)
+  does (JumpIndirect r) pc to s now _ _ site = few_steps (JumpIndirect r) to s (does_jump_to r pc to s now site)
+  does Ret pc to s now _ _ site = few_steps Ret to s (does_return pc to s now site)
+  does Ud2 pc to s now _ _ site = absurd site.can_execute
+  does _ pc to s now fits _ site = absurd (cc only fits.1)
+
+-- What is known as an instruction starts, under any rights.
+record Situation (image : Image) (rights : Rights) (i : Instruction) (pc to : ℕ) (s : Core)
+    (now : Cpu Registers) : Type 0 where
+  words : HasWords image pc (words_of i)
+  ends : to ≡ pc + 4 * length (words_of i)
+  sizes : (pc % 4 ≡ 0) × (to < 2 ^ 47)
+  can_execute : CanExecute i to s
+  allowed : Allows rights (access_of i s)
+  stands : Stands no_hole s pc now
+
+by_rights : (image : Image) (rights : Rights) (i : Instruction) (pc to : ℕ) (s : Core)
+    (now : Cpu Registers)
+    → InRange i
+    → HasImage image s.bytes × ReadsImage image rights
+    → Suits rights i
+    → Situation image rights i pc to s now
+    → DoesIt image rights i to s now
+by_rights image (plain readable writable) i pc to s now fits images _ it =
+    does i pc to s now fits images (record {
+      words = it.words;
+      ends = it.ends;
+      sizes = it.sizes;
+      can_execute = it.can_execute;
+      allowed = it.allowed;
+      stands = it.stands;
+    })
+by_rights image (atomic access) (Mov r (Mem a)) pc to s now fits _ _ it =
+    does_move_load r a pc to s now fits
+      (record { words = it.words; ends = it.ends; sizes = it.sizes; allowed = it.allowed; stands = it.stands })
+by_rights image (atomic access) (Load r w a) pc to s now fits _ _ it =
+    does_load r w a pc to s now fits
+      (record { words = it.words; ends = it.ends; sizes = it.sizes; allowed = it.allowed; stands = it.stands })
+by_rights image (atomic access) (Store w a r) pc to s now fits _ _ it =
+    does_store w a r pc to s now fits
+      (record { words = it.words; ends = it.ends; sizes = it.sizes; allowed = it.allowed; stands = it.stands })
+by_rights image (atomic access) (Instruction.Locked _ _ _ _) pc to s now fits _ _ _ =
+    absurd (cc only fits.1)
+by_rights image (atomic access) _ pc to s now _ _ never _ = absurd never
+
+text_of : {i : Instruction} {at : Placement} {from to : ℕ}
+    → Is i at from to
+    → HasText at.image.text from (code_bytes (words_of i)) × (to ≡ from + 4 * length (words_of i))
+unfolding encode
+text_of {i} is = (is.has_text, omega only (is.ends, length-words (words_of i)))
+
+-- ## The theorem
+
+pub arm64_follows : Follows arm64_chip
+arm64_follows = record {
+  are_words = λ registers r. omega only;
+  are_halves = λ registers x. omega only;
+  has_unknown_flags = λ registers c never. absurd (cc only never);
+  executes = λ image at rights i from to registers s code is shows _ has_image reads_image can_execute
+      allowed suits.
+      let words =
+        has_words image at.image (words_of i) from code (text_of is).0 (are_words i is.in_range) in
+      by_rights image rights i from to s (record { registers = registers; bytes = s.bytes }) is.in_range
+        (has_image, reads_image) suits (record {
+          words = words;
+          ends = (text_of is).1;
+          sizes = (is.is_aligned, end_is_low is);
+          can_execute = can_execute;
+          allowed = allowed;
+          stands = stands shows;
+        });
+}
