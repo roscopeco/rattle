@@ -452,6 +452,14 @@ fn build_stamp() -> &'static (String, Option<String>) {
 /// a note inside the file ([`build_id_of`]). Read from the file the process was started from:
 /// `/proc/self/exe` opens that file even after a rebuild has put another at its path. `Err`: why
 /// there is none to read, and what to do about it.
+#[cfg(target_os = "macos")]
+fn linker_build_id() -> Result<String, String> {
+    let id = antt_process_sys::executable_uuid().ok_or("its executable has no LC_UUID, which the linker writes unless it is given -no_uuid")?;
+    Ok(id.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// On other systems. See above.
+#[cfg(not(target_os = "macos"))]
 fn linker_build_id() -> Result<String, String> {
     let mut exe = std::fs::File::open("/proc/self/exe").map_err(|e| {
         format!("it cannot open its own executable to read the build id (/proc/self/exe: {e}). antt finds its executable through /proc, as on Linux: on a system without it there is no cache")
@@ -465,6 +473,7 @@ fn linker_build_id() -> Result<String, String> {
 /// linked without a build id, and for one whose headers do not hold together. It is the note
 /// named `GNU` of type 3 in a `PT_NOTE` segment. Three reads where the first such segment holds it:
 /// the file header, the table of program headers, the segment.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn build_id_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<String> {
     use std::io::SeekFrom;
     let u16_at =
@@ -519,6 +528,7 @@ fn build_id_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<String
 
 /// The build id among `notes`. Each note has the lengths of its name and its contents and its type, four bytes each,
 /// then the name and the contents, each followed by padding up to an offset that is a multiple of `to`.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn build_id_among(notes: &[u8], to: usize) -> Option<String> {
     const NT_GNU_BUILD_ID: usize = 3;
     let u32_at =

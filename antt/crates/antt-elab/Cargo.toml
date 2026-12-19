@@ -30,6 +30,10 @@ antt-values = { path = "../antt-values" }
 # already carries for its wire format
 serde_json.workspace = true
 
+# the running executable's LC_UUID, which tells the cache one build from another
+[target.'cfg(target_os = "macos")'.dependencies]
+antt-process-sys = { path = "../antt-process-sys" }
+
 # the second opinion of tools/cfg/recheck.toml
 [target.'cfg(antt_recheck)'.dependencies]
 antt-proved = { path = "../../kernels/proved" }

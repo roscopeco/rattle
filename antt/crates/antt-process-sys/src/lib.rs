@@ -102,3 +102,34 @@ pub fn pid_alive(pid: u32) -> bool {
     let r = unsafe { libc::kill(pid, 0) };
     r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
+
+/// The running executable's `LC_UUID`, which the linker makes by hashing what it writes. This reads the header that is
+/// mapped into the process, and no file, so it is right even after a rebuild has put another file at the same path.
+#[cfg(target_os = "macos")]
+pub fn executable_uuid() -> Option<[u8; 16]> {
+    unsafe extern "C" {
+        /// The linker defines this in every executable: its own Mach-O header, with the load commands after it.
+        static _mh_execute_header: [u32; 8];
+    }
+    const LC_UUID: u32 = 0x1b;
+    /// Which of the header's words has the size of the commands, in bytes.
+    const SIZE_OF_COMMANDS: usize = 5;
+    // SAFETY: the header and its load commands are mapped, read-only, for as long as the process runs. The kernel
+    // refuses an executable whose commands run past `sizeofcmds`, and each read below is checked against that.
+    let commands = unsafe {
+        let header = &raw const _mh_execute_header;
+        std::slice::from_raw_parts(header.add(1).cast::<u8>(), (*header)[SIZE_OF_COMMANDS] as usize)
+    };
+    let u32_at = |at: usize| Some(u32::from_le_bytes(commands.get(at..at + 4)?.try_into().ok()?));
+    let mut at = 0;
+    loop {
+        let (kind, size) = (u32_at(at)?, u32_at(at + 4)? as usize);
+        if kind == LC_UUID {
+            return commands.get(at + 8..at + 24)?.try_into().ok();
+        }
+        if size < 8 {
+            return None;
+        }
+        at += size;
+    }
+}
