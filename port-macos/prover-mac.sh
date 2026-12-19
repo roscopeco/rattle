@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs Rattle's own prover tests with the native compiler: prover-mac.sh [TEST]... Logs go to build/prover.
-cd "$(dirname "$0")/build/tree"; . ../../logic-args.sh; P=$(cd ../..; pwd)
+cd "$(dirname "$0")/build/tree"; P=$(cd ../..; pwd); . ../../logic-args.sh
 export RATTLE=${RATTLE:-$P/build/rattle} LOGIC_HASHES=$P/build/logic-hashes
 libs=(); while read -r _ n f; do libs+=("$n" "$f"); done < <(grep ^FOLDER ../logic.txt)
 out=$P/build/prover; rm -rf "$out"; mkdir -p "$out"

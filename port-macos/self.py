@@ -9,7 +9,7 @@ here = os.path.dirname(os.path.realpath(__file__))
 compiler, out = (os.path.realpath(p) for p in sys.argv[1:3])
 tree = f"{here}/build/tree"  # Rattle's folders beside the sources that its build generates.
 os.makedirs(tree, exist_ok=True); os.makedirs(out, exist_ok=True)
-for name, target in [("compiler", "rattle/compiler"), ("library", "rattle/library"), ("logic", "rattle/logic"), ("build", "port-macos/seed/generated/build")]:
+for name, target in [("compiler", "rattle/compiler"), ("library", "rattle/library"), ("logic", "rattle/logic"), ("tests", "rattle/tests"), ("../antt", "antt"), ("build", "port-macos/seed/generated/build")]:
     if not os.path.islink(f"{tree}/{name}"): os.symlink(f"{here}/../{target}", f"{tree}/{name}")
 crates = [line.split() for line in open(f"{here}/seed/crates.txt")]
 started, failed, interfaces, steps = time.time(), [], {}, []
