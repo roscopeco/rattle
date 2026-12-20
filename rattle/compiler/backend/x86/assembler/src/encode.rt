@@ -10,7 +10,7 @@ use crate::fields::*;
 use crate::instruction::Instruction::*;
 use crate::instruction::Source::{Imm, Mem, Reg};
 use crate::instruction::Width::Bits64;
-use crate::instruction::{AluOp, BitsOp, Instruction, Precision, RelativeOp, Source, Width};
+use crate::instruction::{Address, AluOp, BitsOp, Instruction, LockedOp, Precision, RelativeOp, Source, Width};
 
 /// X16 and X17 stand for no register of ours.
 const X16: u8 = 16;
@@ -117,6 +117,21 @@ pub fn encode(out: &mut Vec<u8>, instruction: Instruction) -> bool
             word(out, three_registers(0xDAC0_1000, number(r), X17, 0));
         }
 
+        Locked(LockedOp::Swap, width, to, r) => {
+            address(out, to);
+            word(out, atomic_word(0x38E0_8000, width, number(r), number(r)));
+        }
+        Locked(LockedOp::Add, width, to, r) => {
+            address(out, to);
+            word(out, atomic_word(0x38E0_0000, width, number(r), number(r)));
+        }
+        Locked(LockedOp::CompareSwap, width, to, r) => {
+            address(out, to);
+            word(out, 0xD340_0011 + last_bit(width) as u32 * 1024);
+            word(out, atomic_word(0x08E0_FC00, width, 0, number(r)));
+            word(out, three_registers(0xEB00_0000, XZR, 0, X17));
+        }
+
         ToXmm(x, r) => word(out, three_registers(0x9E67_0000, xmm_number(x), number(r), 0)),
         FromXmm(Precision::Single, r, x) => {
             word(out, three_registers(0x1E26_0000, number(r), xmm_number(x), 0));
@@ -215,6 +230,14 @@ fn alu(out: &mut Vec<u8>, op: AluOp, r: u8)
         }
         AluOp::Sbb => word(out, three_registers(0xFA00_0000, r, r, X17)),
     }
+}
+
+/// Puts an address in X16.
+fn address(out: &mut Vec<u8>, address: Address)
+    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.address_words address) }
+{
+    constant(out, X16, sign_extended(address.offset));
+    word(out, three_registers(0x8B00_0000, X16, number(address.base), X16));
 }
 
 /// Puts a small number in X17.

@@ -13,7 +13,7 @@ reg = lambda: random.choice(usable + [31])
 def case():
     x = [f"{value():x}" for _ in range(30)]
     if random.random() < .2: x[random.choice(usable)] = x[random.choice(usable)]
-    d, n, m, a = reg(), reg(), reg(), reg(); kind = random.choice("logic sum shift madd csel movz movk ubfm sbfm memory memory memory literal adr branch if if br cfinv adc adc ror div div msub umulh csinc extr clz rbit bfm hint q q cmeq cmeq dup umov fmov".split())
+    d, n, m, a = reg(), reg(), reg(), reg(); kind = random.choice("logic sum shift madd csel movz movk ubfm sbfm memory memory memory literal adr branch if if br cfinv adc adc ror div div msub umulh csinc extr clz rbit bfm hint q q atomic atomic atomic cmeq cmeq dup umov fmov".split())
     v = [f"{value():016x}{value():016x}" for _ in range(32)]
     R = lambda top, low: top << 21 | m << 16 | low << 10 | n << 5 | d
     if kind == "logic": w = R(random.choice([0b10001010000, 0b10101010000, 0b11001010000, 0b11101010000]), 0)
@@ -45,6 +45,10 @@ def case():
     elif kind == "rbit": w = 0xDAC00000 | n << 5 | d
     elif kind == "bfm": w = 0b1011001101000000 << 16 | random.randrange(64) << 10 | n << 5 | d
     elif kind == "hint": w = random.choice([0xD503201F, 0xD503203F])
+    elif kind == "atomic":
+        size = random.randrange(4); n = random.choice(usable); at = random.randrange(64, 180) >> size << size; x[n] = f"D+{at}"
+        if random.random() < .6 and m != n and m != 31: x[m] = f"{int.from_bytes(bytes((i * 37 + 11) % 256 for i in range(at, at + (1 << size))), 'little') | random.getrandbits(64) >> 8 * (1 << size) << 8 * (1 << size):x}"
+        w = random.choice([0x38E08000, 0x38E00000, 0x08E0FC00]) | size << 30 | m << 16 | n << 5 | d
     elif kind == "q":
         n = random.choice(usable); x[n] = f"D+{random.randrange(64, 170)}"
         w = random.choice([0x3CC00000, 0x3C800000]) | (random.randrange(-60, 60) % 512) << 12 | n << 5 | random.randrange(32)

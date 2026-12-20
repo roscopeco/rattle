@@ -73,6 +73,15 @@ pub fn memory_word(opcode: u32, width: Width, t: u8, address: Address) -> u32
         + t as u32
 }
 
+/// An atomic update of what X16 points at.
+#[inline(always)]
+pub fn atomic_word(opcode: u32, width: Width, own: u8, t: u8) -> u32
+    requires { (opcode ≤ 0x38E08000) × (own < 32) × (t < 32) }
+    ensures { result ≡ spec.atomic_word opcode width own t }
+{
+    opcode + size_code(width) as u32 * 0x4000_0000 + own as u32 * 65536 + 512 + t as u32
+}
+
 #[inline(always)]
 pub fn condition_code(condition: Condition) -> u8
     ensures value { result ≡ spec.condition_code condition }

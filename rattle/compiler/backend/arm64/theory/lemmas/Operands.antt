@@ -16,7 +16,7 @@ from Rattle.arm64_theory.specs.Lemmas.Steps use
 from Rattle.assembler.specs.Encoding use
     IsI32, SourceFitsTypes, constant_words, is_near_base, load_word, low_bits, move_word, number,
     sign_extended, source_words, supports_source
-from Rattle.assembler.specs.Follows use Allows, IsOneStep, Runs
+from Rattle.assembler.specs.Follows use Allows, Runs
 from Rattle.assembler.specs.Instructions use
     Address, Bits16, Bits32, Bits64, Bits8, Imm, Mem, Reg, Register, Source, Width
 from Rattle.assembler.specs.Lemmas.Bytes use load-lt

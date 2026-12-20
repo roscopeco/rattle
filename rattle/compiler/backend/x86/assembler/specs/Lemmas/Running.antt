@@ -8,7 +8,7 @@ from Rattle.assembler.specs.Assembler use
     Is, JumpsFar, Label, LoadsFar, Placement, RefersTo, RefersToAddress, from_far, from_near,
     label_address
 from Rattle.assembler.specs.Follows use
-    AllPass, Allows, HasExecuted, Runs, advances, core_of
+    AllPass, Allows, HasExecuted, Quietly, Runs, advances, core_of, settles, waits
 from Rattle.assembler.specs.Instructions use
     Call, Condition, Instruction, Jump, JumpIf, LoadAddress, R10, R11, R12, R13, R14, R15, R8, R9,
     Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Register, RelativeOp, Rsi, Rsp, Xmm
@@ -212,6 +212,26 @@ mod _ {linked : Linked} {runner : Runner linked} (goal : Goal runner) (w : World
   pass_reserves (past_choice next callers later) =
       take_step _ (chooses ω next callers 0) (forget_step (pass_reserves later))
 
+-- Steps that leave memory alone.
+pub run_quietly : {linked : Linked} {runner : Runner linked} {Goal : State (the_processor runner) → Type 0}
+    (w : World runner) (bytes : ℕ → ℕ) (steps : ℕ) {Then : runner.chip.Registers → Type 0}
+    (now : runner.chip.Registers) (count : ℕ)
+    → Quietly runner.chip runner.setting.image Then now
+    → ((last : runner.chip.Registers) (later : ℕ)
+        → Then last
+        → count ≤ later
+        → Reaches (the_processor runner) runner.setting Goal (state_of w last bytes steps later))
+    → Reaches (the_processor runner) runner.setting Goal (state_of w now bytes steps count)
+run_quietly w bytes steps now count (settles there) rest = rest now count there (omega only)
+run_quietly {runner = runner} {Goal} w bytes steps now count (waits may_run keeps goes) rest =
+    by_instruction (may_run _ _ bytes) λ after went.
+      subst⁻¹
+        (λ bytes. Reaches (the_processor runner) runner.setting Goal (
+          state_of w after.registers bytes steps (suc count)))
+        (keeps _ _ bytes after went)
+        (run_quietly w bytes steps after.registers (suc count) (goes _ _ bytes after went) λ last count there fewer.
+          rest last count there (omega only fewer))
+
 -- ## Instructions
 
 mod _ {at : Placement} {runner : Runner at.image} {goal : Goal runner} {w : World runner}
@@ -248,13 +268,14 @@ mod _ {at : Placement} {runner : Runner at.image} {goal : Goal runner} {w : Worl
   run_counted {i} code can_execute is_allowed rest = record {
     reaches = λ registers steps count shows counts. assumes λ valid.
         let (may_run, goes) =
-          runner.follows.executes runner.setting.image at (rights_of w) i from to registers s
+          runner.follows.executes runner.setting.image at (may_read w)
+            (is_writable runner.setting w.memory w.touched) i from to registers s
             runner.has_code code shows valid.0.has_bytes
             valid.0.has_image
             (λ address n found. grind_qf only found)
-            can_execute is_allowed tt in
+            can_execute is_allowed in
         by_instruction may_run λ cpu went.
-          finish_steps rest cpu steps count counts (goes cpu went).0;
+          finish_steps rest cpu steps count counts (goes cpu went);
   }
 
   pub run_any : {i : Instruction}

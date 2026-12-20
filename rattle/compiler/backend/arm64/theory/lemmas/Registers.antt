@@ -21,7 +21,7 @@ from Rattle.assembler.specs.Encoding use
     FitsTypes, IsI32, SourceFitsTypes, constant_words, condition_code, last_bit, number,
     sign_extended, source_words, supports_source, words_of
 use Rattle.assembler.specs.Follows
-from Rattle.assembler.specs.Follows use Allows, HasExecuted, IsOneStep, Runs
+from Rattle.assembler.specs.Follows use Allows, HasExecuted, Runs
 from Rattle.assembler.specs.Instructions use
     Add, Address, Alu, AluOp, And, Bits16, Bits32, Bits64, Bits8, Cmov, Cmp, Condition, Equal, Imm, Imul,
     Instruction, Lea, Mem, Mov, MovAbs, Or, Rcx, Reg, Register, Sar, Shift, ShiftOp, Shl, Shr, SignExtend,

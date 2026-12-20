@@ -4,13 +4,13 @@
 
 from Arm64.Decode use
     Instr, Logic, ShiftBy, Size, Sum, adcs, add, adds, adr, ands, asrv, bfm, bits16, bits32, bits64,
-    bits8, br, branch, branch_if, cfinv, clz, cmeq_2d, csel, csinc, decode, decode_more, dup_2d, eor,
-    extr, fmov_from_d, fmov_from_s, fmov_to_d, hint, ldr, ldrsw_literal, ldur_q, logic, lslv, lsrv,
+    bits8, br, branch, branch_if, casal, cfinv, clz, cmeq_2d, csel, csinc, decode, decode_more, dup_2d, eor,
+    extr, fmov_from_d, fmov_from_s, fmov_to_d, hint, ldaddal, ldr, ldrsw_literal, ldur_q, logic, lslv, lsrv,
     madd, movk, movz, msub, orr, post, pre, rbit, rorv, sbcs, sbfm, sdiv, shift_by, str, stur_q, subs,
-    sum, ubfm, umov_d, umulh, unscaled
+    sum, swpal, ubfm, umov_d, umulh, unscaled
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.assembler.specs.Encoding use
-    condition_code, extension_word, inverted_code, jump_word, last_bit, load_word, low_bits,
+    atomic_word,    condition_code, extension_word, inverted_code, jump_word, last_bit, load_word, low_bits,
     memory_word, move_word, next_word, number, part_word, pop_word, push_word, shift_opcode,
     size_code, store_word, three_registers, wide_word
 from Rattle.assembler.specs.Instructions use
@@ -255,3 +255,35 @@ mod _ where
 
   pub is_nop : (decode 0xD503201F ≡ some hint) × (decode 0xD503203F ≡ some hint)
   is_nop = (refl, refl)
+
+mod _ where
+  unfolding decode decode_more
+
+  pub is_swap : (w : Width) (own t : ℕ)
+      → (own < 32) × (t < 32)
+      → decode (atomic_word 0x38E08000 w own t) ≡ some (swpal (size_for w) own t 16)
+  is_swap Bits8 own t are_numbers = grind_qf only are_numbers
+  is_swap Bits16 own t are_numbers = grind_qf only are_numbers
+  is_swap Bits32 own t are_numbers = grind_qf only are_numbers
+  is_swap Bits64 own t are_numbers = grind_qf only are_numbers
+
+  pub is_add_update : (w : Width) (own t : ℕ)
+      → (own < 32) × (t < 32)
+      → decode (atomic_word 0x38E00000 w own t) ≡ some (ldaddal (size_for w) own t 16)
+  is_add_update Bits8 own t are_numbers = grind_qf only are_numbers
+  is_add_update Bits16 own t are_numbers = grind_qf only are_numbers
+  is_add_update Bits32 own t are_numbers = grind_qf only are_numbers
+  is_add_update Bits64 own t are_numbers = grind_qf only are_numbers
+
+  pub is_compare_swap : (w : Width) (t : ℕ)
+      → t < 32
+      → decode (atomic_word 0x08E0FC00 w 0 t) ≡ some (casal (size_for w) 0 t 16)
+  is_compare_swap Bits8 t are_numbers = grind_qf only are_numbers
+  is_compare_swap Bits16 t are_numbers = grind_qf only are_numbers
+  is_compare_swap Bits32 t are_numbers = grind_qf only are_numbers
+  is_compare_swap Bits64 t are_numbers = grind_qf only are_numbers
+
+  pub is_expected : (w : Width)
+      → decode (0xD3400011 + last_bit w * 2 ^ 10) ≡ some (ubfm 17 0 (last_bit w))
+  is_expected Bits8 = refl
+  is_expected _ = refl

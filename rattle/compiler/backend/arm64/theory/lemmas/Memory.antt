@@ -17,7 +17,7 @@ from Rattle.arm64_theory.specs.Lemmas.Steps use
 from Rattle.assembler.specs.Encoding use
     IsI32, is_near_base, load_word, low_bits, number, store_word, words_of
 use Rattle.assembler.specs.Follows
-from Rattle.assembler.specs.Follows use Allows, HasExecuted, IsOneStep, Runs
+from Rattle.assembler.specs.Follows use Allows, HasExecuted
 from Rattle.assembler.specs.Instructions use
     Address, Bits16, Bits32, Bits64, Bits8, Instruction, Load, Mem, Mov, Register, Store, Width
 from Rattle.assembler.specs.Lemmas.Bytes use load-lt
@@ -36,8 +36,7 @@ DoesAtOnce image rights i to s now =
     arm64_chip.MayRun image rights now
     × ((after : Cpu Registers)
         → arm64_chip.Step image rights now after
-        → Runs arm64_chip image rights (HasExecuted arm64_chip i to s) after
-          × (IsOneStep rights → HasExecuted arm64_chip i to s after))
+        → HasExecuted arm64_chip i to s after)
 
 pub record Place (image : Image) (rights : Rights) (i : Instruction) (pc to : ℕ) (s : Core)
     (now : Cpu Registers) : Type 0 where
@@ -58,10 +57,8 @@ at_once : {image : Image} {rights : Rights} {i : Instruction} {to : ℕ} {s : Co
     → DoesAtOnce image rights i to s now
 at_once {rights = rights} {i = i} {to} {s} {now} has_word is_aligned means can_predict allowed done =
     (may_run {now = now} has_word is_aligned means can_predict allowed, λ after went.
-      let last =
-        subst⁻¹ (HasExecuted arm64_chip i to s)
-          (goes_one_way {rights = rights} {now = now} has_word is_aligned means can_predict after went) done in
-      (Runs.arrives last, λ _. last))
+      subst⁻¹ (HasExecuted arm64_chip i to s)
+        (goes_one_way {rights = rights} {now = now} has_word is_aligned means can_predict after went) done)
 
 -- Whatever the processor has come to stand for, if that is what the instruction gives.
 pub finished : (i : Instruction) (to : ℕ) (s core : Core) {after : Cpu Registers}
@@ -74,7 +71,7 @@ finished i to s core {after} gives same stands =
       subst⁻¹ (λ it. Stands no_hole it (Small.destination i to s) after) same stands in
     (0, gives, shows there, there.bytes)
 
-same_count : (w : Width) → byte_count (size_for w) ≡ Small.byte_count w
+pub same_count : (w : Width) → byte_count (size_for w) ≡ Small.byte_count w
 same_count Bits8 = refl
 same_count _ = refl
 

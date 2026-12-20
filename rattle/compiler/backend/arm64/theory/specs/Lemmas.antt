@@ -8,6 +8,7 @@ pub mod Arithmetic
 pub mod Counting
 pub mod More
 pub mod Vectors
+pub mod Atomic
 pub mod Memory
 pub mod Control
 pub mod Follows

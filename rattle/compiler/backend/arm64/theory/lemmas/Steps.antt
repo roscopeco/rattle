@@ -9,7 +9,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌
 from Rattle.arm64_theory.specs.Chip use HasWord, IsNext, arm64_chip, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
 from Rattle.assembler.specs.Encoding use code_bytes, condition_code, number, xmm_number
-from Rattle.assembler.specs.Follows use Allows, HasCode, IsOneStep, Runs, Shows, advances
+from Rattle.assembler.specs.Follows use Allows, HasCode, Runs, Shows, advances
 from Rattle.assembler.specs.Lemmas.Appends use split_text
 from Rattle.assembler.specs.Lemmas.Running use register_number-injective
 from Rattle.assembler.specs.Loaded use HasText, Linked

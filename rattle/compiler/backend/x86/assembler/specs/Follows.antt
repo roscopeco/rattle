@@ -83,10 +83,20 @@ mod _ (chip : Chip) (image : Image) (rights : Rights) (Then : Cpu chip.Registers
         → ((after : Cpu chip.Registers) → chip.Step image rights now after → Runs after)
         → Runs now
 
--- An atomic access is one step of the processor, and so is its whole instruction.
-abbrev pub IsOneStep : Rights → Type 0
-IsOneStep (plain _ _) = ⊥
-IsOneStep (atomic _) = Unit
+-- The processor gets to such registers in a few steps, whatever is in memory, and leaves memory alone. So it doesn't
+-- matter what other threads do meanwhile.
+pub data Quietly (chip : Chip) (image : Image) (Then : chip.Registers → Type 0) : chip.Registers → Type 0 where
+  settles : {now : chip.Registers} → Then now → Quietly chip image Then now
+  waits : {now : chip.Registers}
+      → ((readable writable : (address : ℕ) → Bool) (bytes : ℕ → ℕ)
+          → chip.MayRun image (plain readable writable) (record { registers = now; bytes = bytes }))
+      → ((readable writable : (address : ℕ) → Bool) (bytes : ℕ → ℕ) (after : Cpu chip.Registers)
+          → chip.Step image (plain readable writable) (record { registers = now; bytes = bytes }) after
+          → after.bytes ≡ bytes)
+      → ((readable writable : (address : ℕ) → Bool) (bytes : ℕ → ℕ) (after : Cpu chip.Registers)
+          → chip.Step image (plain readable writable) (record { registers = now; bytes = bytes }) after
+          → Quietly chip image Then after.registers)
+      → Quietly chip image Then now
 
 mod _ (chip : Chip) where
   abbrev pub core_of : Cpu chip.Registers → Core
@@ -113,25 +123,53 @@ mod _ (chip : Chip) where
       × Shows after.registers (destination i to s) (execute i to result s)
       × (after.bytes ≡ (execute i to result s).bytes)
 
+  -- The processor is about to make the access.
+  abbrev pub MakesAccess :
+      Image → Access → Instruction → (to : ℕ) (s : Core) → chip.Registers → Type 0
+  MakesAccess image access i to s ready =
+      (bytes : ℕ → ℕ)
+      → ((address : ℕ) → bytes address < 256)
+      → HasImage image bytes
+      → let found = record s { bytes = bytes } in
+        CanExecute i to found
+        → Allows (atomic access) (access_of i found)
+        → let cpu : Cpu chip.Registers = record { registers = ready; bytes = bytes } in
+          chip.MayRun image (atomic access) cpu
+          × ((after : Cpu chip.Registers)
+              → chip.Step image (atomic access) cpu after
+              → (result : ℕ) × MayGive i found result
+                × (after.bytes ≡ (execute i to result found).bytes)
+                × Quietly chip image
+                    (λ last. Shows last (destination i to found) (execute i to result found))
+                    after.registers)
+
   pub record Follows : Type 0 where
     pub are_words : (registers : chip.Registers) (r : Register) → chip.register registers r < 2 ^ 64
     pub are_halves : (registers : chip.Registers) (x : Xmm) → chip.xmm registers x < 2 ^ 64
     pub has_unknown_flags : (registers : chip.Registers) → chip.HasFlags registers unknown_flags
     pub executes :
-        (image : Image) (at : Placement) (rights : Rights) (i : Instruction) (from to : ℕ)
+        (image : Image) (at : Placement) (readable writable : (address : ℕ) → Bool)
+        (i : Instruction) (from to : ℕ)
         (registers : chip.Registers) (s : Core)
         → HasCode image at.image
         → Is i at from to
         → Shows registers from s
         → ((address : ℕ) → s.bytes address < 256)
         → HasImage image s.bytes
-        → ReadsImage image rights
+        → ReadsImage image (plain readable writable)
         → CanExecute i to s
-        → Allows rights (access_of i s)
-        → Suits rights i
+        → Allows (plain readable writable) (access_of i s)
         → let cpu : Cpu chip.Registers = record { registers = registers; bytes = s.bytes } in
-          chip.MayRun image rights cpu
+          chip.MayRun image (plain readable writable) cpu
           × ((after : Cpu chip.Registers)
-              → chip.Step image rights cpu after
-              → Runs chip image rights (HasExecuted i to s) after
-                × (IsOneStep rights → HasExecuted i to s after))
+              → chip.Step image (plain readable writable) cpu after
+              → Runs chip image (plain readable writable) (HasExecuted i to s) after)
+    -- One of the steps makes the atomic access. The bytes are those that it finds.
+    pub executes_atomic :
+        (image : Image) (at : Placement) (access : Access) (i : Instruction) (from to : ℕ)
+        (registers : chip.Registers) (s : Core)
+        → HasCode image at.image
+        → Is i at from to
+        → Shows registers from s
+        → Suits (atomic access) i
+        → Quietly chip image (MakesAccess image access i to s) registers

@@ -8,7 +8,7 @@ from Rattle.assembler.specs.Encoding use
     alu_words, code_bytes, encode, number, relative_opcode, relative_words, source_words,
     three_registers, words_of
 from Rattle.assembler.specs.Instructions use
-    Alu, AluOp, Bits, FromXmm, Imul, Instruction, Jump, Mov, Or, Popcnt, Reg, Relative, RelativeOp, Single, Source
+    Alu, AluOp, Bits, FromXmm, Imul, Instruction, Jump, Locked, LockedOp, Mov, Or, Popcnt, Reg, Relative, RelativeOp, Single, Source
 from Rattle.object.specs.Code use little_endian
 from Rattle.object.specs.Lemmas.Relocate use length-little_endian
 from native.List use length, length-append
@@ -41,6 +41,8 @@ few_words (Alu op r from) = omega only (few_alu op (number r), few_source from,
     length-append (source_words from) (alu_words op (number r)))
 few_words (Imul r from) = omega only (few_source from,
     length-append (source_words from) [ three_registers 0x9B007C00 (number r) (number r) 17 ])
+few_words (Locked LockedOp.Swap _ _ _) = (omega, omega)
+few_words (Locked _ _ _ _) = (omega, omega)
 few_words (Bits Popcnt _ _) = (omega, omega)
 few_words (Bits _ _ _) = (omega, omega)
 few_words (FromXmm Single _ _) = (omega, omega)

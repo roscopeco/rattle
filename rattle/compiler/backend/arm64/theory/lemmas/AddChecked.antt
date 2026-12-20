@@ -12,10 +12,10 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.arm64_theory.specs.Lemmas.Arithmetic use does_add, does_cmp, does_lea
 from Rattle.arm64_theory.specs.Lemmas.Control use does_jump_if, does_return
-from Rattle.arm64_theory.specs.Lemmas.Memory use DoesAtOnce, Place, does_move_load, does_store
+from Rattle.arm64_theory.specs.Lemmas.Memory use Place, does_move_load, does_store
 from Rattle.arm64_theory.specs.Lemmas.Registers use DoesIn, Site, does_move, does_zero_extend
 from Rattle.arm64_theory.specs.Lemmas.Steps use Goes, HasWords, Stands, ends, no_hole, on, shows, stands, then
-from Rattle.arm64_theory.specs.Lemmas.Follows use few_steps, placed
+from Rattle.arm64_theory.specs.Lemmas.Follows use few_steps, one_step, placed
 from Rattle.assembler.specs.Encoding use IsI32, is_near_base, number, words_of, xmm_number
 from Rattle.assembler.specs.Follows use
     AllPass, Allows, HasExecuted, HasImage, ReadsImage, Runs, Shows, advances
@@ -225,7 +225,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       → CanExecute i (pc + 4 * length (words_of i)) s
       → Allows (plain readable writable) (access_of i s)
       → ((to : ℕ) → Site image readable writable i pc to s now
-          → DoesAtOnce image (plain readable writable) i to s now)
+          → DoesIn image readable writable i to s now)
       → At image pc (i ∷ rest) s now
       → ((next : Cpu Registers)
           → At image (pc + 4 * length (words_of i)) rest (execute i (pc + 4 * length (words_of i)) 0 s) next
@@ -243,7 +243,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
         allowed = allowed;
         stands = here.stands;
       }) in
-      after {i = i} {to = to} is_fixed (advances may λ next went. (steps next went).0) λ next stands.
+      after {i = i} {to = to} is_fixed (advances may λ next went. steps next went) λ next stands.
         last next (record {
           words = others;
           sizes = omega only (here.sizes, size);
@@ -403,7 +403,7 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
         let address = frame_place k place it sizes in
         go (Mov Rax (Mem (at Rbp (negsuc k)))) rest (λ _. refl) refl tt (may _ place address inside).0
           (λ to site.
-            does_move_load Rax (at Rbp (negsuc k)) pc to s now (near Rbp k (omega only sizes)) (placed site refl))
+            one_step (Mov Rax (Mem (at Rbp (negsuc k)))) to s (does_move_load Rax (at Rbp (negsuc k)) pc to s now (near Rbp k (omega only sizes)) (placed site refl)))
           here λ next there.
             others _ next
               (same_ax (ap (λ at. load 8 at s.bytes) address ∙ ap (load 8 place) it.bytes_are ∙ is_value)
@@ -442,7 +442,7 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
         let address = frame_place k place it sizes in
         go (Store Bits64 (at Rbp (negsuc k)) Rax) rest (λ _. refl) refl tt (may _ place address inside).1
           (λ to site.
-            does_store Bits64 (at Rbp (negsuc k)) Rax pc to s now (near Rbp k (omega only sizes)) (placed site refl))
+            one_step (Store Bits64 (at Rbp (negsuc k)) Rax) to s (does_store Bits64 (at Rbp (negsuc k)) Rax pc to s now (near Rbp k (omega only sizes)) (placed site refl)))
           here λ next there.
             others _ next
               (record {
@@ -503,8 +503,8 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
             go (Mov Rbp (Mem (at Rbp (pos 0)))) rest (λ _. refl) refl tt
               (may _ bp address (omega only (is_top, room))).0
               (λ to site.
-                does_move_load Rbp (at Rbp (pos 0)) (pc + 20) to s now
-                  (record { fits = omega only }, refl) (placed site refl))
+                one_step (Mov Rbp (Mem (at Rbp (pos 0)))) to s (does_move_load Rbp (at Rbp (pos 0)) (pc + 20) to s now
+                  (record { fits = omega only }, refl) (placed site refl)))
               here λ next there.
                 others _ next
                   (subst (λ new. known (set_register Rbp (load 8 (effective (at Rbp (pos 0)) s) s.bytes) s) stack new ax bytes)
@@ -606,8 +606,8 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
       go (Store Bits64 (at Rsp (negsuc 7)) Rbp) _ (λ _. refl) refl tt
         (may _ (stack - 8) place (omega only room)).1
         (λ to site.
-          does_store Bits64 (at Rsp (negsuc 7)) Rbp start.registers.pc to s start (near Rsp 7 (omega only))
-            (placed site refl))
+          one_step (Store Bits64 (at Rsp (negsuc 7)) Rbp) to s (does_store Bits64 (at Rsp (negsuc 7)) Rbp start.registers.pc to s start (near Rsp 7 (omega only))
+            (placed site refl)))
         begins
         λ after_store there.
       let s1 = set_bytes 8 (effective (at Rsp (negsuc 7)) s) (s.register Rbp) s in

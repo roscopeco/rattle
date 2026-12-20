@@ -195,7 +195,7 @@ wide_is : (core : Core) {pc wide other : ℕ} {now : Cpu Registers}
     → Stands no_hole (set_wide other core) pc now
 wide_is core {pc} {now = now} same stands = subst (λ wide. Stands no_hole (set_wide wide core) pc now) same stands
 
-at_end : {core : Core} {at to : ℕ} {now : Cpu Registers}
+pub at_end : {core : Core} {at to : ℕ} {now : Cpu Registers}
     → at ≡ to
     → Stands no_hole core at now
     → Stands no_hole core to now

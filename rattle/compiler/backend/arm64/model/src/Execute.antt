@@ -4,9 +4,9 @@
 
 from Arm64.Decode use
     Index, Instr, Logic, ShiftBy, Size, adcs, add, adds, adr, and, ands, asrv, bfm, bits16, bits32,
-    bits64, bits8, br, branch, branch_if, cfinv, clz, cmeq_2d, csel, csinc, dup_2d, eor, extr,
-    fmov_from_d, fmov_from_s, fmov_to_d, ldr, ldrsw_literal, ldur_q, logic, lslv, lsrv, madd, movk,
-    movz, msub, orr, post, rbit, rorv, sbcs, sbfm, sdiv, shift_by, str, stur_q, sub, subs, sum, ubfm,
+    bits64, bits8, br, branch, branch_if, casal, cfinv, clz, cmeq_2d, csel, csinc, dup_2d, eor, extr,
+    fmov_from_d, fmov_from_s, fmov_to_d, ldaddal, ldr, ldrsw_literal, ldur_q, logic, lslv, lsrv, madd, movk,
+    movz, msub, orr, post, rbit, rorv, sbcs, sbfm, sdiv, shift_by, str, stur_q, sub, subs, sum, swpal, ubfm,
     udiv, umov_d, umulh, unscaled
 from Arm64.State use
     Registers, base, reg, vector, with_base, with_pc, with_reg, with_vector
@@ -204,6 +204,9 @@ set_registers (umov_d d n half) _ s = with_reg d (vector s n / 2 ^ (64 * half) %
 set_registers (fmov_to_d d n) _ s = with_vector d (reg s n) s
 set_registers (fmov_from_d d n) _ s = with_reg d (vector s n % 2 ^ 64) s
 set_registers (fmov_from_s d n) _ s = with_reg d (vector s n % 2 ^ 32) s
+set_registers (swpal size _ t n) bytes s = with_reg t (load (byte_count size) (base s n) bytes) s
+set_registers (ldaddal size _ t n) bytes s = with_reg t (load (byte_count size) (base s n) bytes) s
+set_registers (casal size own _ n) bytes s = with_reg own (load (byte_count size) (base s n) bytes) s
 set_registers (csel d n m condition) _ s =
     with_reg d (cond (holds condition s) (reg s n) (reg s m)) s
 set_registers (movz d imm16 part) _ s = with_reg d (imm16 * 2 ^ (16 * part)) s
@@ -232,6 +235,12 @@ set_bytes (str size index t n imm9) s bytes =
     stored (byte_count size) (access_address index n imm9 s) (reg s t) bytes
 set_bytes (stur_q t n imm9) s bytes =
     stored 16 (access_address unscaled n imm9 s) (vector s t) bytes
+set_bytes (swpal size own _ n) s bytes = stored (byte_count size) (base s n) (reg s own) bytes
+set_bytes (ldaddal size own _ n) s bytes =
+    stored (byte_count size) (base s n) (load (byte_count size) (base s n) bytes + reg s own) bytes
+set_bytes (casal size own t n) s bytes =
+    cond (eqb (load (byte_count size) (base s n) bytes) (reg s own % 256 ^ byte_count size))
+      (stored (byte_count size) (base s n) (reg s t) bytes) bytes
 set_bytes _ _ bytes = bytes
 
 abbrev pub execute : Instr → Machine → Machine
@@ -244,6 +253,7 @@ execute i now = record {
 
 pub data Access : Type 0 where
   reads writes : (address size : ℕ) → Access
+  updates : (address size : ℕ) → Access  -- a read and a write in one
 
 abbrev pub access_of : Instr → Registers → Option Access
 access_of (ldr size index _ n imm9) s =
@@ -252,6 +262,9 @@ access_of (str size index _ n imm9) s =
     some (writes (access_address index n imm9 s) (byte_count size))
 access_of (ldur_q _ n imm9) s = some (reads (access_address unscaled n imm9 s) 16)
 access_of (stur_q _ n imm9) s = some (writes (access_address unscaled n imm9 s) 16)
+access_of (swpal size _ _ n) s = some (updates (base s n) (byte_count size))
+access_of (ldaddal size _ _ n) s = some (updates (base s n) (byte_count size))
+access_of (casal size _ _ n) s = some (updates (base s n) (byte_count size))
 access_of (ldrsw_literal _ imm19) s = some (reads (wrap (s.pc + signed 21 (4 * imm19))) 4)
 access_of _ _ = none
 

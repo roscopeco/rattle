@@ -7,7 +7,8 @@ from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, 
 from Rattle.assembler.specs.Assembler use HasLabels, Is, Label as Bound, Placement
 from Rattle.assembler.specs.Follows use Allows, Suits
 from Rattle.assembler.specs.Lemmas.Bytes use load_cong, stored_writes
-from Rattle.assembler.specs.Lemmas.Running use From, forget_flags, state_of, the_processor
+from Rattle.assembler.specs.Lemmas.Running use
+    From, forget_flags, run_quietly, state_of, the_processor
 from Rattle.assembler.specs.Loaded use IsUserAddress
 from Rattle.assembler.specs.Machine use
     CanExecute, Core, MayGive, access_of, compute, destination, effective, execute, load,
@@ -32,8 +33,10 @@ from RattleTableRuntime.Protocol use IsCache, word_of
 from RattleTables.Stored use Tables
 from native.Bool use eqb
 from native.Decide use dec_le, ℕ_discrete
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, true, ◌||◌
 from std.List use []
+from RattleLanguage.Options use is_some
+from std.Option use Option, some
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
@@ -45,6 +48,15 @@ outside address place other same elsewhere = elim (dec_le address other) [
   | yes above ↦ inr (omega only (same, elsewhere above))
   | no under ↦ inl (omega only (same, under))
 ]
+
+-- The cache isn't in the image, so what other threads put there doesn't change the image's bytes.
+stays_in_image : {own : Option ℕ} {others : Bool} (shared : Bool) (cached : ℕ) {bytes n : ℕ}
+    → (shared ≡ true → others || is_some own ≡ false)
+    → own ≡ some n
+    → bytes ≡ n
+    → cond shared cached bytes ≡ n
+stays_in_image false cached _ _ same = same
+stays_in_image true cached is_apart found _ = grind_qf only (is_apart refl, found)
 
 mod _ (it : Entry) where
   abbrev pub refreshed : Tables → Core → Core
@@ -124,37 +136,37 @@ mod _ (it : Entry) where
       → From it.goal (world_with it tables) from s
   run_on_cache site i from to s tables access code is_word allowed outcome = record {
     reaches = λ registers steps count shows counts. assumes λ valid.
+        run_quietly {runner = runner_of it.host} (world_with it tables) s.bytes steps registers count
+            (it.host.follows.executes_atomic it.host.setting.image (placement_of site) access i from to
+              registers s it.host.has_code code shows (allowed tables).2)
+          λ ready later makes fewer.
         let runs = λ (seen : Tables).
-          it.host.follows.executes it.host.setting.image (placement_of site) (atomic access) i from
-            to registers (refreshed seen s) it.host.has_code code
-            (record {
-              is_at = shows.is_at;
-              register = shows.register;
-              xmm = shows.xmm;
-              wide = shows.wide;
-              flags = shows.flags;
-            })
+          makes (refreshed seen s).bytes
             (λ address.
               are_bytes (is_shared it address) _ (s.bytes address) (valid.0.has_bytes address))
             (λ address n found.
-              subst (◌< 256) (valid.0.has_image address n found) (valid.0.has_bytes address))
-            (allowed seen).0 (allowed seen).1 (allowed seen).2 in
+              stays_in_image (is_shared it address) _
+                (λ shared. valid.0.cache_is_apart address shared) found (valid.0.has_image address n found))
+            (allowed seen).0 (allowed seen).1 in
         by_cache {access = access} {callee = purpose.callee} it.may_call.depth is_word
           it.may_call.is_running (λ seen grown. (outcome seen grown).0)
           (λ seen grown. ((outcome seen grown).1, ((runs seen).0,
             λ cpu went.
-              let (result, may_give, _, has_bytes) = (runs seen).1 cpu went in
+              let (result, may_give, has_bytes, _) = (runs seen).1 cpu went in
               subst⁻¹ (HasTables (outcome seen grown).0) has_bytes
                 ((outcome seen grown).2 result may_give).0)))
           λ seen cpu grown went.
-            let (result, may_give, now_shows, has_bytes) = (runs seen).1 cpu went in
+            let (result, may_give, has_bytes, finishes) = (runs seen).1 cpu went in
             subst⁻¹
               (λ bytes. Reaches (the_processor (runner_of it.host)) it.host.setting it.goal.Holds (
                 state_of (world_with it (outcome seen grown).0) cpu.registers bytes steps
-                  (suc count)))
+                  (suc later)))
               has_bytes
-              (((outcome seen grown).2 result may_give).1.reaches cpu.registers steps (suc count)
-                now_shows (omega only counts));
+              (run_quietly {runner = runner_of it.host} (world_with it (outcome seen grown).0)
+                (execute i to result (refreshed seen s)).bytes steps cpu.registers (suc later) finishes
+                λ last last_count now_shows no_fewer.
+                ((outcome seen grown).2 result may_give).1.reaches last steps last_count now_shows
+                  (omega only (counts, fewer, no_fewer)));
   }
     where
       are_bytes : (b : Bool) (m n : ℕ) → n < 256 → cond b (m % 256) n < 256

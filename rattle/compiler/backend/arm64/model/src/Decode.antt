@@ -44,6 +44,8 @@ pub data Instr : Type 0 where
   branch_if : (condition imm19 : ℕ) → Instr
   br : (n : ℕ) → Instr
   cfinv : Instr
+  -- Atomic, with acquire and release semantics. The base has no offset.
+  swpal ldaddal casal : Size → (s t n : ℕ) → Instr
   hint : Instr  -- `NOP` and `YIELD`
   -- On the vector registers.
   ldur_q stur_q : (t n imm9 : ℕ) → Instr
@@ -85,7 +87,11 @@ decode_more w =
     let low = λ (code : ℕ). eqb (bits_from w 10 6) code in
     let mode = λ (code : ℕ). eqb (bits_from w 10 2) code in
     let all = λ (code : ℕ). eqb (bits_from w 10 22) code in
+    let size = size_of (bits_from w 30 2) in
     choose [
+      (eqb (bits_from w 21 9) 0b111000111 && low 0b100000, swpal size m d n),
+      (eqb (bits_from w 21 9) 0b111000111 && low 0, ldaddal size m d n),
+      (eqb (bits_from w 21 9) 0b001000111 && low 0b111111, casal size m d n),
       (top 0b10111010000 && low 0, sum adcs d n m),
       (top 0b11111010000 && low 0, sum sbcs d n m),
       (top 0b10011010110 && low 0b001011, shift_by rorv d n m),

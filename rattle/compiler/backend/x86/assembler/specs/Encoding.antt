@@ -160,6 +160,15 @@ xmm_number Xmm5 = 5
 xmm_number Xmm6 = 6
 xmm_number Xmm7 = 7
 
+-- An atomic update of what X16 points at.
+abbrev pub atomic_word : (opcode : ℕ) → Width → (own t : ℕ) → ℕ
+atomic_word opcode width own t = opcode + size_code width * 2 ^ 30 + own * 2 ^ 16 + 16 * 2 ^ 5 + t
+
+-- Puts an address in X16.
+abbrev pub address_words : Address → List ℕ
+address_words a =
+    constant_words 16 (sign_extended a.offset) ++ [ three_registers 0x8B000000 16 (number a.base) 16 ]
+
 -- `EXTR`, which doubles a register and adds the top bit of X16.
 abbrev pub top_word : (r : ℕ) → ℕ
 top_word r = three_registers 0x93C0FC00 r r 16
@@ -267,6 +276,15 @@ words_of (SpreadWide x) =
     [ three_registers 0x4E080400 16 (xmm_number x) 0, three_registers 0x4E080400 17 (xmm_number x) 0 ]
 words_of ClearHighHalves = [ 0xD503201F ]
 words_of Pause = [ 0xD503203F ]
+words_of (Locked LockedOp.Swap w a r) =
+    address_words a ++ [ atomic_word 0x38E08000 w (number r) (number r) ]
+words_of (Locked LockedOp.Add w a r) =
+    address_words a ++ [ atomic_word 0x38E00000 w (number r) (number r) ]
+-- `CASAL` sets no flags, so X17 keeps what was expected.
+words_of (Locked LockedOp.CompareSwap w a r) =
+    address_words a
+    ++ [ 0xD3400011 + last_bit w * 2 ^ 10, atomic_word 0x08E0FC00 w 0 (number r),
+      three_registers 0xEB000000 31 0 17 ]
 words_of (Relative op distance) = relative_words op ++ [ distance ]
 words_of (CallIndirect r) = [ move_word 17 (number r), next_word 3, push_word, 0xD61F0220 ]
 words_of (JumpIndirect r) = [ 0xD61F0000 + number r * 2 ^ 5 ]
@@ -328,6 +346,7 @@ supports (SignsWide _) = true
 supports (SpreadWide _) = true
 supports ClearHighHalves = true
 supports Pause = true
+supports (Locked _ _ _ _) = true
 supports (Relative _ _) = true
 supports (CallIndirect _) = true
 supports (JumpIndirect _) = true
