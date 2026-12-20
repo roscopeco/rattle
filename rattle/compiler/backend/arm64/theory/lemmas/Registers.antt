@@ -19,7 +19,7 @@ from Rattle.arm64_theory.specs.Lemmas.Steps use
     register-lt, shows, then, word_at, writes_aside
 from Rattle.assembler.specs.Encoding use
     FitsTypes, IsI32, SourceFitsTypes, constant_words, condition_code, last_bit, number,
-    sign_extended, source_words, supports_source, words_of
+    sign_extended, source_words, words_of
 use Rattle.assembler.specs.Follows
 from Rattle.assembler.specs.Follows use Allows, HasExecuted, Runs
 from Rattle.assembler.specs.Instructions use

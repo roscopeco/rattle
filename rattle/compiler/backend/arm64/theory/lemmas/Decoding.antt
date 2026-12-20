@@ -15,7 +15,7 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<�
 from Rattle.assembler.specs.Machine use format_of
 from RattleIeee.Float use binary32, binary64
 from Rattle.assembler.specs.Encoding use
-    double_bit, float_words, limit_word,
+    place_word, wide_place, double_bit, float_words, limit_word,
     atomic_word,    condition_code, extension_word, inverted_code, jump_word, last_bit, load_word, low_bits,
     memory_word, move_word, next_word, number, part_word, pop_word, push_word, shift_opcode,
     size_code, store_word, three_registers, wide_word
@@ -237,12 +237,12 @@ mod _ (d n : ℕ) (are_numbers : (d < 32) × (n < 32)) where
 mod _ where
   unfolding decode decode_more
 
-  load_q : (t n imm9 : ℕ)
+  pub load_q : (t n imm9 : ℕ)
       → (t < 32) × (n < 32) × (imm9 < 512)
       → decode (0x3CC00000 + imm9 * 2 ^ 12 + n * 2 ^ 5 + t) ≡ some (ldur_q t n imm9)
   load_q t n imm9 are_numbers = grind_qf only are_numbers
 
-  store_q : (t n imm9 : ℕ)
+  pub store_q : (t n imm9 : ℕ)
       → (t < 32) × (n < 32) × (imm9 < 512)
       → decode (0x3C800000 + imm9 * 2 ^ 12 + n * 2 ^ 5 + t) ≡ some (stur_q t n imm9)
   store_q t n imm9 are_numbers = grind_qf only are_numbers
@@ -434,3 +434,30 @@ mod _ where
 
   pub is_count_by_byte : (decode 0x0E205A52 ≡ some (cnt_8b 18 18)) × (decode 0x0E31BA52 ≡ some (addv_8b 18 18))
   is_count_by_byte = (refl, refl)
+
+-- ## The address in X16
+
+mod _ (t : ℕ) (is_number : t < 32) where
+  unfolding decode decode_more
+
+  pub is_load_there : (w : Width)
+      → decode (place_word 0x38400000 w t) ≡ some (ldr (size_for w) unscaled t 16 0)
+  is_load_there Bits8 = grind_qf only is_number
+  is_load_there Bits16 = grind_qf only is_number
+  is_load_there Bits32 = grind_qf only is_number
+  is_load_there Bits64 = grind_qf only is_number
+
+  pub is_store_there : (w : Width)
+      → decode (place_word 0x38000000 w t) ≡ some (str (size_for w) unscaled t 16 0)
+  is_store_there Bits8 = grind_qf only is_number
+  is_store_there Bits16 = grind_qf only is_number
+  is_store_there Bits32 = grind_qf only is_number
+  is_store_there Bits64 = grind_qf only is_number
+
+  pub is_wide_load_there : (decode (wide_place 0x3CC00000 t 0) ≡ some (ldur_q t 16 0))
+      × (decode (wide_place 0x3CC00000 t 16) ≡ some (ldur_q t 16 16))
+  is_wide_load_there = (grind_qf only is_number, grind_qf only is_number)
+
+  pub is_wide_store_there : (decode (wide_place 0x3C800000 t 0) ≡ some (stur_q t 16 0))
+      × (decode (wide_place 0x3C800000 t 16) ≡ some (stur_q t 16 16))
+  is_wide_store_there = (grind_qf only is_number, grind_qf only is_number)

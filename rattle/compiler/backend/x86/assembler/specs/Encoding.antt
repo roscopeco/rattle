@@ -25,7 +25,7 @@ from RattleIntegers.Integer use ℤ
 from RattleLemmas.Tests use if◌then◌else◌
 from RattleLemmas.Widths use FitsSigned, of_ℤ, w32
 from native.Bool use eqb, leb, ltb
-from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
@@ -169,6 +169,29 @@ abbrev pub address_words : Address → List ℕ
 address_words a =
     constant_words 16 (sign_extended a.offset) ++ [ three_registers 0x8B000000 16 (number a.base) 16 ]
 
+abbrev pub is_near_base : Address → Bool
+is_near_base a = ltb (low_bits a.offset) 256 || leb (2 ^ 32 - 256) (low_bits a.offset)
+
+abbrev pub is_near_wide : Address → Bool
+is_near_wide a = ltb (low_bits a.offset) 240 || leb (2 ^ 32 - 256) (low_bits a.offset)
+
+-- The same loads and stores, from the address in X16.
+abbrev pub place_word : (opcode : ℕ) → Width → (t : ℕ) → ℕ
+place_word opcode width t = opcode + size_code width * 2 ^ 30 + 16 * 2 ^ 5 + t
+
+abbrev pub wide_place : (opcode : ℕ) → (t ahead : ℕ) → ℕ
+wide_place opcode t ahead = opcode + ahead * 2 ^ 12 + 16 * 2 ^ 5 + t
+
+-- An offset that has no room in a load or a store is added in X16 first.
+abbrev pub access_words : (opcode : ℕ) → Width → (t : ℕ) → Address → List ℕ
+access_words opcode width t a =
+    cond (is_near_base a) [ memory_word opcode width t a ] (address_words a ++ [ place_word opcode width t ])
+
+abbrev pub wide_access : (opcode : ℕ) → (first second : ℕ) → Address → List ℕ
+wide_access opcode first second a =
+    cond (is_near_wide a) [ wide_word opcode first 0 a, wide_word opcode second 16 a ]
+      (address_words a ++ [ wide_place opcode first 0, wide_place opcode second 16 ])
+
 -- What to add to a float instruction's opcode for doubles.
 abbrev pub double_bit : Precision → ℕ
 double_bit Single = 0
@@ -199,7 +222,7 @@ top_word r = three_registers 0x93C0FC00 r r 16
 -- Puts an operand in X17.
 abbrev pub source_words : Source → List ℕ
 source_words (Reg r) = [ move_word 17 (number r) ]
-source_words (Mem a) = [ load_word Bits64 17 a ]
+source_words (Mem a) = access_words 0x38400000 Bits64 17 a
 source_words (Imm n) = constant_words 17 (sign_extended n)
 
 -- Takes its right operand from X17. `ADDS` leaves the carry as `add` does, and `CFINV` turns it into a borrow, so
@@ -247,14 +270,14 @@ relative_words (LoadAddress r) = next_word 5 ∷ distance_words (number r) ++ [ 
 
 abbrev pub words_of : Instruction → List ℕ
 words_of (Mov r (Reg from)) = [ move_word (number r) (number from) ]
-words_of (Mov r (Mem a)) = [ load_word Bits64 (number r) a ]
+words_of (Mov r (Mem a)) = access_words 0x38400000 Bits64 (number r) a
 words_of (Mov r (Imm n)) = constant_words (number r) (sign_extended n)
 words_of (MovAbs r n) = constant_words (number r) n
 words_of (Lea r a) =
     constant_words 16 (sign_extended a.offset)
     ++ [ three_registers 0x8B000000 (number r) (number a.base) 16 ]
-words_of (Load r width a) = [ load_word width (number r) a ]
-words_of (Store width a r) = [ store_word width (number r) a ]
+words_of (Load r w a) = access_words 0x38400000 w (number r) a
+words_of (Store w a r) = access_words 0x38000000 w (number r) a
 words_of (ZeroExtend r width) = [ extension_word 0xD3400000 width (number r) ]
 words_of (SignExtend r width) = [ extension_word 0x93400000 width (number r) ]
 words_of (Alu op r from) = source_words from ++ alu_words op (number r)
@@ -285,10 +308,10 @@ words_of (Bits Tzcnt r from) =
 words_of (ToXmm x r) = [ three_registers 0x9E670000 (xmm_number x) (number r) 0 ]
 words_of (FromXmm Single r x) = [ three_registers 0x1E260000 (number r) (xmm_number x) 0 ]
 words_of (FromXmm Double r x) = [ three_registers 0x9E660000 (number r) (xmm_number x) 0 ]
-words_of (LoadWide a) = [ wide_word 0x3CC00000 16 0 a, wide_word 0x3CC00000 17 16 a ]
-words_of (StoreWide a) = [ wide_word 0x3C800000 16 0 a, wide_word 0x3C800000 17 16 a ]
-words_of (EqualWide a) = [ wide_word 0x3CC00000 18 0 a, wide_word 0x3CC00000 19 16 a,
-    three_registers 0x6EE08C00 16 16 18, three_registers 0x6EE08C00 17 17 19 ]
+words_of (LoadWide a) = wide_access 0x3CC00000 16 17 a
+words_of (StoreWide a) = wide_access 0x3C800000 16 17 a
+words_of (EqualWide a) =
+    wide_access 0x3CC00000 18 19 a ++ [ three_registers 0x6EE08C00 16 16 18, three_registers 0x6EE08C00 17 17 19 ]
 words_of (SignsWide r) = [ part_word 0xD2800000 (number r) 0 0, three_registers 0x4E183C00 16 17 0,
     top_word (number r), three_registers 0x4E083C00 16 17 0, top_word (number r),
     three_registers 0x4E183C00 16 16 0, top_word (number r), three_registers 0x4E083C00 16 16 0,
@@ -353,26 +376,16 @@ encode i = code_bytes (words_of i)
 
 -- ## What has an encoding
 
-abbrev pub is_near_base : Address → Bool
-is_near_base a = ltb (low_bits a.offset) 256 || leb (2 ^ 32 - 256) (low_bits a.offset)
-
-abbrev pub is_near_wide : Address → Bool
-is_near_wide a = ltb (low_bits a.offset) 240 || leb (2 ^ 32 - 256) (low_bits a.offset)
-
-abbrev pub supports_source : Source → Bool
-supports_source (Mem a) = is_near_base a
-supports_source _ = true
-
 abbrev pub supports : Instruction → Bool
-supports (Mov _ from) = supports_source from
+supports (Mov _ _) = true
 supports (MovAbs _ _) = true
 supports (Lea _ _) = true
-supports (Load _ _ a) = is_near_base a
-supports (Store _ a _) = is_near_base a
+supports (Load _ _ _) = true
+supports (Store _ _ _) = true
 supports (ZeroExtend _ _) = true
 supports (SignExtend _ _) = true
-supports (Alu _ _ from) = supports_source from
-supports (Imul _ from) = supports_source from
+supports (Alu _ _ _) = true
+supports (Imul _ _) = true
 supports (Shift _ _) = true
 supports (Cmov _ _ _) = true
 supports (LeaWide _ _) = true
@@ -386,9 +399,9 @@ supports (Bits Lzcnt _ _) = true
 supports (Bits Tzcnt _ _) = true
 supports (ToXmm _ _) = true
 supports (FromXmm _ _ _) = true
-supports (LoadWide a) = is_near_wide a
-supports (StoreWide a) = is_near_wide a
-supports (EqualWide a) = is_near_wide a
+supports (LoadWide _) = true
+supports (StoreWide _) = true
+supports (EqualWide _) = true
 supports (SignsWide _) = true
 supports (SpreadWide _) = true
 supports ClearHighHalves = true

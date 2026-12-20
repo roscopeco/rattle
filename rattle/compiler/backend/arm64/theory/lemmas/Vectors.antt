@@ -10,17 +10,17 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from Rattle.arm64_theory.specs.Chip use arm64_chip, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Decoding use
     is_cmeq, is_dup, is_extr, is_from_double, is_from_single, is_movz, is_nop, is_to_xmm, is_umov,
-    is_wide_load, is_wide_store, number-lt
+    load_q, number-lt, store_q
 from Rattle.arm64_theory.specs.Lemmas.Memory use finished
 from Rattle.arm64_theory.specs.Lemmas.More use goes_aside, last_sets
-from Rattle.arm64_theory.specs.Lemmas.Operands use moves_on, same_load, same_store, scratch_isn't_ours
+from Rattle.arm64_theory.specs.Lemmas.Operands use moves_on, run_address, same_load, same_store, scratch_isn't_ours
 from Rattle.arm64_theory.specs.Lemmas.Registers use DoesIn, Site, after_write, sets
 use Rattle.arm64_theory.specs.Lemmas.Steps
 from Rattle.arm64_theory.specs.Lemmas.Steps use
     Goes, HasWords, Stands, ends, fills, first_step, is_no_hole, no_hole, on, opens, reads_register,
     register-lt, shows, word_at
 from Rattle.assembler.specs.Encoding use
-    IsI32, is_near_wide, low_bits, number, part_word, three_registers, top_word, wide_word, words_of, xmm_number
+    IsI32, address_words, is_near_wide, low_bits, number, part_word, three_registers, top_word, wide_access, wide_place, wide_word, words_of, xmm_number
 from Rattle.assembler.specs.Follows use AllPass, Allows, HasExecuted, Runs
 from Rattle.assembler.specs.Instructions use
     Address, Rax, ClearHighHalves, Double, EqualWide, FromXmm, Instruction, LoadWide, Pause, Precision, Register,
@@ -35,7 +35,7 @@ from native.Bool use eqb, leb, ltb
 from native.List use length
 from native.Nat use add-zero, div-div-eq-div-mul, pow-suc, pow-succ', suc-add, zero-add
 from std.Bool use Bool, cond, false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, append-nil, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
 from std.Path use ap, fun_ext, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
@@ -483,112 +483,158 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
     is_low = omega only (is_place, is_ahead, all.is_low);
   }
 
+  -- Two loads or stores of half each, and where they are.
+  record Halves (a : Address) (s : Core) (base low high pc to more : ℕ) (now : Cpu Registers) : Type 0 where
+    low_at : Execute.access_address Arm64.Decode.unscaled base low now.registers ≡ effective a s + 0
+    high_at : Execute.access_address Arm64.Decode.unscaled base high now.registers ≡ effective a s + 16
+    sizes : (to ≡ pc + 8 + more) × (pc % 4 ≡ 0) × (to < 2 ^ 47)
+    stands : Stands no_hole s pc now
+
+  -- The steps that are left are done, from any processor that has come to a place in the code.
+  abbrev Continues : (i : Instruction) (a : Address) (to : ℕ) (s : Core) (opcode first second more : ℕ)
+      (rest : List ℕ) → Type 0
+  Continues i a to s opcode first second more rest =
+      (base low high pc code other : ℕ) (now : Cpu Registers)
+      → (decode code ≡ decode (opcode + low * 2 ^ 12 + base * 2 ^ 5 + first))
+        × (decode other ≡ decode (opcode + high * 2 ^ 12 + base * 2 ^ 5 + second))
+      → (base < 32) × (low < 512) × (high < 512)
+      → Halves a s base low high pc to more now
+      → HasWords image pc (code ∷ other ∷ rest)
+      → Does i to s now
+
+  wide_steps : (i : Instruction) (a : Address) (pc to : ℕ) (s : Core) (now : Cpu Registers)
+      (opcode first second more : ℕ) (rest : List ℕ)
+      → words_of i ≡ wide_access opcode first second a ++ rest
+      → more ≡ 4 * length rest
+      → IsI32 a.offset
+      → effective a s + 32 < 2 ^ 47
+      → Site image readable writable i pc to s now
+      → Continues i a to s opcode first second more rest
+      → Does i to s now
+  wide_steps i a pc to s now opcode first second more rest is_words is_more fits is_low site goes =
+      by_near (is_near_wide a) refl (subst (HasWords image pc) is_words site.words)
+        (site.ends ∙ ap (λ words. pc + 4 * length words) is_words)
+    where
+      by_near : (b : Bool)
+          → is_near_wide a ≡ b
+          → let words =
+              cond b [ wide_word opcode first 0 a, wide_word opcode second 16 a ]
+                (address_words a ++ [ wide_place opcode first 0, wide_place opcode second 16 ]) in
+            HasWords image pc (words ++ rest)
+          → let words =
+              cond b [ wide_word opcode first 0 a, wide_word opcode second 16 a ]
+                (address_words a ++ [ wide_place opcode first 0, wide_place opcode second 16 ]) in
+            to ≡ pc + 4 * length (words ++ rest)
+          → Does i to s now
+      by_near true is_near words is_end =
+          goes (number a.base) ((low_bits a.offset + 0) % 2 ^ 9) ((low_bits a.offset + 16) % 2 ^ 9) pc _ _ now (refl, refl)
+            (omega only (number-lt a.base))
+            (record {
+              low_at = wide_address a 0 fits is_near (omega only) is_low site.stands;
+              high_at = wide_address a 16 fits is_near (omega only) is_low site.stands;
+              sizes = omega only (is_end, is_more, site.sizes);
+              stands = site.stands;
+            })
+            words
+      by_near false _ words is_end =
+          run_address {more = wide_place opcode first 0 ∷ wide_place opcode second 16 ∷ rest} a pc fits
+            (omega only (is_end, site.sizes)) words site.stands
+            λ after last is_last stands address words.
+              on (goes 16 0 16 last _ _ after (refl, refl) (omega only)
+                (record {
+                  low_at = omega only (address, is_low);
+                  high_at = omega only (address, is_low);
+                  sizes = omega only (is_end, is_last, is_more, site.sizes);
+                  stands = stands;
+                })
+                words)
+
   pub does_load_wide : (a : Address) (pc to : ℕ) (s : Core) (now : Cpu Registers)
-      → IsI32 a.offset × (is_near_wide a ≡ true)
+      → IsI32 a.offset
       → Site image readable writable (LoadWide a) pc to s now
       → Does (LoadWide a) to s now
   does_load_wide a pc to s now fits site =
-      let place = effective a s in
-      let address = λ (ahead : ℕ).
-        Execute.access_address Arm64.Decode.unscaled (number a.base) ((low_bits a.offset + ahead) % 2 ^ 9)
-          now.registers in
-      let first_at : address 0 ≡ place + 0 =
-        wide_address a 0 fits.0 fits.1 (omega only) site.allowed.is_low site.stands in
-      let second_at : address 16 ≡ place + 16 =
-        wide_address a 16 fits.0 fits.1 (omega only) site.allowed.is_low site.stands in
-      let first = Execute.load 16 (address 0) now.bytes in
-      let second = Execute.load 16 (address 16) now.bytes in
-      let first_is : first ≡ load 16 place s.bytes =
-        reads_half first_at site.stands.bytes ∙ ap (λ at. load 16 at s.bytes) (add-zero place) in
-      let second_is : second ≡ load 16 (place + 16) s.bytes = reads_half second_at site.stands.bytes in
-      goes_vector 16 first (omega only) (is_wide_load 16 0 a (omega only)) refl
-        (half_pass place 0 _ first_at (omega only) site.allowed) refl (omega only (site.ends, site.sizes))
-        site.words site.stands λ words half.
-        on (goes_vector 17 second (omega only) (is_wide_load 17 16 a (omega only)) refl
-          (half_pass place 16 _ second_at (omega only) site.allowed) refl
-          (omega only (site.ends, site.sizes)) words half λ _ last.
-          done (LoadWide a) to s 0 tt (refl, refl) (omega only site.ends)
+      wide_steps (LoadWide a) a pc to s now 0x3CC00000 16 17 0 [] (sym (append-nil _)) refl fits site.allowed.is_low site
+        λ base low high pc code other now means numbers it words.
+        let place = effective a s in
+        let first = Execute.load 16 (Execute.access_address Arm64.Decode.unscaled base low now.registers) now.bytes in
+        let second = Execute.load 16 (Execute.access_address Arm64.Decode.unscaled base high now.registers) now.bytes in
+        let first_is : first ≡ load 16 place s.bytes =
+          reads_half it.low_at it.stands.bytes ∙ ap (λ at. load 16 at s.bytes) (add-zero place) in
+        let second_is : second ≡ load 16 (place + 16) s.bytes = reads_half it.high_at it.stands.bytes in
+        goes_vector 16 first (omega only) (means.0 ∙ load_q 16 base low (omega only numbers)) refl
+          (half_pass place 0 _ it.low_at (omega only) site.allowed) refl (omega only it.sizes) words it.stands λ words half.
+        on (goes_vector 17 second (omega only) (means.1 ∙ load_q 17 base high (omega only numbers)) refl
+          (half_pass place 16 _ it.high_at (omega only) site.allowed) refl (omega only it.sizes) words half λ _ last.
+          done (LoadWide a) to s 0 tt (refl, refl) (omega only it.sizes)
             (wide_is s (joined first_is second_is (load-lt 16 place s.bytes) (load-lt 16 (place + 16) s.bytes)
                 ∙ sym (both_loads place s.bytes)) last))
 
   pub does_store_wide : (a : Address) (pc to : ℕ) (s : Core) (now : Cpu Registers)
-      → IsI32 a.offset × (is_near_wide a ≡ true)
+      → IsI32 a.offset
       → Site image readable writable (StoreWide a) pc to s now
       → Does (StoreWide a) to s now
-  does_store_wide a pc to s now fits site = by_words site.words
+  does_store_wide a pc to s now fits site =
+      wide_steps (StoreWide a) a pc to s now 0x3C800000 16 17 0 [] (sym (append-nil _)) refl fits site.allowed.is_low site
+        stores
     where
       place : ℕ
       place = effective a s
 
-      address : (ahead : ℕ) → ℕ
-      address ahead =
-          Execute.access_address Arm64.Decode.unscaled (number a.base) ((low_bits a.offset + ahead) % 2 ^ 9)
-            now.registers
-
-      at : (ahead : ℕ) → ahead ≤ 16 → address ahead ≡ place + ahead
-      at ahead is_ahead = wide_address a ahead fits.0 fits.1 is_ahead site.allowed.is_low site.stands
-
-      by_words : HasWords image pc (words_of (StoreWide a)) → Does (StoreWide a) to s now
-      by_words (Steps.then first (Steps.then second _)) =
-          let low = vector now.registers 16 in
-          let high = vector now.registers 17 in
-          let bytes = Execute.stored 16 (address 0) low now.bytes in
+      stores : Continues (StoreWide a) a to s 0x3C800000 16 17 0 []
+      stores base low high pc code other now means numbers it (Steps.then first (Steps.then second _)) =
+          let low_half = vector now.registers 16 in
+          let high_half = vector now.registers 17 in
+          let bytes = Execute.stored 16 (Execute.access_address Arm64.Decode.unscaled base low now.registers) low_half now.bytes in
           let next : Cpu Registers =
             record { registers = with_pc (wrap (now.registers.pc + 4)) now.registers; bytes = bytes } in
-          let here = site.stands.is_at in
-          let next_at : wrap (now.registers.pc + 4) ≡ pc + 4 = omega only (here, site.ends, site.sizes) in
-          first_step (word_at here first) (omega only (here, site.sizes)) (is_wide_store 16 0 a (omega only)) refl
-            (half_pass place 0 _ (at 0 (omega only)) (omega only) site.allowed)
-            (on (first_step {now = next} (word_at next_at second) (omega only (next_at, site.sizes))
-              (is_wide_store 17 16 a (omega only)) refl
-              (half_pass place 16 _ (at 16 (omega only)) (omega only) site.allowed)
+          let here = it.stands.is_at in
+          let next_at : wrap (now.registers.pc + 4) ≡ pc + 4 = omega only (here, it.sizes) in
+          first_step (word_at here first) (omega only (here, it.sizes)) (means.0 ∙ store_q 16 base low (omega only numbers)) refl
+            (half_pass place 0 _ it.low_at (omega only) site.allowed)
+            (on (first_step {now = next} (word_at next_at second) (omega only (next_at, it.sizes))
+              (means.1 ∙ store_q 17 base high (omega only numbers)) refl
+              (half_pass place 16 _ it.high_at (omega only) site.allowed)
               (done (StoreWide a) to s 0 tt (refl, refl) refl (record {
-                is_at = omega only (next_at, site.ends, site.sizes);
-                register = site.stands.register;
-                xmm = site.stands.xmm;
-                wide = site.stands.wide;
-                flags = site.stands.flags;
-                bytes = both_stored low high s.wide place (at 0 (omega only)) (at 16 (omega only))
-                    (omega only, site.stands.wide)
-                    site.stands.bytes;
+                is_at = omega only (next_at, it.sizes);
+                register = it.stands.register;
+                xmm = it.stands.xmm;
+                wide = it.stands.wide;
+                flags = it.stands.flags;
+                bytes = both_stored low_half high_half s.wide place it.low_at it.high_at (omega only, it.stands.wide)
+                    it.stands.bytes;
               }))))
 
   pub does_equal_wide : (a : Address) (pc to : ℕ) (s : Core) (now : Cpu Registers)
-      → IsI32 a.offset × (is_near_wide a ≡ true)
+      → IsI32 a.offset
       → Site image readable writable (EqualWide a) pc to s now
       → Does (EqualWide a) to s now
   does_equal_wide a pc to s now fits site =
-      let place = effective a s in
-      let address = λ (ahead : ℕ).
-        Execute.access_address Arm64.Decode.unscaled (number a.base) ((low_bits a.offset + ahead) % 2 ^ 9)
-          now.registers in
-      let first_at : address 0 ≡ place + 0 =
-        wide_address a 0 fits.0 fits.1 (omega only) site.allowed.is_low site.stands in
-      let second_at : address 16 ≡ place + 16 =
-        wide_address a 16 fits.0 fits.1 (omega only) site.allowed.is_low site.stands in
-      let first = Execute.load 16 (address 0) now.bytes in
-      let second = Execute.load 16 (address 16) now.bytes in
-      let first_is : first ≡ load 16 place s.bytes =
-        reads_half first_at site.stands.bytes ∙ ap (λ at. load 16 at s.bytes) (add-zero place) in
-      let second_is : second ≡ load 16 (place + 16) s.bytes = reads_half second_at site.stands.bytes in
-      let low = same_halves (vector now.registers 16) (first % 2 ^ 128) in
-      let high = same_halves (vector now.registers 17) (second % 2 ^ 128) in
-      goes_vector 18 first (omega only) (is_wide_load 18 0 a (omega only)) refl
-        (half_pass place 0 _ first_at (omega only) site.allowed) refl (omega only (site.ends, site.sizes))
-        site.words site.stands λ words stands.
-        on (goes_vector 19 second (omega only) (is_wide_load 19 16 a (omega only)) refl
-          (half_pass place 16 _ second_at (omega only) site.allowed) refl
-          (omega only (site.ends, site.sizes)) words stands λ words stands.
-          on (goes_vector 16 low (omega only) (is_cmeq 16 16 18 (omega only)) refl tt refl
-            (omega only (site.ends, site.sizes)) words stands λ words stands.
-            on (goes_vector 17 high (omega only) (is_cmeq 17 17 19 (omega only)) refl tt refl
-              (omega only (site.ends, site.sizes)) words stands λ _ last.
-              done (EqualWide a) to s 0 tt (refl, refl) (omega only site.ends)
-                (wide_is s
-                  (compared_halves first_is second_is (load-lt 16 place s.bytes)
-                      (load-lt 16 (place + 16) s.bytes) site.stands.wide
-                    ∙ ap (Small.same_quarters s.wide) (sym (both_loads place s.bytes)))
-                  last))))
+      wide_steps (EqualWide a) a pc to s now 0x3CC00000 18 19 8
+        [ three_registers 0x6EE08C00 16 16 18, three_registers 0x6EE08C00 17 17 19 ] refl refl fits site.allowed.is_low site
+        λ base low high pc code other now means numbers it words.
+        let place = effective a s in
+        let first = Execute.load 16 (Execute.access_address Arm64.Decode.unscaled base low now.registers) now.bytes in
+        let second = Execute.load 16 (Execute.access_address Arm64.Decode.unscaled base high now.registers) now.bytes in
+        let first_is : first ≡ load 16 place s.bytes =
+          reads_half it.low_at it.stands.bytes ∙ ap (λ at. load 16 at s.bytes) (add-zero place) in
+        let second_is : second ≡ load 16 (place + 16) s.bytes = reads_half it.high_at it.stands.bytes in
+        let low_same = same_halves (vector now.registers 16) (first % 2 ^ 128) in
+        let high_same = same_halves (vector now.registers 17) (second % 2 ^ 128) in
+        goes_vector 18 first (omega only) (means.0 ∙ load_q 18 base low (omega only numbers)) refl
+          (half_pass place 0 _ it.low_at (omega only) site.allowed) refl (omega only it.sizes) words it.stands λ words stands.
+        on (goes_vector 19 second (omega only) (means.1 ∙ load_q 19 base high (omega only numbers)) refl
+          (half_pass place 16 _ it.high_at (omega only) site.allowed) refl (omega only it.sizes) words stands λ words stands.
+        on (goes_vector 16 low_same (omega only) (is_cmeq 16 16 18 (omega only)) refl tt refl (omega only it.sizes)
+          words stands λ words stands.
+        on (goes_vector 17 high_same (omega only) (is_cmeq 17 17 19 (omega only)) refl tt refl (omega only it.sizes)
+          words stands λ _ last.
+        done (EqualWide a) to s 0 tt (refl, refl) (omega only it.sizes)
+          (wide_is s
+            (compared_halves first_is second_is (load-lt 16 place s.bytes)
+                (load-lt 16 (place + 16) s.bytes) it.stands.wide
+              ∙ ap (Small.same_quarters s.wide) (sym (both_loads place s.bytes)))
+            last))))
 
   -- ## Four signs
 

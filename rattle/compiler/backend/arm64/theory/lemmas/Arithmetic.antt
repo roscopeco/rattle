@@ -19,10 +19,11 @@ from Rattle.arm64_theory.specs.Lemmas.Steps use
     reads_register, register-lt, then, word_at, writes_aside
 from Rattle.assembler.specs.Encoding use
     FitsTypes, IsI32, SourceFitsTypes, alu_words, condition_code, constant_words, number,
-    sign_extended, source_words, three_registers, supports, supports_source, words_of
+    sign_extended, source_words, three_registers, supports, words_of
+from Rattle.assembler.specs.Lemmas.Words use few_access
 from Rattle.assembler.specs.Follows use Allows, HasExecuted, Runs
 from Rattle.assembler.specs.Instructions use
-    AboveOrEqual, Adc, Add, Address, Below, Alu, AluOp, And, Cmp, Condition, Equal, GreaterOrEqual, Imm, Imul, Instruction, Lea, Less, Mov, MovAbs, NoParity,
+    Bits64,    AboveOrEqual, Adc, Add, Address, Below, Alu, AluOp, And, Cmp, Condition, Equal, GreaterOrEqual, Imm, Imul, Instruction, Lea, Less, Mov, MovAbs, NoParity,
     NotEqual, Or, Parity,
     Register, Sbb, Source, Sub, Xor
 use Rattle.assembler.specs.Machine as Small
@@ -238,12 +239,13 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
 
 -- ## Two operands
 
-some_words : (from : Source) → (0 < length (source_words from)) × (length (source_words from) ≤ 4)
+some_words : (from : Source) → (0 < length (source_words from)) × (length (source_words from) ≤ 6)
 some_words (Source.Reg _) = (omega, omega)
+some_words (Source.Mem a) = few_access 0x38400000 Bits64 17 a
 some_words _ = (omega, omega)
 
 abbrev pub source_fits : Source → Type 0
-source_fits from = SourceFitsTypes from × (supports_source from ≡ true)
+source_fits from = SourceFitsTypes from
 
 -- A processor that has the right operand in X17, and one word left.
 pub record Ready (image : Image) (pc : ℕ) (left : List ℕ) (s : Core) (right : ℕ)
@@ -280,7 +282,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       size : to ≡ pc + 4 * length (source_words from) + 4 * length rest
       size = omega only (site.ends, ap length are_words, length-append (source_words from) rest)
 
-      few : (0 < length (source_words from)) × (length (source_words from) ≤ 4)
+      few : (0 < length (source_words from)) × (length (source_words from) ≤ 6)
       few = some_words from
 
   -- ## The operators

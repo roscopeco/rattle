@@ -12,11 +12,12 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.arm64_theory.specs.Lemmas.Arithmetic use does_add, does_cmp, does_lea
 from Rattle.arm64_theory.specs.Lemmas.Control use does_jump_if, does_return
-from Rattle.arm64_theory.specs.Lemmas.Memory use Place, does_move_load, does_store
+from Rattle.arm64_theory.specs.Lemmas.Memory use by_move, by_store, does_access
 from Rattle.arm64_theory.specs.Lemmas.Registers use DoesIn, Site, does_move, does_zero_extend
 from Rattle.arm64_theory.specs.Lemmas.Steps use Goes, HasWords, Stands, ends, no_hole, on, shows, stands, then
-from Rattle.arm64_theory.specs.Lemmas.Follows use few_steps, one_step, placed
-from Rattle.assembler.specs.Encoding use IsI32, is_near_base, number, words_of, xmm_number
+from Rattle.arm64_theory.specs.Lemmas.Follows use few_steps
+from Rattle.assembler.specs.Encoding use
+    IsI32, access_words, address_words, alu_words, is_near_base, memory_word, number, place_word, words_of, xmm_number
 from Rattle.assembler.specs.Follows use
     AllPass, Allows, HasExecuted, HasImage, ReadsImage, Runs, Shows, advances
 from Rattle.assembler.specs.Instructions use
@@ -32,7 +33,7 @@ from RattleLanguage.Bytes use range
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from native.Bool use eqb
 from native.List use length, length-append
-from std.Bool use Bool, false, true
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
@@ -297,6 +298,27 @@ near : (base : Register) (k : ℕ)
     → IsI32 (negsuc k) × (is_near_base (at base (negsuc k)) ≡ true)
 near base k is_small = (record { fits = omega only is_small }, grind_qf only is_small)
 
+near_size : (opcode t : ℕ) (rest : List ℕ) {a : Address}
+    → is_near_base a ≡ true
+    → 4 * length (access_words opcode Bits64 t a ++ rest) ≡ 4 + 4 * length rest
+near_size opcode t rest {a} is_near =
+    ap
+      (λ (b : Bool).
+        4 * length (cond b [ memory_word opcode Bits64 t a ] (address_words a ++ [ place_word opcode Bits64 t ]) ++ rest))
+      is_near
+    ∙ omega only
+
+one_size : (opcode t : ℕ) {a : Address} → is_near_base a ≡ true → 4 * length (access_words opcode Bits64 t a) ≡ 4
+one_size opcode t {a} is_near =
+    ap (λ (b : Bool). 4 * length (cond b [ memory_word opcode Bits64 t a ] (address_words a ++ [ place_word opcode Bits64 t ])))
+      is_near
+
+at_size : {image : Image} {pc m n : ℕ} {rest : List Instruction} {s : Core} {next : Cpu Registers}
+    → m ≡ n
+    → At image (pc + m) rest s next
+    → At image (pc + n) rest s next
+at_size {image} {pc} {rest = rest} {s} {next} same there = subst (λ size. At image (pc + size) rest s next) same there
+
 below : (n k : ℕ) → (k < 2 ^ 31) × (suc k ≤ n) × (n < 2 ^ 64)
     → (n + immediate_word (negsuc k)) % 2 ^ 64 ≡ n - suc k
 below n k fits = omega only fits
@@ -403,12 +425,12 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
         let address = frame_place k place it sizes in
         go (Mov Rax (Mem (at Rbp (negsuc k)))) rest (λ _. refl) refl tt (may _ place address inside).0
           (λ to site.
-            one_step (Mov Rax (Mem (at Rbp (negsuc k)))) to s (does_move_load Rax (at Rbp (negsuc k)) pc to s now (near Rbp k (omega only sizes)) (placed site refl)))
+            few_steps (Mov Rax (Mem (at Rbp (negsuc k)))) to s (does_access (Mov Rax (Mem (at Rbp (negsuc k)))) (at Rbp (negsuc k)) pc to s now (by_move Rax (at Rbp (negsuc k))) (near Rbp k (omega only sizes)).0 site))
           here λ next there.
             others _ next
               (same_ax (ap (λ at. load 8 at s.bytes) address ∙ ap (load 8 place) it.bytes_are ∙ is_value)
                 (sets_ax _ it))
-              there
+              (at_size (one_size 0x38400000 0 {a = at Rbp (negsuc k)} (near Rbp k (omega only sizes)).1) there)
 
     adds_ax : (k place value : ℕ)
         → (bp ≡ place + suc k) × (bp < 2 ^ 47) × (k < 256)
@@ -421,10 +443,11 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
         go (Alu Add Rax (Mem (at Rbp (negsuc k)))) rest (λ _. refl) refl tt (may _ place address inside).0
           (λ to site.
             few_steps (Alu Add Rax (Mem (at Rbp (negsuc k)))) to s (
-              does_add Rax (Mem (at Rbp (negsuc k))) pc to s now (near Rbp k (omega only sizes)) site))
+              does_add Rax (Mem (at Rbp (negsuc k))) pc to s now (near Rbp k (omega only sizes)).0 site))
           here λ next there.
             others _ next
-              (with_flags_too (same_ax (summed k place address it ∙ is_value) (sets_ax _ it))) there
+              (with_flags_too (same_ax (summed k place address it ∙ is_value) (sets_ax _ it)))
+              (at_size (near_size 0x38400000 17 (alu_words Add 0) {a = at Rbp (negsuc k)} (near Rbp k (omega only sizes)).1) there)
       where
         summed : {s : Core} (k place : ℕ)
             → effective (at Rbp (negsuc k)) s ≡ place
@@ -442,7 +465,7 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
         let address = frame_place k place it sizes in
         go (Store Bits64 (at Rbp (negsuc k)) Rax) rest (λ _. refl) refl tt (may _ place address inside).1
           (λ to site.
-            one_step (Store Bits64 (at Rbp (negsuc k)) Rax) to s (does_store Bits64 (at Rbp (negsuc k)) Rax pc to s now (near Rbp k (omega only sizes)) (placed site refl)))
+            few_steps (Store Bits64 (at Rbp (negsuc k)) Rax) to s (does_access (Store Bits64 (at Rbp (negsuc k)) Rax) (at Rbp (negsuc k)) pc to s now (by_store Bits64 (at Rbp (negsuc k)) Rax) (near Rbp k (omega only sizes)).0 site))
           here λ next there.
             others _ next
               (record {
@@ -450,7 +473,7 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
                 limit_is = it.limit_is;
                 bytes_are = rw (address, it.ax_is, it.bytes_are) refl;
               })
-              there
+              (at_size (one_size 0x38000000 0 {a = at Rbp (negsuc k)} (near Rbp k (omega only sizes)).1) there)
 
     extends_ax : Rest (pc + 4) rest sp bp (ax % 2 ^ 8) bytes
         → Rest pc (ZeroExtend Rax Bits8 ∷ rest) sp bp ax bytes
@@ -503,8 +526,7 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
             go (Mov Rbp (Mem (at Rbp (pos 0)))) rest (λ _. refl) refl tt
               (may _ bp address (omega only (is_top, room))).0
               (λ to site.
-                one_step (Mov Rbp (Mem (at Rbp (pos 0)))) to s (does_move_load Rbp (at Rbp (pos 0)) (pc + 20) to s now
-                  (record { fits = omega only }, refl) (placed site refl)))
+                few_steps (Mov Rbp (Mem (at Rbp (pos 0)))) to s (does_access (Mov Rbp (Mem (at Rbp (pos 0)))) (at Rbp (pos 0)) (pc + 20) to s now (by_move Rbp (at Rbp (pos 0))) (record { fits = omega only }) site))
               here λ next there.
                 others _ next
                   (subst (λ new. known (set_register Rbp (load 8 (effective (at Rbp (pos 0)) s) s.bytes) s) stack new ax bytes)
@@ -606,8 +628,7 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
       go (Store Bits64 (at Rsp (negsuc 7)) Rbp) _ (λ _. refl) refl tt
         (may _ (stack - 8) place (omega only room)).1
         (λ to site.
-          one_step (Store Bits64 (at Rsp (negsuc 7)) Rbp) to s (does_store Bits64 (at Rsp (negsuc 7)) Rbp start.registers.pc to s start (near Rsp 7 (omega only))
-            (placed site refl)))
+          few_steps (Store Bits64 (at Rsp (negsuc 7)) Rbp) to s (does_access (Store Bits64 (at Rsp (negsuc 7)) Rbp) (at Rsp (negsuc 7)) start.registers.pc to s start (by_store Bits64 (at Rsp (negsuc 7)) Rbp) (near Rsp 7 (omega only)).0 site))
         begins
         λ after_store there.
       let s1 = set_bytes 8 (effective (at Rsp (negsuc 7)) s) (s.register Rbp) s in
@@ -630,7 +651,7 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
       go (Alu Cmp Rax (Reg R15)) _ (λ _. refl) refl tt tt
         (λ to site.
           few_steps (Alu Cmp Rax (Reg R15)) to s3
-            (does_cmp Rax (Reg R15) (start.registers.pc + 4 + 20 + 20) to s3 after_end (tt, refl) site))
+            (does_cmp Rax (Reg R15) (start.registers.pc + 4 + 20 + 20) to s3 after_end tt site))
         there
         λ after_test there.
       let bp_is : effective (at Rsp (negsuc 7)) s1 ≡ stack - 8 = rw called.stack_is (omega only room) in

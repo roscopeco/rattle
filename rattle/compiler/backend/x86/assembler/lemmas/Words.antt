@@ -1,18 +1,20 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- Every instruction has at least one word, and at most 11.
+-- Every instruction has at least one word, and at most 15.
 
 from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.assembler.specs.Encoding use
-    alu_words, code_bytes, double_bit, float_words, xmm_number, encode, number, relative_opcode, relative_words, source_words,
+    access_words, address_words, alu_words, code_bytes, is_near_base, is_near_wide, memory_word, place_word, wide_access,
+    wide_place, wide_word, double_bit, float_words, xmm_number, encode, number, relative_opcode, relative_words, source_words,
     three_registers, words_of
 from Rattle.assembler.specs.Instructions use
-    Alu, AluOp, Bits, Float, FloatOp, FloatToFloat, FromXmm, Imul, Instruction, Jump, Locked, LockedOp, Mov, Or, Popcnt, Reg, Relative, RelativeOp, Single, Source, TiesEven
+    Address, Alu, AluOp, Bits, Bits64, EqualWide, Load, LoadWide, Mem, Store, StoreWide, Width, Float, FloatOp, FloatToFloat, FromXmm, Imul, Instruction, Jump, Locked, LockedOp, Mov, Or, Popcnt, Reg, Relative, RelativeOp, Single, Source, TiesEven
 from Rattle.object.specs.Code use little_endian
 from Rattle.object.specs.Lemmas.Relocate use length-little_endian
 from native.List use length, length-append
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, ◌≡◌
 
 pub length-words : (words : List ℕ) → length (code_bytes words) ≡ 4 * length words
@@ -22,8 +24,31 @@ length-words (word ∷ rest) =
     omega only (length-words rest, length-append (little_endian 4 word) (code_bytes rest),
       length-little_endian 4 word)
 
-few_source : (from : Source) → length (source_words from) ≤ 4
+pub few_access : (opcode : ℕ) (w : Width) (t : ℕ) (a : Address)
+    → (0 < length (access_words opcode w t a)) × (length (access_words opcode w t a) ≤ 6)
+few_access opcode w t a = by_near (is_near_base a)
+  where
+    by_near : (b : Bool)
+        → let words = cond b [ memory_word opcode w t a ] (address_words a ++ [ place_word opcode w t ]) in
+          (0 < length words) × (length words ≤ 6)
+    by_near true = (omega, omega)
+    by_near false = (omega, omega)
+
+few_wide : (opcode first second : ℕ) (a : Address)
+    → (0 < length (wide_access opcode first second a)) × (length (wide_access opcode first second a) ≤ 7)
+few_wide opcode first second a = by_near (is_near_wide a)
+  where
+    by_near : (b : Bool)
+        → let words =
+            cond b [ wide_word opcode first 0 a, wide_word opcode second 16 a ]
+              (address_words a ++ [ wide_place opcode first 0, wide_place opcode second 16 ]) in
+          (0 < length words) × (length words ≤ 7)
+    by_near true = (omega, omega)
+    by_near false = (omega, omega)
+
+few_source : (from : Source) → length (source_words from) ≤ 6
 few_source (Reg _) = omega
+few_source (Mem a) = (few_access 0x38400000 Bits64 17 a).1
 few_source _ = omega
 
 few_relative : (op : RelativeOp) → length (relative_words op) ≤ 5
@@ -43,6 +68,14 @@ one_float _ _ _ _ = (omega, omega)
 
 pub few_words : (i : Instruction) → (0 < length (words_of i)) × (length (words_of i) ≤ 15)
 few_words (Mov _ (Reg _)) = (omega, omega)
+few_words (Mov r (Mem a)) = omega only (few_access 0x38400000 Bits64 (number r) a)
+few_words (Load r w a) = omega only (few_access 0x38400000 w (number r) a)
+few_words (Store w a r) = omega only (few_access 0x38000000 w (number r) a)
+few_words (LoadWide a) = omega only (few_wide 0x3CC00000 16 17 a)
+few_words (StoreWide a) = omega only (few_wide 0x3C800000 16 17 a)
+few_words (EqualWide a) = omega only (few_wide 0x3CC00000 18 19 a,
+    length-append (wide_access 0x3CC00000 18 19 a)
+      [ three_registers 0x6EE08C00 16 16 18, three_registers 0x6EE08C00 17 17 19 ])
 few_words (Alu op r (Reg from)) = omega only (few_alu op (number r))
 few_words (Alu op r from) = omega only (few_alu op (number r), few_source from,
     length-append (source_words from) (alu_words op (number r)))

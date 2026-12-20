@@ -13,9 +13,9 @@ from Rattle.arm64_theory.specs.Lemmas.Vectors use at_end
 from Rattle.arm64_theory.specs.Lemmas.Decoding use
     is_add, is_add_update, is_compare_swap, is_expected, is_movk, is_movz, is_subs, is_swap, number-lt, size_for
 from Rattle.arm64_theory.specs.Lemmas.Memory use
-    DoesAtOnce, Place, does_load, does_move_load, does_store, same_count
+    DoesAtOnce, IsAccess, by_load, by_move, by_store, does_near, does_there, near_or_far, same_count
 from Rattle.arm64_theory.specs.Lemmas.Registers use sets
-from Rattle.arm64_theory.specs.Lemmas.Operands use immediate_is, moves_on, same_load, same_store, scratch_isn't_ours
+from Rattle.arm64_theory.specs.Lemmas.Operands use added, immediate_is, moves_on, same_load, same_store, scratch_isn't_ours
 use Rattle.arm64_theory.specs.Lemmas.Steps
 from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, Stands, ends, forgets_flags, goes_one_way, is_no_hole, may_run, no_hole, reads_register, register-lt, shows, stands, word_at
 from Rattle.assembler.specs.Encoding use FitsTypes, InRange, IsI32, address_words, atomic_word, condition_code, last_bit, number, sign_extended, three_registers, words_of
@@ -29,15 +29,9 @@ from native.Bool use eqb
 from native.List use length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
 from std.Option use none, some
 from std.Path use ap, fun_ext, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
-
-added : {base offset n word : ℕ}
-    → base ≡ word
-    → offset ≡ n
-    → {immediate : ℕ} → n ≡ immediate
-    → wrap (total base (offset % 2 ^ 64) 0) % 2 ^ 64 ≡ Small.wrap (word + immediate)
-added first second third = rw (first, second, third) (omega only)
 
 built : (n : ℕ)
     → n < 2 ^ 64
@@ -353,6 +347,30 @@ at_once i to s does =
       (may, λ after went.
         let (result, gives, shown, same_bytes) = goes after went in (result, gives, same_bytes, settles shown))
 
+makes_one : (image : Image) (access : Access) (i : Instruction) (a : Address) {own : List ℕ} (pc to : ℕ) (s : Core)
+    (registers : Registers)
+    → IsAccess i a own
+    → IsI32 a.offset
+    → HasWords image pc (words_of i)
+    → to ≡ pc + 4 * length (words_of i)
+    → (pc % 4 ≡ 0) × (to < 2 ^ 47)
+    → Shows arm64_chip registers pc s
+    → Quietly arm64_chip image (MakesAccess arm64_chip image access i to s) registers
+makes_one image access i a pc to s registers is_access fits words is_end sizes shown =
+    elim (near_or_far is_access words is_end) [
+      | inl (is_near, word, is_end) ↦ at_once i to s λ bytes allowed.
+          does_near {rights = atomic access} pc to (record s { bytes = bytes }) (record { registers = registers; bytes = bytes })
+            is_access (fits, is_near) word (omega only (is_end, sizes)) allowed (with_memory bytes (stands shown))
+      | inr (words, is_end) ↦
+        quiet_address a fits (omega only (is_end, sizes)) words (stands shown) λ next last is_last words old address.
+          at_once i to s λ bytes allowed.
+            does_there {rights = atomic access} last to (record s { bytes = bytes }) (record { registers = next; bytes = bytes })
+              is_access (first_word words) (omega only (is_end, is_last, sizes)) allowed (with_memory bytes old) address
+    ]
+  where
+    first_word : {at word : ℕ} {rest : List ℕ} → HasWords image at (word ∷ rest) → HasWord image at word
+    first_word (Steps.then word _) = word
+
 pub makes_access : (image : Image) (access : Access) (i : Instruction) (pc to : ℕ) (s : Core)
     (registers : Registers)
     → InRange i
@@ -363,29 +381,11 @@ pub makes_access : (image : Image) (access : Access) (i : Instruction) (pc to : 
     → Suits (atomic access) i
     → Quietly arm64_chip image (MakesAccess arm64_chip image access i to s) registers
 makes_access image access (Mov r (Mem a)) pc to s registers fits words is_end sizes shown _ =
-    at_once (Mov r (Mem a)) to s λ bytes allowed. does_move_load {rights = atomic access} r a pc to (record s { bytes = bytes }) _ fits (record {
-      words = words;
-      ends = is_end;
-      sizes = sizes;
-      allowed = allowed;
-      stands = with_memory bytes (stands shown);
-    })
+    makes_one image access (Mov r (Mem a)) a pc to s registers (by_move r a) fits.0 words is_end sizes shown
 makes_access image access (Load r w a) pc to s registers fits words is_end sizes shown _ =
-    at_once (Load r w a) to s λ bytes allowed. does_load {rights = atomic access} r w a pc to (record s { bytes = bytes }) _ fits (record {
-      words = words;
-      ends = is_end;
-      sizes = sizes;
-      allowed = allowed;
-      stands = with_memory bytes (stands shown);
-    })
+    makes_one image access (Load r w a) a pc to s registers (by_load r w a) fits.0 words is_end sizes shown
 makes_access image access (Store w a r) pc to s registers fits words is_end sizes shown _ =
-    at_once (Store w a r) to s λ bytes allowed. does_store {rights = atomic access} w a r pc to (record s { bytes = bytes }) _ fits (record {
-      words = words;
-      ends = is_end;
-      sizes = sizes;
-      allowed = allowed;
-      stands = with_memory bytes (stands shown);
-    })
+    makes_one image access (Store w a r) a pc to s registers (by_store w a r) fits.0 words is_end sizes shown
 makes_access image access (Locked LockedOp.Swap w a r) pc to s registers fits words is_end sizes shown _ =
     quiet_address a fits.0 (omega only (is_end, sizes)) words (stands shown)
       λ next last is_last words old address.

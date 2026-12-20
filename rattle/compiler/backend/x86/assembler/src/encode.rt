@@ -36,36 +36,25 @@ pub fn encode(out: &mut Vec<u8>, instruction: Instruction) -> bool
 {
     match instruction {
         Mov(r, Reg(from)) => move_word(out, number(r), number(from)),
-        Mov(r, Mem(from)) => {
-            word(out, memory_word(0x3840_0000, Bits64, number(r), from));
-            return is_near_base(from);
-        }
+        Mov(r, Mem(from)) => access(out, 0x3840_0000, Bits64, number(r), from),
         Mov(r, Imm(n)) => constant(out, number(r), sign_extended(n)),
         MovAbs(r, n) => constant(out, number(r), n),
         Lea(r, address) => {
             constant(out, X16, sign_extended(address.offset));
             word(out, three_registers(0x8B00_0000, number(r), number(address.base), X16));
         }
-        Load(r, width, from) => {
-            word(out, memory_word(0x3840_0000, width, number(r), from));
-            return is_near_base(from);
-        }
-        Store(width, to, r) => {
-            word(out, memory_word(0x3800_0000, width, number(r), to));
-            return is_near_base(to);
-        }
+        Load(r, width, from) => access(out, 0x3840_0000, width, number(r), from),
+        Store(width, to, r) => access(out, 0x3800_0000, width, number(r), to),
         ZeroExtend(r, width) => extension(out, 0xD340_0000, width, number(r)),
         SignExtend(r, width) => extension(out, 0x9340_0000, width, number(r)),
 
         Alu(op, r, from) => {
-            let is_near = source(out, from);
+            source(out, from);
             alu(out, op, number(r));
-            return is_near;
         }
         Imul(r, from) => {
-            let is_near = source(out, from);
+            source(out, from);
             word(out, three_registers(0x9B00_7C00, number(r), number(r), X17));
-            return is_near;
         }
         Shift(op, r) => word(out, three_registers(shift_opcode(op), number(r), number(r), 1)),
         Cmov(condition, r, from) => {
@@ -167,22 +156,12 @@ pub fn encode(out: &mut Vec<u8>, instruction: Instruction) -> bool
             word(out, three_registers(0x1E22_C000, xmm_number(x), xmm_number(y), 0));
         }
 
-        LoadWide(from) => {
-            word(out, wide_word(0x3CC0_0000, 16, 0, from));
-            word(out, wide_word(0x3CC0_0000, 17, 16, from));
-            return is_near_wide(from);
-        }
-        StoreWide(to) => {
-            word(out, wide_word(0x3C80_0000, 16, 0, to));
-            word(out, wide_word(0x3C80_0000, 17, 16, to));
-            return is_near_wide(to);
-        }
+        LoadWide(from) => wide_access(out, 0x3CC0_0000, 16, 17, from),
+        StoreWide(to) => wide_access(out, 0x3C80_0000, 16, 17, to),
         EqualWide(with) => {
-            word(out, wide_word(0x3CC0_0000, 18, 0, with));
-            word(out, wide_word(0x3CC0_0000, 19, 16, with));
+            wide_access(out, 0x3CC0_0000, 18, 19, with);
             word(out, three_registers(0x6EE0_8C00, 16, 16, 18));
             word(out, three_registers(0x6EE0_8C00, 17, 17, 19));
-            return is_near_wide(with);
         }
         SignsWide(r) => signs_wide(out, number(r)),
         SpreadWide(x) => {
@@ -217,19 +196,41 @@ pub fn encode(out: &mut Vec<u8>, instruction: Instruction) -> bool
 }
 
 /// Puts an operand in X17.
-fn source(out: &mut Vec<u8>, from: Source) -> bool
-    ensures bytes { out.new ≡ out.old ++ spec.code_bytes (spec.source_words from) }
-    ensures near { result ≡ spec.supports_source from }
+fn source(out: &mut Vec<u8>, from: Source)
+    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.source_words from) }
 {
     match from {
         Reg(r) => move_word(out, X17, number(r)),
-        Mem(address) => {
-            word(out, memory_word(0x3840_0000, Bits64, X17, address));
-            return is_near_base(address);
-        }
+        Mem(address) => access(out, 0x3840_0000, Bits64, X17, address),
         Imm(n) => constant(out, X17, sign_extended(n)),
     }
-    true
+}
+
+/// A load or a store. The opcode is the one for bytes.
+fn access(out: &mut Vec<u8>, opcode: u32, width: Width, t: u8, at: Address)
+    requires { (opcode ≤ 0x38400000) × (t < 32) }
+    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.access_words opcode width t at) }
+{
+    if is_near_base(at) {
+        word(out, memory_word(opcode, width, t, at));
+    } else {
+        address(out, at);
+        word(out, opcode + size_code(width) as u32 * 0x4000_0000 + 512 + t as u32);
+    }
+}
+
+fn wide_access(out: &mut Vec<u8>, opcode: u32, first: u8, second: u8, at: Address)
+    requires { (opcode ≤ 0x3CC00000) × (first < 32) × (second < 32) }
+    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.wide_access opcode first second at) }
+{
+    if is_near_wide(at) {
+        word(out, wide_word(opcode, first, 0, at));
+        word(out, wide_word(opcode, second, 16, at));
+    } else {
+        address(out, at);
+        word(out, opcode + 512 + first as u32);
+        word(out, opcode + 65536 + 512 + second as u32);
+    }
 }
 
 /// The right operand is in X17.
