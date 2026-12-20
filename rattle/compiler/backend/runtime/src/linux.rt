@@ -48,7 +48,7 @@ pub const SIGNAL_SET_BYTES: i32 = 8;
 /// `rax`, and overwrites `rcx` and `r11`.
 pub fn call(asm: &mut Assembler, number: u16)
     ensures appends { Appends asm.old asm.new (spec.Calls number) }
-    ensures settles { SettlesWithin asm.old asm.new 32 }
+    ensures settles { SettlesWithin asm.old asm.new 128 }
 {
     asm.emit(Mov(Rax, Imm(number as i32)));
     asm.emit(Syscall);
@@ -58,7 +58,7 @@ pub fn call(asm: &mut Assembler, number: u16)
 pub fn jump_if_failed(asm: &mut Assembler, label: Label)
     requires { IsMade asm.old label }
     ensures appends { Appends asm.old asm.new (spec.JumpsIfFailed label) }
-    ensures settles { SettlesWithin asm.old asm.new 32 }
+    ensures settles { SettlesWithin asm.old asm.new 128 }
 {
     asm.emit(Alu(AluOp::Cmp, Rax, Imm(0)));
     asm.jump(RelativeOp::JumpIf(Condition::Less), label);

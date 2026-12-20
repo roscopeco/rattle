@@ -68,7 +68,7 @@ impl Hole {
 
     fn fill(&self, asm: &mut Assembler)
         ensures appends { Appends asm.old asm.new (spec.FillsHole self.now) }
-        ensures settles { SettlesWithin asm.old asm.new 64 }
+        ensures settles { SettlesWithin asm.old asm.new 256 }
     {
         let (id, offset, slot) = (self.id, self.offset as i32, self.slot as i32);
         asm.refer(LoadAddress(Rsi), Symbol::Shortcut(id));
@@ -135,7 +135,7 @@ impl Fills {
 
 fn start_all(asm: &mut Assembler, ids: &[ItemId])
     ensures appends { Appends asm.old asm.new (spec.StartsItems ids.now) }
-    ensures settles { SettlesWithin asm.old asm.new (64 * length ids.now) }
+    ensures settles { SettlesWithin asm.old asm.new (256 * length ids.now) }
 {
     for id in ids {
         start(asm, *id);
@@ -144,7 +144,7 @@ fn start_all(asm: &mut Assembler, ids: &[ItemId])
 
 fn start(asm: &mut Assembler, id: ItemId)
     ensures appends { Appends asm.old asm.new (spec.StartsItem id) }
-    ensures settles { SettlesWithin asm.old asm.new 64 }
+    ensures settles { SettlesWithin asm.old asm.new 256 }
 {
     asm.refer(LoadAddress(Rsi), Symbol::Shortcut(id));
     asm.refer(LoadAddress(Rdi), Symbol::Recipe(id));
@@ -153,7 +153,7 @@ fn start(asm: &mut Assembler, id: ItemId)
 
 fn fill_all(asm: &mut Assembler, holes: &[Hole])
     ensures appends { Appends asm.old asm.new (spec.FillsHoles holes.now) }
-    ensures settles { SettlesWithin asm.old asm.new (64 * length holes.now) }
+    ensures settles { SettlesWithin asm.old asm.new (256 * length holes.now) }
 {
     for hole in holes {
         hole.fill(asm);

@@ -289,7 +289,7 @@ fn system_call(name: &str, number: u16, narrow: u8) -> Definition
 
 fn clear_if_odd(asm: &mut Assembler, bits: u8, register: Register)
     ensures appends { Appends asm.old asm.new (ClearsIfOdd bits register) }
-    ensures settles { SettlesWithin asm.old asm.new 16 }
+    ensures settles { SettlesWithin asm.old asm.new 64 }
 {
     if bits % 2 == 1 {
         asm.emit(Instruction::ZeroExtend(register, Width::Bits32));

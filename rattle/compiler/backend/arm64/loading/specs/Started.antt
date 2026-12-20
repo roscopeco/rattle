@@ -31,13 +31,17 @@ mod _ (address : Symbol → ℕ) where
   fill_all [] ram = ram
   fill_all (it ∷ rest) ram = fill_all rest (fill_in it ram)
 
+-- Nothing but whole instructions, as an instruction has to lie at a multiple of 4.
+abbrev pub HasWords : List Object → Type 0
+HasWords objects =
+    (it : Definition)
+    → IsIn it (definitions_of objects)
+    → is_code it.contents ≡ true
+    → size_of it.contents % 4 ≡ 0
+
 pub record CanStart (objects : List Object) : Type 0 where
   pub can_link : CanLink objects
-  -- Nothing but whole instructions, as an instruction has to lie at a multiple of 4.
-  pub has_words : (it : Definition)
-      → IsIn it (definitions_of objects)
-      → is_code it.contents ≡ true
-      → size_of it.contents % 4 ≡ 0
+  pub has_words : HasWords objects
   pub tables : ℕ
   pub has_room : 4096 ≤ tables
   pub settings : Definition

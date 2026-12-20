@@ -6,13 +6,17 @@ S=os.path.realpath(os.path.dirname(os.path.abspath(__file__))+'/../../../..'); P
 step,*names=sys.argv[1:]; tree=S+'/rattle'; out=os.environ.get('OUT',P+'/build/proved'); os.makedirs(out,exist_ok=True)
 C={l.split()[0]:l.split()[1:] for l in open(P+'/seed/crates.txt')}
 C['arm64_theory']=['compiler/backend/arm64/theory/src/lib.rt','core','os','access','heap','global','alloc','std','std_lemmas','goal_lemmas','limits','base','object','assembler']
-C['arm64_linking']=['compiler/backend/arm64/linking/src/lib.rt','core','layout','tables','table_linking','table_listings','x64_refinement','x64_backend','object','assembler','arm64_theory','base','mir','std']
+# On this branch the interface's processor is arm64, and nothing rests on the proof about x86's.
+for n in('o3_interface','runtime_theory','x64_linking'): C[n].remove('assembler_theory')
+C['o3_interface'].insert(C['o3_interface'].index('assembler')+1,'arm64_theory')
+C['arm64_linking']=['compiler/backend/arm64/linking/src/lib.rt','core','layout','tables','table_linking','table_listings','x64_refinement','x64_backend','o3_interface','x64_linking','object','assembler','arm64_theory','base','mir','std']
 C['arm64_witness']=['compiler/backend/arm64/witness/src/lib.rt',*C['arm64_linking'][1:-3],'arm64_linking','base','mir','std']
 C['arm64_loading']=['compiler/backend/arm64/loading/src/lib.rt',*C['arm64_linking'][1:-3],'link','arm64_linking','base','mir','std']
+C['codegen'].insert(C['codegen'].index('base'),'arm64_loading')
 libs=[(l.split()[1],l.split()[2]) for l in open(P+'/seed/logic.txt') if l.startswith('FOLDER')]
 b='compiler/backend/'
 libs+=[(n,p+'/src') for n,p in [('RattleBehavior',b+'refinement/behavior'),('RattleInstances',b+'refinement/instances'),('RattleFunction',b+'refinement/function'),('RattleThreads',b+'refinement/threads'),('RattleUsable',b+'abi/layout/usable'),('RattleTables',b+'abi/tables/model'),('RattleTableRuntime',b+'abi/tables/runtime'),('RattleTableAssembly',b+'abi/tables/assembly'),('RattleTableCache',b+'abi/tables/cache'),('RattleLists','compiler/base/lists'),('RattleLemmas','compiler/lemmas'),('Arm64',b+'arm64/model')]]
-libs+=[('X86','../x86-model/x86/antt/X86'),('X86User','../x86-model/x86-user/antt/X86User')]
+libs+=[('X86','../x86-model/x86/antt/X86'),('X86User','../x86-model/x86-user/antt/X86User')]+[('RattleX86'+n.capitalize(),b+'refinement/model/'+n+'/src') for n in('words','arithmetic','floats','decoding','execution','instructions','process')]
 def hashes():
     r=[]
     for n,p in libs:
@@ -29,11 +33,23 @@ def closure(n,s=None):
     return s
 lib='core,os,access,heap,global,alloc,std'
 import re
+# A crate's folder. What is generated has its specs and proofs in the sources.
+def folder(n): return os.path.dirname(os.path.dirname(C[n][0])).removeprefix('build/')
 def unproved(n):
-    f=f'{tree}/{os.path.dirname(os.path.dirname(C[n][0]))}/BUILD.bazel'; m=re.search(r'\n    unproved = \[(.*?)\]',open(f).read(),re.S)
+    f=f'{tree}/{folder(n)}/BUILD.bazel'; m=re.search(r'\n    unproved = \[(.*?)\]',open(f).read(),re.S)
     return [w for x in re.findall(r'"([^"]+)"',m[1]) for w in('--unproved-module',x)] if m else []
+# Upstream's proofs about a process of x86's Linux. They wait for an arm64 one, and nothing here may use them, so
+# they are left out with the lines that name them. `arm64_linking` and `arm64_loading` stand in for what's needed.
+WAITS={'runtime_theory':'*','x64_linking':'Compiled Functions Holes Loads Locals Recipes Runtime Serving Statics Stubs Tables Theorem Values Words'.split(),
+       'codegen':['AnyClaim']}
+def waits(n,rel): return n in WAITS and (WAITS[n]=='*' or rel.split('/')[0].removesuffix('.antt') in WAITS[n])
+def without_waiting(n,path):
+    f=f'{out}/{n}.Lemmas.antt'
+    t=''.join(l for l in open(path) if not(l.startswith('pub mod ') and waits(n,l.split()[2])))
+    if not os.path.exists(f) or open(f).read()!=t: open(f,'w').write(t)
+    return f
 def antt(opt,n,which):
-    base=os.path.dirname(os.path.dirname(C[n][0])); r=[]
+    base=folder(n); r=[]
     for d,pre in which:
         for q,_,ff in os.walk(f'{tree}/{base}/{d}'):
             for f in sorted(ff):
@@ -41,6 +57,8 @@ def antt(opt,n,which):
                     full=os.path.join(q,f); rel=os.path.relpath(full,f'{tree}/{base}/{d}')
                     if opt=='P-impls' and not(rel=='Impls.antt' or rel.startswith('Impls/')): continue
                     key='../proofs/'+rel if opt=='P-impls' else pre+rel
+                    if waits(n,rel.removeprefix('Lemmas/') if d=='specs' and rel.startswith('Lemmas/') else rel) and (d=='lemmas' or rel.startswith('Lemmas/')): continue
+                    if d=='specs' and rel=='Lemmas.antt' and n in WAITS: full=without_waiting(n,full)
                     r+=['--antt',f'{key}={os.path.relpath(full,tree)}']
     return r
 def run(name,st,args,o):
@@ -66,7 +84,7 @@ if step=='iface':
 ck=['--checked-logic',out+'/logic']
 def cons(n): return [w for d in closure(n) for w in('--contracts',f'{out}/{d}.contracts')]
 def newest(n):
-    base=f'{tree}/{os.path.dirname(os.path.dirname(C[n][0]))}'
+    base=f'{tree}/{folder(n)}'
     return max([os.path.getmtime(os.path.join(d,f)) for k in('src','specs','lemmas','proofs') for d,_,ff in os.walk(f'{base}/{k}') for f in ff]+[0])
 def fresh(n):
     f=f'{out}/{n}.contracts'

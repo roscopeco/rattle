@@ -65,7 +65,7 @@ pub const MAX_BLOCK_BYTES: u32 = u32::MAX;
 pub const MAX_NAME_BYTES: u32 = u32::MAX;
 
 /// The most `dyn`s and generic functions in all of a program's statics.
-pub const MAX_STATIC_TABLES: usize = 1 << 23;
+pub const MAX_STATIC_TABLES: usize = 1 << 21;
 
 // The compiler's capacity. Exceeding it aborts.
 

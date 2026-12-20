@@ -61,7 +61,7 @@ pub fn wait() -> Code
 /// Points `r10` at the timeout in `rcx`, split into seconds and nanoseconds.
 fn store_timeout(asm: &mut Assembler)
     ensures appends { Appends asm.old asm.new spec.StoresTimeout }
-    ensures settles { SettlesWithin asm.old asm.new 128 }
+    ensures settles { SettlesWithin asm.old asm.new 512 }
 {
     asm.emit(Mov(Rax, Reg(Rcx)));
     asm.emit(Mov(Rdx, Imm(0)));

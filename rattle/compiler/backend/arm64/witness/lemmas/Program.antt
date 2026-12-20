@@ -7,6 +7,7 @@
 from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌, ◌^◌
 use Rattle.arm64_linking.specs.Lemmas.Items
 from Rattle.arm64_linking.specs.Lemmas.Items use linked_of
+from Rattle.x64_linking.specs.Lemmas.Foreign use holds_no_foreign
 from Rattle.arm64_linking.specs.Lemmas.Theorem use arm64_host, arm64_implements
 from Rattle.arm64_linking.specs.Mapped use Layout
 from Rattle.arm64_linking.specs.Objects use
@@ -136,7 +137,7 @@ holds_function = record {
   is_outermost = refl;
   has_scopes = λ _ _ never. absurd (cc only never);
   body = defined;
-  has_code = is_compiled.1;
+  runs = inl is_compiled.1;
   has_tables = λ never. absurd (omega only never);
   thunk = λ never. absurd (cc only never);
 }
@@ -203,7 +204,7 @@ holds = record {
           not_listed local id (subst⁻¹ (λ (it : Function). IsIn pointer (body_uses it.body)) same listed))
 
 fits : FitsBackend source
-fits = record { is_for_x86 = refl; has_no_foreign = λ _. refl; depth_fits = omega only }
+fits = record { is_for_x86 = refl; depth_fits = omega only }
 
 abbrev region : Region
 region = record { stack = range (2 ^ 40) (2 ^ 24); locals = 2 ^ 41; first_local = 2 ^ 41 }
@@ -228,4 +229,4 @@ pub add_checked_implements :
 unfolding a_host
 add_checked_implements =
     arm64_implements source choices (mapped add_checked_code is_compiled.0) laid_out fits has_copies
-      region 0
+      region (holds_no_foreign {uses_avx512 = false} _) 0

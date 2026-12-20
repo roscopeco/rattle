@@ -15,7 +15,7 @@ abbrev pub fills-fill_all : goal.fills-fill_all-given {0}
 fills-fill_all = record {
   loop-hole = λ now. loops.Counted now.hole-iterator-initial now.hole-iterator λ hole-index.
       record {
-        settles : SettlesWithin now.asm-initial.old now.asm.old (64 * hole-index);
+        settles : SettlesWithin now.asm-initial.old now.asm.old (256 * hole-index);
         code :
             (last : Draft)
             → Appends now.asm.old last (FillsHoles (drop hole-index now.holes.now))
@@ -26,7 +26,7 @@ fills-fill_all = record {
 abbrev pub fills-start_all : goal.fills-start_all-given {0}
 fills-start_all = record {
   loop-id = λ now. loops.Counted now.id-iterator-initial now.id-iterator λ id-index. record {
-    settles : SettlesWithin now.asm-initial.old now.asm.old (64 * id-index);
+    settles : SettlesWithin now.asm-initial.old now.asm.old (256 * id-index);
     code :
         (last : Draft)
         → Appends now.asm.old last (StartsItems (drop id-index now.ids.now))

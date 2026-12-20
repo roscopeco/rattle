@@ -1,16 +1,17 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- Every function of a loaded program implements its MIR, on any processor that follows the
--- assembler's instructions.
+-- Every function of a loaded program implements its MIR.
 --
 -- Adapted from `Functions.antt` in `x64_linking`.
 
 from Prim use cc
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Follows use Chip, Follows, HasCode
 from Rattle.assembler.specs.Lemmas.Running use processor_of, symbol_is_low
 from Rattle.assembler.specs.Machine use load
+from Rattle.o3_interface.specs.Compiled use X86
 from Rattle.object.types use symbol-Runtime as Runtime, symbol-Symbol as Symbols
 from Rattle.arm64_linking.specs.Lemmas.Items use
     address_of, image_has_code, is_loaded, items, label_is_at, linked_of, local_has_offset
@@ -18,7 +19,9 @@ from Rattle.arm64_linking.specs.Mapped use Mapped
 from Rattle.arm64_linking.specs.Lemmas.Statics use has_descriptor
 from Rattle.arm64_linking.specs.Lemmas.Tables use image_in, linking_for, setting_at, symbols_in
 from Rattle.arm64_linking.specs.Lemmas.Words use HasLinkedTables, HasSharedWords, filled_word
-from Rattle.arm64_linking.specs.Objects use Choices, FitsBackend, HoldsCode, HoldsFunction
+from Rattle.arm64_linking.specs.Objects use
+    Choices, FitsBackend, HoldsCode, HoldsForeign, HoldsFunction
+from Rattle.x64_linking.specs.Lemmas.Optimized.Ways use direct_code_implements
 from Rattle.x64_refinement.specs.Host use HasSteps
 from Rattle.x64_refinement.specs.Internal.Planned use context_in
 from Rattle.x64_refinement.specs.Internal.Statics use AreUnique, IsConstantDescriptor
@@ -50,7 +53,7 @@ from RattleTables.Stored use Tables
 from RattleTables.Table use descriptor, function_item, or_zero, uncallable
 from RattleThreads.Build use Region
 from native.List use length
-from std.Bool use true
+from std.Bool use Bool, true
 from std.Logic use inl, inr
 from std.Option use Option, bind, none, some, some-injective
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
@@ -161,11 +164,11 @@ mod _ (source : Behavior.Source) (choices : Choices) (mapped : Mapped)
           same (record { is_plain = is_plain; is_mapped = it.is_mapped; has_thunk = it.has_thunk });
   }
 
-  mod _ (chip : Chip) (follows : Follows chip) (region : Region) where
+  mod _ (follows : Follows arm64_chip) (region : Region) where
     -- What the generator's theorem is about.
     abbrev pub host_at : Host (linked_of mapped)
     host_at = record {
-      chip = chip;
+      chip = arm64_chip;
       follows = follows;
       linking = linking;
       setting = setting_at source choices mapped region;
@@ -180,7 +183,21 @@ mod _ (source : Behavior.Source) (choices : Choices) (mapped : Mapped)
           holds.remainder_routine.2 (linked_of mapped) _
             (is_loaded mapped holds.remainder_routine.1);
       has_table_runtime =
-          serves.has_runtime chip follows region (is_linked region).has_code (has_tables region);
+          serves.has_runtime arm64_chip follows region (is_linked region).has_code (has_tables region);
+    }
+
+    -- The same, as the interface to an optimizer has it.
+    abbrev as_optimized : X86 (linked_of mapped)
+    as_optimized = record {
+      follows = follows;
+      linking = linking;
+      setting = setting_at source choices mapped region;
+      is_linked = is_linked region;
+      has_copy_routine = host_at.has_copy_routine;
+      has_fill_routine = host_at.has_fill_routine;
+      has_compare_routine = host_at.has_compare_routine;
+      has_remainder_routine = host_at.has_remainder_routine;
+      has_table_runtime = host_at.has_table_runtime;
     }
 
     mod _ (id : FunctionId) (it : HoldsFunction source.program choices (items mapped) id) where
@@ -271,24 +288,45 @@ mod _ (source : Behavior.Source) (choices : Choices) (mapped : Mapped)
             has_symbols = λ _. has_symbols;
           }
 
-      implements : ImplementsOwn (processor_of chip (abi_of chip linking)) host_at.setting id
+      implements : ImplementsOwn (processor_of arm64_chip (abi_of arm64_chip linking)) host_at.setting id
       implements =
-          compiled_implements host_at id it.plan (record {
-            planned = is_planned;
-            has_code = it.has_code (linked_of mapped) _ (is_loaded mapped it.body.is_defined);
-            thunk = has_thunk;
-          })
+          elim it.runs [
+            | inl meets ↦ compiled_implements host_at id it.plan (record {
+              planned = is_planned;
+              has_code = meets (linked_of mapped) _ (is_loaded mapped it.body.is_defined);
+              thunk = has_thunk;
+            })
+            -- No code for arm64 comes from an optimizer yet. But nothing here would mind.
+            | inr (has_shapes, when_linked) ↦
+                direct_code_implements host_at id it.plan is_planned has_shapes has_thunk
+                  (when_linked.runs (linked_of mapped) as_optimized refl refl refl it.has_needs
+                    (λ _. has_symbols) (is_loaded mapped it.body.is_defined))
+          ]
 
-    pub all_implement : (id : FunctionId)
+    pub all_implement : {uses_avx512 : Bool}
+        → HoldsForeign uses_avx512 source.program.foreign (items mapped)
+        → (id : FunctionId)
         → Implements
-            (processor_of chip (abi_of chip linking))
+            (processor_of arm64_chip (abi_of arm64_chip linking))
             (setting_at source choices mapped region)
             id
-    all_implement = with_instances host_at λ id. by_cases id (source.program.functions id) refl
+    all_implement foreign = with_instances host_at λ id. by_cases id (source.program.functions id) refl
       where
         by_cases : (id : FunctionId) (found : Option Function)
             → source.program.functions id ≡ found
-            → ImplementsOwn (processor_of chip (abi_of chip linking)) host_at.setting id
+            → ImplementsOwn (processor_of arm64_chip (abi_of arm64_chip linking)) host_at.setting id
         by_cases id none is_absent =
-            absent_implements _ host_at.setting id is_absent (fits.has_no_foreign id)
+            elim (foreign.each id) [
+              | inl faults ↦ absent_implements _ host_at.setting id is_absent faults
+              | inr (it, own) ↦
+                  own.runs (linked_of mapped) as_optimized is_absent refl
+                    (λ has_thunk.
+                      cc only (ap is_some (sym is_absent) ∙ holds.thunks_have_code id has_thunk))
+                    (elim (inspect (choices.tables.needs (function_item id))) [
+                      | inl lacks ↦ lacks
+                      | inr (needs, found) ↦
+                          absurd (cc only (is_absent, (holds.needs_fit id needs found).1))
+                    ])
+                    (is_loaded mapped it.is_defined)
+            ]
         by_cases id (some _) exists = implements id (holds.function id (ap is_some exists))

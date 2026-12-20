@@ -12,8 +12,6 @@ use limits::MAX_OFFSET;
 
 const RAX: u8 = 0;
 
-const RSP: u8 = 4;
-
 const LARGEST_STUB: usize = 32;
 
 impl Code {
@@ -55,10 +53,9 @@ fn suit_stubs(relocations: &[Relocation<Symbol>], size: u64) -> bool
 fn suits_stub(field: Field) -> bool
     ensures { result ≡ spec.suits_stub field }
 {
-    match field {
-        Field::Address(r) => r < 16 && r != RSP,
-        _ => true,
-    }
+    // The stubs below are x86's. Until there are some for arm64, code can only reach 2 GiB.
+    let _ = field;
+    false
 }
 
 fn extended(code: &Code) -> Code
