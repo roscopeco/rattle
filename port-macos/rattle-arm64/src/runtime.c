@@ -497,15 +497,26 @@ CALL(sendto, int64_t fd, const void *from, size_t n, int64_t flags, const void *
     socklen_t length = own_address(&own, address, size);
     ANSWER(sendto((int)fd, from, n, own_message(flags), (struct sockaddr *)&own, length));
 }
+// Linux takes a whole datagram even into an empty buffer, and macOS may leave it there.
+static int takes_datagrams(int64_t fd) {
+    int type = 0;
+    socklen_t size = sizeof type;
+    return getsockopt((int)fd, SOL_SOCKET, SO_TYPE, &type, &size) == 0 && type == SOCK_DGRAM;
+}
+static ssize_t receive(int64_t fd, void *to, size_t n, int flags, struct sockaddr *address, socklen_t *size) {
+    char unused;
+    if (n || !takes_datagrams(fd)) return recvfrom((int)fd, to, n, flags, address, size);
+    return recvfrom((int)fd, &unused, 1, flags, address, size) < 0 ? -1 : 0;
+}
 CALL(recvfrom, int64_t fd, void *to, size_t n, int64_t flags, void *address, uint32_t *room) {
     struct sockaddr_storage own = {0};
     socklen_t size = sizeof own;
-    ssize_t r = recvfrom((int)fd, to, n, own_message(flags), (struct sockaddr *)&own, &size);
+    ssize_t r = receive(fd, to, n, own_message(flags), (struct sockaddr *)&own, &size);
     if (r < 0) return failure();
     if (address) give_address(&own, size, address, room);
     return r;
 }
-CALL(recvfrom_no_address, int64_t fd, void *to, size_t n, int64_t flags) { ANSWER(recv((int)fd, to, n, own_message(flags))); }
+CALL(recvfrom_no_address, int64_t fd, void *to, size_t n, int64_t flags) { ANSWER(receive(fd, to, n, own_message(flags), NULL, NULL)); }
 CALL(poll, struct pollfd *all, int64_t count, int64_t milliseconds) { ANSWER(poll(all, (nfds_t)count, (int)milliseconds)); }
 
 // Gives macOS's level and number for Linux's, or -1.
