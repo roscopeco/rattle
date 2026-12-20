@@ -42,16 +42,16 @@ sample_limits = record { max_type_depth = 128 }
 
 -- ## Numbers that fit
 
-abbrev is_i32 : ℤ → Bool
+abbrev pub is_i32 : ℤ → Bool
 is_i32 (pos n) = ltb n (2 ^ 31)
 is_i32 (negsuc n) = ltb n (2 ^ 31)
 
-abbrev is_source : Source → Bool
+abbrev pub is_source : Source → Bool
 is_source (Reg _) = true
 is_source (Mem a) = is_i32 a.offset
 is_source (Imm n) = is_i32 n
 
-abbrev is_in_range : Instruction → Bool
+abbrev pub is_in_range : Instruction → Bool
 is_in_range (Mov _ from) = is_source from
 is_in_range (MovAbs _ n) = ltb n (2 ^ 64)
 is_in_range (Lea _ a) = is_i32 a.offset
@@ -78,7 +78,7 @@ source_fits (Reg _) _ = tt
 source_fits (Mem a) passes = i32_fits a.offset passes
 source_fits (Imm n) passes = i32_fits n passes
 
-instruction_fits : (i : Instruction) → is_in_range i ≡ true → FitsTypes i
+pub instruction_fits : (i : Instruction) → is_in_range i ≡ true → FitsTypes i
 instruction_fits (Mov _ from) passes = source_fits from passes
 instruction_fits (MovAbs _ _) passes = grind_qf only passes
 instruction_fits (Lea _ a) passes = i32_fits a.offset passes
@@ -153,7 +153,7 @@ abbrev pub total_size : List Line → ℕ
 total_size [] = 0
 total_size (first ∷ rest) = size_of first + total_size rest
 
-abbrev Labels : Type 0
+abbrev pub Labels : Type 0
 Labels = List (Option ℕ)
 
 abbrev is_unbound : Option (Option ℕ) → Bool
@@ -252,12 +252,12 @@ relocated_bytes address base (r ∷ rest) bytes are_bytes =
 
 -- ## What passes is usable
 
-record Tracks (draft : Draft) (size : ℕ) (labels : Labels) : Type 0 where
-  valid : IsValid draft
-  has_size : length draft.code.bytes ≡ size
-  has_labels : draft.labels ≡ labels
-  is_supported : draft.is_supported ≡ true
-  are_bytes : AreBytes draft.code.bytes
+pub record Tracks (draft : Draft) (size : ℕ) (labels : Labels) : Type 0 where
+  pub valid : IsValid draft
+  pub has_size : length draft.code.bytes ≡ size
+  pub has_labels : draft.labels ≡ labels
+  pub is_supported : draft.is_supported ≡ true
+  pub are_bytes : AreBytes draft.code.bytes
 
 length-with : (draft : Draft) (op : RelativeOp)
     → length ((draft.code.bytes ++ relative_opcode op) ++ little_endian 4 0)
@@ -280,7 +280,7 @@ Follows draft line size labels =
     × Appends draft (with_line draft line) (IsListed sample_limits (λ name. name) line)
 
 mod _ {draft : Draft} {size : ℕ} {labels : Labels} (so_far : Tracks draft size labels) where
-  with_one : (i : Instruction) → FitsTypes i → supports i ≡ true
+  pub with_one : (i : Instruction) → FitsTypes i → supports i ≡ true
       → Tracks (with_instruction draft i) (size + length (encode i)) labels
         × Appends draft (with_instruction draft i) (Is i)
   with_one i fits supported =
@@ -294,7 +294,7 @@ mod _ {draft : Draft} {size : ℕ} {labels : Labels} (so_far : Tracks draft size
       },
         appends_instruction i fits so_far.valid)
 
-  with_symbol : (op : RelativeOp) (symbol : Symbol)
+  pub with_symbol : (op : RelativeOp) (symbol : Symbol)
       → Tracks (with_reference draft op symbol) (size + (length (relative_opcode op) + 4)) labels
         × Appends draft (with_reference draft op symbol) (RefersToSymbol op symbol)
   with_symbol op symbol =
@@ -361,22 +361,23 @@ follow_all (first ∷ rest) {draft} {size} {labels} so_far fine =
         {x = size + size_of first + total_size rest} (omega only) last,
       adds ▸ adds_rest)
 
+pub starts_empty : Tracks empty 0 []
+starts_empty = record {
+  valid = record {
+    relocations = λ _ _ never. absurd (omega only never);
+    jumps = λ _ _ never. absurd (omega only never);
+    is_whole = refl;
+    labels = λ _ _ never. absurd (cc only never);
+  };
+  has_size = refl;
+  has_labels = refl;
+  is_supported = refl;
+  are_bytes = λ _. omega only;
+}
+
 starts : (count : ℕ)
     → Tracks (opened count) 0 (opened count).labels × Appends empty (opened count) Nothing
-starts zero =
-    (record {
-      valid = record {
-        relocations = λ _ _ never. absurd (omega only never);
-        jumps = λ _ _ never. absurd (omega only never);
-        is_whole = refl;
-        labels = λ _ _ never. absurd (cc only never);
-      };
-      has_size = refl;
-      has_labels = refl;
-      is_supported = refl;
-      are_bytes = λ _. omega only;
-    },
-      appends_nothing)
+starts zero = (starts_empty, appends_nothing)
 starts (suc count) =
     let (now, adds) = starts count in
     (record {
@@ -388,12 +389,14 @@ starts (suc count) =
     },
       weaken (adds ▸ appends_label now.valid) λ _ _ _ both. both.rest ∙ both.first)
 
+pub record FitsSlot (code : Code) : Type 0 where
+  pub has_room : (0 < length code.bytes) × (length code.bytes < slot_size)
+  pub is_whole : length code.bytes % 4 ≡ 0
+  pub are_inside : AreInside code.relocations (length code.bytes)
+  pub are_bytes : AreBytes code.bytes
+
 pub record IsUsable (lines : List Line) : Type 0 where
-  pub has_size : length (code_of lines).bytes ≡ total_size lines
-  pub fits_slot : (0 < total_size lines) × (total_size lines < slot_size)
-  pub is_whole : length (code_of lines).bytes % 4 ≡ 0
-  pub are_inside : AreInside (code_of lines).relocations (length (code_of lines).bytes)
-  pub are_bytes : AreBytes (code_of lines).bytes
+  pub fits : FitsSlot (code_of lines)
   pub meets : Meets (code_of lines) (AreListed sample_limits (λ name. name) lines)
 
 pub is_usable : (lines : List Line) → passes lines ≡ true → IsUsable lines
@@ -406,11 +409,12 @@ is_usable lines good =
     let fits : (0 < total_size lines) × (total_size lines < slot_size) = grind_qf only good in
     let same = length-relocate offset 0 draft.jumps draft.code.bytes last.valid.jumps in
     record {
-      has_size = omega only (same, last.has_size);
-      fits_slot = fits;
-      is_whole = omega only (same, last.valid.is_whole);
-      are_inside = subst (AreInside draft.code.relocations) (sym same) last.valid.relocations;
-      are_bytes = relocated_bytes offset 0 draft.jumps draft.code.bytes last.are_bytes;
+      fits = record {
+        has_room = omega only (same, last.has_size, fits);
+        is_whole = omega only (same, last.valid.is_whole);
+        are_inside = subst (AreInside draft.code.relocations) (sym same) last.valid.relocations;
+        are_bytes = relocated_bytes offset 0 draft.jumps draft.code.bytes last.are_bytes;
+      };
       meets =
           finished_meets (AreListed sample_limits (λ name. name) lines) last.valid
             (omega only (last.has_size, fits)) last.is_supported

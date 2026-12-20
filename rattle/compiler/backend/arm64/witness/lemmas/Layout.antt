@@ -7,13 +7,13 @@ from Rattle.arm64_linking.specs.Mapped use
     AreApart, Holds, IsPlaced, Layout, Mapped, is_cache, is_code
 from Rattle.arm64_linking.specs.Objects use AreAdjacent
 from Rattle.arm64_witness.specs.Lemmas.Listing use
-    AreBytes, IsUsable, code_of, is_usable, passes, relocated_bytes, slot_size
+    AreBytes, FitsSlot, code_of, is_usable, passes, relocated_bytes, slot_size
 from Rattle.arm64_witness.specs.Lemmas.Routines use
     compare_lines, compare_passes, copy_lines, copy_passes, fill_lines, fill_passes, lines_of,
     listing_passes, read_variant_passes, remainder_lines, remainder_passes, trap_passes, write_tag_passes
 from Rattle.assembler.specs.Lemmas.Bytes use load_cong
 from Rattle.assembler.specs.Machine use load, stored
-from Rattle.object.specs.Code use relocate
+from Rattle.object.specs.Code use Code, relocate
 from Rattle.object.specs.Contents use align_of, size_of
 from Rattle.object.specs.Lemmas.Relocate use length-relocate
 from Rattle.object.specs.Object use Definition, symbol_of
@@ -100,7 +100,7 @@ is_own_slot slot inside =
             (omega only between)
     ]
 
-mod _ (own : List Line) (own_passes : passes own ≡ true) where
+mod _ (own : Code) (own_fits : FitsSlot own) where
   abbrev pub table_lines : (index : ℕ) → List Line
   table_lines index =
       cond (eqb index 254) read_variant_lines
@@ -112,8 +112,7 @@ mod _ (own : List Line) (own_passes : passes own ≡ true) where
         (cond (eqb slot 2) fill_lines
           (cond (eqb slot 3) compare_lines
             (cond (eqb slot 4) remainder_lines
-              (cond (eqb slot function_slot) own
-                (cond (eqb slot trap_slot) [ Emit Ud2 ] (table_lines (slot - 5)))))))
+              (cond (eqb slot trap_slot) [ Emit Ud2 ] (table_lines (slot - 5))))))
 
   either : (test : Bool) (first second : List Line)
       → passes first ≡ true
@@ -128,18 +127,27 @@ mod _ (own : List Line) (own_passes : passes own ≡ true) where
         either (eqb slot 2) _ _ fill_passes (
           either (eqb slot 3) _ _ compare_passes (
             either (eqb slot 4) _ _ remainder_passes (
-              either (eqb slot function_slot) _ _ own_passes (
-                either (eqb slot trap_slot) _ _ trap_passes (
-                  either (eqb (slot - 5) 254) _ _ read_variant_passes (
-                    either (eqb (slot - 5) 255) _ _ write_tag_passes (
-                      listing_passes (slot - 5)))))))))
+              either (eqb slot trap_slot) _ _ trap_passes (
+                either (eqb (slot - 5) 254) _ _ read_variant_passes (
+                  either (eqb (slot - 5) 255) _ _ write_tag_passes (
+                    listing_passes (slot - 5))))))))
+
+  abbrev pub code_in : (slot : ℕ) → Code
+  code_in slot = cond (eqb slot function_slot) own (code_of (lines_in slot))
+
+  code_fits : (slot : ℕ) → FitsSlot (code_in slot)
+  code_fits slot = elim (eqb slot function_slot) as
+      (λ is. FitsSlot (cond is own (code_of (lines_in slot)))) [
+        | true ↦ own_fits
+        | false ↦ (is_usable (lines_in slot) (each_passes slot)).fits
+      ]
 
   abbrev pub contents_in : (slot : ℕ) → Contents
   contents_in slot =
       cond (eqb slot constants_slot)
         (Kinds.Constant (record { bytes = built_in_bytes; pointers = []; align = 8 }))
         (cond (eqb slot settings_slot) (Kinds.Zeroed (128 + space) 8)
-          (Kinds.Code (code_of (lines_in slot))))
+          (Kinds.Code (code_in slot)))
 
   abbrev pub definition_in : (slot : ℕ) → Definition
   definition_in slot = record {
@@ -189,7 +197,7 @@ mod _ (own : List Line) (own_passes : passes own ≡ true) where
 
   abbrev pub bytes_of : (slot : ℕ) → List ℕ
   bytes_of slot =
-      let code = code_of (lines_in slot) in
+      let code = code_in slot in
       relocate address_of (slot_size * slot) code.relocations code.bytes
 
   abbrev pub held : (slot offset : ℕ) → ℕ
@@ -238,9 +246,6 @@ mod _ (own : List Line) (own_passes : passes own ≡ true) where
         | inr (inr (a, b)) ↦ inr (inr (grind_qf only a, grind_qf only b))
       ]
 
-  usable : (slot : ℕ) → IsUsable (lines_in slot)
-  usable slot = is_usable (lines_in slot) (each_passes slot)
-
   -- What has to hold of an item whose symbol is at `start`.
   record Lies (slot start : ℕ) (contents : Contents) : Type 0 where
     fits : (0 < size_of contents) × (size_of contents ≤ slot_size)
@@ -266,16 +271,16 @@ mod _ (own : List Line) (own_passes : passes own ≡ true) where
       if_code = λ never. absurd (cc only never);
     })
     | inr (inr (not_constants, not_settings)) ↦
-        let it = usable slot in
-        let code = code_of (lines_in slot) in
+        let it = code_fits slot in
+        let code = code_in slot in
         let same = length-relocate address_of (slot_size * slot) code.relocations code.bytes
             it.are_inside in
         let is_code : contents_in slot ≡ Kinds.Code code = rw (not_constants, not_settings) in
         subst⁻¹ (Lies slot (slot_size * slot)) is_code (record {
-          fits = omega only (it.has_size, it.fits_slot);
+          fits = omega only it.has_room;
           is_aligned = omega only;
           holds = (same, λ i within.
-              ram_at slot i (omega only (within, it.has_size, it.fits_slot))
+              ram_at slot i (omega only (within, it.has_room))
               ∙ rw (not_constants, not_settings));
           is_other = refl;
           if_code = λ _. (it.is_whole, grind_qf only (not_settings, inside));
@@ -320,12 +325,12 @@ mod _ (own : List Line) (own_passes : passes own ≡ true) where
 
   held_is_byte : (slot offset : ℕ) → held slot offset < 256
   held_is_byte slot offset =
-      let code = code_of (lines_in slot) in
+      let code = code_in slot in
       grind_qf only (constants_are_bytes offset,
         stored_is_byte 8 8 space (stored 8 0 (slot_size * settings_slot + 128) (λ _. 0)) offset
           (stored_is_byte 8 0 (slot_size * settings_slot + 128) (λ _. 0) offset (omega only)),
         relocated_bytes address_of (slot_size * slot) code.relocations code.bytes
-          (usable slot).are_bytes offset)
+          (code_fits slot).are_bytes offset)
 
   settings_hold :
       (load 8 0 settings_bytes ≡ slot_size * settings_slot + 128)
