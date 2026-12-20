@@ -5,7 +5,7 @@
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
 from RattleIeee.Float use Format, binary32, binary64
 from native.Bool use eqb, leb
-from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 
@@ -50,6 +50,9 @@ pub data Instr : Type 0 where
   branch : (imm26 : ℕ) → Instr
   branch_if : (condition imm19 : ℕ) → Instr
   br : (n : ℕ) → Instr
+  branch_nonzero : (t imm19 : ℕ) → Instr
+  sub_immediate : (d n imm12 : ℕ) → Instr
+  ccmp : (n m condition nzcv : ℕ) → Instr
   cfinv : Instr
   -- Atomic, with acquire and release semantics. The base has no offset.
   swpal ldaddal casal : Size → (s t n : ℕ) → Instr
@@ -59,6 +62,7 @@ pub data Instr : Type 0 where
   cmeq_2d : (d n m : ℕ) → Instr
   dup_2d : (d n : ℕ) → Instr  -- of the low half
   umov_d : (d n half : ℕ) → Instr
+  cnt_8b addv_8b : (d n : ℕ) → Instr
   arithmetic : Arithmetic → Format → (d n m : ℕ) → Instr
   single : Single → Format → (d n : ℕ) → Instr
   fmadd : Format → (d n m a : ℕ) → Instr
@@ -128,6 +132,14 @@ decode_more w =
       (all 0b0001111000100010110000, fcvt binary64 d n),
       (eqb (bits_from w 5 27) 0b110101010011101101000010000, mrs_nzcv d),
       (eqb (bits_from w 5 27) 0b110101010001101101000010000, msr_nzcv d),
+      (eqb (bits_from w 24 8) 0b10110101, branch_nonzero d (bits_from w 5 19)),
+      -- Register 31 would be the stack pointer.
+      (eqb (bits_from w 22 10) 0b1101000100 && not (eqb d 31) && not (eqb n 31),
+        sub_immediate d n (bits_from w 10 12)),
+      (top 0b11111010010 && mode 0 && eqb (bits_from w 4 1) 0,
+        ccmp n m (bits_from w 12 4) (bits_from w 0 4)),
+      (all 0b0000111000100000010110, cnt_8b d n),
+      (all 0b0000111000110001101110, addv_8b d n),
       (eqb (bits_from w 21 9) 0b111000111 && low 0b100000, swpal size m d n),
       (eqb (bits_from w 21 9) 0b111000111 && low 0, ldaddal size m d n),
       (eqb (bits_from w 21 9) 0b001000111 && low 0b111111, casal size m d n),

@@ -25,7 +25,7 @@ def float_bits(double):
 def case():
     x = [f"{value():x}" for _ in range(30)]
     if random.random() < .2: x[random.choice(usable)] = x[random.choice(usable)]
-    d, n, m, a = reg(), reg(), reg(), reg(); kind = random.choice("logic sum shift madd csel movz movk ubfm sbfm memory memory memory literal adr branch if if br cfinv adc adc ror div div msub umulh csinc extr clz rbit bfm hint q q atomic atomic atomic cmeq cmeq dup umov fmov f2 f2 f2 f2 f1 f1 fma fma fma fcmp fcmp scvtf fcvtzs fcvtzs fcvt fcvt nzcv".split())
+    d, n, m, a = reg(), reg(), reg(), reg(); kind = random.choice("logic sum shift madd csel movz movk ubfm sbfm memory memory memory literal adr branch if if br cfinv adc adc ror div div msub umulh csinc extr clz rbit bfm hint q q atomic atomic atomic nonzero subi ccmp ccmp cnt addv cmeq cmeq dup umov fmov f2 f2 f2 f2 f1 f1 fma fma fma fcmp fcmp scvtf fcvtzs fcvtzs fcvt fcvt nzcv".split())
     v = [f"{value():016x}{value():016x}" for _ in range(32)]
     R = lambda top, low: top << 21 | m << 16 | low << 10 | n << 5 | d
     if kind == "logic": w = R(random.choice([0b10001010000, 0b10101010000, 0b11001010000, 0b11101010000]), 0)
@@ -57,6 +57,12 @@ def case():
     elif kind == "rbit": w = 0xDAC00000 | n << 5 | d
     elif kind == "bfm": w = 0b1011001101000000 << 16 | random.randrange(64) << 10 | n << 5 | d
     elif kind == "hint": w = random.choice([0xD503201F, 0xD503203F])
+    elif kind == "nonzero":
+        w = 0xB5 << 24 | ((random.randrange(-200, 200) or 1) % 2**19) << 5 | d
+        if d < 30 and d != 18 and random.random() < .5: x[d] = "0"
+    elif kind == "subi": w = 0xD1000000 | random.getrandbits(12) << 10 | (n if n < 30 else 3) << 5 | (d if d < 30 else 4)
+    elif kind == "ccmp": w = 0xFA400000 | m << 16 | random.randrange(16) << 12 | n << 5 | random.randrange(16)
+    elif kind in ("cnt", "addv"): w = (0x0E205800 if kind == "cnt" else 0x0E31B800) | random.randrange(32) << 5 | random.randrange(32)
     elif kind == "nzcv": w = random.choice([0xD53B4200, 0xD51B4200]) | d
     elif kind == "scvtf":
         w = random.choice([0x9E220000, 0x9E620000]) | n << 5 | random.randrange(32)

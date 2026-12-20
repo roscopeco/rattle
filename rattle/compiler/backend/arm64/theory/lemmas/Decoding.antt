@@ -3,6 +3,7 @@
 -- The words that the assembler writes mean what they should.
 
 from Arm64.Decode use
+    addv_8b, branch_nonzero, ccmp, cnt_8b, sub, sub_immediate, udiv,
     arithmetic, fadd, fcmp, fcvt, fcvtzs, fdiv, fmadd, fmul, frintm, frintn, frintp, frintz, fsqrt, fsub, mrs_nzcv,
     msr_nzcv, scvtf, single,
     Instr, Logic, ShiftBy, Size, Sum, adcs, add, adds, adr, ands, asrv, bfm, bits16, bits32, bits64,
@@ -10,7 +11,7 @@ from Arm64.Decode use
     extr, fmov_from_d, fmov_from_s, fmov_to_d, hint, ldaddal, ldr, ldrsw_literal, ldur_q, logic, lslv, lsrv,
     madd, movk, movz, msub, orr, post, pre, rbit, rorv, sbcs, sbfm, sdiv, shift_by, str, stur_q, subs,
     sum, swpal, ubfm, umov_d, umulh, unscaled
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.assembler.specs.Machine use format_of
 from RattleIeee.Float use binary32, binary64
 from Rattle.assembler.specs.Encoding use
@@ -406,3 +407,30 @@ mod _ where
 
   pub is_limit_move : decode 0x9E670214 ≡ some (fmov_to_d 20 16)
   is_limit_move = refl
+
+-- ## Division, and the count of ones
+
+mod _ (n : ℕ) (is_number : n < 32) where
+  unfolding decode decode_more
+
+  pub is_udiv : decode (three_registers 0x9AC00800 16 0 n) ≡ some (udiv 16 0 n)
+  is_udiv = grind_qf only is_number
+
+mod _ where
+  unfolding decode decode_more
+
+  pub is_division : (decode 0xB50000A2 ≡ some (branch_nonzero 2 5))
+      × (decode 0x1400000B ≡ some (branch 11))
+      × (decode 0xD2800810 ≡ some (movz 16 64 0))
+      × (decode 0xBA000000 ≡ some (sum adcs 0 0 0))
+      × (decode 0xBA020042 ≡ some (sum adcs 2 2 2))
+      × (decode 0xFA513042 ≡ some (ccmp 2 17 3 2))
+      × (decode 0x54000043 ≡ some (branch_if 3 2))
+      × (decode 0xCB110042 ≡ some (sum sub 2 2 17))
+      × (decode 0xD1000610 ≡ some (sub_immediate 16 16 1))
+      × (decode 0xB5FFFF50 ≡ some (branch_nonzero 16 (2 ^ 19 - 6)))
+      × (decode 0xAA1003E0 ≡ some (logic orr 0 31 16))
+  is_division = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
+
+  pub is_count_by_byte : (decode 0x0E205A52 ≡ some (cnt_8b 18 18)) × (decode 0x0E31BA52 ≡ some (addv_8b 18 18))
+  is_count_by_byte = (refl, refl)

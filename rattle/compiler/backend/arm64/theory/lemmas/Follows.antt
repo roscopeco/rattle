@@ -11,6 +11,8 @@ from Rattle.arm64_theory.specs.Lemmas.Arithmetic use
 from Rattle.arm64_theory.specs.Lemmas.Control use
     does_call, does_call_to, does_jump, does_jump_if, does_jump_to, does_load_address, does_return
 from Rattle.arm64_theory.specs.Lemmas.Decoding use float_word, number-lt, one_float_word
+from Rattle.arm64_theory.specs.Lemmas.Division use does_divide_long
+from Rattle.arm64_theory.specs.Lemmas.Popcount use does_count_ones
 from Rattle.arm64_theory.specs.Lemmas.Floats use
     does_compare, does_float, does_float_to_float, does_float_to_int, does_int_to_float, does_mul_add
 from Rattle.arm64_theory.specs.Lemmas.Memory use DoesAtOnce, Place, does_load, does_move_load, does_store
@@ -35,7 +37,7 @@ from Rattle.assembler.specs.Instructions use
     Adc, Add, Address, Alu, AluOp, And, Bits16, Bits32, Bits64, Bits8, Call, CallIndirect, Cmov, Cmp,
     Condition, Equal, Imm, Imul, Instruction, Jump, JumpIf, JumpIndirect, Lea, Load, LoadAddress, Mem,
     Mov, MovAbs, Or, Reg, Register, Relative, Ret, Sar, Sbb, Shift, Shl, Shr, SignExtend, Source, Store,
-    Float, FloatOp, FloatToFloat, FloatToInt, IntToFloat, MulAdd, Precision, TiesEven, TowardNegative, TowardPositive,
+    Div, Popcnt, Float, FloatOp, FloatToFloat, FloatToInt, IntToFloat, MulAdd, Precision, TiesEven, TowardNegative, TowardPositive,
     TowardZero, Ucomis,
     ClearHighHalves, Locked, LockedOp, Pause, Sub, Ud2, Width, Xor, ZeroExtend, Bits, Cqo, Double, EqualWide, FromXmm, Idiv, LeaWide, LoadWide,
     Lzcnt, Mul, Rorx, Set, ShiftImm, SignsWide, Single, SpreadWide, StoreWide, ToXmm, Tzcnt, Xmm, Xmm0
@@ -227,6 +229,15 @@ are_words (Locked LockedOp.CompareSwap w a r) _ =
     append_words (addresses a) (and_word (expected w) (
       and_word (updates 0x08E0FC00 w 0 (number r) (omega only (number-lt r))) (and_word (omega only) no_words)))
 are_words (SpreadWide x) _ = and_word (omega only (xmm-lt x)) (and_word (omega only (xmm-lt x)) no_words)
+are_words (Div r) _ =
+    let n = number-lt r in
+    and_word (omega only) (and_word (omega only n) (and_word (omega only n) (and_word (omega only) (
+      and_word (omega only) (and_word (omega only n) (and_word (omega only) (and_word (omega only) (
+        and_word (omega only) (and_word (omega only) (and_word (omega only) (and_word (omega only) (
+          and_word (omega only) (and_word (omega only) (and_word (omega only) no_words))))))))))))))
+are_words (Bits Popcnt r from) _ =
+    and_word (omega only (number-lt from)) (and_word (omega only) (and_word (omega only) (
+      and_word (omega only (number-lt r)) no_words)))
 are_words (Float op p x y) _ =
     subst⁻¹ AreWords (one_float_word op (double_bit p) (xmm_number x) (xmm_number y))
       (and_word (operations op p (xmm_number x) (xmm_number y) (omega only (xmm-lt x, xmm-lt y))) no_words)
@@ -352,6 +363,9 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       few_steps ClearHighHalves to s (does_clear pc to s now site)
   does Pause pc to s now _ _ site =
       few_steps Pause to s (does_pause pc to s now site)
+  does (Div r) pc to s now _ _ site = few_steps (Div r) to s (does_divide_long r pc to s now site)
+  does (Bits Popcnt r from) pc to s now _ _ site =
+      few_steps (Bits Popcnt r from) to s (does_count_ones r from pc to s now site)
   does (Float op p x y) pc to s now _ _ site = few_steps (Float op p x y) to s (does_float op p x y pc to s now site)
   does (MulAdd p sum x y) pc to s now _ _ site =
       few_steps (MulAdd p sum x y) to s (does_mul_add p sum x y pc to s now site)

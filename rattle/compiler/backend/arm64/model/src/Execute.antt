@@ -4,7 +4,7 @@
 
 from Arm64.Decode use
     Index, Instr, Logic, ShiftBy, Size, adcs, add, adds, adr, and, ands, arithmetic, asrv, bfm, bits16, bits32,
-    bits64, bits8, br, branch, branch_if, casal, cfinv, clz, cmeq_2d, csel, csinc, dup_2d, eor, extr, fcmp, fcvt, fcvtzs, fmadd,
+    bits64, bits8, br, branch, branch_if, casal, cfinv, addv_8b, branch_nonzero, ccmp, cnt_8b, sub_immediate, clz, cmeq_2d, csel, csinc, dup_2d, eor, extr, fcmp, fcvt, fcvtzs, fmadd,
     fmov_from_d, fmov_from_s, fmov_to_d, ldaddal, ldr, ldrsw_literal, ldur_q, logic, lslv, lsrv, madd, movk,
     movz, mrs_nzcv, msr_nzcv, msub, orr, post, rbit, rorv, sbcs, sbfm, scvtf, sdiv, shift_by, single, str, stur_q, sub, subs, sum, swpal, ubfm,
     udiv, umov_d, umulh, unscaled
@@ -140,6 +140,19 @@ zeros_above zero _ = 0
 zeros_above (suc count) word =
     cond (eqb (word / 2 ^ count % 2) 1) 0 (suc (zeros_above count word))
 
+abbrev pub ones : (count word : ℕ) → ℕ
+ones zero _ = 0
+ones (suc count) word = word % 2 + ones count (word / 2)
+
+-- The number of ones in each byte, and the sum of some bytes.
+abbrev pub ones_by_byte : (count word : ℕ) → ℕ
+ones_by_byte zero _ = 0
+ones_by_byte (suc count) word = ones 8 word + 256 * ones_by_byte count (word / 256)
+
+abbrev pub sum_bytes : (count word : ℕ) → ℕ
+sum_bytes zero _ = 0
+sum_bytes (suc count) word = word % 256 + sum_bytes count (word / 256)
+
 unfoldable pub reversed : (count word : ℕ) → ℕ
 reversed zero _ = 0
 reversed (suc count) word = word % 2 * 2 ^ count + reversed count (word / 2)
@@ -206,6 +219,13 @@ set_registers (cmeq_2d d n m) _ s = with_vector d (same_halves (vector s n) (vec
 set_registers (dup_2d d n) _ s =
     with_vector d (vector s n % 2 ^ 64 + 2 ^ 64 * (vector s n % 2 ^ 64)) s
 set_registers (umov_d d n half) _ s = with_reg d (vector s n / 2 ^ (64 * half) % 2 ^ 64) s
+set_registers (cnt_8b d n) _ s = with_vector d (ones_by_byte 8 (vector s n)) s
+set_registers (addv_8b d n) _ s = with_vector d (sum_bytes 8 (vector s n) % 256) s
+set_registers (sub_immediate d n imm12) _ s = with_reg d (wrap (total (reg s n) (invert imm12) 1)) s
+set_registers (ccmp n m condition nzcv) _ s =
+    let bit = λ (place : ℕ). eqb (nzcv / 2 ^ place % 2) 1 in
+    cond (holds condition s) (with_flags (reg s n) (invert (reg s m)) 1 s)
+      (record s { n = bit 3; z = bit 2; c = bit 1; v = bit 0 })
 set_registers (arithmetic op f d n m) _ s =
     with_vector d (binary_result op f (lane f (s.q n)) (lane f (s.q m))) s
 set_registers (single op f d n) _ s = with_vector d (unary_result op f (lane f (s.q n))) s
@@ -256,6 +276,8 @@ abbrev pub next_pc : Instr → Registers → ℕ
 next_pc (branch imm26) s = wrap (s.pc + signed 28 (4 * imm26))
 next_pc (branch_if condition imm19) s =
     cond (holds condition s) (wrap (s.pc + signed 21 (4 * imm19))) (wrap (s.pc + 4))
+next_pc (branch_nonzero t imm19) s =
+    cond (eqb (reg s t) 0) (wrap (s.pc + 4)) (wrap (s.pc + signed 21 (4 * imm19)))
 next_pc (br n) s = reg s n
 next_pc _ s = wrap (s.pc + 4)
 

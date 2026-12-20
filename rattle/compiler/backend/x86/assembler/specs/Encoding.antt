@@ -323,6 +323,15 @@ words_of (FloatToInt p r x) =
       three_registers 0x9A802000 (number r) 16 (number r), 0xD51B4211 ]
 words_of (FloatToFloat Single x y) = [ three_registers 0x1E624000 (xmm_number x) (xmm_number y) 0 ]
 words_of (FloatToFloat Double x y) = [ three_registers 0x1E22C000 (xmm_number x) (xmm_number y) 0 ]
+-- Where the high half is zero, `UDIV` does. Otherwise X16 counts 64 steps, each of which moves a bit of the quotient
+-- in and one of the dividend out, and takes the divisor, which is in X17, from what is left if that fits.
+words_of (Div r) =
+    let n = number r in
+    [ 0xB50000A2, three_registers 0x9AC00800 16 0 n, three_registers 0x9B008000 2 16 n, 0xAA1003E0, 0x1400000B,
+      three_registers 0xAA000000 17 31 n, 0xD2800810, 0xBA000000, 0xBA020042, 0xFA513042, 0x54000043,
+      0xCB110042, 0xD1000610, 0xB5FFFF50, 0xBA000000 ]
+words_of (Bits Popcnt r from) =
+    [ three_registers 0x9E670000 18 (number from) 0, 0x0E205A52, 0x0E31BA52, three_registers 0x9E660000 (number r) 18 0 ]
 words_of (Relative op distance) = relative_words op ++ [ distance ]
 words_of (CallIndirect r) = [ move_word 17 (number r), next_word 3, push_word, 0xD61F0220 ]
 words_of (JumpIndirect r) = [ 0xD61F0000 + number r * 2 ^ 5 ]
@@ -385,6 +394,8 @@ supports (SpreadWide _) = true
 supports ClearHighHalves = true
 supports Pause = true
 supports (Locked _ _ _ _) = true
+supports (Div _) = true
+supports (Bits _ _ _) = true
 supports (Float _ _ _ _) = true
 supports (MulAdd _ _ _ _) = true
 supports (Ucomis _ _ _) = true

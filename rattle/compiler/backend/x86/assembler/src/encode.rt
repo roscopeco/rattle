@@ -140,6 +140,13 @@ pub fn encode(out: &mut Vec<u8>, instruction: Instruction) -> bool
             word(out, three_registers(0x9E66_0000, number(r), xmm_number(x), 0));
         }
 
+        Div(r) => divide(out, number(r)),
+        Bits(BitsOp::Popcnt, r, from) => {
+            word(out, three_registers(0x9E67_0000, 18, number(from), 0));
+            word(out, 0x0E20_5A52);
+            word(out, 0x0E31_BA52);
+            word(out, three_registers(0x9E66_0000, number(r), 18, 0));
+        }
         Float(op, p, x, y) => float(out, op, double_bit(p), xmm_number(x), xmm_number(y)),
         MulAdd(p, sum, x, y) => {
             let opcode = 0x1F00_0000 + double_bit(p);
@@ -258,6 +265,32 @@ fn address(out: &mut Vec<u8>, address: Address)
 {
     constant(out, X16, sign_extended(address.offset));
     word(out, three_registers(0x8B00_0000, X16, number(address.base), X16));
+}
+
+fn divide(out: &mut Vec<u8>, n: u8)
+    requires { n < 16 }
+    ensures {
+        out.new ≡ out.old ++ spec.code_bytes [ 0xB50000A2, spec.three_registers 0x9AC00800 16 0 n,
+          spec.three_registers 0x9B008000 2 16 n, 0xAA1003E0, 0x1400000B, spec.three_registers 0xAA000000 17 31 n,
+          0xD2800810, 0xBA000000, 0xBA020042, 0xFA513042, 0x54000043, 0xCB110042, 0xD1000610, 0xB5FFFF50,
+          0xBA000000 ]
+    }
+{
+    word(out, 0xB500_00A2);
+    word(out, three_registers(0x9AC0_0800, X16, 0, n));
+    word(out, three_registers(0x9B00_8000, 2, X16, n));
+    word(out, 0xAA10_03E0);
+    word(out, 0x1400_000B);
+    word(out, three_registers(0xAA00_0000, X17, XZR, n));
+    word(out, 0xD280_0810);
+    word(out, 0xBA00_0000);
+    word(out, 0xBA02_0042);
+    word(out, 0xFA51_3042);
+    word(out, 0x5400_0043);
+    word(out, 0xCB11_0042);
+    word(out, 0xD100_0610);
+    word(out, 0xB5FF_FF50);
+    word(out, 0xBA00_0000);
 }
 
 fn float(out: &mut Vec<u8>, op: FloatOp, kind: u32, x: u8, y: u8)

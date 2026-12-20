@@ -35,13 +35,13 @@ few_alu Or _ = (omega, omega)
 few_alu _ _ = (omega, omega)
 
 one_float : (op : FloatOp) (kind x y : ℕ)
-    → (0 < length (float_words op kind x y)) × (length (float_words op kind x y) ≤ 11)
+    → (0 < length (float_words op kind x y)) × (length (float_words op kind x y) ≤ 15)
 one_float FloatOp.Add _ _ _ = (omega, omega)
 one_float (FloatOp.Round TiesEven) _ _ _ = (omega, omega)
 one_float (FloatOp.Round _) _ _ _ = (omega, omega)
 one_float _ _ _ _ = (omega, omega)
 
-pub few_words : (i : Instruction) → (0 < length (words_of i)) × (length (words_of i) ≤ 11)
+pub few_words : (i : Instruction) → (0 < length (words_of i)) × (length (words_of i) ≤ 15)
 few_words (Mov _ (Reg _)) = (omega, omega)
 few_words (Alu op r (Reg from)) = omega only (few_alu op (number r))
 few_words (Alu op r from) = omega only (few_alu op (number r), few_source from,
@@ -65,7 +65,7 @@ pub has_bytes : (i : Instruction) → 0 < length (encode i)
 unfolding encode
 has_bytes i = omega only (length-words (words_of i), few_words i)
 
-pub is_brief : (i : Instruction) → length (encode i) ≤ 45
+pub is_brief : (i : Instruction) → length (encode i) ≤ 60
 unfolding encode
 is_brief i = omega only (length-words (words_of i), few_words i)
 
