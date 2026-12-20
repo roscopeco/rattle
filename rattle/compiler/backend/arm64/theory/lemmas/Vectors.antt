@@ -164,7 +164,7 @@ vector_aside d value now = record {
   bytes = now.bytes;
 }
 
-xmm-lt : (x : Xmm) → xmm_number x < 8
+pub xmm-lt : (x : Xmm) → xmm_number x < 8
 xmm-lt Xmm0 = omega
 xmm-lt _ = omega
 
@@ -186,10 +186,10 @@ moves_vector d value is_high is_low old = record {
     is_other : (x : Xmm) → eqb (xmm_number x) d ≡ false
     is_other x = grind_qf only (xmm-lt x, is_high)
 
-low_half : {q word : ℕ} → q % 2 ^ 64 ≡ word → q % 2 ^ 128 % 2 ^ 64 ≡ word
+pub low_half : {q word : ℕ} → q % 2 ^ 64 ≡ word → q % 2 ^ 128 % 2 ^ 64 ≡ word
 low_half same = omega only same
 
-wide_is : (core : Core) {pc wide other : ℕ} {now : Cpu Registers}
+pub wide_is : (core : Core) {pc wide other : ℕ} {now : Cpu Registers}
     → wide ≡ other
     → Stands no_hole (set_wide wide core) pc now
     → Stands no_hole (set_wide other core) pc now
@@ -201,10 +201,10 @@ pub at_end : {core : Core} {at to : ℕ} {now : Cpu Registers}
     → Stands no_hole core to now
 at_end {core} {now = now} same stands = subst (λ at. Stands no_hole core at now) same stands
 
-not_wide : (d : ℕ) (x : Xmm) → 8 ≤ d → eqb d (xmm_number x) ≡ false
+pub not_wide : (d : ℕ) (x : Xmm) → 8 ≤ d → eqb d (xmm_number x) ≡ false
 not_wide d x is_high = grind_qf only (xmm-lt x, is_high)
 
-set_float : (other d : ℕ) {value word old own : ℕ}
+pub set_float : (other d : ℕ) {value word old own : ℕ}
     → value ≡ word
     → word < 2 ^ 64
     → own % 2 ^ 64 ≡ old
@@ -348,7 +348,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
   abbrev Does : (i : Instruction) (to : ℕ) (s : Core) → Cpu Registers → Type 0
   Does = DoesIn image readable writable
 
-  goes_vector : {Then : Cpu Registers → Type 0} {core : Core} {now : Cpu Registers} {pc code : ℕ} {j : Instr}
+  pub goes_vector : {Then : Cpu Registers → Type 0} {core : Core} {now : Cpu Registers} {pc code : ℕ} {j : Instr}
       {rest : List ℕ} (d value : ℕ)
       → 8 ≤ d
       → decode code ≡ some j
@@ -368,7 +368,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
           (goes more (moves_vector d value is_high sizes.1 stands)))
 
   -- An instruction is done, once the processor stands for what it gives.
-  done : (i : Instruction) (to : ℕ) (s : Core) {core : Core} {after : Cpu Registers} {at : ℕ}
+  pub done : (i : Instruction) (to : ℕ) (s : Core) {core : Core} {after : Cpu Registers} {at : ℕ}
       (result : ℕ)
       → Small.MayGive i s result
       → (Small.destination i to s ≡ to) × (Small.execute i to result s ≡ core)

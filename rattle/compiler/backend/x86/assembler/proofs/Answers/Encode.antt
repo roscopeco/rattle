@@ -93,3 +93,11 @@ encode-signs_wide-returns known = grind (usual, encoding, code_bytes-append)
 pub encode-address-returns : goal.encode-address-returns-goal
 unfolding code_bytes
 encode-address-returns known = grind (usual, encoding, code_bytes-append)
+
+pub encode-compare-returns : goal.encode-compare-returns-goal
+unfolding code_bytes
+encode-compare-returns known = grind (usual, encoding, code_bytes-append)
+
+pub encode-truncate-returns : goal.encode-truncate-returns-goal
+unfolding code_bytes
+encode-truncate-returns known = grind (usual, encoding, code_bytes-append)

@@ -3,18 +3,25 @@
 -- The words that the assembler writes mean what they should.
 
 from Arm64.Decode use
+    arithmetic, fadd, fcmp, fcvt, fcvtzs, fdiv, fmadd, fmul, frintm, frintn, frintp, frintz, fsqrt, fsub, mrs_nzcv,
+    msr_nzcv, scvtf, single,
     Instr, Logic, ShiftBy, Size, Sum, adcs, add, adds, adr, ands, asrv, bfm, bits16, bits32, bits64,
     bits8, br, branch, branch_if, casal, cfinv, clz, cmeq_2d, csel, csinc, decode, decode_more, dup_2d, eor,
     extr, fmov_from_d, fmov_from_s, fmov_to_d, hint, ldaddal, ldr, ldrsw_literal, ldur_q, logic, lslv, lsrv,
     madd, movk, movz, msub, orr, post, pre, rbit, rorv, sbcs, sbfm, sdiv, shift_by, str, stur_q, subs,
     sum, swpal, ubfm, umov_d, umulh, unscaled
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Machine use format_of
+from RattleIeee.Float use binary32, binary64
 from Rattle.assembler.specs.Encoding use
+    double_bit, float_words, limit_word,
     atomic_word,    condition_code, extension_word, inverted_code, jump_word, last_bit, load_word, low_bits,
     memory_word, move_word, next_word, number, part_word, pop_word, push_word, shift_opcode,
     size_code, store_word, three_registers, wide_word
 from Rattle.assembler.specs.Instructions use
-    Address, Bits16, Bits32, Bits64, Bits8, Condition, Equal, Rax, Register, Sar, Shl, ShiftOp, Shr, Width
+    Address, Bits16, Bits32, Bits64, Bits8, Condition, Equal, Rax, Register, Sar, Shl, ShiftOp, Shr, Width,
+    Double, FloatOp, Precision, Single, TiesEven, TowardNegative, TowardPositive, TowardZero
+from std.List use [], ◌∷◌
 from std.Option use some
 from std.Path use refl, ◌≡◌
 
@@ -287,3 +294,115 @@ mod _ where
       → decode (0xD3400011 + last_bit w * 2 ^ 10) ≡ some (ubfm 17 0 (last_bit w))
   is_expected Bits8 = refl
   is_expected _ = refl
+
+-- ## Floats
+
+abbrev pub limit_digits : Precision → ℕ × ℕ
+limit_digits Single = (0x5F00, 1)
+limit_digits Double = (0x43E0, 3)
+
+abbrev pub on_two : FloatOp → Precision → (d n m : ℕ) → Instr
+on_two FloatOp.Add p d _ m = arithmetic fadd (format_of p) d d m
+on_two FloatOp.Sub p d _ m = arithmetic fsub (format_of p) d d m
+on_two FloatOp.Mul p d _ m = arithmetic fmul (format_of p) d d m
+on_two FloatOp.Div p d _ m = arithmetic fdiv (format_of p) d d m
+on_two FloatOp.Sqrt p d _ m = single fsqrt (format_of p) d m
+on_two (FloatOp.Round TiesEven) p d _ m = single frintn (format_of p) d m
+on_two (FloatOp.Round TowardNegative) p d _ m = single frintm (format_of p) d m
+on_two (FloatOp.Round TowardPositive) p d _ m = single frintp (format_of p) d m
+on_two (FloatOp.Round TowardZero) p d _ m = single frintz (format_of p) d m
+
+abbrev pub float_word : FloatOp → (kind d m : ℕ) → ℕ
+float_word FloatOp.Add kind d m = three_registers (0x1E202800 + kind) d d m
+float_word FloatOp.Sub kind d m = three_registers (0x1E203800 + kind) d d m
+float_word FloatOp.Mul kind d m = three_registers (0x1E200800 + kind) d d m
+float_word FloatOp.Div kind d m = three_registers (0x1E201800 + kind) d d m
+float_word FloatOp.Sqrt kind d m = three_registers (0x1E21C000 + kind) d m 0
+float_word (FloatOp.Round TiesEven) kind d m = three_registers (0x1E244000 + kind) d m 0
+float_word (FloatOp.Round TowardNegative) kind d m = three_registers (0x1E254000 + kind) d m 0
+float_word (FloatOp.Round TowardPositive) kind d m = three_registers (0x1E24C000 + kind) d m 0
+float_word (FloatOp.Round TowardZero) kind d m = three_registers (0x1E25C000 + kind) d m 0
+
+pub one_float_word : (op : FloatOp) (kind d m : ℕ) → float_words op kind d m ≡ [ float_word op kind d m ]
+one_float_word FloatOp.Add _ _ _ = refl
+one_float_word (FloatOp.Round TiesEven) _ _ _ = refl
+one_float_word (FloatOp.Round _) _ _ _ = refl
+one_float_word _ _ _ _ = refl
+
+mod _ (d m : ℕ) (are_numbers : (d < 32) × (m < 32)) where
+  unfolding decode decode_more
+
+  pub is_float : (op : FloatOp) (p : Precision)
+      → decode (float_word op (double_bit p) d m) ≡ some (on_two op p d d m)
+  is_float FloatOp.Add Single = grind_qf only are_numbers
+  is_float FloatOp.Add Double = grind_qf only are_numbers
+  is_float FloatOp.Sub Single = grind_qf only are_numbers
+  is_float FloatOp.Sub Double = grind_qf only are_numbers
+  is_float FloatOp.Mul Single = grind_qf only are_numbers
+  is_float FloatOp.Mul Double = grind_qf only are_numbers
+  is_float FloatOp.Div Single = grind_qf only are_numbers
+  is_float FloatOp.Div Double = grind_qf only are_numbers
+  is_float FloatOp.Sqrt Single = grind_qf only are_numbers
+  is_float FloatOp.Sqrt Double = grind_qf only are_numbers
+  is_float (FloatOp.Round TiesEven) Single = grind_qf only are_numbers
+  is_float (FloatOp.Round TiesEven) Double = grind_qf only are_numbers
+  is_float (FloatOp.Round TowardNegative) Single = grind_qf only are_numbers
+  is_float (FloatOp.Round TowardNegative) Double = grind_qf only are_numbers
+  is_float (FloatOp.Round TowardPositive) Single = grind_qf only are_numbers
+  is_float (FloatOp.Round TowardPositive) Double = grind_qf only are_numbers
+  is_float (FloatOp.Round TowardZero) Single = grind_qf only are_numbers
+  is_float (FloatOp.Round TowardZero) Double = grind_qf only are_numbers
+
+  pub is_fused : (p : Precision) (n : ℕ)
+      → n < 32
+      → decode (three_registers (0x1F000000 + double_bit p) d n m + d * 2 ^ 10) ≡ some (fmadd (format_of p) d n m d)
+  is_fused Single n fits = grind_qf only (are_numbers, fits)
+  is_fused Double n fits = grind_qf only (are_numbers, fits)
+
+  pub is_compare : (p : Precision)
+      → decode (three_registers (0x1E202000 + double_bit p) 0 d m) ≡ some (fcmp (format_of p) d m)
+  is_compare Single = grind_qf only are_numbers
+  is_compare Double = grind_qf only are_numbers
+
+  pub is_of_int : (p : Precision)
+      → decode (three_registers (0x9E220000 + double_bit p) d m 0) ≡ some (scvtf (format_of p) d m)
+  is_of_int Single = grind_qf only are_numbers
+  is_of_int Double = grind_qf only are_numbers
+
+  pub is_to_int : (p : Precision)
+      → decode (three_registers (0x9E380000 + double_bit p) d m 0) ≡ some (fcvtzs (format_of p) d m)
+  is_to_int Single = grind_qf only are_numbers
+  is_to_int Double = grind_qf only are_numbers
+
+  pub is_convert : (decode (three_registers 0x1E624000 d m 0) ≡ some (fcvt binary32 d m))
+      × (decode (three_registers 0x1E22C000 d m 0) ≡ some (fcvt binary64 d m))
+  is_convert = (grind_qf only are_numbers, grind_qf only are_numbers)
+
+  pub is_choice : decode (three_registers 0x9A802000 d 16 d) ≡ some (csel d 16 d 2)
+  is_choice = grind_qf only are_numbers
+
+mod _ where
+  unfolding decode decode_more
+
+  pub is_flag_read : (decode 0xD53B4210 ≡ some (mrs_nzcv 16)) × (decode 0xD53B4211 ≡ some (mrs_nzcv 17))
+  is_flag_read = (refl, refl)
+
+  pub is_flag_write : (decode 0xD51B4210 ≡ some (msr_nzcv 16)) × (decode 0xD51B4211 ≡ some (msr_nzcv 17))
+  is_flag_write = (refl, refl)
+
+  pub is_flag_choice : (decode (three_registers 0x9A804000 16 31 16) ≡ some (csel 16 31 16 4))
+      × (decode (three_registers 0x9A806000 16 17 16) ≡ some (csel 16 17 16 6))
+  is_flag_choice = (refl, refl)
+
+  pub is_unordered_flags : decode 0xD2BA0011 ≡ some (movz 17 0xD000 1)
+  is_unordered_flags = refl
+
+  pub is_limit_word : decode 0xD2F00010 ≡ some (movz 16 0x8000 3)
+  is_limit_word = refl
+
+  pub is_limit : (p : Precision) → decode (limit_word p) ≡ some (movz 16 (limit_digits p).0 (limit_digits p).1)
+  is_limit Single = refl
+  is_limit Double = refl
+
+  pub is_limit_move : decode 0x9E670214 ≡ some (fmov_to_d 20 16)
+  is_limit_move = refl

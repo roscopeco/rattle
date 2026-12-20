@@ -10,7 +10,9 @@ from Rattle.arm64_theory.specs.Lemmas.Arithmetic use
     does_xor
 from Rattle.arm64_theory.specs.Lemmas.Control use
     does_call, does_call_to, does_jump, does_jump_if, does_jump_to, does_load_address, does_return
-from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
+from Rattle.arm64_theory.specs.Lemmas.Decoding use float_word, number-lt, one_float_word
+from Rattle.arm64_theory.specs.Lemmas.Floats use
+    does_compare, does_float, does_float_to_float, does_float_to_int, does_int_to_float, does_mul_add
 from Rattle.arm64_theory.specs.Lemmas.Memory use DoesAtOnce, Place, does_load, does_move_load, does_store
 from Rattle.arm64_theory.specs.Lemmas.Atomic use makes_access
 from Rattle.arm64_theory.specs.Lemmas.More use
@@ -25,7 +27,7 @@ from Rattle.arm64_theory.specs.Lemmas.Steps use
     AreWords, Stands, no_hole, HasWords, and_word, has_words, no_words, stands
 from Rattle.assembler.specs.Assembler use Is, Placement
 from Rattle.assembler.specs.Encoding use
-    FitsTypes, InRange, address_words, alu_words, atomic_word, last_bit, code_bytes, condition_code, constant_words, encode, extension_word, inverted_code,
+    FitsTypes, InRange, address_words, alu_words, atomic_word, last_bit, code_bytes, condition_code, double_bit, limit_word, constant_words, encode, extension_word, inverted_code,
     memory_word, number, relative_words, sign_extended, source_words, supports, three_registers, words_of, xmm_number
 from Rattle.assembler.specs.Follows use
     Allows, Follows, HasCode, HasExecuted, HasImage, ReadsImage, Runs, Shows, Suits
@@ -33,6 +35,8 @@ from Rattle.assembler.specs.Instructions use
     Adc, Add, Address, Alu, AluOp, And, Bits16, Bits32, Bits64, Bits8, Call, CallIndirect, Cmov, Cmp,
     Condition, Equal, Imm, Imul, Instruction, Jump, JumpIf, JumpIndirect, Lea, Load, LoadAddress, Mem,
     Mov, MovAbs, Or, Reg, Register, Relative, Ret, Sar, Sbb, Shift, Shl, Shr, SignExtend, Source, Store,
+    Float, FloatOp, FloatToFloat, FloatToInt, IntToFloat, MulAdd, Precision, TiesEven, TowardNegative, TowardPositive,
+    TowardZero, Ucomis,
     ClearHighHalves, Locked, LockedOp, Pause, Sub, Ud2, Width, Xor, ZeroExtend, Bits, Cqo, Double, EqualWide, FromXmm, Idiv, LeaWide, LoadWide,
     Lzcnt, Mul, Rorx, Set, ShiftImm, SignsWide, Single, SpreadWide, StoreWide, ToXmm, Tzcnt, Xmm, Xmm0
 from Rattle.assembler.specs.Lemmas.Running use end_is_low
@@ -45,7 +49,7 @@ from native.List use length
 from RattleLemmas.Tests use if◌then◌else◌
 from std.Bool use Bool, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
 
 -- ## Every word fits in 32 bits
 
@@ -127,6 +131,27 @@ expected Bits16 = omega only
 expected Bits32 = omega only
 expected Bits64 = omega only
 
+double-lt : (p : Precision) → double_bit p ≤ 2 ^ 22
+double-lt Single = omega
+double-lt Double = omega
+
+limit-lt : (p : Precision) → limit_word p < 2 ^ 32
+limit-lt Single = omega
+limit-lt Double = omega
+
+operations : (op : FloatOp) (p : Precision) (d m : ℕ)
+    → (d < 32) × (m < 32)
+    → float_word op (double_bit p) d m < 2 ^ 32
+operations FloatOp.Add p d m fits = omega only (double-lt p, fits)
+operations FloatOp.Sub p d m fits = omega only (double-lt p, fits)
+operations FloatOp.Mul p d m fits = omega only (double-lt p, fits)
+operations FloatOp.Div p d m fits = omega only (double-lt p, fits)
+operations FloatOp.Sqrt p d m fits = omega only (double-lt p, fits)
+operations (FloatOp.Round TiesEven) p d m fits = omega only (double-lt p, fits)
+operations (FloatOp.Round TowardNegative) p d m fits = omega only (double-lt p, fits)
+operations (FloatOp.Round TowardPositive) p d m fits = omega only (double-lt p, fits)
+operations (FloatOp.Round TowardZero) p d m fits = omega only (double-lt p, fits)
+
 are_words : (i : Instruction) → InRange i → AreWords (words_of i)
 are_words (Mov r (Reg from)) _ =
     and_word (omega only (number-lt r, number-lt from)) no_words
@@ -202,6 +227,21 @@ are_words (Locked LockedOp.CompareSwap w a r) _ =
     append_words (addresses a) (and_word (expected w) (
       and_word (updates 0x08E0FC00 w 0 (number r) (omega only (number-lt r))) (and_word (omega only) no_words)))
 are_words (SpreadWide x) _ = and_word (omega only (xmm-lt x)) (and_word (omega only (xmm-lt x)) no_words)
+are_words (Float op p x y) _ =
+    subst⁻¹ AreWords (one_float_word op (double_bit p) (xmm_number x) (xmm_number y))
+      (and_word (operations op p (xmm_number x) (xmm_number y) (omega only (xmm-lt x, xmm-lt y))) no_words)
+are_words (MulAdd p sum x y) _ =
+    and_word (omega only (double-lt p, xmm-lt sum, xmm-lt x, xmm-lt y)) no_words
+are_words (Ucomis p x y) _ =
+    and_word (omega only (double-lt p, xmm-lt x, xmm-lt y)) (and_word (omega only) (and_word (omega only) (
+      and_word (omega only) (and_word (omega only) (and_word (omega only) no_words)))))
+are_words (IntToFloat p x r) _ = and_word (omega only (double-lt p, xmm-lt x, number-lt r)) no_words
+are_words (FloatToInt p r x) _ =
+    and_word (omega only) (and_word (omega only (double-lt p, xmm-lt x, number-lt r)) (and_word (limit-lt p) (
+      and_word (omega only) (and_word (omega only (double-lt p, xmm-lt x)) (and_word (omega only) (
+        and_word (omega only (number-lt r)) (and_word (omega only) no_words)))))))
+are_words (FloatToFloat Single x y) _ = and_word (omega only (xmm-lt x, xmm-lt y)) no_words
+are_words (FloatToFloat Double x y) _ = and_word (omega only (xmm-lt x, xmm-lt y)) no_words
 are_words _ _ = and_word (omega only) no_words
 
 -- ## One instruction
@@ -312,6 +352,16 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       few_steps ClearHighHalves to s (does_clear pc to s now site)
   does Pause pc to s now _ _ site =
       few_steps Pause to s (does_pause pc to s now site)
+  does (Float op p x y) pc to s now _ _ site = few_steps (Float op p x y) to s (does_float op p x y pc to s now site)
+  does (MulAdd p sum x y) pc to s now _ _ site =
+      few_steps (MulAdd p sum x y) to s (does_mul_add p sum x y pc to s now site)
+  does (Ucomis p x y) pc to s now _ _ site = few_steps (Ucomis p x y) to s (does_compare p x y pc to s now site)
+  does (IntToFloat p x r) pc to s now _ _ site =
+      few_steps (IntToFloat p x r) to s (does_int_to_float p x r pc to s now site)
+  does (FloatToInt p r x) pc to s now _ _ site =
+      few_steps (FloatToInt p r x) to s (does_float_to_int p r x pc to s now site)
+  does (FloatToFloat p x y) pc to s now _ _ site =
+      few_steps (FloatToFloat p x y) to s (does_float_to_float p x y pc to s now site)
   does (Locked _ _ _ _) pc to s now _ _ site = absurd site.allowed
   does _ pc to s now fits _ site = absurd (cc only fits.1)
 

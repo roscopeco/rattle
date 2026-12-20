@@ -5,7 +5,7 @@
 
 ghost { use Rattle.assembler.specs.Encoding as spec };
 
-use crate::instruction::{Address, Condition, Register, ShiftOp, Width, Xmm};
+use crate::instruction::{Address, Condition, Precision, Register, ShiftOp, Width, Xmm};
 
 #[inline(always)]
 pub fn number(r: Register) -> u8
@@ -71,6 +71,29 @@ pub fn memory_word(opcode: u32, width: Width, t: u8, address: Address) -> u32
         + offset * 4096
         + number(address.base) as u32 * 32
         + t as u32
+}
+
+/// What to add to a float instruction's opcode for doubles.
+#[inline(always)]
+pub fn double_bit(precision: Precision) -> u32
+    ensures value { result ≡ spec.double_bit precision }
+    ensures range { result ≤ 0x400000 }
+{
+    match precision {
+        Precision::Single => 0,
+        Precision::Double => 0x40_0000,
+    }
+}
+
+/// Puts 2^63 in X16, as a float.
+#[inline(always)]
+pub fn limit_word(precision: Precision) -> u32
+    ensures { result ≡ spec.limit_word precision }
+{
+    match precision {
+        Precision::Single => 0xD2AB_E010,
+        Precision::Double => 0xD2E8_7C10,
+    }
 }
 
 /// An atomic update of what X16 points at.

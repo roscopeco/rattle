@@ -169,6 +169,27 @@ abbrev pub address_words : Address → List ℕ
 address_words a =
     constant_words 16 (sign_extended a.offset) ++ [ three_registers 0x8B000000 16 (number a.base) 16 ]
 
+-- What to add to a float instruction's opcode for doubles.
+abbrev pub double_bit : Precision → ℕ
+double_bit Single = 0
+double_bit Double = 2 ^ 22
+
+abbrev pub float_words : FloatOp → (kind x y : ℕ) → List ℕ
+float_words FloatOp.Add kind x y = [ three_registers (0x1E202800 + kind) x x y ]
+float_words FloatOp.Sub kind x y = [ three_registers (0x1E203800 + kind) x x y ]
+float_words FloatOp.Mul kind x y = [ three_registers (0x1E200800 + kind) x x y ]
+float_words FloatOp.Div kind x y = [ three_registers (0x1E201800 + kind) x x y ]
+float_words FloatOp.Sqrt kind x y = [ three_registers (0x1E21C000 + kind) x y 0 ]
+float_words (FloatOp.Round TiesEven) kind x y = [ three_registers (0x1E244000 + kind) x y 0 ]
+float_words (FloatOp.Round TowardNegative) kind x y = [ three_registers (0x1E254000 + kind) x y 0 ]
+float_words (FloatOp.Round TowardPositive) kind x y = [ three_registers (0x1E24C000 + kind) x y 0 ]
+float_words (FloatOp.Round TowardZero) kind x y = [ three_registers (0x1E25C000 + kind) x y 0 ]
+
+-- 2 ^ 63, as the top 16 bits of a float, and where in a word they go.
+abbrev pub limit_word : Precision → ℕ
+limit_word Single = 0xD2ABE010
+limit_word Double = 0xD2E87C10
+
 -- `EXTR`, which doubles a register and adds the top bit of X16.
 abbrev pub top_word : (r : ℕ) → ℕ
 top_word r = three_registers 0x93C0FC00 r r 16
@@ -285,6 +306,23 @@ words_of (Locked LockedOp.CompareSwap w a r) =
     address_words a
     ++ [ 0xD3400011 + last_bit w * 2 ^ 10, atomic_word 0x08E0FC00 w 0 (number r),
       three_registers 0xEB000000 31 0 17 ]
+words_of (Float op p x y) = float_words op (double_bit p) (xmm_number x) (xmm_number y)
+words_of (MulAdd p sum x y) =
+    [ three_registers (0x1F000000 + double_bit p) (xmm_number sum) (xmm_number x) (xmm_number y)
+      + xmm_number sum * 2 ^ 10 ]
+-- `FCMP` leaves other flags than `ucomis` where one is less, or a NaN: none, and all but the carry.
+words_of (Ucomis p x y) =
+    [ three_registers (0x1E202000 + double_bit p) 0 (xmm_number x) (xmm_number y), 0xD53B4210,
+      0xD2BA0011, three_registers 0x9A804000 16 31 16, three_registers 0x9A806000 16 17 16, 0xD51B4210 ]
+words_of (IntToFloat p x r) = [ three_registers (0x9E220000 + double_bit p) (xmm_number x) (number r) 0 ]
+-- `FCVTZS` gives the nearest word where the number is out of range, and 0 for a NaN. Both are not below 2 ^ 63, and
+-- then the result is 2 ^ 63. X17 keeps the flags.
+words_of (FloatToInt p r x) =
+    [ 0xD53B4211, three_registers (0x9E380000 + double_bit p) (number r) (xmm_number x) 0, limit_word p,
+      0x9E670214, three_registers (0x1E202000 + double_bit p) 0 (xmm_number x) 20, 0xD2F00010,
+      three_registers 0x9A802000 (number r) 16 (number r), 0xD51B4211 ]
+words_of (FloatToFloat Single x y) = [ three_registers 0x1E624000 (xmm_number x) (xmm_number y) 0 ]
+words_of (FloatToFloat Double x y) = [ three_registers 0x1E22C000 (xmm_number x) (xmm_number y) 0 ]
 words_of (Relative op distance) = relative_words op ++ [ distance ]
 words_of (CallIndirect r) = [ move_word 17 (number r), next_word 3, push_word, 0xD61F0220 ]
 words_of (JumpIndirect r) = [ 0xD61F0000 + number r * 2 ^ 5 ]
@@ -347,6 +385,12 @@ supports (SpreadWide _) = true
 supports ClearHighHalves = true
 supports Pause = true
 supports (Locked _ _ _ _) = true
+supports (Float _ _ _ _) = true
+supports (MulAdd _ _ _ _) = true
+supports (Ucomis _ _ _) = true
+supports (IntToFloat _ _ _) = true
+supports (FloatToInt _ _ _) = true
+supports (FloatToFloat _ _ _) = true
 supports (Relative _ _) = true
 supports (CallIndirect _) = true
 supports (JumpIndirect _) = true

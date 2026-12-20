@@ -10,10 +10,22 @@ usable = [i for i in range(30) if i != 18]
 edge = [0, 1, 2, 3, 63, 64, 127, 128, 255, 2**31 - 1, 2**31, 2**32 - 1, 2**32, 2**63 - 1, 2**63, 2**63 + 1, 2**64 - 1, 2**64 - 2]
 value = lambda: random.choice([random.choice(edge), random.getrandbits(64), random.getrandbits(random.randrange(1, 65))])
 reg = lambda: random.choice(usable + [31])
+def float_bits(double):
+    e, m = (11, 52) if double else (8, 23); ones = (1 << e) - 1; sign = random.getrandbits(1) << (e + m)
+    kind = random.randrange(10)
+    if kind == 0: return sign  # zero
+    if kind == 1: return sign | ones << m  # infinity
+    if kind == 2: return sign | ones << m | 1 << (m - 1) | random.getrandbits(m - 1)  # quiet
+    if kind == 3: return sign | ones << m | (random.getrandbits(m - 1) or 1)  # signaling
+    if kind == 4: return sign | (random.getrandbits(m) >> random.randrange(m))  # subnormal
+    if kind == 5: return sign | random.choice([ones - 1, 1]) << m | random.choice([0, (1 << m) - 1, 1])
+    if kind == 6: return sign | random.randrange(1, ones) << m | random.getrandbits(m)
+    near = (ones >> 1) + random.randrange(-3, 70 if random.random() < .5 else 4)  # close to one, or to a whole number
+    return sign | near << m | (random.getrandbits(m) >> (k := random.randrange(m)) << k)
 def case():
     x = [f"{value():x}" for _ in range(30)]
     if random.random() < .2: x[random.choice(usable)] = x[random.choice(usable)]
-    d, n, m, a = reg(), reg(), reg(), reg(); kind = random.choice("logic sum shift madd csel movz movk ubfm sbfm memory memory memory literal adr branch if if br cfinv adc adc ror div div msub umulh csinc extr clz rbit bfm hint q q atomic atomic atomic cmeq cmeq dup umov fmov".split())
+    d, n, m, a = reg(), reg(), reg(), reg(); kind = random.choice("logic sum shift madd csel movz movk ubfm sbfm memory memory memory literal adr branch if if br cfinv adc adc ror div div msub umulh csinc extr clz rbit bfm hint q q atomic atomic atomic cmeq cmeq dup umov fmov f2 f2 f2 f2 f1 f1 fma fma fma fcmp fcmp scvtf fcvtzs fcvtzs fcvt fcvt nzcv".split())
     v = [f"{value():016x}{value():016x}" for _ in range(32)]
     R = lambda top, low: top << 21 | m << 16 | low << 10 | n << 5 | d
     if kind == "logic": w = R(random.choice([0b10001010000, 0b10101010000, 0b11001010000, 0b11101010000]), 0)
@@ -45,6 +57,24 @@ def case():
     elif kind == "rbit": w = 0xDAC00000 | n << 5 | d
     elif kind == "bfm": w = 0b1011001101000000 << 16 | random.randrange(64) << 10 | n << 5 | d
     elif kind == "hint": w = random.choice([0xD503201F, 0xD503203F])
+    elif kind == "nzcv": w = random.choice([0xD53B4200, 0xD51B4200]) | d
+    elif kind == "scvtf":
+        w = random.choice([0x9E220000, 0x9E620000]) | n << 5 | random.randrange(32)
+    elif kind in ("f2", "f1", "fma", "fcmp", "fcvtzs", "fcvt"):
+        double = random.random() < .5; n, m, a, e = (random.randrange(32) for _ in range(4)); t = double << 22
+        source = double if kind != "fcvt" else not double
+        for i in (n, m, a): v[i] = f"{value():016x}" + (f"{float_bits(True):016x}" if source else f"{random.getrandbits(32):08x}{float_bits(False):08x}")
+        if random.random() < .15: v[m] = v[n]
+        if kind == "fma" and random.random() < .2:  # an infinity times zero, beside a NaN
+            ones, size = (0x7FF << 52, 16) if double else (0xFF << 23, 8); at = random.choice([(n, m), (m, n)])
+            for i, bits in ((at[0], ones), (at[1], 0), (a, ones | 1 << random.choice([22, 3]) | 4 if not double else ones | 1 << random.choice([51, 3]) | 4)):
+                v[i] = v[i][:32 - size] + f"{bits:0{size}x}"
+        if kind == "f2": w = random.choice([0x1E202800, 0x1E203800, 0x1E200800, 0x1E201800]) | t | m << 16 | n << 5 | e
+        elif kind == "f1": w = random.choice([0x1E21C000, 0x1E244000, 0x1E24C000, 0x1E254000, 0x1E25C000]) | t | n << 5 | e
+        elif kind == "fma": w = 0x1F000000 | t | m << 16 | a << 10 | n << 5 | e
+        elif kind == "fcmp": w = 0x1E202000 | t | m << 16 | n << 5
+        elif kind == "fcvtzs": w = 0x9E380000 | t | n << 5 | d
+        else: w = (0x1E22C000 if double else 0x1E624000) | n << 5 | e
     elif kind == "atomic":
         size = random.randrange(4); n = random.choice(usable); at = random.randrange(64, 180) >> size << size; x[n] = f"D+{at}"
         if random.random() < .6 and m != n and m != 31: x[m] = f"{int.from_bytes(bytes((i * 37 + 11) % 256 for i in range(at, at + (1 << size))), 'little') | random.getrandbits(64) >> 8 * (1 << size) << 8 * (1 << size):x}"
@@ -126,7 +156,7 @@ ends word pc place n z c v xs vs next flags after vectors bytes = elim (decode w
         text += f"case{k}_{word:08x} : ends {word} {pc} {data} {b(3)} {b(2)} {b(1)} {b(0)} {L(start)} {L(vs)} {after_pc} {nzcv} {L([v for i, v in enumerate(end) if i != 18])} {L(ve)} {L(mem)} ≡ true\nunfolding ends decode start memory numbers same flag code_word load stored decode_more zeros_above reversed\ncase{k}_{word:08x} = refl\n\n"
     os.makedirs(f"{t}/src"); open(f"{t}/src/Lib.antt", "w").write(text)
     root = os.path.realpath(f"{here}/../../../../../../antt/lib")
-    open(f"{t}/antt-project.json", "w").write(f'{{"name": "Compare", "mounts": {{"std": "{root}", "native": "{root}/native", "Arm64": "{here}/.."}}, "native-extensions": ["nat"]}}')
+    open(f"{t}/antt-project.json", "w").write(f'{{"name": "Compare", "mounts": {{"std": "{root}", "native": "{root}/native", "Arm64": "{here}/..", "RattleIeee": "{here}/../../../../../logic/semantics/ieee", "RattleIntegers": "{here}/../../../../../logic/semantics/integers"}}, "native-extensions": ["nat"]}}')
     r = subprocess.run([antt, "check", f"{t}/src"], capture_output=True, text=True); said = (r.stdout + r.stderr).splitlines()
     wrong = sorted({w.rstrip("`:") for l in said for w in l.replace("`", " ").split() if w.startswith("case") and "_" in w})
     print(f"{count - len(wrong)} of {count} cases agree", *wrong[:40], sep="\n")

@@ -5,10 +5,10 @@
 
 from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.assembler.specs.Encoding use
-    alu_words, code_bytes, encode, number, relative_opcode, relative_words, source_words,
+    alu_words, code_bytes, double_bit, float_words, xmm_number, encode, number, relative_opcode, relative_words, source_words,
     three_registers, words_of
 from Rattle.assembler.specs.Instructions use
-    Alu, AluOp, Bits, FromXmm, Imul, Instruction, Jump, Locked, LockedOp, Mov, Or, Popcnt, Reg, Relative, RelativeOp, Single, Source
+    Alu, AluOp, Bits, Float, FloatOp, FloatToFloat, FromXmm, Imul, Instruction, Jump, Locked, LockedOp, Mov, Or, Popcnt, Reg, Relative, RelativeOp, Single, Source, TiesEven
 from Rattle.object.specs.Code use little_endian
 from Rattle.object.specs.Lemmas.Relocate use length-little_endian
 from native.List use length, length-append
@@ -34,6 +34,13 @@ few_alu : (op : AluOp) (r : ℕ) → (0 < length (alu_words op r)) × (length (a
 few_alu Or _ = (omega, omega)
 few_alu _ _ = (omega, omega)
 
+one_float : (op : FloatOp) (kind x y : ℕ)
+    → (0 < length (float_words op kind x y)) × (length (float_words op kind x y) ≤ 11)
+one_float FloatOp.Add _ _ _ = (omega, omega)
+one_float (FloatOp.Round TiesEven) _ _ _ = (omega, omega)
+one_float (FloatOp.Round _) _ _ _ = (omega, omega)
+one_float _ _ _ _ = (omega, omega)
+
 pub few_words : (i : Instruction) → (0 < length (words_of i)) × (length (words_of i) ≤ 11)
 few_words (Mov _ (Reg _)) = (omega, omega)
 few_words (Alu op r (Reg from)) = omega only (few_alu op (number r))
@@ -43,6 +50,9 @@ few_words (Imul r from) = omega only (few_source from,
     length-append (source_words from) [ three_registers 0x9B007C00 (number r) (number r) 17 ])
 few_words (Locked LockedOp.Swap _ _ _) = (omega, omega)
 few_words (Locked _ _ _ _) = (omega, omega)
+few_words (Float op p x y) = one_float op (double_bit p) (xmm_number x) (xmm_number y)
+few_words (FloatToFloat Single _ _) = (omega, omega)
+few_words (FloatToFloat _ _ _) = (omega, omega)
 few_words (Bits Popcnt _ _) = (omega, omega)
 few_words (Bits _ _ _) = (omega, omega)
 few_words (FromXmm Single _ _) = (omega, omega)

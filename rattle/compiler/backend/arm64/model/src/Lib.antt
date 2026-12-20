@@ -7,4 +7,5 @@
 -- tables and no other thread. Each definition follows the pseudocode of the Arm Architecture Reference Manual.
 pub mod State
 pub mod Decode
+pub mod Floats
 pub mod Execute

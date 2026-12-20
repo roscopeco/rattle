@@ -11,6 +11,8 @@ pub mod Vectors
 pub mod Atomic
 pub mod Memory
 pub mod Control
+pub mod FloatValues
+pub mod Floats
 pub mod Follows
 pub mod AddChecked
 pub mod Example

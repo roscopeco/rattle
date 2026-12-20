@@ -3,16 +3,21 @@
 -- What each instruction does.
 
 from Arm64.Decode use
-    Index, Instr, Logic, ShiftBy, Size, adcs, add, adds, adr, and, ands, asrv, bfm, bits16, bits32,
-    bits64, bits8, br, branch, branch_if, casal, cfinv, clz, cmeq_2d, csel, csinc, dup_2d, eor, extr,
+    Index, Instr, Logic, ShiftBy, Size, adcs, add, adds, adr, and, ands, arithmetic, asrv, bfm, bits16, bits32,
+    bits64, bits8, br, branch, branch_if, casal, cfinv, clz, cmeq_2d, csel, csinc, dup_2d, eor, extr, fcmp, fcvt, fcvtzs, fmadd,
     fmov_from_d, fmov_from_s, fmov_to_d, ldaddal, ldr, ldrsw_literal, ldur_q, logic, lslv, lsrv, madd, movk,
-    movz, msub, orr, post, rbit, rorv, sbcs, sbfm, sdiv, shift_by, str, stur_q, sub, subs, sum, swpal, ubfm,
+    movz, mrs_nzcv, msr_nzcv, msub, orr, post, rbit, rorv, sbcs, sbfm, scvtf, sdiv, shift_by, single, str, stur_q, sub, subs, sum, swpal, ubfm,
     udiv, umov_d, umulh, unscaled
+from Arm64.Floats use
+    binary_result, converted, fused_result, lane, of_word, other, to_word, unary_result
 from Arm64.State use
     Registers, base, reg, vector, with_base, with_pc, with_reg, with_vector
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from RattleIeee.Bits use of_bits
+use RattleIeee.Compare as Compare
+from RattleIeee.Float use is_nan
 from native.Bool use eqb, leb, ltb
-from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Option use Option, none, some
 
 -- ## Numbers
@@ -201,6 +206,30 @@ set_registers (cmeq_2d d n m) _ s = with_vector d (same_halves (vector s n) (vec
 set_registers (dup_2d d n) _ s =
     with_vector d (vector s n % 2 ^ 64 + 2 ^ 64 * (vector s n % 2 ^ 64)) s
 set_registers (umov_d d n half) _ s = with_reg d (vector s n / 2 ^ (64 * half) % 2 ^ 64) s
+set_registers (arithmetic op f d n m) _ s =
+    with_vector d (binary_result op f (lane f (s.q n)) (lane f (s.q m))) s
+set_registers (single op f d n) _ s = with_vector d (unary_result op f (lane f (s.q n))) s
+set_registers (fmadd f d n m a) _ s =
+    with_vector d (fused_result f (lane f (s.q n)) (lane f (s.q m)) (lane f (s.q a))) s
+set_registers (fcmp f n m) _ s =
+    let x = of_bits f (lane f (s.q n)) in
+    let y = of_bits f (lane f (s.q m)) in
+    let unordered = is_nan x || is_nan y in
+    record s {
+      n = Compare.lt x y;
+      z = Compare.eq x y;
+      c = not (Compare.lt x y);
+      v = unordered;
+    }
+set_registers (scvtf f d n) _ s = with_vector d (of_word f (reg s n)) s
+set_registers (fcvtzs f d n) _ s = with_reg d (to_word f (lane f (s.q n))) s
+set_registers (fcvt to d n) _ s = with_vector d (converted to (lane (other to) (s.q n))) s
+set_registers (mrs_nzcv t) _ s =
+    let bit = λ (b : Bool). cond b 1 0 in
+    with_reg t (bit s.n * 2 ^ 31 + bit s.z * 2 ^ 30 + bit s.c * 2 ^ 29 + bit s.v * 2 ^ 28) s
+set_registers (msr_nzcv t) _ s =
+    let bit = λ (place : ℕ). eqb (reg s t / 2 ^ place % 2) 1 in
+    record s { n = bit 31; z = bit 30; c = bit 29; v = bit 28 }
 set_registers (fmov_to_d d n) _ s = with_vector d (reg s n) s
 set_registers (fmov_from_d d n) _ s = with_reg d (vector s n % 2 ^ 64) s
 set_registers (fmov_from_s d n) _ s = with_reg d (vector s n % 2 ^ 32) s
