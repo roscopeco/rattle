@@ -33,6 +33,11 @@ abbrev pub is_cache : Contents → Bool
 is_cache (Kinds.Cache _ _) = true
 is_cache _ = false
 
+-- The linker takes a recipe for code, but it's data that the tables' runtime reads.
+abbrev pub runs : Symbol → Bool
+runs (Symbols.Recipe _) = false
+runs _ = true
+
 -- The program never writes these.
 abbrev pub is_fixed : Contents → Bool
 is_fixed (Kinds.Code _) = true
@@ -88,7 +93,7 @@ mod _ (at : Layout) where
     pub if_code :
         is_code it.contents ≡ true
         → ((place_of it).start % 4 ≡ 0)
-          × (size_of it.contents % 4 ≡ 0)
+          × (runs (symbol_of it) ≡ true → size_of it.contents % 4 ≡ 0)
           × (at.text.start ≤ (place_of it).start)
           × (end_of (place_of it) ≤ end_of at.text)
     pub if_cache :

@@ -4,7 +4,7 @@
 -- A loaded program as the runtime sees it, and the claim that it is linked as the runtime assumes.
 
 from Prim.Native.Nat use zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.assembler.specs.Loaded use IsLoaded, Linked
+from Rattle.assembler.specs.Loaded use HasBytesOf, Linked
 from Rattle.object.specs.Code use Code
 from Rattle.object.specs.Contents use size_of
 from Rattle.object.specs.Object use Definition, symbol_of
@@ -175,7 +175,7 @@ mod _ (it : Loaded) (choices : Choices) (definitions : List Definition) where
     pub has_text : (address n : ℕ) → it.linked.text address ≡ some n → it.byte address ≡ some n
     pub code : (symbol : Symbol) (own : Code)
         → Defines definitions symbol (Contents-variants.Code own)
-        → IsLoaded it.linked (it.linked.address symbol) own
+        → HasBytesOf it.linked (it.linked.address symbol) own
     pub are_apart : (a b : Symbol) (first second : Contents)
         → Defines definitions a first
         → Defines definitions b second

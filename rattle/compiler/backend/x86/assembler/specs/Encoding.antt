@@ -359,6 +359,9 @@ words_of (Relative op distance) = relative_words op ++ [ distance ]
 words_of (CallIndirect r) = [ move_word 17 (number r), next_word 3, push_word, 0xD61F0220 ]
 words_of (JumpIndirect r) = [ 0xD61F0000 + number r * 2 ^ 5 ]
 words_of Ret = [ pop_word, jump_word ]
+-- `BLR X28`. Whoever starts the program or a thread leaves the kernel's address there, or that of what stands in
+-- for it. No other instruction has this register.
+words_of Syscall = [ 0xD63F0380 ]
 words_of _ = [ 0 ]  -- `UDF`
 
 unfoldable pub code_bytes : List ℕ → Bytes
@@ -420,7 +423,7 @@ supports (CallIndirect _) = true
 supports (JumpIndirect _) = true
 supports Ret = true
 supports Ud2 = true
-supports _ = false
+supports Syscall = true
 
 -- Each number fits its Rattle type.
 abbrev pub FitsTypes : Instruction → Type 0

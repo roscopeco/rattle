@@ -5,7 +5,7 @@
 
 ghost { from Rattle.link.specs.Internal.Measure use IsMeasured, definitions_in };
 ghost {
-  from Rattle.link.specs.Link use CanLayOut, IsPlaceable, IsWellFormed, definitions_of, suits
+  from Rattle.link.specs.Link use CanLayOut, IsPlaceable, IsWellFormed, definitions_of, has_whole_words, suits
 };
 ghost { from RattleLemmas.Lists use flat_map };
 ghost { from RattleLemmas.Results use IsOk, OnErr, OnOk };
@@ -129,8 +129,20 @@ fn check_placeable(definition: &Definition) -> Result<(), Error>
         Err(Error::Malformed(name.clone()))
     } else if align == 0 || (1 << 63) % align != 0 {
         Err(Error::BadAlignment(name.clone()))
+    } else if !has_whole_words(definition.symbol(), definition.contents()) {
+        Err(Error::Malformed(name.clone()))
     } else {
         Ok(())
+    }
+}
+
+fn has_whole_words(symbol: Symbol, contents: &Contents) -> bool
+    ensures { result ≡ has_whole_words symbol contents.now }
+{
+    match (symbol, contents) {
+        (Symbol::Recipe(_), _) => true,
+        (_, Contents::Code(code)) => code.bytes().len() % 4 == 0,
+        _ => true,
     }
 }
 

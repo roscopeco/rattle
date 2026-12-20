@@ -8,7 +8,8 @@ from Rattle.assembler.specs.Assembler use Fragment
 from Rattle.arm64_linking.specs.Objects use FitsBackend
 from Rattle.arm64_loading.specs.Lemmas.Lists use at_index
 from Rattle.arm64_loading.specs.Lemmas.Theorem use linked_implements
-from Rattle.arm64_loading.specs.Runs use HasCodeOf, IsNear
+from Rattle.arm64_loading.specs.Runs use HasCodeOf
+from Rattle.arm64_loading.specs.Started use CanStart
 use Rattle.codegen.specs.Closed
 from Rattle.codegen.specs.Crate use Crate
 from Rattle.codegen.specs.Files use Origin
@@ -36,8 +37,8 @@ from Rattle.codegen.specs.Lemmas.Parts.Whole use
 from Rattle.codegen.specs.Program use IsBuiltFrom, code_of, function_entry, program_of
 from Rattle.codegen.specs.Types.CompareSides use Sides
 from Rattle.codegen.types use unit-Named as Named
-from Rattle.limits.specs.TheConstants use MAX_OFFSET
-from Rattle.link.specs.Link use CanLink, definitions_of, image_size, local_ids
+from Rattle.link.specs.Lemmas.Stubs use linked_as_they_are
+from Rattle.link.specs.Link use CanLink, definitions_of, local_ids
 from Rattle.link.specs.Loading use IsStaticPie, WhenLoaded
 from Rattle.link.specs.Memory use HasProgram
 from Rattle.link.specs.Stubs use as_linked
@@ -64,19 +65,11 @@ use RattleLanguage.Syntax as Mir
 from RattleLemmas.Lists use flat_map
 from RattleLinux.SystemCalls use linux_calls
 from RattleTables.Table use IsIn
-from native.Bool use leb
 from std.Bool use Bool, false, true
 from std.List use List, [], map, ◌++◌
 from std.Logic use inl, inr
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
--- Upstream gives a large executable's code stubs. Here none of it may be that large.
-linked_as_they_are : (objects : List Object) → IsNear objects → as_linked objects ≡ objects
-unfolding as_linked
-linked_as_they_are objects near =
-    let is : leb (image_size objects) MAX_OFFSET ≡ true = grind_qf only near in
-    rw is refl
 
 pub in_objects : (objects : List Object) (object : Object)
     → IsIn object objects
@@ -192,31 +185,30 @@ mod _ (limits : CompilationConfig) (config : RuntimeConfig) (sides : Sides)
           ((tables.0).definitions, tables.2, in_objects objects tables.0 tables.1) in
       let fits : FitsBackend source =
         record { is_for_x86 = refl; depth_fits = linked.runtime.depth_fits } in
+      let can : CanStart objects =
+        let runtime = (start.2).0 in
+        let (index, settings, inside, is_there, is_settings) = runtime.settings in
+        record {
+          can_link = subst CanLink (linked_as_they_are objects) can_link;
+          tables = runtime.tables;
+          has_room = runtime.has_page;
+          settings = settings;
+          has_settings =
+              (in_objects objects start.0 start.1 settings
+                  (subst (λ it. IsIn it (start.0).definitions) is_there
+                    (at_index (start.0).definitions index settings inside)),
+                is_settings.0, is_settings.1);
+        } in
       record {
         objects = objects;
         choices = chosen;
         holds = code;
         fits = fits;
         has_copies = same;
-        can_start = λ near words.
-            let runtime = (start.2).0 in
-            let (index, settings, inside, is_there, is_settings) = runtime.settings in
-            record {
-              can_link = subst CanLink (linked_as_they_are objects near) can_link;
-              has_words = words;
-              tables = runtime.tables;
-              has_room = runtime.has_page;
-              settings = settings;
-              has_settings =
-                  (in_objects objects start.0 start.1 settings
-                      (subst (λ it. IsIn it (start.0).definitions) is_there
-                        (at_index (start.0).definitions index settings inside)),
-                    is_settings.0, is_settings.1);
-            };
-        implements = λ near can region.
+        can_start = can;
+        implements = λ region.
             linked_implements source chosen code fits has_foreign can region bytes
-              (subst (λ all. WhenLoaded bytes (HasProgram all)) (linked_as_they_are objects near)
-                loads);
+              (subst (λ all. WhenLoaded bytes (HasProgram all)) (linked_as_they_are objects) loads);
       }
 
   is_compiled :

@@ -299,7 +299,8 @@ mod _ (own : Code) (own_fits : FitsSlot own) where
         holds = it.holds;
         reaches = λ _. omega only;
         if_code = λ is. let (words, is_early) = it.if_code is in
-            omega only (is_at, inside, it.fits, words, is_early);
+            (omega only is_at, λ _. words, omega only (is_at, inside),
+              omega only (is_at, it.fits, is_early));
         if_cache = λ is. absurd (cc only (is, it.is_other));
         if_other = λ _. inl (omega only (is_at, inside, it.fits));
       }

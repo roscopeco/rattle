@@ -5,7 +5,7 @@
 
 ghost { from Rattle.limits.specs.TheConstants use MAX_IMAGE_BYTES };
 ghost { from Rattle.link.specs.Link use IsAlignment, max_footprint };
-ghost { from Rattle.link.specs.TheConstants use section-PAGE_BYTES as PAGE_BYTES };
+ghost { from Rattle.link.specs.TheConstants use section-SECTION_PAGE_BYTES as SECTION_PAGE_BYTES };
 
 use crate::align::padding_at;
 use limits::MAX_IMAGE_BYTES;
@@ -13,8 +13,11 @@ use object::Contents;
 
 pub const PAGE_BYTES: u64 = 4096;
 
+/// Sections start with a page of macOS's on arm64, since a page can't have two sections' rights.
+pub const SECTION_PAGE_BYTES: u64 = 16384;
+
 /// A page of headers, and a page of padding for each section.
-const OVERHEAD_BYTES: u64 = 8 * PAGE_BYTES;
+const OVERHEAD_BYTES: u64 = 8 * SECTION_PAGE_BYTES;
 
 /// The most room that all items take together.
 const MAX_FOOTPRINT: u64 = MAX_IMAGE_BYTES - OVERHEAD_BYTES;
@@ -269,7 +272,7 @@ impl Sizes {
         ensures value { result ≡ start_of self.now section }
         ensures fits { result + size_in self.now section ≤ MAX_IMAGE_BYTES }
     {
-        let pointers = PAGE_BYTES;
+        let pointers = SECTION_PAGE_BYTES;
         let rodata = pointers + in_pages(self.pointers);
         let text = rodata + in_pages(self.rodata);
         // Most items are code.
@@ -368,9 +371,9 @@ impl Sizes {
 #[inline]
 pub fn in_pages(size: u64) -> u64
     requires { size ≤ MAX_IMAGE_BYTES }
-    ensures { result ≡ (size / PAGE_BYTES + 1) * PAGE_BYTES }
+    ensures { result ≡ (size / SECTION_PAGE_BYTES + 1) * SECTION_PAGE_BYTES }
 {
-    (size / PAGE_BYTES + 1) * PAGE_BYTES
+    (size / SECTION_PAGE_BYTES + 1) * SECTION_PAGE_BYTES
 }
 
 impl std::marker::Model for Widest {

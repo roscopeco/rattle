@@ -28,7 +28,7 @@ const PUSH: u32 = 0xF81F_8C90;
 /// `LDR X16, [X4], #8`
 const POP: u32 = 0xF840_8490;
 
-/// Returns whether the instruction has an encoding yet. If it has none, this writes a word that traps.
+/// Returns whether the instruction has an encoding, and they all do.
 pub fn encode(out: &mut Vec<u8>, instruction: Instruction) -> bool
     ensures bytes { out.new ≡ out.old ++ spec.encode instruction }
     ensures fits { spec.FitsTypes instruction }
@@ -187,10 +187,7 @@ pub fn encode(out: &mut Vec<u8>, instruction: Instruction) -> bool
             word(out, JUMP);
         }
         Ud2 => word(out, 0),
-        _ => {
-            word(out, 0);
-            return false;
-        }
+        Syscall => word(out, 0xD63F_0380),
     }
     true
 }

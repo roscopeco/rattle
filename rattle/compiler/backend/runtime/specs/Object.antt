@@ -82,7 +82,7 @@ abbrev pub ignore_action : Code
 ignore_action = record { bytes = 1 ∷ replicate 31 0; relocations = [] }
 
 abbrev pub breakpoint : Code
-breakpoint = record { bytes = [ 0xCC, 0x0F, 0x0B ]; relocations = [] }
+breakpoint = record { bytes = [ 0x20, 0, 0x20, 0xD4, 0, 0, 0, 0 ]; relocations = [] }
 
 -- Four words, scratch bytes, and then the space for tables.
 abbrev pub IsSettings : (tables : ℕ) → Definition → Type 0

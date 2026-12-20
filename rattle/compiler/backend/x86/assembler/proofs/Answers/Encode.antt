@@ -17,10 +17,6 @@ pub encode-encode-returns-clause-bytes : goal.encode-encode-returns-clause-bytes
 unfolding code_bytes encode
 encode-encode-returns-clause-bytes known = grind (usual, encoding, code_bytes-append)
 
-pub encode-encode-returns-2-clause-bytes : goal.encode-encode-returns-2-clause-bytes-goal
-unfolding code_bytes encode
-encode-encode-returns-2-clause-bytes known = grind (usual, encoding, code_bytes-append)
-
 pub encode-alu-returns : goal.encode-alu-returns-goal
 unfolding code_bytes
 encode-alu-returns known = grind (usual, encoding, code_bytes-append)

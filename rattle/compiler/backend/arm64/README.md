@@ -9,24 +9,31 @@ The baseline generator's proof is about a small abstract machine (`../x86/assemb
 | `linking/` | `arm64_implements`: in any loaded program that holds what upstream's `HoldsCode` asks, laid out as `specs/Mapped.antt` says, every function's code implements its MIR |
 | `loading/` | `linked_implements`: the file that the linker writes, loaded as its contract says and started as `specs/Started.antt` says, is such a program. `specs/Runs.antt` has `HasCodeOf`, which is what the compiler promises of an executable |
 | `witness/` | A program that meets all of that, so the theorem isn't about nothing. It has every routine of the runtime, and `add_checked` |
+| `gate/` | Runs a compiled program on this Mac. `gate.c` stands in for Linux's kernel, by way of macOS's own library, and loads the program. **It is trusted** |
 | `tests/` | Compiles `add_checked` and runs its code here, for every input that its contract allows |
 
 The assembler in `../x86/assembler` writes A64 here, and is proved to. `prove.py logic`, then `iface`, `contracts` and `theorem` with the crates' names, proves it all on a Mac.
 
 ## What is proved
 
-- **The compiler's own link step keeps that promise.** `link_pieces`, `executable_beside` and the rest of `../codegen` have contracts about arm64 code: for any crates that they accept, the bytes that they return have code for each function that does what its MIR says. `codegen`, `witness` and all that they rest on, 54 crates from `core` up, pass their theorems here. **No real program meets its conditions yet, though.** One is `HasWords`, that each instruction has an encoding, and the runtime makes system calls, which have none. So for now this says that the compiler is right about everything above the runtime, and nothing about an executable that you could run.
-- **`arm64_follows`: the model follows every instruction of the small machine that has an encoding, which is all but `Syscall`.** That includes locked updates, floats, and division of 128 bits by 64, which is a loop of 64 steps. The generator's own proof, and that of the tables' code, hold on top of it.
+- **The compiler's own link step keeps that promise.** `link_pieces`, `executable_beside` and the rest of `../codegen` have contracts about arm64 code: for any crates that they accept, the bytes that they return have code for each function that does what its MIR says (`HasCodeOf`). `codegen`, `witness` and all that they rest on, 54 crates from `core` up, pass their theorems here. This is true of any executable that the link step writes, such as the compiler itself. What it leaves to others is the next section.
+- **`arm64_follows`: the model follows every instruction of the small machine.** `Syscall` is `BLR X28`, which the model doesn't run: the kernel, or what stands in for it, takes over there. That includes locked updates, floats, and division of 128 bits by 64, which is a loop of 64 steps. The generator's own proof, and that of the tables' code, hold on top of it.
 - **`arm64_implements`: every function of a loaded program implements its MIR**, if the program's definitions and layout are what `linking/specs` says. Optimized code and foreign functions may take part, if they come with a proof about arm64. None do yet.
 - `a_host` and `add_checked_implements`: there is such a program, with no premise left. The prover assembles the copy, fill, compare and remainder routines and all of the tables' runtime, lays them out, and checks that each is what the generator's specification asks for. The program's one function is `add_checked`, and `is_what_the_compiler_wrote` says that its code is the compiler's, byte for byte. Its MIR there was written by hand. Nothing checks that the compiler's own MIR for it is the same.
 - `linked_implements`: what the linker writes is laid out that way. It takes the contract of `link` as it stands, and that theorem passes here too. It leaves the start code to show `Started`: that it fills in the constants' pointers and writes down where the tables go. `can_be_started` says that this can be done for any image.
 - `add_checked_returns`: the 41 words that the compiler writes for `add_checked` return `a + b` whenever `a + b < 256`, restore the caller's frame, and change no memory but 104 bytes of stack.
 
-The baseline generator compiles all 209 crates of this repository to A64 this way. That shows that it needs no other instruction. The code has not been run as a program, as there is no start code for it.
+## What runs
+
+These are tests, and no proof.
+
+- `gate/build.sh` builds the gate. With it, programs that `build --unproved --baseline` compiles run natively on an Apple silicon Mac, with the whole standard library.
+- Of the 748 test programs of `port-macos/differ.py`, 739 print what they do on x86-64 Linux and end the same way. The others make calls or set options that are only Linux's, don't run under Rosetta, or depend on where pages lie.
+- The bootstrap compiler, compiled this way, compiles itself again: 76 crates, and all 229 files are the same as from a native compiler. It takes about 24 times as long as one that LLVM optimized.
 
 ## What isn't
 
-- **The runtime.** Its system calls have no A64 encoding, its trap is x86's, and no start code is shown to give `Started`. Upstream's proofs about it are in `../runtime/theory`. Five of its modules fail here: three take an instruction to be one step of the processor, where here it is several, one lacks `HasWords`, and one reads x86's bytes. Some that rest on those may fail too. `WAITS` in `prove.py` lists what is left out until then. Nothing that is proved here uses it.
+- **The runtime and the gate.** No start code is shown to give `Started`, and no routine to do what the theorem about a process needs. Upstream's proofs of that are in `../runtime/theory`, over a kernel that is only an interface. They mostly check here. Five of its modules fail: three take an instruction to be one step of the processor, where here it is several, one lacks the size of code, and one reads x86's bytes. Some that rest on those may fail too. `WAITS` in `prove.py` lists what is left out until then, and nothing that is proved here uses it. Once they hold, the gate is what plays the kernel's part, and it will stay trusted.
 - **The process.** Upstream's theorem is about all that a process does, and so about `main`'s contract. `HasCodeOf` is about each function's code.
 - **The loader is the model of x86's Linux**, the one that the linker's contract uses. It takes only ELF files for x86. `loading/specs/Image.antt` is all that the proof needs of a loader, and names no system, but nothing gives it for arm64's Linux or for macOS yet.
 - The optimizing generators still write x86, so only `--baseline` is for arm64. An executable can't be larger than 2 GiB.

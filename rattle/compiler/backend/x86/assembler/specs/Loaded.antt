@@ -84,11 +84,17 @@ Arrives image detours base r =
 
 -- ## Code
 
+-- A recipe is code to the linker, but nothing runs it. So all that its readers need is its bytes, and any number of
+-- them will do.
+pub record HasBytesOf (image : Linked) (base : ℕ) (code : Code) : Type 0 where
+  pub detours : Detours
+  pub is_inside : (image.start ≤ base) × (base + length code.bytes ≤ image.end)
+  pub has_text : HasText image.text base (linked_bytes image detours base code)
+
 pub record IsLoaded (image : Linked) (base : ℕ) (code : Code) : Type 0 where
   pub detours : Detours
   pub is_inside : (image.start ≤ base) × (base + length code.bytes ≤ image.end)
-  -- Code is made of words. So none of it can be loaded if its size is odd, as the assembler makes it when an
-  -- instruction has no encoding.
+  -- Instructions are words.
   pub is_aligned : (base % 4 ≡ 0) × (length code.bytes % 4 ≡ 0)
   pub has_text : HasText image.text base (linked_bytes image detours base code)
   pub reaches : All (Arrives image detours base) code.relocations

@@ -22,4 +22,4 @@ pub from Rattle.link.types use
     relink-image-LOAD_ALIGNMENT, relink-image-SLOT_ALIGNMENT, relink-spare-CODE, relink-spare-DATA,
     relink-spare-FIRST_SYMBOL, relink-spare-POINTERS, relink-spare-SLOTS, relink-spare-ZEROS,
     relink-uses-FILTER_WORDS, section-MAX_FOOTPRINT, section-OVERHEAD_BYTES, section-PAGE_BYTES,
-    section-POINTER_ENTRY_BYTES
+    section-POINTER_ENTRY_BYTES, section-SECTION_PAGE_BYTES

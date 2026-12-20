@@ -48,7 +48,7 @@ abbrev pub room_for_all : Section → List Definition → ℕ
 room_for_all section definitions = sum_by (λ it. room_in section it.contents) definitions
 
 abbrev pub in_pages : (size : ℕ) → ℕ
-in_pages size = (size / 4096 + 1) * 4096
+in_pages size = (size / 16384 + 1) * 16384
 
 unfoldable pub padding_at : (address align : ℕ) → ℕ
 padding_at address align = (align - address % align) % align
@@ -79,7 +79,7 @@ mod _ (sizes : Sizes) where
 
   abbrev pub start_of : Section → ℕ
   start_of section =
-      let pointers : ℕ = 4096 in
+      let pointers : ℕ = 16384 in
       let rodata = pointers + in_pages sizes.pointers in
       let text = rodata + in_pages sizes.rodata in
       let variables = text + in_pages sizes.text in
@@ -121,7 +121,7 @@ mod _ (sizes : Sizes) where
       + sizes.thread_locals
 
   abbrev pub padded_total : ℕ
-  padded_total = total + 8 * 4096
+  padded_total = total + 8 * 16384
 
   abbrev pub IsEmpty : Type 0
   IsEmpty = (total ≡ 0) × (sizes.align ≡ 4096)

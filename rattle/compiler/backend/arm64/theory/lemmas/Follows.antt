@@ -39,7 +39,7 @@ from Rattle.assembler.specs.Instructions use
     Mov, MovAbs, Or, Reg, Register, Relative, Ret, Sar, Sbb, Shift, Shl, Shr, SignExtend, Source, Store,
     Div, Popcnt, Float, FloatOp, FloatToFloat, FloatToInt, IntToFloat, MulAdd, Precision, TiesEven, TowardNegative, TowardPositive,
     TowardZero, Ucomis,
-    ClearHighHalves, Locked, LockedOp, Pause, Sub, Ud2, Width, Xor, ZeroExtend, Bits, Cqo, Double, EqualWide, FromXmm, Idiv, LeaWide, LoadWide,
+    ClearHighHalves, Locked, LockedOp, Pause, Sub, Syscall, Ud2, Width, Xor, ZeroExtend, Bits, Cqo, Double, EqualWide, FromXmm, Idiv, LeaWide, LoadWide,
     Lzcnt, Mul, Rorx, Set, ShiftImm, SignsWide, Single, SpreadWide, StoreWide, ToXmm, Tzcnt, Xmm, Xmm0
 from Rattle.assembler.specs.Lemmas.Running use end_is_low
 from Rattle.assembler.specs.Lemmas.Words use length-words
@@ -386,7 +386,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
   does (FloatToFloat p x y) pc to s now _ _ site =
       few_steps (FloatToFloat p x y) to s (does_float_to_float p x y pc to s now site)
   does (Locked _ _ _ _) pc to s now _ _ site = absurd site.allowed
-  does _ pc to s now fits _ site = absurd (cc only fits.1)
+  does Syscall pc to s now _ _ site = absurd site.can_execute
 
 text_of : {i : Instruction} {at : Placement} {from to : ℕ}
     → Is i at from to
