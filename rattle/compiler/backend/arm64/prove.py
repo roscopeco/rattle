@@ -17,6 +17,7 @@ libs=[(l.split()[1],l.split()[2]) for l in open(P+'/seed/logic.txt') if l.starts
 b='compiler/backend/'
 libs+=[(n,p+'/src') for n,p in [('RattleBehavior',b+'refinement/behavior'),('RattleInstances',b+'refinement/instances'),('RattleFunction',b+'refinement/function'),('RattleThreads',b+'refinement/threads'),('RattleUsable',b+'abi/layout/usable'),('RattleTables',b+'abi/tables/model'),('RattleTableRuntime',b+'abi/tables/runtime'),('RattleTableAssembly',b+'abi/tables/assembly'),('RattleTableCache',b+'abi/tables/cache'),('RattleLists','compiler/base/lists'),('RattleLemmas','compiler/lemmas'),('Arm64',b+'arm64/model')]]
 libs+=[('X86','../x86-model/x86/antt/X86'),('X86User','../x86-model/x86-user/antt/X86User')]+[('RattleX86'+n.capitalize(),b+'refinement/model/'+n+'/src') for n in('words','arithmetic','floats','decoding','execution','instructions','process')]
+libs+=[('RattleMirOptimizer','compiler/backend/passes/common/theory/src'),('RattleTameRoutines','compiler/backend/passes/common/routines/src'),('RattlePruning','compiler/backend/passes/prune/theory/src'),('RattlePlans','compiler/backend/passes/optimize/plans/src'),('RattleStaticReads','compiler/backend/passes/statics/theory/src'),('RattleOneThread','compiler/backend/passes/atomics/theory/src'),('RattleRecursion','compiler/backend/passes/recursion/theory/src'),('RattleSpecializer','compiler/backend/passes/quick-specialize/theory/src')]  # the optimizer's
 def hashes():
     r=[]
     for n,p in libs:

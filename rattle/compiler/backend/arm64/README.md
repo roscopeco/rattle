@@ -29,13 +29,24 @@ These are tests, and no proof.
 
 - `gate/build.sh` builds the gate. With it, programs that `build --unproved --baseline` compiles run natively on an Apple silicon Mac, with the whole standard library.
 - Of the 748 test programs of `port-macos/differ.py`, 739 print what they do on x86-64 Linux and end the same way. The others make calls or set options that are only Linux's, don't run under Rosetta, or depend on where pages lie.
-- The bootstrap compiler, compiled this way, compiles itself again: 76 crates, and all 229 files are the same as from a native compiler. It takes about 24 times as long as one that LLVM optimized.
+- The bootstrap compiler, compiled this way, compiles itself again: 76 crates, and all 229 files are the same as from a native compiler.
+- `-O3` runs all of upstream's passes over MIR, and gives the result to the baseline generator (`Config::o3`). The same 739 tests pass.
+
+| Seconds | LLVM port | `--baseline` | `-O3` |
+|---|---|---|---|
+| The bootstrap compiler, on 8 crates | 6.2 | 140 | 33 |
+| A sieve and integer arithmetic | 0.19 | 1.56 | 0.97 |
+| Hash maps, B-trees and formatting | 0.13 | 5.96 | 1.14 |
+| A product of matrices | 0.027 | 2.22 | 0.77 |
+
+What is left is mostly the generator, which keeps every value in memory. Upstream's optimizing generator, for x86 and under Rosetta, takes 0.21, 0.15 and 0.03 s for the last three.
 
 ## What isn't
 
 - **The runtime and the gate.** No start code is shown to give `Started`, and no routine to do what the theorem about a process needs. Upstream's proofs of that are in `../runtime/theory`, over a kernel that is only an interface. They mostly check here. Five of its modules fail: three take an instruction to be one step of the processor, where here it is several, one lacks the size of code, and one reads x86's bytes. Some that rest on those may fail too. `WAITS` in `prove.py` lists what is left out until then, and nothing that is proved here uses it. Once they hold, the gate is what plays the kernel's part, and it will stay trusted.
 - **The process.** Upstream's theorem is about all that a process does, and so about `main`'s contract. `HasCodeOf` is about each function's code.
 - **The loader is the model of x86's Linux**, the one that the linker's contract uses. It takes only ELF files for x86. `loading/specs/Image.antt` is all that the proof needs of a loader, and names no system, but nothing gives it for arm64's Linux or for macOS yet.
-- The optimizing generators still write x86, so only `--baseline` is for arm64. An executable can't be larger than 2 GiB.
+- **The passes over MIR.** With `-O3`, each function's code does what the *optimized* MIR says. That this MIR does only what the program's own may is proved in `../passes`, and the logic for it checks here. But upstream joins the two by what a whole process does, so `../build` and the passes' crates don't check here yet.
+- The optimizing generators still write x86, so only `--baseline` and `-O3` are for arm64, and the default isn't. An executable can't be larger than 2 GiB.
 - The target in the MIR's declarations is still `x86_64`, which is where its layouts and its page size come from.
 - **Threads.** `refinement/threads` assumes x86's memory order. Plain `LDUR` and `STUR` don't give that. The proof that a locked update is atomic is about the model, which the comparison with the processor doesn't test.
