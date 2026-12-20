@@ -19,7 +19,7 @@
 unsigned char unused_rattle_main(void) { return 0; }
 
 #include <libkern/OSCacheControl.h>
-#include <sys/resource.h>
+#include <stdbool.h>
 
 enum { RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15, SCRATCH, SCRATCH2, RETURN, KEEP };
 typedef uint64_t registers[KEEP + 1];
