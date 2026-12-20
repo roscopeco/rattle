@@ -7,6 +7,7 @@ step,*names=sys.argv[1:]; tree=S+'/rattle'; out=os.environ.get('OUT',P+'/build/p
 C={l.split()[0]:l.split()[1:] for l in open(P+'/seed/crates.txt')}
 C['arm64_theory']=['compiler/backend/arm64/theory/src/lib.rt','core','os','access','heap','global','alloc','std','std_lemmas','goal_lemmas','limits','base','object','assembler']
 C['arm64_linking']=['compiler/backend/arm64/linking/src/lib.rt','core','layout','tables','table_linking','table_listings','x64_refinement','x64_backend','object','assembler','arm64_theory','base','mir','std']
+C['arm64_witness']=['compiler/backend/arm64/witness/src/lib.rt',*C['arm64_linking'][1:-3],'arm64_linking','base','mir','std']
 libs=[(l.split()[1],l.split()[2]) for l in open(P+'/seed/logic.txt') if l.startswith('FOLDER')]
 b='compiler/backend/'
 libs+=[(n,p+'/src') for n,p in [('RattleBehavior',b+'refinement/behavior'),('RattleInstances',b+'refinement/instances'),('RattleFunction',b+'refinement/function'),('RattleThreads',b+'refinement/threads'),('RattleUsable',b+'abi/layout/usable'),('RattleTables',b+'abi/tables/model'),('RattleTableRuntime',b+'abi/tables/runtime'),('RattleTableAssembly',b+'abi/tables/assembly'),('RattleTableCache',b+'abi/tables/cache'),('RattleLists','compiler/base/lists'),('RattleLemmas','compiler/lemmas'),('Arm64',b+'arm64/model')]]

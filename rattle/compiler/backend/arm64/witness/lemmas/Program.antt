@@ -1,0 +1,121 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A program in an arm64 processor's memory that meets every assumption of `arm64_linking`.
+--
+-- It has no functions of its own, so this shows only that there is a `Host`.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌^◌
+from Rattle.arm64_linking.specs.Lemmas.Theorem use arm64_host
+from Rattle.arm64_linking.specs.Mapped use Layout
+from Rattle.arm64_linking.specs.Objects use Choices, FitsBackend, HoldsCode
+from Rattle.arm64_witness.specs.Lemmas.Holding use
+    defines_runtime, has_compare_routine, has_copy_routine, has_fill_routine,
+    has_remainder_routine
+from Rattle.arm64_witness.specs.Lemmas.Layout use is_laid_out, items, mapped
+from Rattle.arm64_witness.specs.Lemmas.Listing use passes, sample_limits
+from Rattle.arm64_witness.specs.Lemmas.Routines use trap_passes
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.table_listings.types use Emit, Line
+from Rattle.x64_refinement.specs.Convention use not_passed
+from Rattle.x64_refinement.specs.Instructions use Ud2
+from Rattle.x64_refinement.specs.Lemmas.Activation use Host
+use RattleBehavior.Behavior
+from RattleDenotation.Operations use call
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleLanguage.Bytes use range
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Declarations, scalar
+from RattleLanguage.Syntax use unit
+from RattleThreads.Build use Region
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, subst⁻¹, sym
+
+abbrev declarations : Declarations
+declarations = record {
+  target = x86_64;
+  limits = sample_limits;
+  types = λ _. none;
+  impls = λ _. none;
+  any_trait = 0;
+  thread_locals = λ _. none;
+}
+
+abbrev no_program : Program
+no_program = record {
+  declarations = declarations;
+  functions = λ _. none;
+  statics = [];
+  system_calls = λ _. none;
+  foreign = no_foreign_code;
+}
+
+abbrev source : Behavior.Source
+source = record {
+  program = no_program;
+  main = call (record { id = 0; generic_args = [] }) [] (scalar unit);
+  config = record {
+    stack_size = 2 ^ 20;
+    thread_overhead = 2 ^ 16;
+    table_space = 4096;
+    uses_avx512 = false;
+    inputs = none;
+  };
+}
+
+abbrev choices : Choices
+choices = record {
+  declared = λ _. record { parameters = []; result = not_passed };
+  tables = record {
+    needs = λ _. none;
+    has_recipe = λ _. false;
+    has_globals = λ _. false;
+    has_thunk = λ _. false;
+    has_descriptor = λ _. false;
+    copies = λ _. [];
+    startup = [];
+  };
+}
+
+abbrev a_trap : List Line
+a_trap = [ Emit Ud2 ]
+
+holds : HoldsCode no_program choices (items a_trap trap_passes)
+holds = record {
+  function = λ _ never. absurd (cc only never);
+  tables = record {
+    recipe = λ _ never. absurd (cc only never);
+    globals = λ _ never. absurd (cc only never);
+    only_code = λ _. (refl, refl);
+    startup = λ _ never. absurd never;
+    descriptor = λ _ never. absurd (cc only never);
+    ids_differ = λ _ _ never _ _ _. absurd (cc only never);
+  };
+  needs_fit = λ _ _ never. absurd (cc only never);
+  descriptor = λ _ never. absurd (cc only never);
+  thread_local = λ _ _ never. absurd (cc only never);
+  copy_routine = has_copy_routine a_trap trap_passes;
+  fill_routine = has_fill_routine a_trap trap_passes;
+  compare_routine = has_compare_routine a_trap trap_passes;
+  remainder_routine = has_remainder_routine a_trap trap_passes;
+  table_runtime = (items a_trap trap_passes, defines_runtime a_trap trap_passes, λ _ is. is);
+  has_named = λ _ _ _ _ never _. absurd (cc only never);
+  statics_name = λ _ _ never _. absurd never;
+  thunks_have_code = λ _ never. absurd (cc only never);
+}
+
+fits : FitsBackend source
+fits = record { is_for_x86 = refl; has_no_foreign = λ _. refl; depth_fits = omega only }
+
+abbrev region : Region
+region = record { stack = range (2 ^ 40) (2 ^ 24); locals = 2 ^ 41; first_local = 2 ^ 41 }
+
+-- No premise is left: a linked program whose runtime is all there, on the model of an arm64 processor.
+pub there_is_a_host : (linked : Linked) × Host linked
+there_is_a_host =
+    let same = is_laid_out a_trap trap_passes in
+    (_,
+      arm64_host source choices (mapped a_trap trap_passes)
+        (subst⁻¹ (λ (at : Layout). HoldsCode no_program choices at.items) same holds) fits
+        (ap (λ (at : Layout). at.instances) (sym same)) region)
