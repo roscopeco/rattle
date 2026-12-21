@@ -17,13 +17,21 @@ mod memory;
 mod words;
 
 use words::Words;
-use x64::Inst;
+use x64::{Coding, Inst};
 
 /// No instruction takes more bytes.
 pub const MAX_LENGTH: usize = 252;
 
+/// Whether it has words where nothing reads its flags. Which are read is known only later.
 pub fn can_encode(inst: &Inst) -> bool {
-    try_len(inst).is_some()
+    match *inst {
+        Inst::Op { op, .. } => try_len(&Inst::Op {
+            coding: Coding::Quiet,
+            op,
+        })
+        .is_some(),
+        _ => try_len(inst).is_some(),
+    }
 }
 
 /// Writes the instruction at `at`, and says where it ends.
