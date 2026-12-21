@@ -21,9 +21,13 @@ def wanted():
     for f in absent: del links[f"rattle/{f}"]  # upstream's own, or this fails
     for f in files(over):
         if f != "absent": links[f"rattle/{f}"] = f"{over}/{f}"
-    for name in ("library", "logic", "tests"): links[f"rattle/{name}"] = f"{repo}/rattle/{name}"
+    # A folder with nothing under `over/` is one link, and any other has a link for each of its files.
+    for name in ("library", "logic", "tests"):
+        if not os.path.isdir(f"{over}/{name}"): links[f"rattle/{name}"] = f"{repo}/rattle/{name}"; continue
+        for f in files(f"{repo}/rattle/{name}"): links.setdefault(f"rattle/{name}/{f}", f"{repo}/rattle/{name}/{f}")
     links["rattle/compiler/cli/src/launcher.hex"] = make_launcher()
     links["rattle/build"] = f"{repo}/port-macos/seed/generated/build"
+    links["rattle/antt"] = f"{repo}/rattle/antt"  # where a project file looks for the library of antt
     links["antt"] = f"{repo}/antt"; links["x86-model"] = f"{repo}/x86-model"
     return links
 
