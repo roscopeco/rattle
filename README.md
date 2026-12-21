@@ -1,5 +1,15 @@
 # Rattle
 
+> [!NOTE]
+> **This is an unofficial fork that runs Rattle natively on Apple Silicon Macs.** It is not part of [anthropics/rattle](https://github.com/anthropics/rattle). It has two branches:
+>
+> | Branch | Backend | What is proved |
+> |---|---|---|
+> | `arm64-verified` (this one) | Rattle's own code generator, emitting arm64 ([`rattle/compiler/backend/arm64`](rattle/compiler/backend/arm64/README.md)) | Each function's machine code does what its MIR says, checked by AnTT against an arm64 model. The process theorem, start code, the OS layer and memory order between threads are not done yet. |
+> | `macos-arm64` | MIR to LLVM IR, then clang ([`port-macos`](port-macos)) | Proofs stop at MIR. The translator, its runtime, LLVM and clang are trusted. It is faster and was used to bootstrap this branch. |
+>
+> Both branches include `port-macos`. The rest of this README is upstream's, and it describes x86-64 Linux.
+
 Research preview. Not maintained and not accepting contributions.
 
 > [!WARNING]
