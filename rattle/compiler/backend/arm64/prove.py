@@ -3,7 +3,8 @@ import os,sys,subprocess,hashlib,struct,time
 from concurrent.futures import ThreadPoolExecutor
 # Proves single crates of the arm64 backend, with a native compiler: RATTLE=... prove.py STEP CRATE...
 S=os.path.realpath(os.path.dirname(os.path.abspath(__file__))+'/../../../..'); P=S+'/port-macos'; R=os.environ.get('RATTLE',P+'/dist/bin/rattle')
-step,*names=sys.argv[1:]; tree=S+'/rattle'; out=os.environ.get('OUT',P+'/build/proved'); os.makedirs(out,exist_ok=True)
+from layer import lay_out
+step,*names=sys.argv[1:]; tree=lay_out(); out=os.environ.get('OUT',P+'/build/proved'); os.makedirs(out,exist_ok=True)
 C={l.split()[0]:l.split()[1:] for l in open(P+'/seed/crates.txt')}
 C['arm64_theory']=['compiler/backend/arm64/theory/src/lib.rt','core','os','access','heap','global','alloc','std','std_lemmas','goal_lemmas','limits','base','object','assembler']
 # On this branch the interface's processor is arm64, and nothing rests on the proof about x86's.

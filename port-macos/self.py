@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Compiles the compiler's own source to MIR with a native compiler: self.py COMPILER FOLDER
+"""Compiles the compiler's own source to MIR with a native compiler: self.py COMPILER FOLDER [SOURCES]
+
+SOURCES is another tree than this repository's `rattle`, such as the arm64 compiler's, which
+`rattle/compiler/backend/arm64/layer.py` lays out.
 
 It does what `compile .. bodies` in rattle/bootstrap/steps.sh does. A crate waits only for the interfaces
 of those that it depends on."""
@@ -7,10 +10,13 @@ import os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 here = os.path.dirname(os.path.realpath(__file__))
 compiler, out = (os.path.realpath(p) for p in sys.argv[1:3])
-tree = f"{here}/build/tree"  # Rattle's folders beside the sources that its build generates.
-os.makedirs(tree, exist_ok=True); os.makedirs(out, exist_ok=True)
-for name, target in [("compiler", "rattle/compiler"), ("library", "rattle/library"), ("logic", "rattle/logic"), ("tests", "rattle/tests"), ("../antt", "antt"), ("build", "port-macos/seed/generated/build")]:
-    if not os.path.islink(f"{tree}/{name}"): os.symlink(f"{here}/../{target}", f"{tree}/{name}")
+os.makedirs(out, exist_ok=True)
+if len(sys.argv) > 3: tree = os.path.realpath(sys.argv[3])
+else:
+    tree = f"{here}/build/tree"  # Rattle's folders beside the sources that its build generates.
+    os.makedirs(tree, exist_ok=True)
+    for name, target in [("compiler", "rattle/compiler"), ("library", "rattle/library"), ("logic", "rattle/logic"), ("tests", "rattle/tests"), ("../antt", "antt"), ("build", "port-macos/seed/generated/build")]:
+        if not os.path.islink(f"{tree}/{name}"): os.symlink(f"{here}/../{target}", f"{tree}/{name}")
 crates = [line.split() for line in open(f"{here}/seed/crates.txt")]
 started, failed, interfaces, steps = time.time(), [], {}, []
 

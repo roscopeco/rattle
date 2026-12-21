@@ -12,7 +12,11 @@ The baseline generator's proof is about a small abstract machine (`../x86/assemb
 | `gate/` | Runs a compiled program on this Mac. `gate.c` stands in for Linux's kernel, by way of macOS's own library, and loads the program. **It is trusted** |
 | `tests/` | Compiles `add_checked` and runs its code here, for every input that its contract allows |
 
-The assembler in `../x86/assembler` writes A64 here, and is proved to. `prove.py logic`, then `iface`, `contracts` and `theorem` with the crates' names, proves it all on a Mac.
+## Beside upstream's x86-64
+
+`rattle/` as it stands is upstream's x86-64 compiler, byte for byte, so its own bootstrap and proofs still apply to it. The arm64 compiler is the same sources with the files in `over/` in place of upstream's at the same paths, and without those that `over/absent` names. `layer.py` lays that tree out as links in `port-macos/build/arm64`. `prove.py` calls it. To build the arm64 compiler's MIR, run `layer.py`, then `port-macos/self.py COMPILER FOLDER port-macos/build/arm64/rattle`. Edit a file in `over/`, or upstream's if both compilers should change.
+
+The assembler in `over/compiler/backend/x86/assembler` writes A64, and is proved to. `prove.py logic`, then `iface`, `contracts` and `theorem` with the crates' names, proves it all on a Mac.
 
 ## What is proved
 
