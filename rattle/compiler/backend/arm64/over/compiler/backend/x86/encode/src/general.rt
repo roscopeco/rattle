@@ -47,12 +47,12 @@ pub fn condition(cond: Cond) -> u32 {
 pub fn instruction(w: &mut Words, inst: &Inst) {
     match *inst {
         Inst::Op { coding, op } => {
-            let need = match coding {
-                Coding::Plain | Coding::Vex => Need::All,
-                Coding::Signs => Need::Signs,
-                Coding::Quiet => Need::None,
-            };
-            operation(w, need, op);
+            match coding {
+                Coding::Plain | Coding::Vex => w.is_bad = true,
+                Coding::Full => operation(w, Need::All, op),
+                Coding::Signs => operation(w, Need::Signs, op),
+                Coding::Quiet => operation(w, Need::None, op),
+            }
         }
         // The distances are filled in later.
         Inst::Jmp { .. } => w.put(0x1400_0000),

@@ -7,7 +7,7 @@ from Rattle.machine.specs.Sizes use size, width
 from Rattle.machine.types use Reg, Vreg
 from Rattle.x64.specs.Exec use
     Dst, Micro, alu_writes, bit_writes, distance, exec, exec_op, goto, imm_width, longer, meaning,
-    pop, push, synced, to_rm
+    pop, push, shown, synced, to_rm
 from Rattle.x64.specs.Flags use undefined, without
 from Rattle.x64.specs.State use Core, State, address, rsp
 from Rattle.x64.specs.Valid use RealLong, RealOp, RealRm, Valid
@@ -224,7 +224,11 @@ after (Inst.Op Coding.Quiet o) next c h =
 after (Inst.Op Coding.Signs o) next c h =
     IfSome-bind (Left c) (After next c) (exec_op o c) _
       (perform-Left (meaning o) c (real_op Coding.Signs o h.1))
-      λ d k. (moved (set_flags d (without Flag.cf d.flags)) k refl refl refl, λ l. l)
+      λ d k. (moved (set_flags d (without Flag.cf (shown o d.flags))) k refl refl refl, λ l. l)
+after (Inst.Op Coding.Full o) next c h =
+    IfSome-bind (Left c) (After next c) (exec_op o c) _
+      (perform-Left (meaning o) c (real_op Coding.Full o h.1))
+      λ d k. (moved (set_flags d (shown o d.flags)) k refl refl refl, λ l. l)
 after (Inst.Op k o) next c h =
     IfSome-bind (Left c) (After next c) (exec_op o c) _
       (perform-Left (meaning o) c (real_op k o h.1)) λ d j. (j, λ l. l)

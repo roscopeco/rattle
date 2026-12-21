@@ -390,10 +390,12 @@ pub enum Op {
 pub enum Coding {
     Plain,
     Vex,
-    /// Nothing reads the flags that it leaves.
+    /// These three have words of arm64, and the others don't. Nothing reads the flags that it leaves.
     Quiet,
     /// Nothing reads the CF that it leaves.
     Signs,
+    /// It leaves all flags but PF, or, if it compares floats, all but SF and OF.
+    Full,
 }
 
 #[derive(Clone, Copy)]

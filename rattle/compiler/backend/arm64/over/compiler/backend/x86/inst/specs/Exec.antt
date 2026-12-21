@@ -12,10 +12,10 @@ unfoldable pub from Rattle.x64.specs.Meaning use longer, meaning
 pub from Rattle.x64.specs.Places use
     Dst, Micro, Result, Src, distance, fetched, imm_val, imm_width, narrow, put, rax, rcx, rdi, rdx,
     rm, rsi, stored, to_rm, xm, xm_of, ym
-from Rattle.x64.specs.Flags use undefined, without
+from Rattle.x64.specs.Flags use Flags, undefined, without
 from Rattle.x64.specs.State use Core, State, address, rsp
 from Rattle.x64.specs.Values use alu_flags, alu_val, holds
-from Rattle.x64.types use AluOp, Coding, Inst, Mem-Type as Mem, SyncOp
+from Rattle.x64.types use AluOp, Coding, Inst, Mem-Type as Mem, Op-Type as Op, SyncOp
 from RattleLanguage.Options use only_if, ◌>>=◌
 from RattleLemmas.Instructions use gpr, mem, move, perform, reading2, reading3, to_gpr, to_mem
 from RattleLemmas.Processor use at, load, set_flags, set_gpr, set_high, store
@@ -53,13 +53,34 @@ pop c = load c 8 (c.gpr rsp) >>= λ v. some (v, set_gpr c rsp ((c.gpr rsp + 8) %
 abbrev pub goto : ℕ → Core → Option State
 goto a c = only_if (ltb a (2 ^ 47)) (at a c)
 
+-- Those of these flags that arm64 has: V stands for OF, but for PF after floats are compared.
+abbrev pub shown : Op → Flags → Flags
+shown (Op.Ucomis _ _ _) f = record f { sf = none; of = none }
+shown (Op.Alu _ _ _ _) f = record f { pf = none }
+shown (Op.AluTo _ _ _ _) f = record f { pf = none }
+shown (Op.AluImm _ _ _) f = record f { pf = none }
+shown (Op.Test _ _ _) f = record f { pf = none }
+shown (Op.TestImm _ _) f = record f { pf = none }
+shown (Op.Unary _ _ _) f = record f { pf = none }
+shown (Op.Shift _ _ _ _) f = record f { pf = none }
+shown (Op.ShiftCl _ _ _) f = record f { pf = none }
+shown (Op.Imul _ _ _) f = record f { pf = none }
+shown (Op.ImulImm _ _ _ _) f = record f { pf = none }
+shown (Op.Wide _ _ _) f = record f { pf = none }
+shown (Op.Bits _ _ _ _) f = record f { pf = none }
+shown (Op.Three _ _ _ _ _) f = record f { pf = none }
+shown (Op.Bit _ _ _ _) f = record f { pf = none }
+shown _ f = f
+
 -- `next` is the address after the instruction. Only VEX reaches the bits above 128.
 unfoldable pub exec : Inst → (next : ℕ) → Core → Option State
 exec (Inst.Op Coding.Plain op) next c = exec_op op c >>= λ d. some (at next (set_high d c.high))
--- These forget what flags nothing reads.
+-- These forget the flags that nothing reads.
 exec (Inst.Op Coding.Quiet op) next c = exec_op op c >>= λ d. some (at next (set_flags d undefined))
 exec (Inst.Op Coding.Signs op) next c =
-    exec_op op c >>= λ d. some (at next (set_flags d (without Flag.cf d.flags)))
+    exec_op op c >>= λ d. some (at next (set_flags d (without Flag.cf (shown op d.flags))))
+exec (Inst.Op Coding.Full op) next c =
+    exec_op op c >>= λ d. some (at next (set_flags d (shown op d.flags)))
 exec (Inst.Op Coding.Vex op) next c = exec_op op c >>= λ d. some (at next d)
 exec (Inst.Jmp r) next c = goto (displace next (distance r)) c
 exec (Inst.Jcc k r) next c =

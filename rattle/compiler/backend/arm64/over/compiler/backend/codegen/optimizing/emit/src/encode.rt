@@ -74,7 +74,9 @@ fn load(code: &mut Code, laid_out: &Code, lines: &[Line]) -> bool
 
     let needs = flags::needs(lines, laid_out.nlabels);
     for position in 0..lines.len() {
-        let item = flags::coded(lines[position].item(), needs[position]);
+        let Some(item) = flags::coded(lines[position].item(), needs[position]) else {
+            return false;
+        };
         if !names_exist(&item, laid_out.nlabels) {
             return false;
         }

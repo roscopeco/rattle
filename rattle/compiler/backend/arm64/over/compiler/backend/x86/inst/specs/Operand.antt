@@ -188,6 +188,7 @@ abbrev pub at128 : Coding → Form
 at128 Coding.Plain = Form.legacy
 at128 Coding.Quiet = Form.legacy
 at128 Coding.Signs = Form.legacy
+at128 Coding.Full = Form.legacy
 at128 Coding.Vex = Form.vex O.v128
 
 abbrev pub at256 : Form
@@ -197,6 +198,7 @@ abbrev pub encoding : Coding → O.Encoding
 encoding Coding.Plain = O.legacy
 encoding Coding.Quiet = O.legacy
 encoding Coding.Signs = O.legacy
+encoding Coding.Full = O.legacy
 encoding Coding.Vex = O.vex
 
 abbrev pub under : {M : Type 0} → Form → O.VecForm M
@@ -226,22 +228,26 @@ abbrev pub one_lane : {M : Type 0} → Coding → O.ScalarForm M
 one_lane Coding.Plain = O.legacy
 one_lane Coding.Quiet = O.legacy
 one_lane Coding.Signs = O.legacy
+one_lane Coding.Full = O.legacy
 one_lane Coding.Vex = O.vex
 
 abbrev pub scalar : Coding → Vreg → Vreg → Xm → O.Scalar O.FloatScalar
 scalar Coding.Plain d x p = O.legacy (vreg d) (xm p)
 scalar Coding.Quiet d x p = O.legacy (vreg d) (xm p)
 scalar Coding.Signs d x p = O.legacy (vreg d) (xm p)
+scalar Coding.Full d x p = O.legacy (vreg d) (xm p)
 scalar Coding.Vex d x p = O.vex (vreg d) (vreg x) (xm p)
 
 abbrev pub lowest : Coding → Xm → O.ScalarSource
 lowest Coding.Plain p = O.legacy (xm p)
 lowest Coding.Quiet p = O.legacy (xm p)
 lowest Coding.Signs p = O.legacy (xm p)
+lowest Coding.Full p = O.legacy (xm p)
 lowest Coding.Vex p = O.vex (xm p)
 
 abbrev pub merged : Coding → Vreg → Vreg → Rm → O.Merged (Unit {0}) O.GprMem
 merged Coding.Plain d x p = O.legacy (vreg d) (gpr_mem p)
 merged Coding.Quiet d x p = O.legacy (vreg d) (gpr_mem p)
 merged Coding.Signs d x p = O.legacy (vreg d) (gpr_mem p)
+merged Coding.Full d x p = O.legacy (vreg d) (gpr_mem p)
 merged Coding.Vex d x p = O.vex (vreg d) (vreg x) (gpr_mem p)
