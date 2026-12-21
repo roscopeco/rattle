@@ -17,7 +17,7 @@ ghost { use Rattle.link.specs.Internal.Elf as spec };
 ghost { from Rattle.link.specs.Internal.Sections use padded_total };
 ghost { from Rattle.link.specs.Loading use FitsIn, IsStaticPie, WhenLoaded };
 ghost { from Rattle.link.specs.Memory use pointer_entry };
-ghost { from Rattle.link.specs.TheConstants use section-SECTION_PAGE_BYTES as SECTION_PAGE_BYTES };
+ghost { from Rattle.link.specs.TheConstants use section-PAGE_BYTES as PAGE_BYTES };
 
 mod build_id;
 mod format;
@@ -26,7 +26,7 @@ pub mod symbols;
 
 use crate::Rope;
 use crate::contents::PADDING;
-use crate::section::{self, PAGE_BYTES, POINTER_ENTRY_BYTES, SECTION_PAGE_BYTES, Section, Sizes};
+use crate::section::{self, PAGE_BYTES, POINTER_ENTRY_BYTES, Section, Sizes};
 pub use format::SYMBOL_BYTES;
 use format::*;
 use pool::Pool;
@@ -79,7 +79,7 @@ pub fn join_sections(
 fn pad(mut bytes: Rope, size: u64) -> Rope
     requires { (length bytes ≡ size) × (size ≤ MAX_IMAGE_BYTES) }
     ensures bytes { result ≡ spec.padded bytes size }
-    ensures size { length result ≤ size + SECTION_PAGE_BYTES }
+    ensures size { length result ≤ size + PAGE_BYTES }
 {
     bytes.push(vec![PADDING; (section::in_pages(size) - size) as usize]);
     bytes
@@ -112,12 +112,12 @@ pub fn write_pointer_entry(out: &mut Vec<u8>, place: u64, target: u64)
 }
 
 fn first_page(sizes: &Sizes, entry: u64, section_table: u64, build_id: u64) -> Vec<u8>
-    ensures len { length result ≡ 16384 }
+    ensures len { length result ≡ 4096 }
     ensures headers {
         HasAt result 0 (spec.headers (spec.bounds_of sizes.now) entry section_table)
     }
 {
-    let mut page = Vec::with_capacity(SECTION_PAGE_BYTES as usize);
+    let mut page = Vec::with_capacity(PAGE_BYTES as usize);
 
     write_header(&mut page, entry, section_table);
     for segment in &segments(sizes) {
@@ -126,7 +126,7 @@ fn first_page(sizes: &Sizes, entry: u64, section_table: u64, build_id: u64) -> V
 
     page.extend_from_slice(&build_id::note(build_id));
     page.extend_from_slice(&dynamic_tables(sizes));
-    page.resize(SECTION_PAGE_BYTES as usize, 0);
+    page.resize(PAGE_BYTES as usize, 0);
     page
 }
 

@@ -5,7 +5,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.assembler.specs.Lemmas.Appends use split_text
-from Rattle.assembler.specs.Loaded use Detours, HasText, HasBytesOf, Linked, routed, through
+from Rattle.assembler.specs.Loaded use Detours, HasText, IsLoaded, Linked, routed, through
 from Rattle.object.specs.Code use
     AreInside, Code, field_value, fill, little_endian, long_distance, overwrite, relocate, width
 from Rattle.object.specs.Lemmas.Relocate use
@@ -444,7 +444,7 @@ is_laid {head} {address = address} {it = it} {executable = executable} written l
     let last =
       writes_all executable address loaded.linked loaded.reads_text written.base written.has_some.0
         written.plain whole written.has_body in
-    let own = subst (HasBytesOf loaded.linked address) written.code loaded.is_loaded in
+    let own = subst (IsLoaded loaded.linked address) written.code loaded.is_loaded in
     let (before_body, has_body) =
       last.loads
         (record {

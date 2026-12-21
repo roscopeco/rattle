@@ -56,7 +56,7 @@ elf-first_page-returns-clause-headers known =
         bridge.appended known.extend_from_slice-2.ensures.value,
         bridge.appended known.extend_from_slice.ensures.value)
       (HasAt-in_left
-        (HasAt-take 16384 omega
+        (HasAt-take 4096 omega
           (HasAt-in_left (HasAt-in_left has known.deref.result.now) known.deref-2.result.now))
         _)
 
@@ -72,7 +72,7 @@ elf-write-returns-clause-format known =
         (search only (HasAt-in_left, HasAt-self) depth 6) in
     let has_headers =
       HasAt-trans has_start (HasAt-in_left known.first_page.ensures.headers known.args.body) in
-    let has_body : HasAt file 16384 known.args.body =
+    let has_body : HasAt file 4096 known.args.body =
       HasAt-move (HasAt-right page known.args.body has_start)
         (omega only known.first_page.ensures.len) in
     headers_are_static_pie (all_sections known.offset.result) known.requires has_headers has_body
@@ -89,7 +89,7 @@ elf-write-returns-clause-size known =
         (search only (HasAt-in_left, HasAt-self) depth 6) in
     let has_headers =
       HasAt-trans has_start (HasAt-in_left known.first_page.ensures.headers known.args.body) in
-    let has_body : HasAt file 16384 known.args.body =
+    let has_body : HasAt file 4096 known.args.body =
       HasAt-move (HasAt-right page known.args.body has_start)
         (omega only known.first_page.ensures.len) in
     headers_fit (all_sections known.offset.result) known.requires has_headers has_body
@@ -106,7 +106,7 @@ elf-write-returns-clause-loads known =
         (search only (HasAt-in_left, HasAt-self) depth 6) in
     let has_headers =
       HasAt-trans has_start (HasAt-in_left known.first_page.ensures.headers known.args.body) in
-    let has_body : HasAt file 16384 known.args.body =
+    let has_body : HasAt file 4096 known.args.body =
       HasAt-move (HasAt-right page known.args.body has_start)
         (omega only known.first_page.ensures.len) in
     headers_map_body (all_sections known.offset.result) known.requires has_headers has_body

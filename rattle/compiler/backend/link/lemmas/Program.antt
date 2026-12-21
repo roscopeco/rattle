@@ -128,7 +128,7 @@ mod _ {layout : Layout} {pointers rodata text variables : Bytes} (objects : List
     is_contents : IsContentsOf layout section (definitions_of objects) contents
     is_in_order :
         (slot : ℕ) → slot_address layout.sizes section slot ≡ start_of layout.sizes section + slot
-    has : HasAt body (start_of layout.sizes section - 16384) contents
+    has : HasAt body (start_of layout.sizes section - 4096) contents
 
   length-padded : {section : Section} {contents : Bytes}
       → IsContentsOf layout section (definitions_of objects) contents
@@ -141,16 +141,16 @@ mod _ {layout : Layout} {pointers rodata text variables : Bytes} (objects : List
       × IsInBody Rodata
       × IsInBody Text
       × IsInBody Data
-      × (16384 + length body ≡ start_of layout.sizes Bss)
+      × (4096 + length body ≡ start_of layout.sizes Bss)
   body_has_sections =
       let a = padded pointers layout.sizes.pointers in
       let b = padded rodata layout.sizes.rodata in
       let c = padded text layout.sizes.text in
       let d = padded variables layout.sizes.variables in
-      let lengths : (16384 + length a ≡ start_of layout.sizes Rodata)
-          × (16384 + length (a ++ b) ≡ start_of layout.sizes Text)
-          × (16384 + length ((a ++ b) ++ c) ≡ start_of layout.sizes Data)
-          × (16384 + length body ≡ start_of layout.sizes Bss) =
+      let lengths : (4096 + length a ≡ start_of layout.sizes Rodata)
+          × (4096 + length (a ++ b) ≡ start_of layout.sizes Text)
+          × (4096 + length ((a ++ b) ++ c) ≡ start_of layout.sizes Data)
+          × (4096 + length body ≡ start_of layout.sizes Bss) =
         omega only (length-padded is_pointers, length-padded is_rodata, length-padded is_text,
           length-padded is_variables, length-append a b, length-append (a ++ b) c,
           length-append ((a ++ b) ++ c) d) in
@@ -217,7 +217,7 @@ mod _ {layout : Layout} {pointers rodata text variables : Bytes} (objects : List
         (length bytes ≡ size_of it.contents)
         × ((i : ℕ)
             → i < length bytes
-            → get_or_zero body (address_in layout (symbol_of it) - 16384 + i) ≡ get_or_zero bytes i)
+            → get_or_zero body (address_in layout (symbol_of it) - 4096 + i) ≡ get_or_zero bytes i)
   body_has_item k d inside =
       let it = get_or (definitions_of objects) k d in
       let start = address_in layout (symbol_of it) in
@@ -225,7 +225,7 @@ mod _ {layout : Layout} {pointers rodata text variables : Bytes} (objects : List
       let is_after = start_of-first layout.sizes (section_of it.contents) in
       elim (in_body_or_zeros start it.contents) [
         | inl in_body ↦
-            let has : HasAt body (start - 16384) (initial_bytes (address_in layout) it) =
+            let has : HasAt body (start - 4096) (initial_bytes (address_in layout) it) =
               HasAt-move
                 (HasAt-trans in_body.has
                   (contents_have_item is_layout k d inside in_body.is_contents))
@@ -235,7 +235,7 @@ mod _ {layout : Layout} {pointers rodata text variables : Bytes} (objects : List
               has.byte)
         | inr (is_zeros, is_past) ↦ rw is_zeros (length-replicate _ _,
             λ i _.
-              get_or-eq_default body 0 {n = start - 16384 + i}
+              get_or-eq_default body 0 {n = start - 4096 + i}
                 (omega only (item_is_in_section is_layout k d inside, is_past, body_has_sections.4))
               ∙ sym (zeros-index (size_of it.contents) i))
       ]
@@ -310,13 +310,13 @@ mod _ {layout : Layout} {pointers rodata text variables : Bytes} (objects : List
         let start = start_of layout.sizes Tables in
         let size = end_of layout.sizes Tables - start in
         maps.has_part Tables start (replicate size 0) omega (rw length-replicate omega) λ i _.
-          get_or-eq_default body 0 {n = start - 16384 + i} (omega only body_has_sections.4)
+          get_or-eq_default body 0 {n = start - 4096 + i} (omega only body_has_sections.4)
           ∙ sym (zeros-index size i);
     locals_are_zeros =
         let start = start_of layout.sizes ThreadLocals in
         let size = locals_end layout.sizes - start in
         maps.has_part ThreadLocals start (replicate size 0) omega (rw length-replicate omega) λ i _.
-          get_or-eq_default body 0 {n = start - 16384 + i} (omega only body_has_sections.4)
+          get_or-eq_default body 0 {n = start - 4096 + i} (omega only body_has_sections.4)
           ∙ sym (zeros-index size i);
     locals_are_tight =
         let same : locals_footprint (definitions_of objects)
@@ -333,6 +333,6 @@ mod _ {layout : Layout} {pointers rodata text variables : Bytes} (objects : List
         let in_body = body_has_sections.0 in
         let has = rw (in_body.is_contents.bytes, ← is_pointers.bytes) at in_body.has in
         rw (← is_pointers.bytes)
-          (maps.has_part Pointers 16384 pointers omega (omega only size) has.byte, omega only size);
+          (maps.has_part Pointers 4096 pointers omega (omega only size) has.byte, omega only size);
     starts = maps.starts;
   }

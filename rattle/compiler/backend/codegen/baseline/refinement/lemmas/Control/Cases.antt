@@ -6,7 +6,7 @@
 from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.assembler.specs.Assembler use ForEach, Label, Placement, RefersToLabel, label_address
 from Rattle.assembler.specs.Lemmas.Running use AreWords, end_is_low
-from Rattle.assembler.specs.Lemmas.Symbols use jump_length
+from Rattle.assembler.specs.Lemmas.Symbols use jump_is
 from Rattle.assembler.specs.Loaded use IsUserAddress, displace
 from Rattle.assembler.specs.Machine use
     Core, bit, compared, is_known, negate, set_flags, set_register, source_word, test, wrap
@@ -53,15 +53,15 @@ target_of-with_label (key ∷ rest) label default bits =
 
 jump_size : {at : Placement} {label : Label} {from to : ℕ}
     → RefersToLabel Jump label at from to
-    → (to ≡ from + 20) × IsUserAddress to
+    → (to ≡ from + 5) × IsUserAddress to
 jump_size (distance, code, _) =
-    (omega only (code.ends, jump_length distance),
+    (omega only (code.ends, ap length (jump_is distance).0, length-little_endian 4 distance),
       end_is_low code)
 
 mod _ (at : Placement) (labels : ℕ → Label) (from : ℕ) where
   entries_size : (count to : ℕ)
       → ForEach count (λ entry. RefersToLabel Jump (labels entry)) at from to
-      → to ≡ from + 20 * count
+      → to ≡ from + 5 * count
   entries_size zero _ code = omega only code
   entries_size (suc last) _ code =
       omega only (entries_size last code.middle code.first, (jump_size code.rest).0)
@@ -69,14 +69,14 @@ mod _ (at : Placement) (labels : ℕ → Label) (from : ℕ) where
   entry_at : (entry count to : ℕ)
       → ForEach count (λ own. RefersToLabel Jump (labels own)) at from to
       → entry < count
-      → (end : ℕ) × RefersToLabel Jump (labels entry) at (from + 20 * entry) end
+      → (end : ℕ) × RefersToLabel Jump (labels entry) at (from + 5 * entry) end
   entry_at _ zero _ _ is_below = absurd (omega only is_below)
   entry_at entry (suc last) to code is_below =
       by_test (eqb entry last)
         (λ is_last.
           let same : last ≡ entry = grind_qf only is_last in
           (to,
-            subst (λ own. RefersToLabel Jump (labels own) at (from + 20 * own) to) same
+            subst (λ own. RefersToLabel Jump (labels own) at (from + 5 * own) to) same
               (subst (λ start. RefersToLabel Jump (labels last) at start to)
                 (entries_size last code.middle code.first) code.rest)))
         λ differs. entry_at entry last code.middle code.first (grind_qf only (differs, is_below))
@@ -231,15 +231,15 @@ mod _ (at : Placement) {this : Activation at.image} {aim : Aim this} {tree : Com
   run_jump_to_entry : (from to entry : ℕ) (s : Core)
       → JumpToEntry at from to
       → s.register Rax ≡ entry
-      → IsUserAddress (to + 20 * entry)
-      → ((t : Core) → kept t ≡ kept s → At aim tree h (to + 20 * entry) t)
+      → IsUserAddress (to + 5 * entry)
+      → ((t : Core) → kept t ≡ kept s → At aim tree h (to + 5 * entry) t)
       → At aim tree h from s
   run_jump_to_entry _ to entry s labeled has_entry is_low rest =
       let code = labeled.code in
       let (distance, loads, lands) = code.first in
       let binds = code.rest.rest.rest.rest in
-      let arrives : wrap (wrap (s.register Rax * 20) + displace code.middle distance + 0)
-          ≡ to + 20 * entry =
+      let arrives : wrap (wrap (s.register Rax * 5) + displace code.middle distance + 0)
+          ≡ to + 5 * entry =
         omega only (has_entry, is_low, lands, binds) in
       go loads tt tt refl (
         go code.rest.first tt tt refl (

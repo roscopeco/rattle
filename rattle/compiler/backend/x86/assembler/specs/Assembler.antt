@@ -3,7 +3,7 @@
 
 -- What an assembler has written, in terms of where its code ends up.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.assembler.specs.Encoding use InRange, encode, number
 from Rattle.assembler.specs.Instructions use
     Instruction, Jump, JumpIndirect, LeaWide, LoadAddress, Rax, Register, Relative, RelativeOp, Rorx
@@ -28,24 +28,21 @@ pub record Draft : Type 0 where
   pub code : Code
   pub jumps : List (Relocation Label)
   pub labels : List (Option ℕ)  -- the offset of each label that is bound
-  pub is_supported : Bool  -- whether each instruction has an encoding
 
 abbrev pub draft :
-    Bytes → List (Relocation Symbol) → List (Relocation Label) → List (Option ℕ) → Bool → Draft
-draft bytes relocations jumps labels is_supported = record {
+    Bytes → List (Relocation Symbol) → List (Relocation Label) → List (Option ℕ) → Draft
+draft bytes relocations jumps labels = record {
   code = record { bytes = bytes; relocations = relocations };
   jumps = jumps;
   labels = labels;
-  is_supported = is_supported;
 }
 
 abbrev pub empty : Draft
-empty = draft [] [] [] [] true
+empty = draft [] [] [] []
 
 pub record IsValid (draft : Draft) : Type 0 where
   pub relocations : AreInside draft.code.relocations (length draft.code.bytes)
   pub jumps : AreInside draft.jumps (length draft.code.bytes)
-  pub is_whole : length draft.code.bytes % 4 ≡ 0  -- in words
   pub labels : (label : Label) (offset : ℕ)
       → get_elem? draft.labels label ≡ Some (Some offset)
       → (offset ≤ length draft.code.bytes) × (offset < 2 ^ 31)
@@ -69,8 +66,6 @@ pub record IsPlaced (at : Placement) (draft : Draft) : Type 0 where
       → get_elem? draft.labels label ≡ Some (Some offset)
       → at.offset label ≡ offset
   pub is_short : length draft.code.bytes < 2 ^ 31  -- longer code can't be finished
-  -- Nor can code with an instruction that has no encoding.
-  pub is_supported : 0 < length draft.code.bytes → draft.is_supported ≡ true
 
 -- ## Fragments
 
@@ -115,7 +110,6 @@ pub record Is (i : Instruction) (at : Placement) (from to : ℕ) : Type 0 where
   pub has_text : HasText at.image.text from (encode i)
   pub ends : to ≡ from + length (encode i)
   pub in_range : InRange i
-  pub is_aligned : from % 4 ≡ 0
 
 abbrev pub RefersTo : RelativeOp → (address : ℕ) → Fragment
 RefersTo op address at from to =
@@ -191,6 +185,7 @@ abbrev pub RefersToSymbol : RelativeOp → Symbol → Fragment
 RefersToSymbol op symbol at = RefersToAddress op (at.image.address symbol) at
 
 abbrev pub field_for : RelativeOp → Field
+field_for (LoadAddress r) = Address (number r)
 field_for _ = Near
 
 -- ## Joining two assemblers

@@ -6,14 +6,14 @@
 from Prim.Native.Nat use ◌<◌, ◌≤◌
 from Rattle.limits.specs.TheConstants use MAX_OFFSET
 from Rattle.link.specs.Link use
-    CanLayOut, IsPlaceable, all_relocations, definitions_of, footprint, has_whole_words, image_size, suits
+    CanLayOut, IsPlaceable, all_relocations, definitions_of, footprint, image_size, suits
 from Rattle.link.specs.Stubs use as_linked, stubbed, stubbed_contents, stubbed_object
 from Rattle.object.specs.Code use Code, has_near
 from Rattle.object.specs.Contents use align_of, relocations_of
 from Rattle.object.specs.Lemmas.Relocate use has_near-append
 from Rattle.object.specs.Lemmas.Stubs use needs_no_stubs, only_grows
 from Rattle.object.specs.Object use Definition, Object, symbol_of
-from Rattle.object.specs.Stubs use extended, takes_stubs, with_stubs
+from Rattle.object.specs.Stubs use with_stubs
 from Rattle.object.specs.Types.Contents use Contents
 from Rattle.object.types use
     Runtime, Start, contents-Contents as Contents-variants, symbol-Symbol as Symbol
@@ -63,32 +63,6 @@ stubbed_batches [] = refl
 stubbed_batches (first ∷ rest) =
     ap (map stubbed first ++◌) (stubbed_batches rest) ∙ sym (map-append stubbed first _)
 
--- No field suits a stub on arm64, so no code gets any.
-takes_none : (code : Code) → takes_stubs code ≡ false
-takes_none record { relocations = []; bytes = _ } = refl
-takes_none record { relocations = _ ∷ _; bytes = _ } = grind_qf only tt
-
-no_stubs : (code : Code) → with_stubs code ≡ code
-unfolding with_stubs
-no_stubs code = λ i. cond (takes_none code i) (extended code) code
-
-same_contents : (it : Contents) → stubbed_contents it ≡ it
-same_contents (Contents-variants.Code code) = ap Contents-variants.Code (no_stubs code)
-same_contents _ = refl
-
-same_definitions : (all : List Definition) → map stubbed all ≡ all
-same_definitions [] = refl
-same_definitions (it ∷ rest) =
-    λ i. record it { contents = same_contents it.contents i } ∷ same_definitions rest i
-
-same_objects : (objects : List Object) → map stubbed_object objects ≡ objects
-same_objects [] = refl
-same_objects (it ∷ rest) =
-    λ i. record it { definitions = same_definitions it.definitions i } ∷ same_objects rest i
-
-pub linked_as_they_are : (objects : List Object) → as_linked objects ≡ objects
-linked_as_they_are objects = by_size (◌≡ objects) objects (λ _. refl) λ _. same_objects objects
-
 stays : (it : Contents) → has_near (relocations_of it) ≡ false → stubbed_contents it ≡ it
 stays (Contents-variants.Code code) far = ap Contents-variants.Code (needs_no_stubs code far)
 stays _ _ = refl
@@ -111,7 +85,7 @@ suits_any_code _ _ _ = refl
 was_placeable : (it : Definition) → IsPlaceable (stubbed it) → IsPlaceable it
 was_placeable record { contents = Contents-variants.Code code; declaration = own } can =
     ((rw (suits_any_code own.symbol code (with_stubs code)) can.0.0, λ _ _ never. absurd omega),
-      can.1, ap (λ it. has_whole_words own.symbol (Contents-variants.Code it)) (sym (no_stubs code)) ∙ can.2)
+      can.1)
 was_placeable _ can = can
 
 keeps_align : (it : Contents) → align_of (stubbed_contents it) ≡ align_of it

@@ -126,11 +126,9 @@ impl Config {
                 rewrites: true,
                 is_for_library: false,
             }),
-            // The optimizing generator still writes x86. The baseline one is proved for arm64, and takes the
-            // optimizer's MIR as any other.
-            generator: Generator::Baseline,
+            generator: Generator::Optimizing,
             optimizes_library: false,
-            uses_copies: false,
+            uses_copies: true,
         }
     }
 

@@ -40,11 +40,11 @@ footprint contents = slot_size contents + 24 * length (pointers_of contents)
 
 -- The items, a page of headers, and a page of padding for each section.
 abbrev pub image_size : List Object → ℕ
-image_size objects = sum_by (λ it. footprint it.contents) (definitions_of objects) + 8 * 16384
+image_size objects = sum_by (λ it. footprint it.contents) (definitions_of objects) + 8 * 4096
 
 -- What the largest image leaves for the items, beside the headers and padding.
 abbrev pub max_footprint : ℕ
-max_footprint = MAX_IMAGE_BYTES - 8 * 16384
+max_footprint = MAX_IMAGE_BYTES - 8 * 4096
 
 abbrev pub is_code : Contents → Bool
 is_code (Kind.Code _) = true
@@ -93,16 +93,8 @@ IsWellFormed it =
 abbrev pub IsAlignment : ℕ → Type 0
 IsAlignment align = (0 < align) × (2 ^ 63 % align ≡ 0)
 
--- Instructions are words, but nothing runs a recipe.
-abbrev pub has_whole_words : Symbol → Contents → Bool
-has_whole_words (Recipe _) _ = true
-has_whole_words _ (Kind.Code code) = eqb (length code.bytes % 4) 0
-has_whole_words _ _ = true
-
 abbrev pub IsPlaceable : Definition → Type 0
-IsPlaceable it =
-    IsWellFormed it × IsAlignment (align_of it.contents)
-    × IsTrue (has_whole_words (symbol_of it) it.contents)
+IsPlaceable it = IsWellFormed it × IsAlignment (align_of it.contents)
 
 pub record CanLayOut (definitions : List Definition) : Type 0 where
   -- Nothing is defined twice, and no two items have the same hash.

@@ -4,11 +4,11 @@
 -- What O3 ensures of one function, and what each half of it ensures.
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
-from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Assembler use HasFragment
 from Rattle.assembler.specs.Follows use Follows
 from Rattle.assembler.specs.Loaded use IsLoaded, Linked
 from Rattle.assembler.specs.Running use the_processor
+from Rattle.assembler_theory.specs.Chip use x86_chip
 from Rattle.layout.specs.Layouts use IsFor
 from Rattle.layout.specs.Types.Layouts use Layouts
 from Rattle.mir.specs.Items use function_of, generics_of
@@ -37,25 +37,37 @@ from Rattle.x64_refinement.specs.Internal.Memory.Routines use
     CompareRoutine, CopyRoutine, FillRoutine, RemainderRoutine
 from Rattle.x64_refinement.specs.Internal.TableRuntime use HasTableRuntime
 from Rattle.x64_refinement.specs.Linking use IsLinked, Linking
+use Rattle.x86_processor.specs.Instruction as Processor
 from RattleFunction.Function use CallSite, Simulation
 from RattleFunction.Processor use Setting
 from RattleFunction.Simulation use State
 from RattleLanguage.Syntax use Function, FunctionId
 pub from RattleTables.Requests use Needs
 from RattleTables.Table use function_item
+from package.X86.Config.Feature use
+    avx, avx2, bmi1, bmi2, fma, lzcnt, popcnt, sse3, sse41, sse42, ssse3
+from package.X86.Init use [], ◌∷◌
+from X86User.Machine.UserConfig use Supports
 from native.Bool use eqb
 from native.List use length
-from std.Bool use false, true
-from std.List use []
+from std.Bool use false, true, ◌&&◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 -- ## The processor
 
--- A `Host` whose chip is the compiler's target. Here that is arm64, whatever the name says: upstream's
--- is x86-64-v3, and every backend's specs have this name.
+pub record IsVersion3 (machine : Processor.Host) : Type 0 where
+  pub has_features :
+      Supports machine.config
+        [ sse3, ssse3, sse41, sse42, popcnt, lzcnt, bmi1, bmi2, avx, avx2, fma ]
+  pub enables_avx :
+      machine.config.osxsave && machine.config.xcr0.sse && machine.config.xcr0.avx ≡ true
+
+-- A `Host` whose chip is x86-64-v3.
 pub record X86 (linked : Linked) : Type 1 where
-  pub follows : Follows arm64_chip
+  pub machine : Processor.Host
+  pub is_version_3 : IsVersion3 machine
+  pub follows : Follows (x86_chip machine)
   pub linking : Linking
   pub setting : Setting
   pub is_linked : IsLinked linking linked setting
@@ -68,11 +80,11 @@ pub record X86 (linked : Linked) : Type 1 where
   pub has_remainder_routine :
       HasFragment linked (linked.address (Symbol.Runtime Runtime.Remainder)) RemainderRoutine
   pub has_table_runtime :
-      HasTableRuntime linked arm64_chip follows linking setting is_linked.has_code
+      HasTableRuntime linked (x86_chip machine) follows linking setting is_linked.has_code
 
 abbrev pub host_of : {linked : Linked} → X86 linked → Host linked
 host_of it = record {
-  chip = arm64_chip;
+  chip = x86_chip it.machine;
   follows = it.follows;
   linking = it.linking;
   setting = it.setting;

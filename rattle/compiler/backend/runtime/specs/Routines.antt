@@ -372,7 +372,7 @@ FillsTables ids holes = StartsItems ids ▹ FillsHoles holes
 
 -- So their code isn't too long.
 abbrev pub AreFew : (ids : List ℕ) → List Hole → Type 0
-AreFew ids holes = (length ids ≤ 2 ^ 21) × (length holes ≤ 2 ^ 21)
+AreFew ids holes = (length ids ≤ 2 ^ 23) × (length holes ≤ 2 ^ 23)
 
 abbrev pub RunsMain : (main : Symbol) (reserve : ℤ) (Fills : Fragment) → Fragment
 RunsMain main reserve Fills =

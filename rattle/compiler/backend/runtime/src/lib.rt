@@ -212,7 +212,7 @@ fn settings(tables: u64) -> Definition
     Definition::new(declaration, Contents::Zeroed(slots::END as u64 + tables, 8))
 }
 
-/// `udf` kills the process with SIGILL, even if that signal is blocked or ignored.
+/// `ud2` kills the process with SIGILL, even if that signal is blocked or ignored.
 fn ud2() -> Code
     ensures { Meets result (Is Ud2) }
 {
@@ -221,12 +221,12 @@ fn ud2() -> Code
     asm.finish_short()
 }
 
-/// `brk #1` kills the process with SIGTRAP, so an overflow can't be mistaken for a panic. A `udf`
+/// `int3` kills the process with SIGTRAP, so an overflow can't be mistaken for a panic. A `ud2`
 /// follows it, in case a debugger goes on.
 fn breakpoint() -> Code
     ensures { result ≡ breakpoint }
 {
-    Code::new(vec![0x20, 0x00, 0x20, 0xd4, 0, 0, 0, 0], Vec::new())
+    Code::new(vec![0xcc, 0x0f, 0x0b], Vec::new())
 }
 
 /// A `struct sigaction` whose handler is `SIG_IGN`. It lies among the code, which never changes.
@@ -289,7 +289,7 @@ fn system_call(name: &str, number: u16, narrow: u8) -> Definition
 
 fn clear_if_odd(asm: &mut Assembler, bits: u8, register: Register)
     ensures appends { Appends asm.old asm.new (ClearsIfOdd bits register) }
-    ensures settles { SettlesWithin asm.old asm.new 64 }
+    ensures settles { SettlesWithin asm.old asm.new 16 }
 {
     if bits % 2 == 1 {
         asm.emit(Instruction::ZeroExtend(register, Width::Bits32));

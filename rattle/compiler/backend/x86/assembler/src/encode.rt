@@ -1,7 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! Turns an instruction into A64 words, as `specs/Encoding.antt` defines.
+//! Turns an instruction into bytes, as `specs/Encoding.antt` defines.
 
 ghost { use Rattle.assembler.specs.Encoding as spec };
 ghost { from Rattle.object.specs.Code use little_endian };
@@ -9,474 +9,466 @@ ghost { from Rattle.object.specs.Code use little_endian };
 use crate::fields::*;
 use crate::instruction::Instruction::*;
 use crate::instruction::Source::{Imm, Mem, Reg};
-use crate::instruction::Width::Bits64;
-use crate::instruction::{Address, AluOp, BitsOp, FloatOp, Instruction, LockedOp, Precision, RelativeOp, Rounding, Source, Width};
+use crate::instruction::Width::{Bits8, Bits16, Bits32, Bits64};
+use crate::instruction::{
+    Address, BitsOp, FloatOp, Instruction, LockedOp, Precision, Register, RelativeOp, Rounding,
+    ShiftOp, Width, Xmm,
+};
 
-/// X16 and X17 stand for no register of ours.
-const X16: u8 = 16;
-const X17: u8 = 17;
-
-/// The zero register.
-const XZR: u8 = 31;
-
-/// `BR X16`
-const JUMP: u32 = 0xD61F_0200;
-
-/// `STR X16, [X4, #-8]!`
-const PUSH: u32 = 0xF81F_8C90;
-
-/// `LDR X16, [X4], #8`
-const POP: u32 = 0xF840_8490;
-
-/// Returns whether the instruction has an encoding, and they all do.
-pub fn encode(out: &mut Vec<u8>, instruction: Instruction) -> bool
+// Each arm is one call, so this is small enough to inline, and a caller keeps only its own arm.
+#[inline(always)]
+pub fn encode(out: &mut Vec<u8>, instruction: Instruction)
     ensures bytes { out.new ≡ out.old ++ spec.encode instruction }
-    ensures fits { spec.FitsTypes instruction }
-    ensures supported { result ≡ spec.supports instruction }
+    ensures in_range { spec.InRange instruction }
 {
     match instruction {
-        Mov(r, Reg(from)) => move_word(out, number(r), number(from)),
-        Mov(r, Mem(from)) => access(out, 0x3840_0000, Bits64, number(r), from),
-        Mov(r, Imm(n)) => constant(out, number(r), sign_extended(n)),
-        MovAbs(r, n) => constant(out, number(r), n),
-        Lea(r, address) => {
-            constant(out, X16, sign_extended(address.offset));
-            word(out, three_registers(0x8B00_0000, number(r), number(address.base), X16));
-        }
-        Load(r, width, from) => access(out, 0x3840_0000, width, number(r), from),
-        Store(width, to, r) => access(out, 0x3800_0000, width, number(r), to),
-        ZeroExtend(r, width) => extension(out, 0xD340_0000, width, number(r)),
-        SignExtend(r, width) => extension(out, 0x9340_0000, width, number(r)),
+        Mov(r, Reg(from)) => direct(out, REX_W, 0x8B, number(r), number(from)),
+        Mov(r, Mem(from)) => indirect(out, REX_W, 0x8B, number(r), from),
+        Mov(r, Imm(n)) => constant(out, r, sign_extended(n)),
+        MovAbs(r, n) => constant(out, r, n),
+        Lea(r, address) => indirect(out, REX_W, 0x8D, number(r), address),
+        LeaWide(r, n) => lea_wide(out, r, n),
+        Load(r, width, from) => load(out, r, width, from),
+        Store(width, to, r) => sized(out, width, 0x88, r, to),
+        ZeroExtend(r, width) => zero_extend(out, r, width),
+        SignExtend(r, width) => sign_extend(out, r, width),
 
-        Alu(op, r, from) => {
-            source(out, from);
-            alu(out, op, number(r));
-        }
-        Imul(r, from) => {
-            source(out, from);
-            word(out, three_registers(0x9B00_7C00, number(r), number(r), X17));
-        }
-        Shift(op, r) => word(out, three_registers(shift_opcode(op), number(r), number(r), 1)),
-        Cmov(condition, r, from) => {
-            let opcode = three_registers(0x9A80_0000, number(r), number(from), number(r));
-            word(out, opcode + condition_code(condition) as u32 * 4096);
-        }
+        Alu(op, r, Reg(from)) => direct(out, REX_W, alu_opcode(op), number(r), number(from)),
+        Alu(op, r, Mem(from)) => indirect(out, REX_W, alu_opcode(op), number(r), from),
+        Alu(op, r, Imm(n)) => immediate(out, 0x81, alu_code(op), r, n),
+        Imul(r, Reg(from)) => direct(out, REX_W, 0x0FAF, number(r), number(from)),
+        Imul(r, Mem(from)) => indirect(out, REX_W, 0x0FAF, number(r), from),
+        Imul(r, Imm(n)) => immediate(out, 0x69, number(r), r, n),
+        Cqo => head(out, REX_W, 0x99, 0, 0),
+        Mul(r) => direct(out, REX_W, 0xF7, 4, number(r)),
+        Div(r) => direct(out, REX_W, 0xF7, 6, number(r)),
+        Idiv(r) => direct(out, REX_W, 0xF7, 7, number(r)),
+        Shift(op, r) => direct(out, REX_W, 0xD3, shift_code(op), number(r)),
+        ShiftImm(op, r, count) => shift_by(out, op, r, count),
+        Rorx(r, count) => rorx(out, r, count),
+        Set(condition, r) => direct(
+            out,
+            byte_rex(r),
+            0x0F90 + condition_code(condition),
+            0,
+            number(r),
+        ),
+        Cmov(condition, r, from) => direct(
+            out,
+            REX_W,
+            0x0F40 + condition_code(condition),
+            number(r),
+            number(from),
+        ),
+        Bits(op, r, from) => bits(out, op, r, from),
+        Locked(op, width, address, r) => locked(out, op, width, address, r),
 
-        LeaWide(r, n) => {
-            let distance = if n < 1 << 31 {
-                n as u64
-            } else {
-                n as u64 + 0xFFFF_FFFF_0000_0000
-            };
-            constant(out, X16, distance);
-            word(out, three_registers(0x8B00_0000, number(r), number(r), X16));
-        }
-        ShiftImm(op, r, count) => {
-            small(out, count);
-            word(out, three_registers(shift_opcode(op), number(r), number(r), X17));
-        }
-        Rorx(r, count) => {
-            small(out, count);
-            word(out, three_registers(0x9AC0_2C00, number(r), number(r), X17));
-        }
-        Set(condition, r) => {
-            let opcode = three_registers(0x9A80_0400, X17, XZR, XZR);
-            word(out, opcode + inverted_code(condition) as u32 * 4096);
-            word(out, three_registers(0xB340_1C00, number(r), X17, 0));
-        }
-        Cqo => {
-            small(out, 63);
-            word(out, three_registers(0x9AC0_2800, 2, 0, X17));
-        }
-        Mul(r) => {
-            word(out, three_registers(0x9BC0_7C00, X17, 0, number(r)));
-            word(out, three_registers(0x9B00_7C00, 0, 0, number(r)));
-            move_word(out, 2, X17);
-        }
-        Idiv(r) => {
-            word(out, three_registers(0x9AC0_0C00, X17, 0, number(r)));
-            word(out, three_registers(0x9B00_8000, 2, X17, number(r)));
-            move_word(out, 0, X17);
-        }
-        Bits(BitsOp::Lzcnt, r, from) => {
-            word(out, three_registers(0xDAC0_1000, number(r), number(from), 0));
-        }
-        Bits(BitsOp::Tzcnt, r, from) => {
-            word(out, three_registers(0xDAC0_0000, X17, number(from), 0));
-            word(out, three_registers(0xDAC0_1000, number(r), X17, 0));
-        }
+        ToXmm(x, r) => prefixed(out, 0x66, REX_W, 0x0F6E, xmm_number(x), number(r)),
+        FromXmm(precision, r, x) => prefixed(
+            out,
+            0x66,
+            float_rex(precision),
+            0x0F7E,
+            xmm_number(x),
+            number(r),
+        ),
+        Float(op, precision, x, y) => float(out, op, precision, x, y),
+        MulAdd(precision, sum, x, y) => mul_add(out, precision, sum, x, y),
+        Ucomis(precision, x, y) => ucomis(out, precision, x, y),
+        IntToFloat(precision, x, r) => prefixed(
+            out,
+            float_prefix(precision),
+            REX_W,
+            0x0F2A,
+            xmm_number(x),
+            number(r),
+        ),
+        FloatToInt(precision, r, x) => prefixed(
+            out,
+            float_prefix(precision),
+            REX_W,
+            0x0F2C,
+            number(r),
+            xmm_number(x),
+        ),
+        FloatToFloat(to, x, y) => scalar(out, other(to), 0x0F5A, x, y),
 
-        Locked(LockedOp::Swap, width, to, r) => {
-            address(out, to);
-            word(out, atomic_word(0x38E0_8000, width, number(r), number(r)));
-        }
-        Locked(LockedOp::Add, width, to, r) => {
-            address(out, to);
-            word(out, atomic_word(0x38E0_0000, width, number(r), number(r)));
-        }
-        Locked(LockedOp::CompareSwap, width, to, r) => {
-            address(out, to);
-            word(out, 0xD340_0011 + last_bit(width) as u32 * 1024);
-            word(out, atomic_word(0x08E0_FC00, width, 0, number(r)));
-            word(out, three_registers(0xEB00_0000, XZR, 0, X17));
-        }
+        LoadWide(from) => move_wide(out, 0x10, from),
+        StoreWide(to) => move_wide(out, 0x11, to),
+        EqualWide(with) => equal_wide(out, with),
+        SignsWide(r) => signs_wide(out, r),
+        SpreadWide(x) => spread_wide(out, x),
+        ClearHighHalves => out.extend_from_slice(&[0xC5, 0xF8, 0x77]),
 
-        ToXmm(x, r) => word(out, three_registers(0x9E67_0000, xmm_number(x), number(r), 0)),
-        FromXmm(Precision::Single, r, x) => {
-            word(out, three_registers(0x1E26_0000, number(r), xmm_number(x), 0));
+        Relative(op, distance) => relative(out, op, distance),
+        CallIndirect(r) => direct(out, NO_REX, 0xFF, 2, number(r)),
+        JumpIndirect(r) => direct(out, NO_REX, 0xFF, 4, number(r)),
+        Ret => head(out, NO_REX, 0xC3, 0, 0),
+        Ud2 => head(out, NO_REX, 0x0F0B, 0, 0),
+        Syscall => head(out, NO_REX, 0x0F05, 0, 0),
+        Pause => {
+            out.push(0xF3);
+            head(out, NO_REX, 0x90, 0, 0);
         }
-        FromXmm(Precision::Double, r, x) => {
-            word(out, three_registers(0x9E66_0000, number(r), xmm_number(x), 0));
-        }
-
-        Div(r) => divide(out, number(r)),
-        Bits(BitsOp::Popcnt, r, from) => {
-            word(out, three_registers(0x9E67_0000, 18, number(from), 0));
-            word(out, 0x0E20_5A52);
-            word(out, 0x0E31_BA52);
-            word(out, three_registers(0x9E66_0000, number(r), 18, 0));
-        }
-        Float(op, p, x, y) => float(out, op, double_bit(p), xmm_number(x), xmm_number(y)),
-        MulAdd(p, sum, x, y) => {
-            let opcode = 0x1F00_0000 + double_bit(p);
-            let own = xmm_number(sum);
-            let sources = three_registers(opcode, own, xmm_number(x), xmm_number(y));
-            word(out, sources + own as u32 * 1024);
-        }
-        Ucomis(p, x, y) => compare(out, double_bit(p), xmm_number(x), xmm_number(y)),
-        IntToFloat(p, x, r) => {
-            let opcode = 0x9E22_0000 + double_bit(p);
-            word(out, three_registers(opcode, xmm_number(x), number(r), 0));
-        }
-        FloatToInt(p, r, x) => truncate(out, p, number(r), xmm_number(x)),
-        FloatToFloat(Precision::Single, x, y) => {
-            word(out, three_registers(0x1E62_4000, xmm_number(x), xmm_number(y), 0));
-        }
-        FloatToFloat(Precision::Double, x, y) => {
-            word(out, three_registers(0x1E22_C000, xmm_number(x), xmm_number(y), 0));
-        }
-
-        LoadWide(from) => wide_access(out, 0x3CC0_0000, 16, 17, from),
-        StoreWide(to) => wide_access(out, 0x3C80_0000, 16, 17, to),
-        EqualWide(with) => {
-            wide_access(out, 0x3CC0_0000, 18, 19, with);
-            word(out, three_registers(0x6EE0_8C00, 16, 16, 18));
-            word(out, three_registers(0x6EE0_8C00, 17, 17, 19));
-        }
-        SignsWide(r) => signs_wide(out, number(r)),
-        SpreadWide(x) => {
-            word(out, three_registers(0x4E08_0400, 16, xmm_number(x), 0));
-            word(out, three_registers(0x4E08_0400, 17, xmm_number(x), 0));
-        }
-        ClearHighHalves => word(out, 0xD503_201F),
-        Pause => word(out, 0xD503_203F),
-
-        Relative(op, distance) => {
-            relative_words(out, op);
-            word(out, distance);
-        }
-        CallIndirect(r) => {
-            move_word(out, X17, number(r));
-            next_word(out, 3);
-            word(out, PUSH);
-            word(out, 0xD61F_0220);
-        }
-        JumpIndirect(r) => word(out, 0xD61F_0000 + number(r) as u32 * 32),
-        Ret => {
-            word(out, POP);
-            word(out, JUMP);
-        }
-        Ud2 => word(out, 0),
-        Syscall => word(out, 0xD63F_0380),
-    }
-    true
-}
-
-/// Puts an operand in X17.
-fn source(out: &mut Vec<u8>, from: Source)
-    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.source_words from) }
-{
-    match from {
-        Reg(r) => move_word(out, X17, number(r)),
-        Mem(address) => access(out, 0x3840_0000, Bits64, X17, address),
-        Imm(n) => constant(out, X17, sign_extended(n)),
     }
 }
 
-/// A load or a store. The opcode is the one for bytes.
-fn access(out: &mut Vec<u8>, opcode: u32, width: Width, t: u8, at: Address)
-    requires { (opcode ≤ 0x38400000) × (t < 32) }
-    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.access_words opcode width t at) }
+fn constant(out: &mut Vec<u8>, r: Register, n: u64)
+    ensures { out.new ≡ out.old ++ spec.constant r n }
 {
-    if is_near_base(at) {
-        word(out, memory_word(opcode, width, t, at));
+    if n <= 0xFFFF_FFFF {
+        in_opcode(out, NO_REX, r);
+        four_bytes(out, n as u32);
+    } else if n >= 0xFFFF_FFFF_8000_0000 {
+        direct(out, REX_W, 0xC7, 0, number(r));
+        four_bytes(out, (n % (1 << 32)) as u32);
     } else {
-        address(out, at);
-        word(out, opcode + size_code(width) as u32 * 0x4000_0000 + 512 + t as u32);
+        in_opcode(out, REX_W, r);
+        eight_bytes(out, n);
     }
 }
 
-fn wide_access(out: &mut Vec<u8>, opcode: u32, first: u8, second: u8, at: Address)
-    requires { (opcode ≤ 0x3CC00000) × (first < 32) × (second < 32) }
-    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.wide_access opcode first second at) }
+fn in_opcode(out: &mut Vec<u8>, rex: u8, r: Register)
+    requires { rex ≤ 0x48 }
+    ensures { out.new ≡ out.old ++ spec.in_opcode rex r }
 {
-    if is_near_wide(at) {
-        word(out, wide_word(opcode, first, 0, at));
-        word(out, wide_word(opcode, second, 16, at));
+    head(out, rex, 0xB8 + (number(r) % 8) as u16, 0, number(r));
+}
+
+fn lea_wide(out: &mut Vec<u8>, r: Register, n: u32)
+    ensures { out.new ≡ out.old ++ spec.lea_wide r n }
+{
+    if number(r) == 4 {
+        head(out, REX_W, 0x8D, 4, 4);
+        memory(out, 4, 4, n);
     } else {
-        address(out, at);
-        word(out, opcode + 512 + first as u32);
-        word(out, opcode + 65536 + 512 + second as u32);
+        lea_wide_opcode(out, r);
+        four_bytes(out, n);
     }
 }
 
-/// The right operand is in X17.
-fn alu(out: &mut Vec<u8>, op: AluOp, r: u8)
-    requires { r < 32 }
-    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.alu_words op r) }
+/// Writes the part of a `LeaWide` that comes before its number, unless the register is `rsp`.
+fn lea_wide_opcode(out: &mut Vec<u8>, r: Register)
+    ensures { out.new ≡ out.old ++ spec.lea_wide_opcode r }
+{
+    let r = number(r);
+    out.extend_from_slice(&[REX_W + r / 8 * 6, 0x8D, modrm(0, r, 4), modrm(0, r, 5)]);
+}
+
+fn load(out: &mut Vec<u8>, r: Register, width: Width, from: Address)
+    ensures { out.new ≡ out.old ++ spec.load r width from }
+{
+    match width {
+        Bits8 => indirect(out, NO_REX, 0x0FB6, number(r), from),
+        Bits16 => indirect(out, NO_REX, 0x0FB7, number(r), from),
+        Bits32 => indirect(out, NO_REX, 0x8B, number(r), from),
+        Bits64 => indirect(out, REX_W, 0x8B, number(r), from),
+    }
+}
+
+/// `opcode` is the one for bytes, and the wider forms have the next.
+#[inline]
+fn sized(out: &mut Vec<u8>, width: Width, opcode: u16, r: Register, address: Address)
+    requires { opcode < 0x0FFF }
+    ensures { out.new ≡ out.old ++ spec.sized width opcode r address }
+{
+    match width {
+        Bits8 => indirect(out, byte_rex(r), opcode, number(r), address),
+        Bits16 => {
+            out.push(0x66);
+            indirect(out, NO_REX, opcode + 1, number(r), address);
+        }
+        Bits32 => indirect(out, NO_REX, opcode + 1, number(r), address),
+        Bits64 => indirect(out, REX_W, opcode + 1, number(r), address),
+    }
+}
+
+fn zero_extend(out: &mut Vec<u8>, r: Register, width: Width)
+    ensures { out.new ≡ out.old ++ spec.zero_extension r width }
+{
+    match width {
+        Bits8 => direct(out, byte_rex(r), 0x0FB6, number(r), number(r)),
+        Bits16 => direct(out, NO_REX, 0x0FB7, number(r), number(r)),
+        Bits32 => direct(out, NO_REX, 0x8B, number(r), number(r)),
+        Bits64 => direct(out, REX_W, 0x8B, number(r), number(r)),
+    }
+}
+
+fn sign_extend(out: &mut Vec<u8>, r: Register, width: Width)
+    ensures { out.new ≡ out.old ++ spec.sign_extension r width }
+{
+    match width {
+        Bits8 => direct(out, REX_W, 0x0FBE, number(r), number(r)),
+        Bits16 => direct(out, REX_W, 0x0FBF, number(r), number(r)),
+        Bits32 => direct(out, REX_W, 0x63, number(r), number(r)),
+        Bits64 => direct(out, REX_W, 0x8B, number(r), number(r)),
+    }
+}
+
+/// `opcode` takes four bytes of immediate, and `opcode + 2` takes one.
+fn immediate(out: &mut Vec<u8>, opcode: u16, reg: u8, r: Register, n: i32)
+    requires { (opcode < 0xFE) × (reg < 16) }
+    ensures { out.new ≡ out.old ++ spec.immediate opcode reg r (spec.low_bits n) }
+{
+    let pattern = low_bits(n);
+
+    if is_short(pattern) {
+        direct(out, REX_W, opcode + 2, reg, number(r));
+        out.push((pattern % 256) as u8);
+    } else {
+        direct(out, REX_W, opcode, reg, number(r));
+        four_bytes(out, pattern);
+    }
+}
+
+fn shift_by(out: &mut Vec<u8>, op: ShiftOp, r: Register, count: u8)
+    ensures { out.new ≡ out.old ++ spec.shift_by op r count }
+{
+    direct(out, REX_W, 0xC1, shift_code(op), number(r));
+    out.push(count);
+}
+
+fn rorx(out: &mut Vec<u8>, r: Register, count: u8)
+    ensures { out.new ≡ out.old ++ spec.rorx r count }
+{
+    let r = number(r);
+    out.extend_from_slice(&[0xC4, 0xE3 - r / 8 * 0xA0, 0xFB, 0xF0, modrm(3, r, r), count]);
+}
+
+fn bits(out: &mut Vec<u8>, op: BitsOp, r: Register, from: Register)
+    ensures { out.new ≡ out.old ++ spec.bits op r from }
 {
     match op {
-        AluOp::Add => {
-            word(out, three_registers(0xAB00_0000, r, r, X17));
-            word(out, 0xD500_401F);
-        }
-        AluOp::Sub => word(out, three_registers(0xEB00_0000, r, r, X17)),
-        AluOp::Cmp => word(out, three_registers(0xEB00_0000, XZR, r, X17)),
-        AluOp::And => word(out, three_registers(0xEA00_0000, r, r, X17)),
-        AluOp::Or => {
-            word(out, three_registers(0xAA00_0000, r, r, X17));
-            word(out, three_registers(0xEA00_0000, XZR, r, r));
-        }
-        AluOp::Xor => word(out, three_registers(0xCA00_0000, r, r, X17)),
-        AluOp::Adc => {
-            word(out, 0xD500_401F);
-            word(out, three_registers(0xBA00_0000, r, r, X17));
-            word(out, 0xD500_401F);
-        }
-        AluOp::Sbb => word(out, three_registers(0xFA00_0000, r, r, X17)),
+        BitsOp::Popcnt => prefixed(out, 0xF3, REX_W, 0x0FB8, number(r), number(from)),
+        BitsOp::Lzcnt => prefixed(out, 0xF3, REX_W, 0x0FBD, number(r), number(from)),
+        BitsOp::Tzcnt => prefixed(out, 0xF3, REX_W, 0x0FBC, number(r), number(from)),
     }
 }
 
-/// Puts an address in X16.
-fn address(out: &mut Vec<u8>, address: Address)
-    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.address_words address) }
-{
-    constant(out, X16, sign_extended(address.offset));
-    word(out, three_registers(0x8B00_0000, X16, number(address.base), X16));
-}
-
-fn divide(out: &mut Vec<u8>, n: u8)
-    requires { n < 16 }
-    ensures {
-        out.new ≡ out.old ++ spec.code_bytes [ 0xB50000A2, spec.three_registers 0x9AC00800 16 0 n,
-          spec.three_registers 0x9B008000 2 16 n, 0xAA1003E0, 0x1400000B, spec.three_registers 0xAA000000 17 31 n,
-          0xD2800810, 0xBA000000, 0xBA020042, 0xFA513042, 0x54000043, 0xCB110042, 0xD1000610, 0xB5FFFF50,
-          0xBA000000 ]
-    }
-{
-    word(out, 0xB500_00A2);
-    word(out, three_registers(0x9AC0_0800, X16, 0, n));
-    word(out, three_registers(0x9B00_8000, 2, X16, n));
-    word(out, 0xAA10_03E0);
-    word(out, 0x1400_000B);
-    word(out, three_registers(0xAA00_0000, X17, XZR, n));
-    word(out, 0xD280_0810);
-    word(out, 0xBA00_0000);
-    word(out, 0xBA02_0042);
-    word(out, 0xFA51_3042);
-    word(out, 0x5400_0043);
-    word(out, 0xCB11_0042);
-    word(out, 0xD100_0610);
-    word(out, 0xB5FF_FF50);
-    word(out, 0xBA00_0000);
-}
-
-fn float(out: &mut Vec<u8>, op: FloatOp, kind: u32, x: u8, y: u8)
-    requires { (kind ≤ 0x400000) × (x < 8) × (y < 8) }
-    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.float_words op kind x y) }
+fn locked(out: &mut Vec<u8>, op: LockedOp, width: Width, address: Address, r: Register)
+    ensures { out.new ≡ out.old ++ spec.locked op width address r }
 {
     match op {
-        FloatOp::Add => word(out, three_registers(0x1E20_2800 + kind, x, x, y)),
-        FloatOp::Sub => word(out, three_registers(0x1E20_3800 + kind, x, x, y)),
-        FloatOp::Mul => word(out, three_registers(0x1E20_0800 + kind, x, x, y)),
-        FloatOp::Div => word(out, three_registers(0x1E20_1800 + kind, x, x, y)),
-        FloatOp::Sqrt => word(out, three_registers(0x1E21_C000 + kind, x, y, 0)),
-        FloatOp::Round(Rounding::TiesEven) => word(out, three_registers(0x1E24_4000 + kind, x, y, 0)),
-        FloatOp::Round(Rounding::TowardNegative) => {
-            word(out, three_registers(0x1E25_4000 + kind, x, y, 0));
+        // `xchg` locks without the prefix.
+        LockedOp::Swap => sized(out, width, 0x86, r, address),
+        LockedOp::Add => {
+            out.push(0xF0);
+            sized(out, width, 0x0FC0, r, address);
         }
-        FloatOp::Round(Rounding::TowardPositive) => {
-            word(out, three_registers(0x1E24_C000 + kind, x, y, 0));
-        }
-        FloatOp::Round(Rounding::TowardZero) => {
-            word(out, three_registers(0x1E25_C000 + kind, x, y, 0));
+        LockedOp::CompareSwap => {
+            out.push(0xF0);
+            sized(out, width, 0x0FB0, r, address);
         }
     }
 }
 
-fn compare(out: &mut Vec<u8>, kind: u32, x: u8, y: u8)
-    requires { (kind ≤ 0x400000) × (x < 8) × (y < 8) }
-    ensures {
-        out.new ≡ out.old ++ spec.code_bytes [ spec.three_registers (0x1E202000 + kind) 0 x y, 0xD53B4210,
-          0xD2BA0011, spec.three_registers 0x9A804000 16 31 16, spec.three_registers 0x9A806000 16 17 16,
-          0xD51B4210 ]
+fn float(out: &mut Vec<u8>, op: FloatOp, precision: Precision, x: Xmm, y: Xmm)
+    ensures { out.new ≡ out.old ++ spec.float op precision x y }
+{
+    match op {
+        FloatOp::Add => scalar(out, precision, 0x0F58, x, y),
+        FloatOp::Sub => scalar(out, precision, 0x0F5C, x, y),
+        FloatOp::Mul => scalar(out, precision, 0x0F59, x, y),
+        FloatOp::Div => scalar(out, precision, 0x0F5E, x, y),
+        FloatOp::Sqrt => scalar(out, precision, 0x0F51, x, y),
+        FloatOp::Round(rounding) => round(out, rounding, precision, x, y),
     }
-{
-    word(out, three_registers(0x1E20_2000 + kind, 0, x, y));
-    word(out, 0xD53B_4210);
-    word(out, 0xD2BA_0011);
-    word(out, three_registers(0x9A80_4000, X16, XZR, X16));
-    word(out, three_registers(0x9A80_6000, X16, X17, X16));
-    word(out, 0xD51B_4210);
 }
 
-fn truncate(out: &mut Vec<u8>, precision: Precision, r: u8, x: u8)
-    requires { (r < 16) × (x < 8) }
-    ensures {
-        out.new ≡ out.old ++ spec.code_bytes [ 0xD53B4211,
-          spec.three_registers (0x9E380000 + spec.double_bit precision) r x 0, spec.limit_word precision,
-          0x9E670214, spec.three_registers (0x1E202000 + spec.double_bit precision) 0 x 20, 0xD2F00010,
-          spec.three_registers 0x9A802000 r 16 r, 0xD51B4211 ]
+fn scalar(out: &mut Vec<u8>, precision: Precision, opcode: u16, x: Xmm, y: Xmm)
+    ensures { out.new ≡ out.old ++ spec.scalar precision opcode x y }
+{
+    prefixed(
+        out,
+        float_prefix(precision),
+        NO_REX,
+        opcode,
+        xmm_number(x),
+        xmm_number(y),
+    );
+}
+
+fn mul_add(out: &mut Vec<u8>, precision: Precision, sum: Xmm, x: Xmm, y: Xmm)
+    ensures { out.new ≡ out.old ++ spec.mul_add precision sum x y }
+{
+    let operands = modrm(3, xmm_number(sum), xmm_number(y));
+    out.extend_from_slice(&[0xC4, 0xE2, vex_byte(precision, x), 0xB9, operands]);
+}
+
+fn move_wide(out: &mut Vec<u8>, opcode: u8, address: Address)
+    ensures { out.new ≡ out.old ++ spec.move_wide opcode address }
+{
+    let base = number(address.base);
+    if base < 8 {
+        out.extend_from_slice(&[0xC5, 0x7C, opcode]);
+    } else {
+        out.extend_from_slice(&[0xC4, 0x41, 0x7C, opcode]);
     }
-{
-    let kind = double_bit(precision);
-    word(out, 0xD53B_4211);
-    word(out, three_registers(0x9E38_0000 + kind, r, x, 0));
-    word(out, limit_word(precision));
-    word(out, 0x9E67_0214);
-    word(out, three_registers(0x1E20_2000 + kind, 0, x, 20));
-    word(out, 0xD2F0_0010);
-    word(out, three_registers(0x9A80_2000, r, X16, r));
-    word(out, 0xD51B_4211);
+    memory(out, 15, base, low_bits(address.offset));
 }
 
-/// Puts a small number in X17.
-fn small(out: &mut Vec<u8>, n: u8)
-    ensures { out.new ≡ out.old ++ spec.code_bytes [ spec.small_word n ] }
+fn equal_wide(out: &mut Vec<u8>, address: Address)
+    ensures { out.new ≡ out.old ++ spec.equal_wide address }
 {
-    part(out, 0xD280_0000, X17, n as u32);
+    let base = number(address.base);
+    let second = if base < 8 { 0x62 } else { 0x42 };
+    out.extend_from_slice(&[0xC4, second, 0x05, 0x29]);
+    memory(out, 15, base, low_bits(address.offset));
 }
 
-/// Moves the top bit of half a vector register into `r`, from below.
-fn top_bit(out: &mut Vec<u8>, opcode: u32, v: u8, r: u8)
-    requires { (opcode ≤ 0x4E183C00) × (v < 32) × (r < 32) }
-    ensures {
-        out.new ≡ out.old ++ spec.code_bytes [ spec.three_registers opcode 16 v 0, spec.top_word r ]
+fn signs_wide(out: &mut Vec<u8>, r: Register)
+    ensures { out.new ≡ out.old ++ spec.signs_wide r }
+{
+    let second = if number(r) < 8 { 0xC1 } else { 0x41 };
+    out.extend_from_slice(&[0xC4, second, 0x7D, 0x50, modrm(3, number(r), 15)]);
+}
+
+fn spread_wide(out: &mut Vec<u8>, x: Xmm)
+    ensures { out.new ≡ out.old ++ spec.spread_wide x }
+{
+    out.extend_from_slice(&[0xC4, 0x62, 0x7D, 0x59, modrm(3, 15, xmm_number(x))]);
+}
+
+fn round(out: &mut Vec<u8>, rounding: Rounding, precision: Precision, x: Xmm, y: Xmm)
+    ensures { out.new ≡ out.old ++ spec.round rounding precision x y }
+{
+    let operands = modrm(3, xmm_number(x), xmm_number(y));
+    out.extend_from_slice(&[
+        0x66,
+        0x0F,
+        0x3A,
+        round_opcode(precision),
+        operands,
+        rounding_code(rounding),
+    ]);
+}
+
+fn ucomis(out: &mut Vec<u8>, precision: Precision, x: Xmm, y: Xmm)
+    ensures { out.new ≡ out.old ++ spec.ucomis precision x y }
+{
+    match precision {
+        Precision::Single => direct(out, NO_REX, 0x0F2E, xmm_number(x), xmm_number(y)),
+        Precision::Double => prefixed(out, 0x66, NO_REX, 0x0F2E, xmm_number(x), xmm_number(y)),
     }
-{
-    word(out, three_registers(opcode, X16, v, 0));
-    word(out, three_registers(0x93C0_FC00, r, r, X16));
 }
 
-fn signs_wide(out: &mut Vec<u8>, r: u8)
-    requires { r < 32 }
-    ensures {
-        out.new ≡ out.old ++ spec.code_bytes [ spec.part_word 0xD2800000 r 0 0,
-          spec.three_registers 0x4E183C00 16 17 0, spec.top_word r, spec.three_registers 0x4E083C00 16 17 0,
-          spec.top_word r, spec.three_registers 0x4E183C00 16 16 0, spec.top_word r,
-          spec.three_registers 0x4E083C00 16 16 0, spec.top_word r ]
-    }
+fn relative(out: &mut Vec<u8>, op: RelativeOp, distance: u32)
+    ensures { out.new ≡ out.old ++ spec.relative op distance }
 {
-    part(out, 0xD280_0000, r, 0);
-    top_bit(out, 0x4E18_3C00, 17, r);
-    top_bit(out, 0x4E08_3C00, 17, r);
-    top_bit(out, 0x4E18_3C00, 16, r);
-    top_bit(out, 0x4E08_3C00, 16, r);
-}
-
-fn move_word(out: &mut Vec<u8>, d: u8, m: u8)
-    requires { (d < 32) × (m < 32) }
-    ensures { out.new ≡ out.old ++ spec.code_bytes [ spec.move_word d m ] }
-{
-    word(out, three_registers(0xAA00_0000, d, XZR, m));
-}
-
-fn constant(out: &mut Vec<u8>, d: u8, n: u64)
-    requires { d < 32 }
-    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.constant_words d n) }
-{
-    part(out, 0xD280_0000, d, (n % 65536) as u32);
-    part(out, 0xF2A0_0000, d, (n / 65536 % 65536) as u32);
-    part(out, 0xF2C0_0000, d, (n / (1 << 32) % 65536) as u32);
-    part(out, 0xF2E0_0000, d, (n / (1 << 48) % 65536) as u32);
-}
-
-fn part(out: &mut Vec<u8>, opcode: u32, d: u8, bits: u32)
-    requires { (opcode ≤ 0xF2E00000) × (d < 32) × (bits < 65536) }
-    ensures { out.new ≡ out.old ++ spec.code_bytes [ opcode + bits * 32 + d ] }
-{
-    word(out, opcode + bits * 32 + d as u32);
-}
-
-fn extension(out: &mut Vec<u8>, opcode: u32, width: Width, r: u8)
-    requires { (opcode ≤ 0xD3400000) × (r < 32) }
-    ensures { out.new ≡ out.old ++ spec.code_bytes [ spec.extension_word opcode width r ] }
-{
-    word(out, opcode + last_bit(width) as u32 * 1024 + r as u32 * 32 + r as u32);
-}
-
-fn next_word(out: &mut Vec<u8>, words: u32)
-    requires { words < 8 }
-    ensures { out.new ≡ out.old ++ spec.code_bytes [ spec.next_word words ] }
-{
-    word(out, 0x1000_0010 + words * 32);
-}
-
-fn distance(out: &mut Vec<u8>, d: u8)
-    requires { d < 32 }
-    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.distance_words d) }
-{
-    word(out, 0x9800_0071);
-    word(out, three_registers(0x8B00_0000, d, X16, X17));
+    relative_opcode(out, op);
+    four_bytes(out, distance);
 }
 
 /// Writes the part of a relative instruction that comes before its distance.
 pub fn relative_opcode(out: &mut Vec<u8>, op: RelativeOp)
     ensures { out.new ≡ out.old ++ spec.relative_opcode op }
 {
-    relative_words(out, op);
-}
-
-fn relative_words(out: &mut Vec<u8>, op: RelativeOp)
-    ensures { out.new ≡ out.old ++ spec.code_bytes (spec.relative_words op) }
-{
     match op {
-        RelativeOp::Jump => {
-            next_word(out, 5);
-            distance(out, X16);
-            word(out, JUMP);
-        }
+        RelativeOp::Jump => head(out, NO_REX, 0xE9, 0, 0),
         RelativeOp::JumpIf(condition) => {
-            word(out, 0x5400_00C0 + inverted_code(condition) as u32);
-            next_word(out, 5);
-            distance(out, X16);
-            word(out, JUMP);
+            head(out, NO_REX, 0x0F80 + condition_code(condition), 0, 0)
         }
-        RelativeOp::Call => {
-            next_word(out, 6);
-            word(out, 0x9800_0091);
-            word(out, three_registers(0x8B00_0000, X17, X16, X17));
-            word(out, PUSH);
-            word(out, 0xD61F_0220);
-        }
+        RelativeOp::Call => head(out, NO_REX, 0xE8, 0, 0),
         RelativeOp::LoadAddress(r) => {
-            next_word(out, 5);
-            distance(out, number(r));
-            word(out, 0x1400_0002);
+            head(out, REX_W, 0x8D, number(r), 0);
+            out.push(modrm(0, number(r), 5));
         }
     }
 }
 
-#[inline(always)]
-fn word(out: &mut Vec<u8>, n: u32)
-    ensures { out.new ≡ out.old ++ spec.code_bytes [ n ] }
+fn prefixed(out: &mut Vec<u8>, prefix: u8, rex: u8, opcode: u16, reg: u8, rm: u8)
+    requires { (rex ≤ 0x48) × (reg < 16) × (rm < 16) }
+    ensures { out.new ≡ out.old ++ spec.prefixed prefix rex opcode reg rm }
 {
-    four_bytes(out, n);
+    out.push(prefix);
+    direct(out, rex, opcode, reg, rm);
+}
+
+fn direct(out: &mut Vec<u8>, rex: u8, opcode: u16, reg: u8, rm: u8)
+    requires { (rex ≤ 0x48) × (reg < 16) × (rm < 16) }
+    ensures { out.new ≡ out.old ++ spec.direct rex opcode reg rm }
+{
+    head(out, rex, opcode, reg, rm);
+    out.push(modrm(3, reg, rm));
+}
+
+#[inline(always)]
+fn indirect(out: &mut Vec<u8>, rex: u8, opcode: u16, reg: u8, address: Address)
+    requires { (rex ≤ 0x48) × (reg < 16) }
+    ensures { out.new ≡ out.old ++ spec.indirect rex opcode reg address }
+{
+    head(out, rex, opcode, reg, number(address.base));
+    memory(out, reg, number(address.base), low_bits(address.offset));
+}
+
+#[inline(always)]
+fn memory(out: &mut Vec<u8>, reg: u8, base: u8, offset: u32)
+    ensures { out.new ≡ out.old ++ spec.memory reg base offset }
+{
+    if offset == 0 && base % 8 != 5 {
+        based(out, 0, reg, base);
+    } else if is_short(offset) {
+        based(out, 1, reg, base);
+        out.push((offset % 256) as u8);
+    } else {
+        based(out, 2, reg, base);
+        four_bytes(out, offset);
+    }
+}
+
+#[inline(always)]
+fn based(out: &mut Vec<u8>, mode: u8, reg: u8, base: u8)
+    requires { mode < 4 }
+    ensures { out.new ≡ out.old ++ spec.based mode reg base }
+{
+    out.push(modrm(mode, reg, base));
+
+    if base % 8 == 4 {
+        out.push(0x24);
+    }
+}
+
+#[inline(always)]
+fn head(out: &mut Vec<u8>, rex: u8, opcode: u16, reg: u8, rm: u8)
+    requires { (rex ≤ 0x48) × (reg < 16) × (rm < 16) }
+    ensures { out.new ≡ out.old ++ spec.head rex opcode reg rm }
+{
+    rex_prefix(out, rex, reg / 8 * 4 + rm / 8);
+    opcode_bytes(out, opcode);
+}
+
+#[inline(always)]
+fn rex_prefix(out: &mut Vec<u8>, rex: u8, high_bits: u8)
+    requires { (rex ≤ 0x48) × (high_bits < 8) }
+    ensures { out.new ≡ out.old ++ spec.rex_prefix rex high_bits }
+{
+    if rex != NO_REX {
+        out.push(rex + high_bits);
+    } else if high_bits != 0 {
+        out.push(REX + high_bits);
+    }
+}
+
+#[inline(always)]
+fn opcode_bytes(out: &mut Vec<u8>, opcode: u16)
+    ensures { out.new ≡ out.old ++ spec.opcode_bytes opcode }
+{
+    if opcode > 0xFF {
+        out.extend_from_slice(&[0x0F, (opcode % 256) as u8]);
+    } else {
+        out.push((opcode % 256) as u8);
+    }
 }
 
 #[inline(always)]
 pub fn four_bytes(out: &mut Vec<u8>, n: u32)
     ensures { out.new ≡ out.old ++ little_endian 4 n }
+{
+    out.extend_from_slice(&n.to_le_bytes());
+}
+
+fn eight_bytes(out: &mut Vec<u8>, n: u64)
+    ensures { out.new ≡ out.old ++ little_endian 8 n }
 {
     out.extend_from_slice(&n.to_le_bytes());
 }

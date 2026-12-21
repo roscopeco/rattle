@@ -6,7 +6,6 @@
 ghost {
   from Rattle.assembler.specs.Assembler use Draft, IsValid, draft, field_for, label_offset, shifted
 };
-ghost { from Rattle.assembler.specs.Assembler use Fragment, Meets };
 ghost { from Rattle.assembler.specs.Labels use AreAimed, IsBoundIn };
 ghost { from Rattle.object.specs.Code use AreInside, relocate };
 ghost { from RattleLemmas.Quantifiers use All };
@@ -14,7 +13,7 @@ ghost { from native.List use get_elem? as slice_get };
 ghost { from std.List use map };
 
 use crate::instruction::{Instruction, RelativeOp};
-use crate::encode;
+use crate::{encode, fields};
 use limits::MAX_OFFSET;
 use object::{Code, Field, Relocation, Symbol};
 use std::marker::Model;
@@ -58,7 +57,7 @@ impl Unbound {
     }
 }
 
-/// There are more than `MAX_OFFSET` bytes of code, or an instruction has no encoding.
+/// There are more than `MAX_OFFSET` bytes of code.
 #[derive(Clone, Copy, Debug)]
 pub struct TooLarge {}
 
@@ -68,10 +67,8 @@ pub struct Assembler {
     relocations: Vec<Relocation<Symbol>>,
     jumps: Vec<Relocation<Label>>,
     labels: Vec<Option<u32>>,
-    /// Whether each instruction so far has an encoding.
-    is_supported: bool,
     ghost invariant: {
-        let it = draft bytes relocations jumps labels is_supported in
+        let it = draft bytes relocations jumps labels in
           IsValid it × AreAimed it
     },
 }
@@ -80,7 +77,7 @@ impl Model for Assembler {
     ghost Value = { Draft };
 
     ghost Assembler = {
-        λ bytes relocations jumps labels is_supported. draft bytes relocations jumps labels is_supported
+        λ bytes relocations jumps labels. draft bytes relocations jumps labels
     };
 }
 
@@ -89,7 +86,7 @@ impl Assembler {
     ghost { from RattleLemmas.Results use IfOk, IsOk };
     ghost {
       from Rattle.assembler.specs.Assembler use
-        AddsAtMost, Appends, Binds, Contains, Is, IsValid, Nothing, RefersToLabel,
+        AddsAtMost, Appends, Binds, Contains, Fragment, Is, IsValid, Meets, Nothing, RefersToLabel,
         RefersToSymbol, Separately, empty, ◌▹◌
     };
     ghost {
@@ -106,7 +103,6 @@ impl Assembler {
             relocations: Vec::with_capacity(16),
             jumps: Vec::with_capacity(16),
             labels: Vec::with_capacity(16),
-            is_supported: true,
         }
     }
 
@@ -114,10 +110,9 @@ impl Assembler {
     pub fn emit(&mut self, instruction: Instruction)
         ensures appends { Appends self.old self.new (Is instruction) }
         ensures labels { Settles self.old self.new }
-        ensures size { AddsAtMost self.old self.new 60 }
+        ensures size { AddsAtMost self.old self.new 15 }
     {
-        let is_supported = encode::encode(&mut self.bytes, instruction);
-        self.is_supported = self.is_supported & is_supported;
+        encode::encode(&mut self.bytes, instruction);
     }
 
     /// Emits an instruction that refers to a symbol. A call, or a jump that is taken, may overwrite
@@ -125,7 +120,7 @@ impl Assembler {
     pub fn refer(&mut self, op: RelativeOp, symbol: Symbol)
         ensures appends { Appends self.old self.new (RefersToSymbol op symbol) }
         ensures labels { Settles self.old self.new }
-        ensures size { AddsAtMost self.old self.new 60 }
+        ensures size { AddsAtMost self.old self.new 15 }
     {
         encode::relative_opcode(&mut self.bytes, op);
         encode::four_bytes(&mut self.bytes, 0);
@@ -142,7 +137,7 @@ impl Assembler {
         requires { IsMade self.old label }
         ensures appends { Appends self.old self.new (RefersToLabel op label) }
         ensures labels { Settles self.old self.new }
-        ensures size { AddsAtMost self.old self.new 60 }
+        ensures size { AddsAtMost self.old self.new 15 }
     {
         encode::relative_opcode(&mut self.bytes, op);
         let offset = self.bytes.len();
@@ -203,7 +198,6 @@ impl Assembler {
         self.relocations.clear();
         self.jumps.clear();
         self.labels.clear();
-        self.is_supported = true;
     }
 
     /// Copies the code out and fills in its jumps.
@@ -218,24 +212,15 @@ impl Assembler {
         }
         ensures size { IfOk result λ code. length code.bytes ≡ length self.now.code.bytes }
         ensures is_valid { IfOk result λ _. IsValid self.now }
-        ensures whole { IfOk result λ code. length code.bytes % 4 ≡ 0 }
-        ensures fits {
-            IsOk result
-            ↔ (length self.now.code.bytes ≤ MAX_OFFSET) × (self.now.is_supported ≡ true)
-        }
+        ensures fits { IsOk result ↔ (length self.now.code.bytes ≤ MAX_OFFSET) }
     {
         if !is_short(self.bytes.len()) {
             return Err(TooLarge {});
         }
-        if !self.is_supported {
-            return Err(TooLarge {});
-        }
-        let _ = &self.jumps;
-        Ok(self.copy_out())
+        Ok(self.finish_short())
     }
 
-    /// The same for code whose size is known. If an instruction has no encoding, the result is one byte, which can't
-    /// be loaded, so nothing can run it.
+    /// The same for code whose size is known.
     pub fn finish_short<level l>(&self) -> Code
     where
         l >= 1,
@@ -245,18 +230,12 @@ impl Assembler {
         ensures meets {
             (fragment : Fragment) → Appends empty self.now fragment → Meets result fragment
         }
-        ensures size {
-            self.now.is_supported ≡ true → length result.bytes ≡ length self.now.code.bytes
-        }
+        ensures size { length result.bytes ≡ length self.now.code.bytes }
         ensures is_valid { IsValid self.now }
     {
         // This brings in the invariant.
         let _ = &self.jumps;
-        if self.is_supported {
-            self.copy_out()
-        } else {
-            not_loadable()
-        }
+        self.copy_out()
     }
 
     fn copy_out<level l>(&self) -> Code
@@ -265,7 +244,6 @@ impl Assembler {
         logic l
         requires bound { All (λ jump. IsBoundIn self.now.labels jump.target) self.now.jumps }
         requires short { length self.now.code.bytes < 2 ^ 31 }
-        requires supported { self.now.is_supported ≡ true }
         ensures meets {
             (fragment : Fragment) → Appends empty self.now fragment → Meets result fragment
         }
@@ -295,19 +273,14 @@ impl Assembler {
               λ code. length code.bytes ≡ length self.old.code.bytes + length rest.now.code.bytes
         }
         ensures fits {
-            IsOk result
-            ↔ (length self.old.code.bytes + length rest.now.code.bytes ≤ MAX_OFFSET)
-              × (self.old.is_supported ≡ true) × (rest.now.is_supported ≡ true)
+            IsOk result ↔ (length self.old.code.bytes + length rest.now.code.bytes ≤ MAX_OFFSET)
         }
     {
         self.append(&rest.finish()?);
         self.finish()
     }
 
-    /// The code has to be in words, as what `finish` gives is.
     pub fn append(&mut self, code: &Code)
-        requires { length code.now.bytes % 4 ≡ 0 }
-        ensures supported { self.new.is_supported ≡ self.old.is_supported }
         ensures appends { Appends self.old self.new (Contains code.now) }
         ensures labels { Settles self.old self.new }
         ensures size {
@@ -321,15 +294,6 @@ impl Assembler {
             push_shifted(&mut self.relocations, code.relocations(), start as u32);
         }
     }
-}
-
-fn not_loadable<level l>() -> Code
-where
-    l >= 1,
-    logic l
-    ensures { (fragment : Fragment) → Meets result fragment }
-{
-    Code::new(vec![0], Vec::new())
 }
 
 fn with_jumps(mut bytes: Vec<u8>, jumps: &[Relocation<Label>], labels: &[Option<u32>]) -> Vec<u8>
@@ -366,8 +330,10 @@ fn push_shifted(out: &mut Vec<Relocation<Symbol>>, relocations: &[Relocation<Sym
 fn field_for(op: RelativeOp) -> Field
     ensures { result ≡ field_for op }
 {
-    let _ = op;
-    Field::Near
+    match op {
+        RelativeOp::LoadAddress(r) => Field::Address(fields::number(r)),
+        _ => Field::Near,
+    }
 }
 
 #[inline(always)]

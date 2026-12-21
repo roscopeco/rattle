@@ -27,7 +27,7 @@ pub sections_are_apart : (sizes : Sizes) (a b : Section)
     → (a ≡ b) ⊎ (end_of sizes a ≤ start_of sizes b) ⊎ (end_of sizes b ≤ start_of sizes a)
 sections_are_apart sizes a b = grind_qf
 
-pub start_of-first : (sizes : Sizes) (section : Section) → 16384 ≤ start_of sizes section
+pub start_of-first : (sizes : Sizes) (section : Section) → 4096 ≤ start_of sizes section
 start_of-first sizes section = grind_qf
 
 pub end_of-last : (sizes : Sizes) (section : Section) → end_of sizes section < locals_end sizes

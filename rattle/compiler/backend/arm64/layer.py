@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""layer.py [FOLDER]: lays the arm64 compiler's sources out as links, by default in port-macos/build/arm64.
+
+`rattle/` as it stands is upstream's x86-64 compiler. A file under `over/` stands in for the one at the same path
+in `rattle/`, or beside upstream's, and `over/absent` names those that the arm64 compiler doesn't have.
+FOLDER/rattle is then a whole tree of sources, with what else a build or a proof reads beside it."""
+import os, sys
+here = os.path.dirname(os.path.realpath(__file__))
+repo = os.path.realpath(f"{here}/../../../..")
+over = f"{here}/over"
+
+def files(folder, skipping=()):
+    for at, folders, names in os.walk(folder):
+        folders[:] = [f for f in folders if os.path.join(at, f) not in skipping]
+        for name in names: yield os.path.relpath(os.path.join(at, name), folder)
+
+def wanted():
+    absent = set(open(f"{over}/absent").read().split())
+    links = {f"rattle/compiler/{f}": f"{repo}/rattle/compiler/{f}" for f in files(f"{repo}/rattle/compiler", (over,))}
+    for f in absent: del links[f"rattle/{f}"]  # upstream's own, or this fails
+    for f in files(over):
+        if f != "absent": links[f"rattle/{f}"] = f"{over}/{f}"
+    for name in ("library", "logic", "tests"): links[f"rattle/{name}"] = f"{repo}/rattle/{name}"
+    links["rattle/build"] = f"{repo}/port-macos/seed/generated/build"
+    links["antt"] = f"{repo}/antt"; links["x86-model"] = f"{repo}/x86-model"
+    return links
+
+def lay_out(to=f"{repo}/port-macos/build/arm64"):
+    """Changes only the links that differ, so that whoever goes by a file's time sees what is new."""
+    links = wanted()
+    for at, folders, names in os.walk(to, topdown=False):
+        for name in folders + names:
+            path = os.path.join(at, name); rel = os.path.relpath(path, to)
+            if os.path.islink(path):
+                if links.get(rel) == os.readlink(path): del links[rel]
+                else: os.remove(path)
+            elif os.path.isdir(path):
+                if not os.listdir(path): os.rmdir(path)
+            else: sys.exit(f"{path} is not a link, and is not from here")
+    for rel, target in links.items():
+        os.makedirs(os.path.dirname(f"{to}/{rel}"), exist_ok=True); os.symlink(target, f"{to}/{rel}")
+    return f"{to}/rattle"
+
+if __name__ == "__main__": print(lay_out(*map(os.path.abspath, sys.argv[1:2])))

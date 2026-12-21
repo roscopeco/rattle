@@ -4,7 +4,7 @@
 -- When some bytes and relocations are an item's recipe, wherever they are loaded.
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.assembler.specs.Loaded use HasText, HasBytesOf, Linked
+from Rattle.assembler.specs.Loaded use HasText, IsLoaded, Linked
 from Rattle.object.specs.Code use Code
 from Rattle.object.types use symbol-Symbol as Symbol
 from RattleLanguage.Options use bind
@@ -50,7 +50,7 @@ address_for executable (a_static id) = executable.static_address id
 pub record IsLoadedAt (executable : Executable) (address : ℕ) (code : Code) (targets : List Target)
     : Type 0 where
   pub linked : Linked
-  pub is_loaded : HasBytesOf linked address code
+  pub is_loaded : IsLoaded linked address code
   pub reads_text :
       (at n : ℕ) → HasText linked.text at [ n ] → linked.start ≤ at → executable.byte at ≡ some n
   pub are_defined : (it : Target)
