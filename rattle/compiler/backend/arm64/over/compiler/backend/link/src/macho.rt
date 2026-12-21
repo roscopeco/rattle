@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Writes an executable for macOS, which macOS's own loader starts.
+//!
+//! | Segment          | Rights        | What it has                                              |
+//! |------------------|---------------|----------------------------------------------------------|
+//! | `__TEXT`         | Read, execute | A page of headers                                        |
+//! | `__RATTLE_CONST` | Read          | The image's first segment                                |
+//! | `__RATTLE_TEXT`  | Read, execute | Its code                                                 |
+//! | `__RATTLE_DATA`  | Read, write   | Its variables, and zeros up to where the image ends      |
+//! | `__DATA_CONST`   | Read          | A pointer to each function of macOS's that it may call   |
+//! | `__LINKEDIT`     | Read          | The functions' names, and the signature                  |
+//!
+//! The image lies in memory as the linker laid it out, a page above the headers. The table of pointers starts where the
+//! image ends, so code finds it at `Marker::LocalsEnd`. macOS fills it in and then makes it read-only. The signature
+//! has no identity, as Apple's linker's hasn't.
+
+/// macOS's pages.
+pub const PAGE: u64 = 0x4000;
+
+/// Where macOS puts an executable before it slides it. All below is left unmapped.
+const BASE: u64 = 1 << 32;
+
+const SEGMENT: u32 = 0x19;
+const LIBRARY: &[u8] = b"/usr/lib/libSystem.B.dylib";
+const LOADER: &[u8] = b"/usr/lib/dyld";
+const MAGIC: u32 = 0xFEED_FACF;
+const ARM64: u32 = 0x0100_000C;
+const EXECUTE: u32 = 2;
+
+/// All symbols are found, by library, and the image may go anywhere.
+const FLAGS: u32 = 0x20_0085;
+
+/// macOS 14.4, the first with `os_sync_wait_on_address`.
+const OLDEST: u32 = 14 << 16 | 4 << 8;
+
+/// `DYLD_CHAINED_PTR_64_OFFSET`
+const POINTER_FORMAT: u16 = 6;
+
+const SEGMENTS: usize = 7;
+const TABLE_SEGMENT: usize = 5;
+
+/// A signature has a hash for each piece of this size.
+const HASHED: usize = 4096;
+const HASH_BYTES: usize = 32;
+const DIRECTORY_BYTES: usize = 88;
+
+/// One of the image's segments. Its place in memory is where the last one's memory ends, in whole pages.
+pub struct Segment<'a> {
+    pub bytes: &'a [u8],
+    /// How many bytes it has in memory. Those past its own are zero.
+    pub size: u64,
+}
+
+pub struct Image<'a> {
+    pub constants: Segment<'a>,
+    pub code: Segment<'a>,
+    pub variables: Segment<'a>,
+    /// Where the program starts, from the image's start.
+    pub entry: u64,
+    /// The functions' names in C, in the order of the table.
+    pub imports: &'a [&'a str],
+    /// It names the signature.
+    pub name: &'a str,
+}
+
+/// Gives nothing if the table takes more than a page.
+pub fn write(image: &Image<'_>, hash: fn(&[u8]) -> [u8; 32]) -> Option<Vec<u8>> {
+    if image.imports.is_empty() || image.imports.len() as u64 > PAGE / 8 {
+        return None;
+    }
+    let parts = [&image.constants, &image.code, &image.variables];
+    let mut memory = PAGE;
+    let mut stored = PAGE;
+    let mut placed = Vec::new();
+    for part in parts {
+        let own = in_pages(part.bytes.len() as u64);
+        let size = in_pages(part.size.max(1));
+        if own > size {
+            return None;
+        }
+        placed.push(Placed { address: memory, size, offset: stored, stored: own });
+        memory += size;
+        stored += own;
+    }
+    let table = Placed { address: memory, size: PAGE, offset: stored, stored: PAGE };
+    memory += PAGE;
+    stored += PAGE;
+
+    let fixups = fixups(image.imports, table.address);
+    let signature = (stored as usize + fixups.len()).div_ceil(16) * 16;
+    let room = signature_size(signature, image.name).div_ceil(16) * 16;
+    let last = signature + room - stored as usize;
+    let link = Placed { address: memory, size: in_pages(last as u64), offset: stored, stored: last as u64 };
+
+    let mut file = Vec::with_capacity(signature + room);
+    write_commands(&mut file, image, &placed, table, link, fixups.len(), signature);
+    if file.len() as u64 > PAGE {
+        return None;
+    }
+    fill(&mut file, PAGE as usize);
+    for (part, at) in parts.iter().zip(&placed) {
+        file.extend_from_slice(part.bytes);
+        fill(&mut file, (at.offset + at.stored) as usize);
+    }
+    file.extend_from_slice(&chain(image.imports.len()));
+    fill(&mut file, stored as usize);
+    file.extend_from_slice(&fixups);
+    fill(&mut file, signature);
+    sign(&mut file, image.name, hash);
+    fill(&mut file, signature + room);
+    Some(file)
+}
+
+/// Where a segment lies. The address counts from `BASE`.
+#[derive(Clone, Copy)]
+struct Placed {
+    address: u64,
+    size: u64,
+    offset: u64,
+    stored: u64,
+}
+
+fn in_pages(size: u64) -> u64 {
+    size.div_ceil(PAGE) * PAGE
+}
+
+fn fill(out: &mut Vec<u8>, len: usize) {
+    out.resize(len, 0);
+}
+
+fn put(out: &mut Vec<u8>, numbers: &[u32]) {
+    for n in numbers {
+        out.extend_from_slice(&n.to_le_bytes());
+    }
+}
+
+fn put_wide(out: &mut Vec<u8>, numbers: &[u64]) {
+    for n in numbers {
+        out.extend_from_slice(&n.to_le_bytes());
+    }
+}
+
+/// The signature's numbers have their high bytes first.
+fn put_big(out: &mut Vec<u8>, numbers: &[u32]) {
+    for n in numbers {
+        out.extend_from_slice(&n.to_be_bytes());
+    }
+}
+
+// ## Commands
+
+const READ: u32 = 1;
+const WRITE: u32 = 2;
+const RUN: u32 = 4;
+
+/// Its pointers are read-only once they are filled in.
+const FIXED_LATER: u32 = 0x10;
+
+fn put_segment(out: &mut Vec<u8>, name: &[u8], at: Placed, rights: u32, flags: u32) {
+    put(out, &[SEGMENT, 72]);
+    put_name(out, name, 16);
+    put_wide(out, &[BASE + at.address, at.size, at.offset, at.stored]);
+    put(out, &[rights, rights, 0, flags]);
+}
+
+fn put_name(out: &mut Vec<u8>, name: &[u8], room: usize) {
+    let end = out.len() + room;
+    out.extend_from_slice(name);
+    fill(out, end);
+}
+
+fn write_commands(
+    out: &mut Vec<u8>,
+    image: &Image<'_>,
+    parts: &[Placed],
+    table: Placed,
+    link: Placed,
+    fixups: usize,
+    signature: usize,
+) {
+    let mut all = Vec::new();
+    let headers = Placed { address: 0, size: PAGE, offset: 0, stored: PAGE };
+    put(&mut all, &[SEGMENT, 72]);
+    put_name(&mut all, b"__PAGEZERO", 16);
+    put_wide(&mut all, &[0, BASE, 0, 0]);
+    put(&mut all, &[0, 0, 0, 0]);
+    put_segment(&mut all, b"__TEXT", headers, READ | RUN, 0);
+    put_segment(&mut all, b"__RATTLE_CONST", parts[0], READ, 0);
+    put_segment(&mut all, b"__RATTLE_TEXT", parts[1], READ | RUN, 0);
+    put_segment(&mut all, b"__RATTLE_DATA", parts[2], READ | WRITE, 0);
+    put_segment(&mut all, b"__DATA_CONST", table, READ | WRITE, FIXED_LATER);
+    put_segment(&mut all, b"__LINKEDIT", link, READ, 0);
+
+    let link_offset = link.offset as u32;
+    put(&mut all, &[0x8000_0034, 16, link_offset, fixups as u32]);
+    // macOS's loader wants these two, though there are no symbols.
+    put(&mut all, &[2, 24, link_offset, 0, link_offset, 0]);
+    put(&mut all, &[0xB, 80]);
+    let end = all.len() + 72;
+    fill(&mut all, end);
+    put(&mut all, &[0xE, 32, 12]);
+    put_name(&mut all, LOADER, 20);
+    put(&mut all, &[0x32, 24, 1, OLDEST, OLDEST, 0]);
+    put(&mut all, &[0x8000_0028, 24]);
+    put_wide(&mut all, &[PAGE + image.entry, 0]);
+    put(&mut all, &[0xC, 56, 24, 2, 1351 << 16, 1 << 16]);
+    put_name(&mut all, LIBRARY, 32);
+    let size = signature_size(signature, image.name) as u32;
+    put(&mut all, &[0x1D, 16, signature as u32, size]);
+
+    put(out, &[MAGIC, ARM64, 0, EXECUTE, count_commands(&all), all.len() as u32, FLAGS, 0]);
+    out.extend_from_slice(&all);
+}
+
+/// Each command has its size in its second word.
+fn count_commands(all: &[u8]) -> u32 {
+    let mut count = 0;
+    let mut at = 0;
+    while at + 8 <= all.len() {
+        at += u32::from_le_bytes([all[at + 4], all[at + 5], all[at + 6], all[at + 7]]) as usize;
+        count += 1;
+    }
+    count
+}
+
+// ## Functions of macOS's
+
+/// Each entry has its function's number, and how many units of 4 bytes there are to the next. The last has 0.
+fn chain(count: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(count * 8);
+    for i in 0..count {
+        let next = if i + 1 == count { 0 } else { 2 };
+        put_wide(&mut out, &[1 << 63 | next << 51 | i as u64]);
+    }
+    out
+}
+
+/// A header, where each segment's pointers start, the functions, and their names.
+fn fixups(imports: &[&str], table: u64) -> Vec<u8> {
+    let mut names = vec![0];
+    let mut functions = Vec::new();
+    for import in imports {
+        // The first library, and where the name is.
+        put(&mut functions, &[1 | (names.len() as u32) << 9]);
+        names.push(b'_');
+        names.extend_from_slice(import.as_bytes());
+        names.push(0);
+    }
+    let start = (4 + 4 * SEGMENTS).div_ceil(8) * 8;
+    let mut starts = Vec::new();
+    put(&mut starts, &[SEGMENTS as u32]);
+    for segment in 0..SEGMENTS {
+        put(&mut starts, &[if segment == TABLE_SEGMENT { start as u32 } else { 0 }]);
+    }
+    fill(&mut starts, start);
+    put(&mut starts, &[24, PAGE as u32 | (POINTER_FORMAT as u32) << 16]);
+    put_wide(&mut starts, &[table]);
+    put(&mut starts, &[0, 1]); // One page, whose first pointer is at its start.
+
+    let first = 32 + starts.len();
+    let mut out = Vec::new();
+    let at_names = first + functions.len();
+    put(&mut out, &[0, 32, first as u32, at_names as u32, imports.len() as u32, 1, 0, 0]);
+    out.extend_from_slice(&starts);
+    out.extend_from_slice(&functions);
+    out.extend_from_slice(&names);
+    let len = out.len().div_ceil(8) * 8;
+    fill(&mut out, len);
+    out
+}
+
+// ## The signature
+
+fn signature_size(signed: usize, name: &str) -> usize {
+    20 + DIRECTORY_BYTES + name.len() + 1 + signed.div_ceil(HASHED) * HASH_BYTES
+}
+
+/// A list of one item: a directory with a hash of each piece of the file so far.
+fn sign(file: &mut Vec<u8>, name: &str, hash: fn(&[u8]) -> [u8; 32]) {
+    let signed = file.len();
+    let whole = signature_size(signed, name);
+    let hashes = DIRECTORY_BYTES + name.len() + 1;
+    let mut out = Vec::with_capacity(whole);
+    put_big(&mut out, &[0xFADE_0CC0, whole as u32, 1, 0, 20]);
+    // Signed by a linker, with no identity.
+    put_big(&mut out, &[0xFADE_0C02, whole as u32 - 20, 0x2_0400, 0x2_0002]);
+    put_big(&mut out, &[hashes as u32, DIRECTORY_BYTES as u32, 0, signed.div_ceil(HASHED) as u32, signed as u32]);
+    out.extend_from_slice(&[32, 2, 0, 12]); // SHA-256, of pieces of 2^12 bytes.
+    put_big(&mut out, &[0, 0, 0, 0]);
+    // The segment with the headers, of an executable.
+    for n in [0, 0, PAGE, 1] {
+        out.extend_from_slice(&n.to_be_bytes());
+    }
+    out.extend_from_slice(name.as_bytes());
+    out.push(0);
+    for piece in file.chunks(HASHED) {
+        out.extend_from_slice(&hash(piece));
+    }
+    file.extend_from_slice(&out);
+}
