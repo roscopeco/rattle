@@ -5,7 +5,7 @@
 `rattle/` as it stands is upstream's x86-64 compiler. A file under `over/` stands in for the one at the same path
 in `rattle/`, or beside upstream's, and `over/absent` names those that the arm64 compiler doesn't have.
 FOLDER/rattle is then a whole tree of sources, with what else a build or a proof reads beside it."""
-import os, sys
+import os, subprocess, sys
 here = os.path.dirname(os.path.realpath(__file__))
 repo = os.path.realpath(f"{here}/../../../..")
 over = f"{here}/over"
@@ -22,9 +22,19 @@ def wanted():
     for f in files(over):
         if f != "absent": links[f"rattle/{f}"] = f"{over}/{f}"
     for name in ("library", "logic", "tests"): links[f"rattle/{name}"] = f"{repo}/rattle/{name}"
+    links["rattle/compiler/cli/src/launcher.hex"] = make_launcher()
     links["rattle/build"] = f"{repo}/port-macos/seed/generated/build"
     links["antt"] = f"{repo}/antt"; links["x86-model"] = f"{repo}/x86-model"
     return links
+
+def make_launcher():
+    """The compiler puts this in each executable. Making it takes a C compiler, so a compiler that is built has it."""
+    to = f"{repo}/port-macos/build/launcher.hex"
+    sources = [f"{here}/gate/{f}" for f in ("gate.c", "make_calls.py", "build.sh")] + [f"{repo}/port-macos/rattle-arm64/src/runtime.c"]
+    if not os.path.exists(to) or any(os.path.getmtime(f) > os.path.getmtime(to) for f in sources):
+        os.makedirs(os.path.dirname(to), exist_ok=True)
+        subprocess.run([f"{here}/gate/build.sh", "--launcher", to], check=True)
+    return to
 
 def lay_out(to=f"{repo}/port-macos/build/arm64"):
     """Changes only the links that differ, so that whoever goes by a file's time sees what is new."""

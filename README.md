@@ -8,6 +8,8 @@
 > | `arm64-verified` (this one) | Rattle's own code generator, emitting arm64 ([`rattle/compiler/backend/arm64`](rattle/compiler/backend/arm64/README.md)) | With the baseline generator, each function's machine code does what its MIR says, checked by AnTT against an arm64 model. `build --unproved -O3` uses a much faster generator, whose proof has only begun. The process theorem, start code, the OS layer and memory order between threads are not done yet. |
 > | `macos-arm64` | MIR to LLVM IR, then clang ([`port-macos`](port-macos)) | Proofs stop at MIR. The translator, its runtime, LLVM and clang are trusted. It was used to bootstrap this branch. |
 >
+> `port-macos/build.sh`, then `port-macos/build-arm64.sh`, build this branch's compiler, and `port-macos/compile.sh FILE.rt` makes a standalone macOS executable with it.
+>
 > Both branches include `port-macos`. The rest of this README is upstream's, and it describes x86-64 Linux.
 
 Research preview. Not maintained and not accepting contributions.

@@ -26,7 +26,12 @@ typedef uint64_t registers[KEEP + 1];
 
 #define PAGE ((uint64_t)0x4000)
 
-static void die(const char *why) { fprintf(stderr, "gate: %s\n", why); abort(); }
+#ifdef LAUNCHER
+#define OWN_NAME "rattle"
+#else
+#define OWN_NAME "gate"
+#endif
+static void die(const char *why) { fprintf(stderr, OWN_NAME ": %s\n", why); abort(); }
 
 // The program's stack for `main`. macOS gives threads a fixed stack, so its size is a choice.
 static char *stack_start, *stack_end;
@@ -211,7 +216,7 @@ __attribute__((used)) int64_t serve(registers r) {
     case 231: exit((int)(a & 255));
     }
     if (number < sizeof calls / sizeof *calls && calls[number]) return calls[number](a, b, c, d, e, f);
-    fprintf(stderr, "gate: the program made system call %llu, which has no counterpart here\n", number);
+    fprintf(stderr, OWN_NAME ": the program made system call %llu, which has no counterpart here\n", number);
     return -38;
 }
 
@@ -222,6 +227,7 @@ __attribute__((used)) int64_t serve(registers r) {
 struct elf { uint8_t id[16]; uint16_t type, machine; uint32_t version; uint64_t entry, segments, sections; uint32_t flags; uint16_t size, segment_size, segment_count; };
 struct segment { uint32_t type, flags; uint64_t offset, address, physical, file_size, size, align; };
 
+#ifndef LAUNCHER
 static uint64_t load(const char *path) {
     int fd = open(path, O_RDONLY);
     struct stat st;
@@ -254,6 +260,7 @@ static uint64_t load(const char *path) {
     }
     return (uint64_t)base + elf->entry;
 }
+#endif
 
 // Lays out the first stack as Linux does: the strings on top, and below them the count, the two lists of addresses and
 // an empty auxiliary vector.
@@ -275,6 +282,30 @@ static uint64_t *first_stack(char **args, char **env) {
     return sp;
 }
 
+#ifdef LAUNCHER
+// The compiler puts this file in each executable, beside the program. macOS has mapped the program's segments, as the
+// linker laid them out, and the first starts with the ELF header.
+#include <mach-o/dyld.h>
+#include <mach-o/ldsyms.h>
+static uint64_t load(void) {
+    const struct mach_header_64 *own = &_mh_execute_header;
+    const struct load_command *at = (const void *)(own + 1);
+    for (uint32_t i = 0; i < own->ncmds; i++, at = (const void *)((const char *)at + at->cmdsize)) {
+        const struct segment_command_64 *s = (const void *)at;
+        if (at->cmd != LC_SEGMENT_64 || strcmp(s->segname, "__RATTLE_CONST")) continue;
+        uint64_t base = s->vmaddr + (uint64_t)_dyld_get_image_vmaddr_slide(0);
+        return base + ((const struct elf *)base)->entry;
+    }
+    die("this executable has no program");
+    return 0;
+}
+int main(int argc, char **argv, char **env) {
+    registers r = {0};
+    uint64_t entry = load();
+    r[RSP] = (uint64_t)first_stack(argv, env);
+    go(r, entry, gate);
+}
+#else
 int main(int argc, char **argv, char **env) {
     if (argc < 2) die("usage: gate PROGRAM [ARGUMENT]...");
     registers r = {0};
@@ -282,3 +313,4 @@ int main(int argc, char **argv, char **env) {
     r[RSP] = (uint64_t)first_stack(argv + 1, env);
     go(r, entry, gate);
 }
+#endif

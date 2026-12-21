@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Makes an executable for macOS of what the linker wrote.
+//!
+//! The linker lays a program out as an ELF file of three segments, and its proof is about those. Here they become
+//! three segments of a Mach-O file, with the same bytes at the same distances. The rest of the file is a launcher,
+//! `backend/arm64/gate/gate.c`, which starts the program and answers what it asks of the system. The file is
+//! signed with no identity, as Apple's linker does. **This module is trusted, and so is the launcher.**
+
+mod sha256;
+
+/// The launcher's bytes in hexadecimal. `gate/build.sh` makes it.
+const LAUNCHER: &str = include_str!("launcher.hex");
+
+/// macOS's pages.
+const PAGE: u64 = 0x4000;
+
+/// A signature has a hash for each piece of this size.
+const SIGNED_PAGE: usize = 4096;
+
+const SEGMENT: u32 = 0x19;
+const SIGNATURE: u32 = 0x1D;
+
+/// How many bytes a segment's command takes.
+const SEGMENT_BYTES: u32 = 72;
+
+/// Where the launcher's commands may end. It is linked with room for more.
+const ROOM_FOR_COMMANDS: usize = 0x1000;
+
+#[derive(Clone, Copy)]
+struct Part {
+    flags: u32,
+    offset: u64,
+    address: u64,
+    stored: u64,
+    size: u64,
+}
+
+/// Where the launcher's last segment lies, which holds what describes the file itself, and which comes last here too.
+#[derive(Clone, Copy)]
+struct Link {
+    command: usize,
+    address: u64,
+    offset: u64,
+}
+
+pub fn is_program(file: &[u8]) -> bool {
+    file.starts_with(b"\x7FELF")
+}
+
+/// Gives nothing if the file isn't laid out as the linker does it.
+pub fn executable(program: &[u8], name: &str) -> Option<Vec<u8>> {
+    let launcher = launcher()?;
+    let parts = parts_of(program)?;
+    let (mut memory, mut stored) = (0, 0);
+    for part in &parts {
+        memory = memory.max(whole_pages(part.address.checked_add(part.size)?)?);
+        stored = stored.max(whole_pages(part.offset.checked_add(part.stored)?)?);
+    }
+
+    // A call in optimized code reaches this far, and all of its targets are code.
+    if parts[1].size >= 1 << 27 {
+        return None;
+    }
+
+    let link = link_of(&launcher)?;
+    let first = link.offset as usize;
+    let mut file = launcher.get(..first)?.to_vec();
+    file.resize(first + stored as usize, 0);
+    for part in &parts {
+        let from = program.get(part.offset as usize..(part.offset + part.stored) as usize)?;
+        let at = first + part.offset as usize;
+        file.get_mut(at..at + from.len())?.copy_from_slice(from);
+    }
+
+    let signature = signature_of(&launcher)?;
+    file.extend_from_slice(launcher.get(first..signature)?);
+    let signed = file.len();
+    let room = signature_size(signed, name).div_ceil(16) * 16;
+    write_commands(&mut file, &launcher, &parts, link, memory, stored, signed, room)?;
+    set_id(&mut file)?;
+
+    let code = sign(&file, name, &launcher)?;
+    file.extend_from_slice(&code);
+    file.resize(signed + room, 0);
+    Some(file)
+}
+
+fn launcher() -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(LAUNCHER.len() / 2);
+    let mut high = None;
+    for digit in LAUNCHER.bytes() {
+        let value = match digit {
+            b'0'..=b'9' => digit - b'0',
+            b'a'..=b'f' => digit - b'a' + 10,
+            b'\n' => continue,
+            _ => return None,
+        };
+        high = match high {
+            None => Some(value),
+            Some(first) => {
+                bytes.push(first * 16 + value);
+                None
+            }
+        };
+    }
+    Some(bytes)
+}
+
+fn whole_pages(n: u64) -> Option<u64> {
+    Some(n.checked_add(PAGE - 1)? / PAGE * PAGE)
+}
+
+// ## Reading and writing numbers
+
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    let it = bytes.get(at..at.checked_add(4)?)?;
+    Some(it[0] as u32 | (it[1] as u32) << 8 | (it[2] as u32) << 16 | (it[3] as u32) << 24)
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(u32_at(bytes, at)? as u64 | (u32_at(bytes, at + 4)? as u64) << 32)
+}
+
+fn put_u32(bytes: &mut [u8], at: usize, n: u32) -> Option<()> {
+    bytes.get_mut(at..at.checked_add(4)?)?.copy_from_slice(&n.to_le_bytes());
+    Some(())
+}
+
+fn put_u64(bytes: &mut [u8], at: usize, n: u64) -> Option<()> {
+    bytes.get_mut(at..at.checked_add(8)?)?.copy_from_slice(&n.to_le_bytes());
+    Some(())
+}
+
+// ## The program
+
+/// The segments that are loaded: constants, code and variables.
+fn parts_of(program: &[u8]) -> Option<Vec<Part>> {
+    let table = u64_at(program, 32)? as usize;
+    let count = u32_at(program, 56)? as usize % 0x10000;
+    let mut parts = Vec::new();
+    for k in 0..count {
+        let at = table.checked_add(k * 56)?;
+        if u32_at(program, at)? != 1 {
+            continue;
+        }
+        let part = Part {
+            flags: u32_at(program, at + 4)?,
+            offset: u64_at(program, at + 8)?,
+            address: u64_at(program, at + 16)?,
+            stored: u64_at(program, at + 32)?,
+            size: u64_at(program, at + 40)?,
+        };
+        if part.offset % PAGE != 0 || part.address % PAGE != 0 || part.stored > part.size {
+            return None;
+        }
+        parts.push(part);
+    }
+    if parts.len() == 3 { Some(parts) } else { None }
+}
+
+// ## The launcher's commands
+
+/// Where the command after this one starts.
+fn after(launcher: &[u8], at: usize) -> Option<usize> {
+    at.checked_add(u32_at(launcher, at + 4)? as usize)
+}
+
+fn has_name(launcher: &[u8], at: usize, name: &[u8]) -> bool {
+    match launcher.get(at + 8..at + 24) {
+        Some(field) => field.starts_with(name) && field.get(name.len()) == Some(&0),
+        None => false,
+    }
+}
+
+fn find(launcher: &[u8], kind: u32, name: &[u8]) -> Option<usize> {
+    let mut at = 32;
+    for _ in 0..u32_at(launcher, 16)? {
+        if u32_at(launcher, at)? == kind && (name.is_empty() || has_name(launcher, at, name)) {
+            return Some(at);
+        }
+        at = after(launcher, at)?;
+    }
+    None
+}
+
+fn link_of(launcher: &[u8]) -> Option<Link> {
+    let command = find(launcher, SEGMENT, b"__LINKEDIT")?;
+    Some(Link {
+        command,
+        address: u64_at(launcher, command + 24)?,
+        offset: u64_at(launcher, command + 40)?,
+    })
+}
+
+fn signature_of(launcher: &[u8]) -> Option<usize> {
+    Some(u32_at(launcher, find(launcher, SIGNATURE, b"")? + 8)? as usize)
+}
+
+/// The fields of a command that say where in the file something lies, after the program now. Each is 0 if there is no
+/// such thing.
+fn places(kind: u32) -> &'static [usize] {
+    match kind {
+        // Symbols, and the same by kind.
+        2 => &[8, 16],
+        0xB => &[32, 40, 48, 56, 64, 72],
+        // The signature, functions, data among code, exports and fixups.
+        SIGNATURE | 0x26 | 0x29 | 0x8000_0033 | 0x8000_0034 => &[8],
+        _ => &[],
+    }
+}
+
+fn segment(name: &[u8], part: &Part, link: Link) -> Option<Vec<u8>> {
+    let may = match part.flags {
+        4 => 1,
+        5 => 5,
+        6 => 3,
+        _ => return None,
+    };
+    let mut command = Vec::with_capacity(SEGMENT_BYTES as usize);
+    command.extend_from_slice(&SEGMENT.to_le_bytes());
+    command.extend_from_slice(&SEGMENT_BYTES.to_le_bytes());
+    command.extend_from_slice(name);
+    command.resize(24, 0);
+    for n in [
+        link.address + part.address,
+        whole_pages(part.size)?,
+        link.offset + part.offset,
+        whole_pages(part.stored)?,
+    ] {
+        command.extend_from_slice(&n.to_le_bytes());
+    }
+    for n in [may, may, 0u32, 0] {
+        command.extend_from_slice(&n.to_le_bytes());
+    }
+    Some(command)
+}
+
+const NAMES: [&[u8]; 3] = [b"__RATTLE_CONST", b"__RATTLE_TEXT", b"__RATTLE_DATA"];
+
+fn write_commands(
+    file: &mut Vec<u8>,
+    launcher: &[u8],
+    parts: &[Part],
+    link: Link,
+    memory: u64,
+    stored: u64,
+    signed: usize,
+    room: usize,
+) -> Option<()> {
+    let count = u32_at(launcher, 16)?;
+    let mut commands = Vec::new();
+    let mut at = 32;
+    for _ in 0..count {
+        let kind = u32_at(launcher, at)?;
+        let mut command = launcher.get(at..after(launcher, at)?)?.to_vec();
+        for place in places(kind) {
+            let old = u32_at(&command, *place)?;
+            if old != 0 {
+                put_u32(&mut command, *place, old + stored as u32)?;
+            }
+        }
+        if kind == SIGNATURE {
+            put_u32(&mut command, 12, room as u32)?;
+        }
+        if at == link.command {
+            for k in 0..parts.len() {
+                commands.extend_from_slice(&segment(NAMES[k], &parts[k], link)?);
+            }
+            let offset = link.offset + stored;
+            let size = (signed + room) as u64 - offset;
+            put_u64(&mut command, 24, link.address + memory)?;
+            put_u64(&mut command, 32, whole_pages(size)?)?;
+            put_u64(&mut command, 40, offset)?;
+            put_u64(&mut command, 48, size)?;
+        }
+        commands.extend_from_slice(&command);
+        at = after(launcher, at)?;
+    }
+
+    if 32 + commands.len() > ROOM_FOR_COMMANDS {
+        return None;
+    }
+    put_u32(file, 16, count + parts.len() as u32)?;
+    put_u32(file, 20, commands.len() as u32)?;
+    file.get_mut(32..32 + commands.len())?.copy_from_slice(&commands);
+    Some(())
+}
+
+/// Tools tell executables apart by an id, which is the launcher's until now.
+fn set_id(file: &mut [u8]) -> Option<()> {
+    let at = find(file, 0x1B, b"")?;
+    file.get_mut(at + 8..at + 24)?.copy_from_slice(&[0; 16]);
+    let hash = sha256::hash(file);
+    let id = file.get_mut(at + 8..at + 24)?;
+    id.copy_from_slice(&hash[..16]);
+    // Version 8, of the usual variant.
+    id[6] = id[6] % 16 + 0x80;
+    id[8] = id[8] % 64 + 0x80;
+    Some(())
+}
+
+// ## The signature, whose numbers have their high byte first
+
+const DIRECTORY_BYTES: usize = 88;
+const INDEX_BYTES: usize = 20;
+
+fn hashes_at(name: &str) -> usize {
+    DIRECTORY_BYTES + name.len() + 1
+}
+
+fn signature_size(signed: usize, name: &str) -> usize {
+    INDEX_BYTES + hashes_at(name) + 32 * signed.div_ceil(SIGNED_PAGE)
+}
+
+fn push(out: &mut Vec<u8>, numbers: &[u32]) {
+    for n in numbers {
+        out.extend_from_slice(&n.to_be_bytes());
+    }
+}
+
+fn sign(file: &[u8], name: &str, launcher: &[u8]) -> Option<Vec<u8>> {
+    let size = signature_size(file.len(), name);
+    let text = find(launcher, SEGMENT, b"__TEXT")?;
+    let mut out = Vec::with_capacity(size);
+    // An index of one entry, and then the directory of code: its version, that it has no identity and is a linker's,
+    // where its hashes and its name are, and how many of each kind there are.
+    push(&mut out, &[0xFADE_0CC0, size as u32, 1, 0, INDEX_BYTES as u32]);
+    push(&mut out, &[
+        0xFADE_0C02,
+        (size - INDEX_BYTES) as u32,
+        0x2_0400,
+        0x2_0002,
+        hashes_at(name) as u32,
+        DIRECTORY_BYTES as u32,
+        0,
+        file.len().div_ceil(SIGNED_PAGE) as u32,
+        file.len() as u32,
+    ]);
+    // SHA-256's size and number, no platform, and the size of a page as a power of two.
+    out.extend_from_slice(&[32, 2, 0, 12]);
+    push(&mut out, &[0, 0, 0, 0, 0, 0]);
+    // The segment that starts the process, and that it is an executable's.
+    let start = u64_at(launcher, text + 40)?;
+    let length = u64_at(launcher, text + 48)?;
+    for n in [start, length, 1] {
+        out.extend_from_slice(&n.to_be_bytes());
+    }
+    out.extend_from_slice(name.as_bytes());
+    out.push(0);
+    for page in file.chunks(SIGNED_PAGE) {
+        out.extend_from_slice(&sha256::hash(page));
+    }
+    Some(out)
+}

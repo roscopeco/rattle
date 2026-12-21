@@ -10,7 +10,7 @@ The baseline generator's proof is about a small abstract machine (`../x86/assemb
 | `linking/` | `arm64_implements`: in any loaded program that holds what upstream's `HoldsCode` asks, laid out as `specs/Mapped.antt` says, every function's code implements its MIR |
 | `loading/` | `linked_implements`: the file that the linker writes, loaded as its contract says and started as `specs/Started.antt` says, is such a program. `specs/Runs.antt` has `HasCodeOf`, which is what the compiler promises of an executable |
 | `witness/` | A program that meets all of that, so the theorem isn't about nothing. It has every routine of the runtime, and `add_checked` |
-| `gate/` | Runs a compiled program on this Mac. `gate.c` stands in for Linux's kernel, by way of macOS's own library, and loads the program. **It is trusted** |
+| `gate/` | `gate.c` stands in for Linux's kernel, by way of macOS's own library. It is the launcher in each executable. **It is trusted** |
 | `tests/` | Compiles `add_checked` and runs its code here, for every input that its contract allows |
 
 ## Beside upstream's x86-64
@@ -32,7 +32,8 @@ The assembler in `over/compiler/backend/x86/assembler` writes A64, and is proved
 
 These are tests, and no proof.
 
-- `gate/build.sh` builds the gate. With it, programs that `build --unproved --baseline` compiles run natively on an Apple silicon Mac, with the whole standard library.
+- **The compiler writes ordinary macOS executables.** They are signed with no identity, stand alone, and take no tool of Apple's to make (`over/compiler/cli/src/mac.rt`). The linker's three segments are three segments of the file, with the bytes and the distances that its proof is about, and macOS maps them. Beside them is a launcher, `gate/gate.c`, which starts the program and answers what it asks of the system. `port-macos/build-arm64.sh` builds the compiler, and `port-macos/compile.sh [--proved] FILE` compiles a program with the whole standard library.
+- `gate/build.sh` also builds the gate by itself, which runs the linker's own ELF files.
 - Of the 748 test programs of `port-macos/differ.py`, 739 print what they do on x86-64 Linux and end the same way. The others make calls or set options that are only Linux's, don't run under Rosetta, or depend on where pages lie.
 - The bootstrap compiler, compiled this way, compiles itself again: 76 crates, and all 229 files are the same as from a native compiler.
 - `build --unproved -O3` uses upstream's whole optimizing generator, and writes each of its instructions as words of A64 that do the same (`over/compiler/backend/x86/encode`). **That code has no proof yet.** So any other step takes the baseline generator for `-O3`, after all of upstream's passes over MIR.
@@ -54,6 +55,7 @@ The LLVM port compiles each crate alone, with no optimization across them, which
 - **The loader is the model of x86's Linux**, the one that the linker's contract uses. It takes only ELF files for x86. `loading/specs/Image.antt` is all that the proof needs of a loader, and names no system, but nothing gives it for arm64's Linux or for macOS yet.
 - **The passes over MIR.** With `-O3`, each function's code does what the *optimized* MIR says. That this MIR does only what the program's own may is proved in `../passes`, and the logic for it checks here. But upstream joins the two by what a whole process does, so `../build` and the passes' crates don't check here yet.
 - **The optimizing generator.** Upstream's proofs about it reason about each instruction as a function on numbers, `exec` in `x86/inst/specs/Exec.antt`. What has to be proved here is that the words of each do that (`performs/`), which is done for two so far: a move and an addition of 64 bits. Then the encoder has to be shown to write those words, `emit/src/flags.rt` to keep every flag that something reads, and the proofs in `emission/` to go by arm64's processor.
-- The generator for quick builds still writes x86, and it is the default. An executable can't be larger than 2 GiB.
+- The generator for quick builds still writes x86, so a build with no level is optimized as `-O3` is. The compiler refuses a program with 128 MiB of code or more, which is how far a call in optimized code reaches.
+- **The macOS file.** `mac.rt` and the launcher are trusted. The program still asks for Linux's system calls, and the launcher answers with macOS's library. A linker that is proved to write Mach-O, and a standard library that calls macOS itself, would take the place of both.
 - The target in the MIR's declarations is still `x86_64`, which is where its layouts and its page size come from.
 - **Threads.** `refinement/threads` assumes x86's memory order. Plain `LDUR` and `STUR` don't give that. The proof that a locked update is atomic is about the model, which the comparison with the processor doesn't test.
