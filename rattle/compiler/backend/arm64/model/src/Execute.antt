@@ -7,9 +7,11 @@ from Arm64.Decode use
     bits64, bits8, br, branch, branch_if, casal, cfinv, addv_8b, branch_nonzero, ccmp, cnt_8b, sub_immediate, clz, cmeq_2d, csel, csinc, dup_2d, eor, extr, fcmp, fcvt, fcvtzs, fmadd,
     fmov_from_d, fmov_from_s, fmov_to_d, ldaddal, ldr, ldrsw_literal, ldur_q, logic, lslv, lsrv, madd, movk,
     movz, mrs_nzcv, msr_nzcv, msub, orr, post, rbit, rorv, sbcs, sbfm, scvtf, sdiv, shift_by, single, str, stur_q, sub, subs, sum, swpal, ubfm,
-    udiv, umov_d, umulh, unscaled
+    udiv, umov_d, umulh, unscaled, richer
 from Arm64.Floats use
     binary_result, converted, fused_result, lane, of_word, other, to_word, unary_result
+from Arm64.Richer use Transfer, load_acquire, moves, moves_vector, store_release
+from Arm64.RicherRuns use address_of, bytes_after, is_settled, next_richer, set_richer
 from Arm64.State use
     Registers, base, reg, vector, with_base, with_pc, with_reg, with_vector
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
@@ -270,6 +272,7 @@ set_registers (ldrsw_literal t imm19) bytes s =
     with_reg t (signed 32 (load 4 (wrap (s.pc + signed 21 (4 * imm19))) bytes)) s
 set_registers (adr d imm21) _ s = with_reg d (wrap (s.pc + signed 21 imm21)) s
 set_registers cfinv _ s = record s { c = not s.c }
+set_registers (richer it) bytes s = set_richer it bytes s
 set_registers _ _ s = s
 
 abbrev pub next_pc : Instr → Registers → ℕ
@@ -279,6 +282,7 @@ next_pc (branch_if condition imm19) s =
 next_pc (branch_nonzero t imm19) s =
     cond (eqb (reg s t) 0) (wrap (s.pc + 4)) (wrap (s.pc + signed 21 (4 * imm19)))
 next_pc (br n) s = reg s n
+next_pc (richer it) s = next_richer it s
 next_pc _ s = wrap (s.pc + 4)
 
 abbrev pub set_bytes : Instr → Registers → Bytes → Bytes
@@ -292,6 +296,7 @@ set_bytes (ldaddal size own _ n) s bytes =
 set_bytes (casal size own t n) s bytes =
     cond (eqb (load (byte_count size) (base s n) bytes) (reg s own % 256 ^ byte_count size))
       (stored (byte_count size) (base s n) (reg s t) bytes) bytes
+set_bytes (richer it) s bytes = bytes_after it s bytes
 set_bytes _ _ bytes = bytes
 
 abbrev pub execute : Instr → Machine → Machine
@@ -317,6 +322,12 @@ access_of (swpal size _ _ n) s = some (updates (base s n) (byte_count size))
 access_of (ldaddal size _ _ n) s = some (updates (base s n) (byte_count size))
 access_of (casal size _ _ n) s = some (updates (base s n) (byte_count size))
 access_of (ldrsw_literal _ imm19) s = some (reads (wrap (s.pc + signed 21 (4 * imm19))) 4)
+access_of (richer (moves Transfer.store log place _)) s = some (writes (address_of place s) (2 ^ log))
+access_of (richer (moves _ log place _)) s = some (reads (address_of place s) (2 ^ log))
+access_of (richer (moves_vector true log place _)) s = some (reads (address_of place s) (2 ^ log))
+access_of (richer (moves_vector false log place _)) s = some (writes (address_of place s) (2 ^ log))
+access_of (richer (load_acquire log _ n)) s = some (reads (base s n) (2 ^ log))
+access_of (richer (store_release log _ n)) s = some (writes (base s n) (2 ^ log))
 access_of _ _ = none
 
 -- A load or a store that changes its base can't also use that register for its data: the manual leaves the
@@ -330,4 +341,5 @@ is_predictable (str _ index t n _) = elim index [
   | unscaled ↦ true
   | _ ↦ not (eqb t n && not (eqb n 31))
 ]
+is_predictable (richer it) = is_settled it
 is_predictable _ = true

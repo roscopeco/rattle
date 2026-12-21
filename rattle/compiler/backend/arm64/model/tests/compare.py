@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Compares the model with this Mac's processor: compare.py ANTT [COUNT]
+"""Compares the model with this Mac's processor: compare.py ANTT [COUNT [richer]]
+
+With `richer`, the instructions that only the optimizer's code uses.
 
 It runs random instructions in `cpu.c`, then has AnTT check by computation that the model ends in the same
 registers, flags, program counter and memory. A difference is an AnTT error that names the case."""
@@ -99,12 +101,17 @@ def case():
     return f"{w:x} {random.randrange(16):x} " + " ".join(x + v)
 with tempfile.TemporaryDirectory() as t:
     subprocess.run(["clang", "-O1", "-o", f"{t}/cpu", f"{here}/cpu.c"], check=True)
+    if len(sys.argv) > 3:
+        import richer
+        kinds = sys.argv[4:]; case = richer.cases(value, usable, float_bits, kinds)
     cases = [case() for _ in range(count)]
     out = subprocess.run([f"{t}/cpu"], input="\n".join(cases) + "\n", text=True, capture_output=True, check=True).stdout.splitlines()
     assert len(out) == count, (len(out), count)
     # The literal loads read the code around the instruction: BL to slot 516 from each slot, and the word itself.
     text = """from Arm64.Decode use decode, decode_more
 from Arm64.Execute use Machine, execute, is_predictable, load, reversed, stored, zeros_above
+from Arm64.Richer use decode_richer, logical_constant, repeated
+from Arm64.RicherRuns use gathered, load_bytes, reversed_bits, reversed_bytes, stored as richer_stored, zeros_above as richer_zeros
 from Arm64.State use Registers
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌
 from native.Bool use eqb, leb, ltb
@@ -159,12 +166,14 @@ ends word pc place n z c v xs vs next flags after vectors bytes = elim (decode w
         f = line.split(); word, pc, data, after_pc, nzcv = (int(v, 16) for v in f[:5]); start = [int(v, 16) for v in f[5:35]]; end = [int(v, 16) for v in f[35:65]]; vs = [int(v, 16) for v in f[65:97]]; ve = [int(v, 16) for v in f[97:129]]; mem = bytes.fromhex(f[129])
         flags = int(given.split()[1], 16); b = lambda i: "true" if flags >> i & 1 else "false"
         L = lambda xs: "[ " + ", ".join(map(str, xs)) + " ]"
-        text += f"case{k}_{word:08x} : ends {word} {pc} {data} {b(3)} {b(2)} {b(1)} {b(0)} {L(start)} {L(vs)} {after_pc} {nzcv} {L([v for i, v in enumerate(end) if i != 18])} {L(ve)} {L(mem)} ≡ true\nunfolding ends decode start memory numbers same flag code_word load stored decode_more zeros_above reversed\ncase{k}_{word:08x} = refl\n\n"
+        text += f"case{k}_{word:08x} : ends {word} {pc} {data} {b(3)} {b(2)} {b(1)} {b(0)} {L(start)} {L(vs)} {after_pc} {nzcv} {L([v for i, v in enumerate(end) if i != 18])} {L(ve)} {L(mem)} ≡ true\nunfolding ends decode start memory numbers same flag code_word load stored decode_more zeros_above reversed decode_richer logical_constant repeated\n  reversed_bits reversed_bytes load_bytes richer_stored richer_zeros gathered\ncase{k}_{word:08x} = refl\n\n"
     os.makedirs(f"{t}/src"); open(f"{t}/src/Lib.antt", "w").write(text)
     root = os.path.realpath(f"{here}/../../../../../../antt/lib")
     open(f"{t}/antt-project.json", "w").write(f'{{"name": "Compare", "mounts": {{"std": "{root}", "native": "{root}/native", "Arm64": "{here}/..", "RattleIeee": "{here}/../../../../../logic/semantics/ieee", "RattleIntegers": "{here}/../../../../../logic/semantics/integers"}}, "native-extensions": ["nat"]}}')
     r = subprocess.run([antt, "check", f"{t}/src"], capture_output=True, text=True); said = (r.stdout + r.stderr).splitlines()
-    wrong = sorted({w.rstrip("`:") for l in said for w in l.replace("`", " ").split() if w.startswith("case") and "_" in w})
+    wrong = sorted({w.rstrip("`:") for l in said if ": note:" not in l and ": warning:" not in l for w in l.replace("`", " ").split() if w.startswith("case") and "_" in w})
+    if len(sys.argv) > 3 and wrong:
+        kinds = [richer.seen[int(w.split("_")[1], 16)] for w in wrong]; print({k: kinds.count(k) for k in set(kinds)})
     print(f"{count - len(wrong)} of {count} cases agree", *wrong[:40], sep="\n")
     if r.returncode and (not wrong or "SHOW" in os.environ): print("\n".join(l[:500] for l in said)[:6000])
     sys.exit(r.returncode)
