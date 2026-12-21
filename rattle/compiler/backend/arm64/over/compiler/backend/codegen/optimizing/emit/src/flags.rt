@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which flags something may read after each line. Setting them costs arm64 more words.
+
+use crate::line::Line;
+use x64::{AluOp, Coding, Cond, Inst, Op, ShiftOp, SyncOp, ThreeOp, UnaryOp};
+use x64_asm::Item;
+
+/// ZF, SF, OF and PF.
+const SIGNS: u8 = 1;
+const CARRY: u8 = 2;
+const ALL: u8 = 3;
+
+fn tested(cond: Cond) -> u8 {
+    match cond {
+        Cond::B | Cond::Ae => CARRY,
+        Cond::A | Cond::Be => ALL,
+        _ => SIGNS,
+    }
+}
+
+fn takes_carry(op: AluOp) -> u8 {
+    match op {
+        AluOp::Adc | AluOp::Sbb => CARRY,
+        _ => 0,
+    }
+}
+
+/// What the operation reads, and what it always writes.
+fn effect(op: Op) -> (u8, u8) {
+    match op {
+        Op::Set { cond, .. } | Op::Cmov { cond, .. } => (tested(cond), 0),
+        Op::Alu { op, .. } | Op::AluTo { op, .. } | Op::AluImm { op, .. } => (takes_carry(op), ALL),
+        Op::Test { .. }
+        | Op::TestImm { .. }
+        | Op::Imul { .. }
+        | Op::ImulImm { .. }
+        | Op::Wide { .. }
+        | Op::Bits { .. }
+        | Op::Bit { .. }
+        | Op::Ucomis { .. }
+        | Op::Three {
+            op: ThreeOp::Andn, ..
+        } => (0, ALL),
+        Op::Unary { op, .. } => match op {
+            UnaryOp::Neg => (0, ALL),
+            UnaryOp::Inc | UnaryOp::Dec => (0, SIGNS),
+            UnaryOp::Not | UnaryOp::Swap => (0, 0),
+        },
+        Op::Shift { op, count, .. } => {
+            if count == 0 {
+                (0, 0)
+            } else if op == ShiftOp::Rol {
+                (0, CARRY)
+            } else {
+                (0, ALL)
+            }
+        }
+        _ => (0, 0),
+    }
+}
+
+/// What is read from just before the line on, given what is from just after it.
+fn before(line: Line, after: u8, labels: &mut [u8], changed: &mut bool) -> u8 {
+    match line {
+        Line::CallTo(_) | Line::JumpTo(_) => 0,
+        Line::BranchTo(cond, _) => after | tested(cond),
+        Line::AddressOf(_, _) => after,
+        Line::Item(item) => match item {
+            Item::Here { label } => {
+                let old = labels[label.id as usize];
+                if old | after != old {
+                    labels[label.id as usize] = old | after;
+                    *changed = true;
+                }
+                after
+            }
+            Item::Jmp { to } => labels[to.id as usize],
+            Item::Jcc { cond, to } => after | tested(cond) | labels[to.id as usize],
+            Item::Inst { inst } => match inst {
+                Inst::Op { op, .. } => {
+                    let (reads, writes) = effect(op);
+                    reads | after & !writes
+                }
+                Inst::Ret | Inst::Ud2 | Inst::Call { .. } | Inst::CallTo { .. } => 0,
+                Inst::JmpTo { .. } => ALL,
+                Inst::Sync { op, .. } => match op {
+                    SyncOp::Add | SyncOp::CompareSwap => 0,
+                    _ => after,
+                },
+                _ => after,
+            },
+            _ => after,
+        },
+    }
+}
+
+/// For each line, what is read after it.
+pub fn needs(lines: &[Line], count: usize) -> Vec<u8> {
+    let mut labels: Vec<u8> = vec![0; count + 1];
+    let mut needs: Vec<u8> = vec![0; lines.len()];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let mut after = 0;
+        for back in 0..lines.len() {
+            let position = lines.len() - 1 - back;
+            needs[position] = after;
+            after = before(lines[position], after, &mut labels, &mut changed);
+        }
+    }
+    needs
+}
+
+pub fn coded(item: Item, need: u8) -> Item {
+    let Item::Inst {
+        inst: Inst::Op { op, .. },
+    } = item
+    else {
+        return item;
+    };
+    let coding = if need & CARRY != 0 {
+        Coding::Plain
+    } else if need != 0 {
+        Coding::Signs
+    } else {
+        Coding::Quiet
+    };
+    Item::Inst {
+        inst: Inst::Op { coding, op },
+    }
+}
