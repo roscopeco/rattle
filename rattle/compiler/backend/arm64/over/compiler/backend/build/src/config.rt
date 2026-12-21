@@ -143,6 +143,14 @@ impl Config {
         }
     }
 
+    /// The same MIR, for the generator whose code for arm64 is proved.
+    pub fn with_proved_generator(self) -> Config {
+        Config {
+            generator: Generator::Baseline,
+            ..self
+        }
+    }
+
     pub(crate) fn uses_copies(&self) -> bool {
         self.uses_copies
     }

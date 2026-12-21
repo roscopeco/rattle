@@ -4,7 +4,8 @@ The baseline generator's proof is about a small abstract machine (`../x86/assemb
 
 | Folder | What it has |
 |---|---|
-| `model/` | What 50 or so A64 instructions do. **It is trusted.** Floats follow `logic/semantics/ieee`, and the choice of NaNs Arm's manual. `model/tests/compare.py ANTT` compares it with this Mac's processor, on random instructions and special values, one thread at a time |
+| `model/` | What A64 instructions do: 50 or so that the baseline generator uses, and in `Richer` what only optimized code does. **It is trusted.** Floats follow `logic/semantics/ieee`, and the choice of NaNs Arm's manual. `model/tests/compare.py ANTT` compares it with this Mac's processor, on random instructions and special values, one thread at a time (add `COUNT richer` for the second kind) |
+| `performs/` | The start of a proof that a processor does what the optimizing generator's instructions say, by the same model |
 | `theory/` | `Chip`: that model as a processor. `Follows`: the proof that it follows the small machine. `AddChecked`: the theorem about one function's code. `Example`: a processor that meets that theorem's assumptions |
 | `linking/` | `arm64_implements`: in any loaded program that holds what upstream's `HoldsCode` asks, laid out as `specs/Mapped.antt` says, every function's code implements its MIR |
 | `loading/` | `linked_implements`: the file that the linker writes, loaded as its contract says and started as `specs/Started.antt` says, is such a program. `specs/Runs.antt` has `HasCodeOf`, which is what the compiler promises of an executable |
@@ -34,16 +35,17 @@ These are tests, and no proof.
 - `gate/build.sh` builds the gate. With it, programs that `build --unproved --baseline` compiles run natively on an Apple silicon Mac, with the whole standard library.
 - Of the 748 test programs of `port-macos/differ.py`, 739 print what they do on x86-64 Linux and end the same way. The others make calls or set options that are only Linux's, don't run under Rosetta, or depend on where pages lie.
 - The bootstrap compiler, compiled this way, compiles itself again: 76 crates, and all 229 files are the same as from a native compiler.
-- `-O3` runs all of upstream's passes over MIR, and gives the result to the baseline generator (`Config::o3`). The same 739 tests pass.
+- `build --unproved -O3` uses upstream's whole optimizing generator, and writes each of its instructions as words of A64 that do the same (`over/compiler/backend/x86/encode`). **That code has no proof yet.** So any other step takes the baseline generator for `-O3`, after all of upstream's passes over MIR.
+- The same 739 tests pass that way. The bootstrap compiler, built so, compiles itself again with the same 229 files.
 
-| Seconds | LLVM port | `--baseline` | `-O3` |
-|---|---|---|---|
-| The bootstrap compiler, on 8 crates | 6.2 | 140 | 33 |
-| A sieve and integer arithmetic | 0.19 | 1.56 | 0.97 |
-| Hash maps, B-trees and formatting | 0.13 | 5.96 | 1.14 |
-| A product of matrices | 0.027 | 2.22 | 0.77 |
+| Seconds | LLVM port | `--baseline` | `-O3`, proved generator | `build -O3` |
+|---|---|---|---|---|
+| The bootstrap compiler, on 8 crates | 6.8 to 7.6 | 140 | 33 | 3.3 to 3.9 |
+| A sieve and integer arithmetic | 0.20 | 1.56 | 0.98 | 0.23 |
+| Hash maps, B-trees and formatting | 0.13 | 5.96 | 1.20 | 0.14 |
+| A product of matrices | 0.026 | 2.22 | 0.79 | 0.029 |
 
-What is left is mostly the generator, which keeps every value in memory. Upstream's optimizing generator, for x86 and under Rosetta, takes 0.21, 0.15 and 0.03 s for the last three.
+The LLVM port compiles each crate alone, with no optimization across them, which the last column has. That matters most for the first row.
 
 ## What isn't
 
@@ -51,6 +53,7 @@ What is left is mostly the generator, which keeps every value in memory. Upstrea
 - **The process.** Upstream's theorem is about all that a process does, and so about `main`'s contract. `HasCodeOf` is about each function's code.
 - **The loader is the model of x86's Linux**, the one that the linker's contract uses. It takes only ELF files for x86. `loading/specs/Image.antt` is all that the proof needs of a loader, and names no system, but nothing gives it for arm64's Linux or for macOS yet.
 - **The passes over MIR.** With `-O3`, each function's code does what the *optimized* MIR says. That this MIR does only what the program's own may is proved in `../passes`, and the logic for it checks here. But upstream joins the two by what a whole process does, so `../build` and the passes' crates don't check here yet.
-- The optimizing generators still write x86, so only `--baseline` and `-O3` are for arm64, and the default isn't. An executable can't be larger than 2 GiB.
+- **The optimizing generator.** Upstream's proofs about it reason about each instruction as a function on numbers, `exec` in `x86/inst/specs/Exec.antt`. What has to be proved here is that the words of each do that (`performs/`), which is done for two so far: a move and an addition of 64 bits. Then the encoder has to be shown to write those words, `emit/src/flags.rt` to keep every flag that something reads, and the proofs in `emission/` to go by arm64's processor.
+- The generator for quick builds still writes x86, and it is the default. An executable can't be larger than 2 GiB.
 - The target in the MIR's declarations is still `x86_64`, which is where its layouts and its page size come from.
 - **Threads.** `refinement/threads` assumes x86's memory order. Plain `LDUR` and `STUR` don't give that. The proof that a locked update is atomic is about the model, which the comparison with the processor doesn't test.
