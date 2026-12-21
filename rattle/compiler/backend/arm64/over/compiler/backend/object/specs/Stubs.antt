@@ -8,7 +8,7 @@ from Rattle.base.specs.Text use Bytes
 from Rattle.limits.specs.TheConstants use MAX_OFFSET
 from Rattle.object.specs.Code use Code, distance, has_near, is_near, little_endian, width
 from Rattle.object.types use
-    Address, AddressOrStub, FarHigh, FarLow, Near, NearOrStub, relocation-Field as Field,
+    Address, AddressOrStub, Call, FarHigh, FarLow, Jump, Near, NearOrStub, relocation-Field as Field,
     relocation-Relocation as Relocation, symbol-Symbol as Symbol
 from native.Bool use eqb, leb, ltb
 from native.List use length
@@ -55,6 +55,8 @@ jump_end _ = 4
 abbrev pub or_stub : (gap : ℕ) → Field → Field
 or_stub gap Near = NearOrStub gap
 or_stub gap (Address _) = AddressOrStub gap
+or_stub gap Call = NearOrStub gap
+or_stub gap Jump = NearOrStub gap
 or_stub _ field = field
 
 -- `rsp` can't be an index.
@@ -75,9 +77,14 @@ abbrev pub to_stubs : (start : ℕ) → List (Relocation Symbol) → List (Reloc
 to_stubs _ [] = []
 to_stubs start (r ∷ rest) = to_stub start r ∷ to_stubs (start + stub_size r.field) rest
 
+abbrev pub has_parts : Field → Bool
+has_parts Near = true
+has_parts (Address _) = true
+has_parts _ = false
+
 abbrev pub in_stub : (start : ℕ) → Relocation Symbol → List (Relocation Symbol)
 in_stub start r =
-    cond (is_near r.field)
+    cond (has_parts r.field)
       [
         record r { offset = start + 3; field = FarLow },
         record r { offset = start + 17; field = FarHigh },

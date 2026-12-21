@@ -9,6 +9,10 @@ C={l.split()[0]:l.split()[1:] for l in open(P+'/seed/crates.txt')}
 C['arm64_theory']=['compiler/backend/arm64/theory/src/lib.rt','core','os','access','heap','global','alloc','std','std_lemmas','goal_lemmas','limits','base','object','assembler']
 # On this branch the interface's processor is arm64, and nothing rests on the proof about x86's.
 for n in('o3_interface','runtime_theory','x64_linking'): C[n].remove('assembler_theory')
+# These say what x86's bytes are, and what its processor and a process of its Linux do, so only the x86
+# compiler's proofs have them. The proofs about the runtime will come back once they have an arm64 process.
+X86S={'parts','x64_performs','x86_processor','x64_encode','linux','runtime_theory'}
+for n in C: C[n]=[C[n][0]]+[d for d in C[n][1:] if d not in X86S]
 C['o3_interface'].insert(C['o3_interface'].index('assembler')+1,'arm64_theory')
 C['arm64_linking']=['compiler/backend/arm64/linking/src/lib.rt','core','layout','tables','table_linking','table_listings','x64_refinement','x64_backend','o3_interface','x64_linking','object','assembler','arm64_theory','base','mir','std']
 C['arm64_witness']=['compiler/backend/arm64/witness/src/lib.rt',*C['arm64_linking'][1:-3],'arm64_linking','base','mir','std']

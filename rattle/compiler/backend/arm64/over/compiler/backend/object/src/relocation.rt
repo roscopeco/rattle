@@ -36,10 +36,12 @@ pub enum Field {
     WordLow,
     /// The high half of that distance. It comes right after the `WordLow`.
     WordHigh,
-    /// The distance in a `B` or `BL`.
-    Branch,
-    /// The address in an `ADRP` and the `ADD` after it.
-    Page,
+    /// A whole word: `BL`, or `B`.
+    Call,
+    Jump,
+    /// The words that put an address in this register: `ADRP`, and then `ADD`.
+    PageHigh(u8),
+    PageLow(u8),
 }
 
 impl Field {
@@ -50,7 +52,6 @@ impl Field {
     {
         match self {
             Field::Address(_) | Field::AddressOrStub(_) => 7,
-            Field::Page => 8,
             _ => 4,
         }
     }
@@ -67,8 +68,15 @@ impl Field {
             Field::Address(_) | Field::AddressOrStub(_) => distance.wrapping_sub(7),
             Field::FarLow => distance.wrapping_sub(4) % (1 << 31),
             Field::FarHigh => distance.wrapping_add(10) / (1 << 31),
-            Field::WordLow | Field::Branch | Field::Page => distance,
+            Field::WordLow => distance,
             Field::WordHigh => distance.wrapping_add(4) / (1 << 32),
+            Field::Call => 0x9400_0000 + distance / 4 % (1 << 26),
+            Field::Jump => 0x1400_0000 + distance / 4 % (1 << 26),
+            Field::PageHigh(register) => {
+                let pages = (target / 4096).wrapping_sub(place / 4096) % (1 << 21);
+                0x9000_0000 + pages % 4 * (1 << 29) + pages / 4 * 32 + register as u64 % 32
+            }
+            Field::PageLow(register) => 0x9100_0000 + target % 4096 * 1024 + register as u64 % 32 * 33,
         };
         (value % (1 << 32)) as u32
     }
@@ -84,8 +92,6 @@ impl Encode for Field {
             Field::FarHigh => 2u8.encode(out),
             Field::WordLow => 3u8.encode(out),
             Field::WordHigh => 4u8.encode(out),
-            Field::Branch => 8u8.encode(out),
-            Field::Page => 9u8.encode(out),
             Field::Address(register) => {
                 5u8.encode(out);
                 register.encode(out);
@@ -97,6 +103,16 @@ impl Encode for Field {
             Field::AddressOrStub(gap) => {
                 7u8.encode(out);
                 gap.encode(out);
+            }
+            Field::Call => 8u8.encode(out),
+            Field::Jump => 9u8.encode(out),
+            Field::PageHigh(register) => {
+                10u8.encode(out);
+                register.encode(out);
+            }
+            Field::PageLow(register) => {
+                11u8.encode(out);
+                register.encode(out);
             }
         }
     }
@@ -111,8 +127,10 @@ impl Encode for Field {
             5 => Ok(Field::Address(u8::decode(input)?)),
             6 => Ok(Field::NearOrStub(u32::decode(input)?)),
             7 => Ok(Field::AddressOrStub(u32::decode(input)?)),
-            8 => Ok(Field::Branch),
-            9 => Ok(Field::Page),
+            8 => Ok(Field::Call),
+            9 => Ok(Field::Jump),
+            10 => Ok(Field::PageHigh(u8::decode(input)?)),
+            11 => Ok(Field::PageLow(u8::decode(input)?)),
             _ => Err(input.error(DecodeErrorKind::InvalidValue)),
         }
     }
@@ -166,7 +184,10 @@ impl<Target: Copy> Relocation<Target> {
     pub fn is_near(&self) -> bool
         ensures { result ≡ is_near self.now.field }
     {
-        matches!(self.field, Field::Near | Field::Address(_))
+        matches!(
+            self.field,
+            Field::Near | Field::Address(_) | Field::Call | Field::Jump
+        )
     }
 
     /// Fills in the relocation, in code that starts at the address `base`.
@@ -220,16 +241,6 @@ fn fill(bytes: &mut [u8], field: Field, offset: usize, place: u64, target: u64)
     let value = field.value(place, target);
 
     match field {
-        Field::Branch => {
-            let word = word_at(bytes, offset);
-            overwrite(bytes, offset, word | (value >> 2) % (1 << 26));
-        }
-        Field::Page => {
-            let pages = ((target >> 12).wrapping_sub(place >> 12) % (1 << 21)) as u32;
-            let (first, second) = (word_at(bytes, offset), word_at(bytes, offset + 4));
-            overwrite(bytes, offset, first | (pages % 4) << 29 | (pages >> 2) << 5);
-            overwrite(bytes, offset + 4, second | ((target % 4096) as u32) << 10);
-        }
         Field::Address(_) => overwrite(bytes, offset + 3, value),
         Field::NearOrStub(gap) => {
             let word = if is_close(place, 4, target) {
@@ -264,9 +275,4 @@ fn overwrite(bytes: &mut [u8], offset: usize, word: u32)
     ensures { bytes.new ≡ overwrite offset word bytes.old }
 {
     bytes[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
-}
-
-fn word_at(bytes: &[u8], offset: usize) -> u32 {
-    let low = bytes[offset] as u32 | (bytes[offset + 1] as u32) << 8;
-    low | (bytes[offset + 2] as u32) << 16 | (bytes[offset + 3] as u32) << 24
 }

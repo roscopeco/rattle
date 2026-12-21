@@ -41,10 +41,15 @@ pub fn relocate(lines: &[Line], encoded: Encoded, pool: &[u64]) -> Result<Code, 
         };
         let end = ends[position];
         match referent {
-            Referent::Symbol(symbol) => {
-                let field = field_of(line);
-                relocations.push(Relocation::new(end - field.width(), field, symbol));
-            }
+            Referent::Symbol(symbol) => match line {
+                Line::AddressOf(dst, _) => {
+                    let register = dst.n as u8;
+                    relocations.push(Relocation::new(end - 8, Field::PageHigh(register), symbol));
+                    relocations.push(Relocation::new(end - 4, Field::PageLow(register), symbol));
+                }
+                Line::CallTo(_) => relocations.push(Relocation::new(end - 4, Field::Call, symbol)),
+                _ => relocations.push(Relocation::new(end - 4, Field::Jump, symbol)),
+            },
             Referent::Pool => {
                 if pool.is_empty() {
                     return Err(Declined::Assemble);
@@ -82,16 +87,6 @@ fn waits_for(line: Line) -> Option<Referent>
         Line::Item(_) => None,
         Line::CallTo(it) | Line::JumpTo(it) | Line::BranchTo(_, it) | Line::AddressOf(_, it) =>
             Some(it),
-    }
-}
-
-fn field_of(line: Line) -> Field
-    requires { HasRegister (line_of line) }
-    ensures { result ≡ spec.field_of (line_of line) }
-{
-    match line {
-        Line::AddressOf(_, _) => Field::Page,
-        _ => Field::Branch,
     }
 }
 

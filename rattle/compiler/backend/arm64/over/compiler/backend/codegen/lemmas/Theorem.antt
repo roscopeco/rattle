@@ -47,7 +47,7 @@ from Rattle.mir.specs.Types.Items.ItemFunction use Function
 from Rattle.object.specs.Object use Definition, Object
 from Rattle.object.types use
     symbol-Runtime as Runtime, symbol-Symbol as Symbol, symbol-Symbol as Symbols
-from Rattle.runtime_theory.specs.Built use entry_of
+from Rattle.x64_linking.specs.Program use entry_of
 from Rattle.x64_linking.specs.Foreign use HoldsForeign
 from Rattle.x64_linking.specs.Lemmas.Foreign use holds_among_more, holds_no_foreign
 from Rattle.x64_linking.specs.Objects use DefinesRoutine

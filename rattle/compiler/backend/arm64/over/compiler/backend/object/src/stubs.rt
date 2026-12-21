@@ -85,7 +85,7 @@ fn to_stub(start: u32, relocation: &Relocation<Symbol>) -> Relocation<Symbol>
 {
     let offset = relocation.offset();
     let field = match relocation.field() {
-        Field::Near => Field::NearOrStub(start - (offset + 4)),
+        Field::Near | Field::Call | Field::Jump => Field::NearOrStub(start - (offset + 4)),
         Field::Address(_) => Field::AddressOrStub(start - (offset + 5)),
         other => other,
     };
@@ -96,7 +96,7 @@ fn push_parts(out: &mut Vec<Relocation<Symbol>>, start: u32, relocation: &Reloca
     requires { start < 2 ^ 31 }
     ensures { out.new ≡ out.old ++ spec.in_stub start relocation.now }
 {
-    if relocation.is_near() {
+    if matches!(relocation.field(), Field::Near | Field::Address(_)) {
         let target = relocation.target();
         out.push(Relocation::new(start + 3, Field::FarLow, target));
         out.push(Relocation::new(start + 17, Field::FarHigh, target));

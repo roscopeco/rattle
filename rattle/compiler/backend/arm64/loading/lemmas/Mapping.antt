@@ -184,7 +184,8 @@ mod _ {objects : List Object} (can : CanStart objects) (image : Image objects) w
             ≡ relocate image.offset offset code.relocations code.bytes =
           ap (λ at. relocate address at code.relocations code.bytes) starts
           ∙ same_code (image.base + offset) code.relocations code.bytes linked
-          ∙ relocate-shift image.base image.offset offset code.relocations code.bytes in
+          ∙ relocate-shift image.base image.offset offset code.relocations code.bytes
+            image.has_bounds.is_aligned.0 in
         (ap length same ∙ has_size,
           λ i within. has refl i within ∙ ap (λ bytes. get_or bytes i 0) (sym same))
     holds_for (Kinds.Constant _) _ _ _ _ _ has = has refl
