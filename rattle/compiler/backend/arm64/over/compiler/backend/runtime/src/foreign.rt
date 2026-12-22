@@ -30,6 +30,7 @@ pub struct Foreign {
 }
 
 /// A routine's words, and the indices of those that put the table's address in X16: an `ADRP`, with its `ADD` next.
+#[derive(Drop)]
 pub struct Routine {
     pub words: Vec<u32>,
     pub tables: Vec<usize>,

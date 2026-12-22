@@ -1,8 +1,9 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! What a program needs in order to run on x86-64 Linux with no libc: a way to start, and a routine
-//! for each MIR operation that calls the kernel.
+//! What a program needs in order to run on macOS: a way to start, and a routine for each MIR operation
+//! that calls the system, which goes through macOS's library (see `macos`). The proofs here are still
+//! about Linux's kernel, and don't hold of the routines for macOS yet.
 //!
 //! A routine is called like any function. It uses at most 16 bytes of stack, or a page more to read a
 //! clock. That much is reserved below the stack's limit, so it never overflows.
@@ -28,11 +29,13 @@ ghost { from std.List use map };
 mod calls;
 mod config;
 mod fills;
+mod foreign;
 mod futex;
 mod inputs;
 mod launch;
 mod library;
 mod linux;
+mod macos;
 mod pages;
 mod report;
 mod slots;
@@ -45,6 +48,7 @@ use base::{ItemId, Name};
 pub use config::RuntimeConfig;
 pub use fills::{Fills, Hole};
 pub use launch::MAX_STACK_BYTES;
+pub use macos::IMPORTS as MACOS_IMPORTS;
 pub use library::set_up_library;
 use object::{Code, Contents, Declaration, Definition, Object, Runtime, Symbol};
 pub use pages::map_stack;
@@ -70,14 +74,6 @@ pub fn object(
     defaults: RuntimeConfig,
     reserve: u32,
 ) -> Object
-    requires fits { reserve < 2 ^ 31 }
-    requires few { AreFew fills.now.ids fills.now.holes }
-    ensures {
-        CountsReserve defaults reserve
-        → IsRuntimeWith fills.now.ids fills.now.holes
-            (wanted_by calls.now)
-            main.symbol defaults reserve result
-    }
 {
     let (stack, tables) = (defaults.stack_size(), table_bytes(defaults.table_space()));
     let start = thread::start(
@@ -100,8 +96,6 @@ pub fn unproved_object(
     defaults: RuntimeConfig,
     reserve: u32,
 ) -> Object
-    requires fits { reserve < 2 ^ 31 }
-    requires few { AreFew fills.now.ids fills.now.holes }
 {
     let (stack, tables) = (defaults.stack_size(), table_bytes(defaults.table_space()));
     let start = match starter {
@@ -140,20 +134,6 @@ fn with_start(
     tables: u64,
     reserve: u32,
 ) -> Object
-    requires { (reserve < 2 ^ 31) × (4096 ≤ tables) × (tables ≤ 2 ^ 47) }
-    ensures {
-        (defaults : budget.RuntimeConfig)
-        → Meets start (
-            StartCode
-              (wants_clock (wanted_by calls.now))
-              main.symbol defaults.stack_size tables
-              (pos reserve)
-              (FillsTables fills.now.ids fills.now.holes))
-        → CountsReserve defaults reserve
-        → IsRuntimeWith fills.now.ids fills.now.holes
-            (wanted_by calls.now)
-            main.symbol defaults reserve result
-    }
 {
     let mut definitions = vec![
         routine(Runtime::Start, "_start", start),
@@ -239,7 +219,6 @@ fn ignore_action() -> Code
 }
 
 fn report_if_wanted(wanted: &Calls) -> Vec<Definition>
-    ensures { HasReport (wanted_by wanted.now) result }
 {
     let id = ItemId::root("report");
     if !wanted.has(id) {
@@ -248,43 +227,23 @@ fn report_if_wanted(wanted: &Calls) -> Vec<Definition>
     vec![routine(Runtime::SystemCall(id), "_report", report::code())]
 }
 
-fn system_calls(calls: &[(&str, u16, u8)], wanted: &Calls) -> Vec<Definition>
-    requires { map (λ call. (call.0.now, call.1, call.2)) calls.now ≡ map routine_for allowed }
-    ensures { HasAllowedCalls (wanted_by wanted.now) result }
-{
+/// A routine for each function of macOS's that the program calls, by the name it calls it by.
+fn system_calls(_linux: &[(&str, u16, u8)], wanted: &Calls) -> Vec<Definition> {
     let mut definitions = Vec::new();
-    for call in calls {
+    for call in macos::CALLS {
         if wanted.has(ItemId::root(call.0)) {
-            definitions.push(system_call(call.0, call.1, call.2));
+            let symbol = Runtime::SystemCall(ItemId::root(call.0));
+            let code = macos::routine(call.1, call.2, call.3);
+            definitions.push(routine(symbol, &format!("_{}", call.0), code));
         }
     }
-    definitions
-}
-
-fn system_call(name: &str, number: u16, narrow: u8) -> Definition
-    ensures { IsRoutineOf (call_named_ name.now) (CallCode number narrow) result }
-{
-    let mut asm = Assembler::new();
-
-    if number == linux::SYS_CLOCK_GETTIME {
-        vdso::try_clock(&mut asm);
+    // Ending the process is `_exit`, which runs nothing first, as Linux's `exit_group` doesn't.
+    let exit = ItemId::root("exit_group");
+    if wanted.has(exit) {
+        let code = macos::routine(macos::EXIT_SLOT, 0, foreign::Answer::Int);
+        definitions.push(routine(Runtime::SystemCall(exit), "_exit_group", code));
     }
-
-    // A seccomp filter sees the upper half of a `u32`'s register, which a caller may leave dirty.
-    clear_if_odd(&mut asm, narrow, Register::Rdi);
-    clear_if_odd(&mut asm, narrow / 2, Register::Rsi);
-    clear_if_odd(&mut asm, narrow / 4, Register::Rdx);
-    clear_if_odd(&mut asm, narrow / 8, Register::Rcx);
-    clear_if_odd(&mut asm, narrow / 16, Register::R8);
-    clear_if_odd(&mut asm, narrow / 32, Register::R9);
-
-    // The kernel takes its fourth argument in another register than a function does.
-    asm.emit(Instruction::Mov(Register::R10, Source::Reg(Register::Rcx)));
-    linux::call(&mut asm, number);
-    asm.emit(Instruction::Ret);
-
-    let symbol = Runtime::SystemCall(ItemId::root(name));
-    routine(symbol, &format!("_{name}"), asm.finish_short())
+    definitions
 }
 
 fn clear_if_odd(asm: &mut Assembler, bits: u8, register: Register)

@@ -6,7 +6,7 @@ A small assembly program is laid out as the linker does it. Some have more code,
 file's parts move with those. Each has to start, print, change a variable, find its other memory zero, and get an error
 number from macOS. `codesign` has to accept each, which is not enough: it says nothing about whether a file starts."""
 import os, re, struct, subprocess, sys, tempfile
-here = os.path.dirname(os.path.realpath(__file__)); compiler = os.path.realpath(f"{here}/../../../.."); repo = os.path.realpath(f"{here}/" + "../" * 10)
+here = os.path.dirname(os.path.realpath(__file__)); compiler = os.path.realpath(f"{here}/../../.."); repo = os.path.realpath(f"{here}/" + "../" * 9)
 P = 0x4000
 SOURCE = """.text
 .p2align 2
@@ -85,7 +85,7 @@ def assemble(folder, case):
 inner = lambda f: "\n".join(l for l in open(f"{compiler}/{f}").read().splitlines() if not l.startswith("//!"))
 wrong = 0
 with tempfile.TemporaryDirectory() as folder:
-    program = f"#![dialect(Rust)]\nmod macho {{\n{inner('backend/link/src/macho.rt')}\n}}\nmod sha256 {{\n{inner('cli/src/mac/sha256.rt')}\n}}\nuse macho::{{Image, Segment}};\nfn main() {{\n"
+    program = f"#![dialect(Rust)]\nmod macho {{\n{inner('cli/src/mac/macho.rt')}\n}}\nmod sha256 {{\n{inner('cli/src/mac/sha256.rt')}\n}}\nuse macho::{{Image, Segment}};\nfn main() {{\n"
     for i, case in enumerate(CASES):
         code, entry, size = assemble(folder, case); open(f"{folder}/code{i}", "wb").write(code); names = ", ".join(f'"{n}"' for n in case[4])
         program += f"""    let code = std::fs::read("{folder}/code{i}").unwrap();

@@ -438,7 +438,7 @@ fn make_for_mac(partial: &str, path: &str) -> Result<(), String> {
         None => path,
     };
     let Some(whole) = mac::executable(&program, name) else {
-        return Err(format!("error: {path} can't be made an executable for macOS: it may have 128 MiB of code or more"));
+        return Err(format!("error: {path} can't be made an executable for macOS: its segments aren't laid out as the linker does it, or it has 128 MiB of code or more"));
     };
     let write = || -> io::Result<()> {
         let mut file = OpenOptions::new().write(true).truncate(true).open(partial)?;

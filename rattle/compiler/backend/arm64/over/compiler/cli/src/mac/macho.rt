@@ -46,12 +46,14 @@ const HASH_BYTES: usize = 32;
 const DIRECTORY_BYTES: usize = 88;
 
 /// One of the image's segments. Its place in memory is where the last one's memory ends, in whole pages.
+#[derive(Drop)]
 pub struct Segment<'a> {
     pub bytes: &'a [u8],
     /// How many bytes it has in memory. Those past its own are zero.
     pub size: u64,
 }
 
+#[derive(Drop)]
 pub struct Image<'a> {
     pub constants: Segment<'a>,
     pub code: Segment<'a>,

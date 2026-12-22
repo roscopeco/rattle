@@ -30,7 +30,9 @@ def step(name, root, needs, kind):
 def after(needs, *args):
     for d in needs:
         for f in interfaces[d]: f.result()
-    if not failed: step(*args)
+    if failed: return
+    try: step(*args)
+    except OSError as error: failed.append((args[0], args[-1])); print(f"{args[0]} {args[-1]}: {error}", flush=True); raise
 
 with ThreadPoolExecutor(os.cpu_count()) as pool:
     for name, root, *needs in crates:

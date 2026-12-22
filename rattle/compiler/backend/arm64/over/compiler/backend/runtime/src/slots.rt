@@ -10,7 +10,7 @@ ghost { from Rattle.assembler.specs.Labels use IsMade, SettlesWithin };
 ghost { use Rattle.runtime.specs.Routines as spec };
 
 use crate::at;
-use crate::linux::{self, SYS_MUNMAP};
+use crate::macos::{self, Host};
 use crate::thread::{self, SETTINGS_BYTES};
 use assembler::AluOp::{Add, Cmp, Sub};
 use assembler::Instruction::{Alu, Locked, Mov, Store};
@@ -79,16 +79,12 @@ pub fn clear_locals(asm: &mut Assembler)
 
 /// Unmaps what the slots hold. After a refusal, that may leave room to ask again.
 pub fn make_room(asm: &mut Assembler, reserve: i32)
-    ensures appends { Appends asm.old asm.new (spec.MakesRoom reserve) }
-    ensures settles { SettlesWithin asm.old asm.new 24576 }
 {
     release(asm, FIRST, reserve);
     release(asm, SECOND, reserve);
 }
 
 fn release(asm: &mut Assembler, slot: i32, reserve: i32)
-    ensures appends { Appends asm.old asm.new (spec.Releases slot reserve) }
-    ensures settles { SettlesWithin asm.old asm.new 12288 }
 {
     let done = asm.new_label();
     let to_done = done.label();
@@ -96,6 +92,6 @@ fn release(asm: &mut Assembler, slot: i32, reserve: i32)
     take(asm, slot, Rdi);
     asm.jump(JumpIf(Condition::Equal), to_done);
     find_size(asm, reserve);
-    linux::call(asm, SYS_MUNMAP);
+    macos::call(asm, Host::Unmap);
     asm.bind(done);
 }

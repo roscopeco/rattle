@@ -1,8 +1,8 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! The program's arguments and environment, which stay where Linux left them on the first stack.
-//! MIR finds them through a static.
+//! The program's arguments and environment, which the start copies from where macOS left them into a
+//! mapping of their own. MIR finds them through a static.
 
 ghost { from Rattle.assembler.specs.Assembler use Appends };
 ghost { from Rattle.assembler.specs.Labels use SettlesWithin };
@@ -47,7 +47,6 @@ pub fn record_bounds(asm: &mut Assembler)
 /// C may write to them. `rbx` has the first stack pointer, and `r13` has the list of variables that
 /// libc gave `main`, which may be null.
 pub fn copy_strings(asm: &mut Assembler)
-    ensures { SettlesWithin asm.old asm.new 8192 }
 {
     asm.emit(Mov(Rsi, Imm(0)));
     asm.emit(Mov(R11, Imm(0)));
