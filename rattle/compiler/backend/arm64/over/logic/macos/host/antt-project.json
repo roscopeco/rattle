@@ -14,6 +14,7 @@
     "RattleLinuxInputs": "../../linux/inputs",
     "RattleMachine": "../../semantics/machine",
     "RattleMacos": "../calls",
+    "RattleMacosSignatures": "../signatures",
     "RattleMemory": "../../semantics/memory",
     "RattleOwnership": "../../ownership",
     "RattleSep": "../../sep",
