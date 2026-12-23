@@ -6,14 +6,14 @@ from Prim.Native.Nat use bit_and, eq, ℕ, ◌+◌, ◌-◌
 from Prim.Native.String use String, compare
 from RattleDenotation.Platform use SystemCall
 from RattleLanguage.Options use any
-from RattleLinux.SystemCalls use exit_group, has_flag, starts_with
+from RattleLinux.SystemCalls use exit_group, has_flag, report, starts_with
 from RattleLinux.Translation use call_with
 from RattleLinux.Vectored use at_cursor, at_offset, vectored
 from RattleMacos.Calls use Row, Test, rows
 from native.Bool use eqb, leb
 from native.List use drop, get_or
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], map, ◌∷◌
 from std.Option use Option, none, some
 
 abbrev pub has_only_the_bits : (mask flags : ℕ) → Bool
@@ -49,8 +49,13 @@ passes (Test.at_least index least) arguments = leb least (get_or arguments index
 passes (Test.at_most index most) arguments = leb (get_or arguments index 0) most
 passes (Test.both one other) arguments = passes one arguments && passes other arguments
 
+-- A row's test sees the first six arguments, and 0 for any that the call doesn't take, as Linux's rows' tests do. No
+-- function here takes more than six.
+abbrev pub test_for : Row → (argument : ℕ → ℕ) → Bool
+test_for row argument = passes row.test (map argument [ 0, 1, 2, 3, 4, 5 ])
+
 abbrev pub meaning : Row → SystemCall
-meaning row = call_with (passes row.test) row.result row.kinds
+meaning row = call_with (λ arguments. test_for row λ index. get_or arguments index 0) row.result row.kinds
 
 abbrev pub same_name : String → String → Bool
 same_name a b = elim (compare a b) [ eq ↦ true | _ ↦ false ]
@@ -59,11 +64,21 @@ abbrev pub find_row : (name : String) → List Row → Option SystemCall
 find_row _ [] = none
 find_row name (row ∷ rest) = cond (same_name row.name name) (some (meaning row)) (find_row name rest)
 
--- Those whose buffers are in a list, and the one that never returns.
+-- A panic's message, which goes to the standard error as `write` would send it; those whose buffers are in a list;
+-- and the one that never returns.
 abbrev pub macos_calls : (name : String) → Option SystemCall
 macos_calls name =
+    cond (same_name name "report") (some report) (
     cond (same_name name "readv") (some (vectored true at_cursor))
       (cond (same_name name "writev") (some (vectored false at_cursor))
         (cond (same_name name "preadv") (some (vectored true at_offset))
           (cond (same_name name "pwritev") (some (vectored false at_offset))
-            (cond (same_name name "exit") (some exit_group) (find_row name rows)))))
+            (cond (same_name name "exit") (some exit_group) (find_row name rows))))))
+
+-- The test of the row that has this name, for `RattleMacosSignatures`.
+abbrev pub row_test : (name : String) → (argument : ℕ → ℕ) → Bool
+row_test name = row_test_in name rows
+  where
+    row_test_in : String → List Row → (argument : ℕ → ℕ) → Bool
+    row_test_in _ [] = λ _. false
+    row_test_in name (row ∷ rest) = cond (same_name row.name name) (test_for row) (row_test_in name rest)
