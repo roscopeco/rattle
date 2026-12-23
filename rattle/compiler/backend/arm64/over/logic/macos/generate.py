@@ -33,8 +33,8 @@ from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from RattleSpecs.SystemCalls use
     CallSignature, at_cursor, at_offset, fills_bytes, fills_items, fills_struct, fixed_size, next_u32, next_usize, previous_u32,
-    returns_number, returns_word, sends_bytes, sends_items, sends_string, stops_program, takes_buffers, takes_u32,
-    takes_u8, takes_usize, updates_entries, updates_room, updates_size, updates_struct
+    returns_number, returns_word, sends_bytes, sends_items, sends_string, stops_program, takes_buffers, takes_header,
+    takes_u32, takes_u8, takes_usize, updates_entries, updates_room, updates_size, updates_struct
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.Option use none, some

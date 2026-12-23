@@ -14,7 +14,7 @@ from Rattle.runtime.specs.Object use
     HasAllowedCalls, IsCall, IsReport, breakpoint, ignore_action, wanted_by
 from Rattle.runtime.types use Int
 from RattleLemmas.Text use codes
-from RattleMacos.Calls use rows
+from RattleMacos.Calls use every_row
 from RattleLemmas.Proofs.Rules use elements
 from native.List use get_or
 from std.Bool use Bool
@@ -33,14 +33,14 @@ after_others : (wanted : ℕ → Bool) (first calls : List Definition)
     → HasAllowedCalls wanted calls
     → HasAllowedCalls wanted (first ++ calls)
 after_others _ first calls each k default inside is_wanted =
-    any_back (IsCall (routine_for (get_or rows k default))) first calls
+    any_back (IsCall (routine_for (get_or every_row k default))) first calls
       (each k default inside is_wanted)
 
 before_others : (wanted : ℕ → Bool) (calls last : List Definition)
     → HasAllowedCalls wanted calls
     → HasAllowedCalls wanted (calls ++ last)
 before_others _ calls last each k default inside is_wanted =
-    any_front (IsCall (routine_for (get_or rows k default))) calls last
+    any_front (IsCall (routine_for (get_or every_row k default))) calls last
       (each k default inside is_wanted)
 
 pub with_start-system_calls-requires-clause-table : goal.with_start-system_calls-requires-clause-table-goal
@@ -92,7 +92,7 @@ with_start-returns known = λ _ meets counts.
               (after_others (wanted_by known.args.calls.now) (first ++ report) calls
                 known.system_calls.ensures.value);
         exit = λ is_wanted.
-            any_back (IsCall (codes "exit_group", 8, 0, Int)) ((first ++ report) ++ calls) exit
+            any_back (IsCall (codes "exit", 8, 0, Int)) ((first ++ report) ++ calls) exit
               (known.exit_if_wanted.ensures.value is_wanted);
         settings = (10, known.vec!settings.result, omega, refl, known.vec!settings.ensures.value);
         input_bounds = (11, known.vec!bounds.result, omega, refl, known.vec!bounds.ensures.value);

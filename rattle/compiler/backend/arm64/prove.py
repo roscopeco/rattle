@@ -2,8 +2,9 @@
 import os,sys,subprocess,hashlib,struct,time
 from concurrent.futures import ThreadPoolExecutor
 # Proves single crates of the arm64 backend, with a native compiler: RATTLE=... prove.py STEP CRATE...
-S=os.path.realpath(os.path.dirname(os.path.abspath(__file__))+'/../../../..'); P=S+'/port-macos'; R=os.environ.get('RATTLE',P+'/dist/bin/rattle')
+S=os.path.realpath(os.path.dirname(os.path.abspath(__file__))+'/../../../..'); P=S+'/port-macos'; R=os.environ.get('RATTLE',P+'/build/rattle-a64')
 from layer import lay_out
+import logic
 step,*names=sys.argv[1:]; tree=lay_out(); out=os.environ.get('OUT',P+'/build/proved'); os.makedirs(out,exist_ok=True)
 C={l.split()[0]:l.split()[1:] for l in open(P+'/seed/crates.txt')}
 C['arm64_theory']=['compiler/backend/arm64/theory/src/lib.rt','core','os','access','heap','global','alloc','std','std_lemmas','goal_lemmas','limits','base','object','assembler']
@@ -19,18 +20,12 @@ C['arm64_witness']=['compiler/backend/arm64/witness/src/lib.rt',*C['arm64_linkin
 C['arm64_loading']=['compiler/backend/arm64/loading/src/lib.rt',*C['arm64_linking'][1:-3],'link','arm64_linking','base','mir','std']
 C['codegen'].insert(C['codegen'].index('base'),'arm64_loading')
 C['arm64_performs']=['compiler/backend/arm64/performs/src/lib.rt','core','x64','machine','x64_theory','assembler','arm64_theory','object','std']
-libs=[(l.split()[1],l.split()[2]) for l in open(P+'/seed/logic.txt') if l.startswith('FOLDER')]
+libs=logic.libraries()  # those that the compiler is built with come first
 b='compiler/backend/'
-libs+=[(n,p+'/src') for n,p in [('RattleBehavior',b+'refinement/behavior'),('RattleInstances',b+'refinement/instances'),('RattleFunction',b+'refinement/function'),('RattleThreads',b+'refinement/threads'),('RattleUsable',b+'abi/layout/usable'),('RattleTables',b+'abi/tables/model'),('RattleTableRuntime',b+'abi/tables/runtime'),('RattleTableAssembly',b+'abi/tables/assembly'),('RattleTableCache',b+'abi/tables/cache'),('RattleLists','compiler/base/lists'),('RattleLemmas','compiler/lemmas'),('Arm64',b+'arm64/model'),('RattleMacos','logic/macos/calls'),('RattleMacosSignatures','logic/macos/signatures'),('RattleMacosHost','logic/macos/host')]]
+libs+=[(n,p+'/src') for n,p in [('RattleBehavior',b+'refinement/behavior'),('RattleInstances',b+'refinement/instances'),('RattleFunction',b+'refinement/function'),('RattleThreads',b+'refinement/threads'),('RattleUsable',b+'abi/layout/usable'),('RattleTables',b+'abi/tables/model'),('RattleTableRuntime',b+'abi/tables/runtime'),('RattleTableAssembly',b+'abi/tables/assembly'),('RattleTableCache',b+'abi/tables/cache'),('RattleLists','compiler/base/lists'),('RattleLemmas','compiler/lemmas'),('Arm64',b+'arm64/model')]]
 libs+=[('X86','../x86-model/x86/antt/X86'),('X86User','../x86-model/x86-user/antt/X86User')]+[('RattleX86'+n.capitalize(),b+'refinement/model/'+n+'/src') for n in('words','arithmetic','floats','decoding','execution','instructions','process')]
 libs+=[('RattleMirOptimizer','compiler/backend/passes/common/theory/src'),('RattleTameRoutines','compiler/backend/passes/common/routines/src'),('RattlePruning','compiler/backend/passes/prune/theory/src'),('RattlePlans','compiler/backend/passes/optimize/plans/src'),('RattleStaticReads','compiler/backend/passes/statics/theory/src'),('RattleOneThread','compiler/backend/passes/atomics/theory/src'),('RattleRecursion','compiler/backend/passes/recursion/theory/src'),('RattleSpecializer','compiler/backend/passes/quick-specialize/theory/src')]  # the optimizer's
-def hashes():
-    r=[]
-    for n,p in libs:
-        fs=sorted((os.path.relpath(os.path.join(d,f),f'{tree}/{p}') for d,_,ff in os.walk(f'{tree}/{p}') for f in ff if f.endswith('.antt')),key=lambda s:s.encode())
-        b=b''.join(open(f'{tree}/{p}/{f}','rb').read()+b'\0' for f in fs)
-        r.append(f'{n} {hashlib.sha256(struct.pack("<Q",len(b))+b).hexdigest()} {" ".join(fs)}\n')
-    open(out+'/hashes','w').write(''.join(r))
+def hashes(): open(out+'/hashes','w').write(logic.hashes(tree)+''.join(logic.line(tree,n,p) for n,p in libs[len(logic.libraries()):]))
 L=['--logic-hashes',out+'/hashes']+[w for n,p in libs for w in('--logic',f'{n}={p}')]
 def closure(n,s=None):
     s=[] if s is None else s

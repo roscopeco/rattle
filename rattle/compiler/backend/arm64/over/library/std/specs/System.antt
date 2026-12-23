@@ -15,7 +15,6 @@ pub mod Messages
 pub mod Vectored
 pub mod Files
 pub mod Fs
-pub mod Linux
 pub mod Macos
 pub mod Signals
 pub mod Path

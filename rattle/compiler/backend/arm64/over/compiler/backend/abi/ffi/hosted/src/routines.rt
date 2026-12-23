@@ -127,7 +127,7 @@ pub fn stub(name: &str, distance: u64) -> Definition {
 fn replacement(symbol: Symbol, is_library: bool, reserve: i32) -> Option<Code> {
     if symbol == Symbol::Runtime(Runtime::Spawn) {
         Some(spawn(reserve))
-    } else if symbol == system_call("exit_group") {
+    } else if symbol == system_call("exit") {
         // libc's `exit` flushes C's streams and runs its handlers.
         Some(jump_to(Symbol::Function(foreign_id("exit"))))
     } else if is_library && symbol == Symbol::Runtime(Runtime::Start) {

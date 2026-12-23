@@ -6,7 +6,7 @@ Run it in the laid out logic/macos/calls. With --check it only says whether the 
 import os, re, subprocess, sys
 here = os.path.dirname(os.path.realpath(__file__)); antt = os.path.abspath(sys.argv[1])
 target = os.path.realpath(f"{here}/../../../../compiler/backend/runtime/src/macos/calls.rt")
-text = " ".join(subprocess.run([antt, "nf", "--whole", "src/Calls.antt", "rows"], capture_output=True, text=True, check=True).stdout.split())
+text = " ".join(subprocess.run([antt, "nf", "--whole", "src/Calls.antt", "every_row"], capture_output=True, text=True, check=True).stdout.split())
 rows = [(re.match(r'"(\w+)"', r)[1], re.search(r'symbol = "(\w+)"', r)[1], re.search(r"fixed = (?:none|some (\d+))", r)[1] or "0",
          re.search(r"result = [\w.]*\b(\w+);", r)[1]) for r in re.split(r"record \{name = ", text)[1:]]
 if len(rows) < 60: sys.exit(f"read only {len(rows)} rows")

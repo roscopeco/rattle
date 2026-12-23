@@ -11,13 +11,15 @@ from RattleLanguage.Options use bind
 from RattleLanguage.Target use is_report, x86_64
 from RattleLinux.Translation use call_with, is_unbounded, limit_of
 from RattleLinuxHost.Lists use has_list
+from RattleLinuxHost.Messages use has_header
 from RattleLinuxHost.Parameters use params_of, parse
 from RattleLinuxHost.Proofs use has_exit, has_row
 from RattleMacos.Calls use Row, rows
-from RattleMacos.SystemCalls use find_row, macos_calls, meaning, same_name, test_for
+from RattleMacos.SystemCalls use
+    find_row, macos_calls, meaning, receiving_flags, same_name, sending_flags, test_for
 from RattleSpecs.SystemCalls use
     CallSignature, HasCallAs, Parameter, at_cursor as from_cursor, at_offset as from_offset, returns_number,
-    returns_count, returns_word, sends_bytes, stops_program, takes_buffers
+    returns_count, returns_word, sends_bytes, stops_program, takes_buffers, takes_header
 from native.List use get_or
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], map, ◌∷◌
@@ -91,8 +93,16 @@ described name =
       λ not_pwritev. pick (same_name name "exit")
       (λ is. some (stops_program,
         has_exit {0} (rw (not_report, not_readv, not_writev, not_preadv, not_pwritev, is) refl)))
-      λ not_exit. by_entry name (find_entry name rows) (
-        (rw (not_report, not_readv, not_writev, not_preadv, not_pwritev, not_exit) refl)
+      λ not_exit. pick (same_name name "sendmsg")
+      (λ is. some (takes_header false (λ argument. sending_flags (argument 2)),
+        has_header false sending_flags
+          (rw (not_report, not_readv, not_writev, not_preadv, not_pwritev, not_exit, is) refl)))
+      λ not_sendmsg. pick (same_name name "recvmsg")
+      (λ is. some (takes_header true (λ argument. receiving_flags (argument 2)),
+        has_header true receiving_flags
+          (rw (not_report, not_readv, not_writev, not_preadv, not_pwritev, not_exit, not_sendmsg, is) refl)))
+      λ not_recvmsg. by_entry name (find_entry name rows) (
+        (rw (not_report, not_readv, not_writev, not_preadv, not_pwritev, not_exit, not_sendmsg, not_recvmsg) refl)
         ∙ find_row_is name rows)
 
 abbrev pub signature_of : (name : String) → Option CallSignature
@@ -107,6 +117,8 @@ derived_shapes =
     ∷ ("preadv", takes_buffers true from_offset)
     ∷ ("pwritev", takes_buffers false from_offset)
     ∷ ("exit", stops_program)
+    ∷ ("sendmsg", takes_header false (λ argument. sending_flags (argument 2)))
+    ∷ ("recvmsg", takes_header true (λ argument. receiving_flags (argument 2)))
     ∷ shapes_of rows
   where
     shapes_of : List Row → List (String × CallSignature)
@@ -119,6 +131,7 @@ derived_shapes =
 abbrev pub with_test : CallSignature → (may_pass : (argument : ℕ → ℕ) → Bool) → CallSignature
 with_test (returns_number parameters _ limit) test = returns_number parameters test limit
 with_test (returns_word parameters _) test = returns_word parameters test
+with_test (takes_header fills _) test = takes_header fills test
 with_test other _ = other
 
 -- The same with each test left open, as `RattleMacosSignatures.Shapes` has them.

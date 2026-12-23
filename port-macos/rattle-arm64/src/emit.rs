@@ -64,6 +64,8 @@ pub struct Unit<'a> {
 }
 
 pub const RUNTIME: &str = include_str!("runtime.c");
+/// The calls of `runtime-macos.c`, for a program whose std makes macOS's own. `RATTLE_MACOS_CALLS` picks them.
+pub const MACOS_CALLS: &str = include_str!("calls-macos.inc");
 
 /// The static that points to the program's arguments and environment.
 const INPUT_BOUNDS: ItemId = ItemId(2001);
@@ -155,7 +157,8 @@ impl<'a> Unit<'a> {
             intrinsics: RefCell::default(), tables: RefCell::default(), table_list: RefCell::default(), used_methods: RefCell::default(),
             used_parts: RefCell::default(), statics: RefCell::default(), static_list: RefCell::default(), locals: RefCell::default(),
             leaves: RefCell::default(), problems: RefCell::default(),
-            supported_calls: RUNTIME.split("CALL(").skip(1).filter_map(|s| s.split([',', ')']).next()).collect(),
+            supported_calls: (if std::env::var_os("RATTLE_MACOS_CALLS").is_some() { MACOS_CALLS } else { RUNTIME })
+                .split("CALL(").skip(1).filter_map(|s| s.split([',', ')']).next()).collect(),
         }
     }
 

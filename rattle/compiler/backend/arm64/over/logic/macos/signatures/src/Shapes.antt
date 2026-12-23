@@ -6,8 +6,8 @@ from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from RattleSpecs.SystemCalls use
     CallSignature, at_cursor, at_offset, fills_bytes, fills_items, fills_struct, fixed_size, next_u32, next_usize, previous_u32,
-    returns_number, returns_word, sends_bytes, sends_items, sends_string, stops_program, takes_buffers, takes_u32,
-    takes_u8, takes_usize, updates_entries, updates_room, updates_size, updates_struct
+    returns_number, returns_word, sends_bytes, sends_items, sends_string, stops_program, takes_buffers, takes_header,
+    takes_u32, takes_u8, takes_usize, updates_entries, updates_room, updates_size, updates_struct
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.Option use none, some
@@ -24,6 +24,8 @@ shapes = [
   ("preadv", λ test. takes_buffers true at_offset),
   ("pwritev", λ test. takes_buffers false at_offset),
   ("exit", λ test. stops_program),
+  ("sendmsg", λ test. takes_header false test),
+  ("recvmsg", λ test. takes_header true test),
   ("read", λ test. returns_number [ takes_u32, fills_bytes ] test none),
   ("write", λ test. returns_number [ takes_u32, sends_bytes ] test none),
   ("pread", λ test. returns_number [ takes_u32, fills_bytes, takes_usize ] test none),
@@ -54,6 +56,7 @@ shapes = [
   ("symlinkat", λ test. returns_number [ sends_string, takes_u32, sends_string ] test (some 1)),
   ("readlinkat", λ test. returns_number [ takes_u32, sends_string, fills_bytes ] test none),
   ("fchdir", λ test. returns_number [ takes_u32 ] test (some 1)),
+  ("chdir", λ test. returns_number [ sends_string ] test (some 1)),
   ("getattrlistbulk",
       λ test. returns_number (takes_u32 ∷ sends_items (fixed_size 24) ∷ fills_items (next_usize 1) false ∷ takes_usize ∷ []) test (some 2147483648)),
   ("fcntl_getfd", λ test. returns_number [ takes_u32, takes_u32 ] test (some 2147483648)),
@@ -67,10 +70,13 @@ shapes = [
   ("ioctl_fionbio",
       λ test. returns_number (takes_u32 ∷ takes_usize ∷ sends_items (fixed_size 4) ∷ []) test (some 1)),
   ("pipe", λ test. returns_number [ fills_struct 8 ] test (some 1)),
+  ("fcopyfile_data", λ test. returns_number [ takes_u32, takes_u32, takes_usize, takes_u32 ] test (some 1)),
   ("poll", λ test. returns_number [ updates_entries, takes_u32 ] test (some 2147483648)),
   ("kqueue", λ test. returns_number [] test (some 2147483648)),
   ("kevent",
       λ test. returns_number (takes_u32 ∷ sends_items (next_u32 32) ∷ fills_items (next_u32 32) true ∷ sends_items (fixed_size 16) ∷ []) test (some 2147483648)),
+  ("kevent_change",
+      λ test. returns_number (takes_u32 ∷ sends_items (next_u32 32) ∷ takes_usize ∷ takes_u32 ∷ takes_usize ∷ []) test (some 1)),
   ("socket", λ test. returns_number [ takes_u32, takes_u32, takes_u32 ] test (some 2147483648)),
   ("socketpair", λ test. returns_number [ takes_u32, takes_u32, takes_u32, fills_struct 8 ] test (some 1)),
   ("bind", λ test. returns_number (takes_u32 ∷ sends_items (next_u32 1) ∷ []) test (some 1)),
@@ -140,6 +146,10 @@ shapes = [
   ("nanosleep", λ test. returns_number (sends_items (fixed_size 16) ∷ fills_struct 16 ∷ []) test (some 1)),
   ("getpid", λ test. returns_number [] test (some 2147483648)),
   ("getuid", λ test. returns_number [] test (some 4294967296)),
-  ("sysconf", λ test. returns_word [ takes_u32 ] test)
+  ("sysconf", λ test. returns_word [ takes_u32 ] test),
+  ("proc_pidpath",
+      λ test. returns_number (takes_u32 ∷ fills_items (next_u32 1) true ∷ []) test (some 2147483648)),
+  ("sigprocmask_block",
+      λ test. returns_number (takes_u32 ∷ sends_items (fixed_size 4) ∷ takes_usize ∷ []) test (some 1))
   -- End of the generated lines.
 ]

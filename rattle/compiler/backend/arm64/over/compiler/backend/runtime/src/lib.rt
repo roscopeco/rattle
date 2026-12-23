@@ -25,7 +25,6 @@ ghost { from Rattle.runtime.specs.Routines use AreFew, FillsTables };
 ghost { use RattleBehavior.Budget as budget };
 ghost { from std.List use map };
 
-mod calls;
 mod config;
 mod fills;
 mod futex;
@@ -173,16 +172,14 @@ fn with_start(
     Object::new(definitions, imports(main, fills))
 }
 
-/// Those that a program may make.
+/// Those that a program may make: macOS's table's, its exit, and a panic's report.
 pub fn system_call_names() -> Vec<String> {
-    names_of(calls::CALLS)
-}
-
-fn names_of(calls: &[(&str, u16, u8)]) -> Vec<String> {
-    let mut names = Vec::with_capacity(calls.len());
-    for call in calls {
+    let mut names = Vec::with_capacity(macos::CALLS.len() + 2);
+    for call in macos::CALLS {
         names.push(String::from(call.0));
     }
+    names.push(String::from("exit"));
+    names.push(String::from("report"));
     names
 }
 
@@ -270,15 +267,15 @@ fn system_call(name: &str, slot: u32, fixed: u32, answer: macos::Answer) -> Defi
     routine(symbol, &format!("_{name}"), macos::routine(slot, fixed, answer))
 }
 
-/// Ending the process is `_exit`, which runs nothing first, as Linux's `exit_group` doesn't.
+/// A program's `exit` is `_exit`, which runs nothing first, as Linux's `exit_group` doesn't.
 fn exit_if_wanted(wanted: &Calls) -> Vec<Definition>
     ensures { HasExit (wanted_by wanted.now) result }
 {
-    let exit = ItemId::root("exit_group");
+    let exit = ItemId::root("exit");
     if !wanted.has(exit) {
         return Vec::new();
     }
-    vec![system_call("exit_group", macos::EXIT_SLOT, 0, macos::Answer::Int)]
+    vec![system_call("exit", macos::EXIT_SLOT, 0, macos::Answer::Int)]
 }
 
 fn at(base: Register, offset: i32) -> Address

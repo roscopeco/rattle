@@ -7,5 +7,7 @@ cd "$(dirname "$0")"
 rattle=${RATTLE:-dist/bin/rattle}; export BACKEND=${BACKEND:-rattle-arm64/target/release/rattle-arm64}
 for tool in "$rattle" "$BACKEND"; do [ -x "$tool" ] || { echo "no $tool: run build.sh, or set RATTLE and BACKEND" >&2; exit 1; }; done
 python3 ../rattle/compiler/backend/arm64/layer.py > /dev/null
+# Its std makes macOS's own calls, which runtime-macos.c passes on. Their list has to be the table's.
+python3 rattle-arm64/macos-calls.py "$(command -v antt)" --check
 python3 self.py "$rattle" build/self-a64 build/arm64/rattle
-LTO= ./compiler.sh build/self-a64 build/rattle-a64; rm -rf build/rattle-a64.modules
+RATTLE_MACOS_CALLS=1 RUNTIME=runtime-macos.c LTO= ./compiler.sh build/self-a64 build/rattle-a64; rm -rf build/rattle-a64.modules

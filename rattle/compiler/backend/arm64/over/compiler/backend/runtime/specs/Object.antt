@@ -17,7 +17,7 @@ from Rattle.object.types use
 from Rattle.runtime.specs.Inputs use IsInputBounds
 from Rattle.runtime.specs.Launch use StartCode
 from Rattle.runtime.specs.Macos use ForeignCode, routine_for
-from RattleMacos.Calls use rows
+from RattleMacos.Calls use every_row
 from Rattle.runtime.specs.Routines use
     FillsTables, Hole, MapCode, RemapCode, ReportCode, SpawnCode, UnmapCode, WaitCode, WakeCode
 from Rattle.runtime.types use Int, macos-Answer as Answer, wanted-Calls as Calls
@@ -65,11 +65,11 @@ HasIfWanted wanted definitions call =
     wanted (item_id [ call.0 ]) ≡ true → Any (IsCall call) definitions
 
 abbrev pub HasAllowedCalls : (wanted : ℕ → Bool) → List Definition → Type 0
-HasAllowedCalls wanted definitions = All (λ row. HasIfWanted wanted definitions (routine_for row)) rows
+HasAllowedCalls wanted definitions = All (λ row. HasIfWanted wanted definitions (routine_for row)) every_row
 
 -- Ending the process is `_exit`, in slot 8.
 abbrev pub HasExit : (wanted : ℕ → Bool) → List Definition → Type 0
-HasExit wanted definitions = HasIfWanted wanted definitions (codes "exit_group", 8, 0, Int)
+HasExit wanted definitions = HasIfWanted wanted definitions (codes "exit", 8, 0, Int)
 
 abbrev pub IsReport : Definition → Type 0
 IsReport = IsRoutineOf (call_named (codes "report")) ReportCode

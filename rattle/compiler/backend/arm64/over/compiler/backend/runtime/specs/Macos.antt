@@ -6,7 +6,7 @@ from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌
 from Prim.Native.String use String
 from RattleCallTable.Linux.External.Signature use Result, unsigned, wide
 from RattleLemmas.Text use codes
-from RattleMacos.Calls use Row, rows
+from RattleMacos.Calls use Row, every_row
 from Rattle.assembler.specs.Assembler use Contains, Fragment, Nothing, ◌▹◌
 from Rattle.assembler.specs.Encoding use code_bytes
 from Rattle.object.specs.Code use Code
@@ -154,7 +154,7 @@ with_rows names (row ∷ rest) =
 
 -- The names that `IMPORTS` has, in order: the runtime's, then each row's function that isn't among them yet.
 abbrev pub imports : List (List ℕ)
-imports = with_rows (map codes runtime_imports) rows
+imports = with_rows (map codes runtime_imports) every_row
 
 abbrev pub index_of : List (List ℕ) → List ℕ → ℕ
 index_of [] _ = 0
@@ -174,7 +174,7 @@ abbrev pub routine_for : Row → List ℕ × ℕ × ℕ × Answer
 routine_for row = (codes row.name, index_of imports (codes row.symbol), fixed_of row.fixed, answer_of row.result)
 
 abbrev pub routines : List (List ℕ × ℕ × ℕ × Answer)
-routines = map routine_for rows
+routines = map routine_for every_row
 
 -- Each slot fits in the 12 bits of a `ldr`'s offset.
 abbrev pub slots_fit : {A B C : Type 0} → List (A × ℕ × B × C) → Bool

@@ -12,7 +12,11 @@ antt = os.path.abspath(sys.argv[1])
 NUMBERS = {
     "fcntl_getfd": ["F_GETFD"], "fcntl_setfd": ["F_SETFD"], "fcntl_getfl": ["F_GETFL"], "fcntl_setfl": ["F_SETFL"],
     "fcntl_getpath": ["F_GETPATH"], "fcntl_fullfsync": ["F_FULLFSYNC"], "fcntl_dupfd_cloexec": ["F_DUPFD_CLOEXEC"],
-    "ioctl_tiocgeta": ["TIOCGETA"], "ioctl_fionbio": ["FIONBIO"], "sysconf": ["_SC_NPROCESSORS_ONLN"]}
+    "ioctl_tiocgeta": ["TIOCGETA"], "ioctl_fionbio": ["FIONBIO"], "sysconf": ["_SC_NPROCESSORS_ONLN"],
+    "fcopyfile_data": ["0", "COPYFILE_DATA"], "sigprocmask_block": ["SIG_BLOCK"], "kevent_change": ["0", "0", "0"]}
+# These pass a null pointer as a number, at the index that the row's command fixes to 0 or its test holds at 0.
+NULLS = {("fcopyfile_data", 2): r"has_command 2 \(0 ∷", ("sigprocmask_block", 2): r"at_most 2 0\b",
+         ("kevent_change", 3): r"has_command 3 \(0 ∷", ("kevent_change", 5): r"has_command 3 \(0 ∷ 0 ∷ 0 ∷"}
 LEVELS = {"ip": "IPPROTO_IP", "ipv6": "IPPROTO_IPV6"}
 OPTIONS = {
     "reuseaddr": "SO_REUSEADDR", "broadcast": "SO_BROADCAST", "nosigpipe": "SO_NOSIGPIPE", "error": "SO_ERROR",
@@ -30,7 +34,7 @@ def numbers_of(name):
     level = "IPPROTO_TCP" if option == "nodelay" else LEVELS.get(option.split("_")[0], "SOL_SOCKET")
     return [level, OPTIONS[option]]
 
-text = subprocess.run([antt, "nf", "--whole", "src/Calls.antt", "rows"], capture_output=True, text=True)
+text = subprocess.run([antt, "nf", "--whole", "src/Calls.antt", "every_row"], capture_output=True, text=True)
 if text.returncode: sys.exit(text.stdout + text.stderr)
 rows = re.split(r"record \{\s*name\s*=\s*", " ".join(text.stdout.split()))[1:]
 checks = []; seen = []
@@ -50,6 +54,9 @@ for row in rows:
         kind = re.sub(r"\b(?:\w+\.)+(?=\w)", "", kind); word = kind.split()[0]
         # C has no `const` for this one's request, which the manual says is only read.
         if (symbol, i) == ("getattrlistbulk", 1): word = "output"
+        if (name, i) in NULLS:
+            word = "null"
+            if not re.search(NULLS[name, i], row.split("test")[-1]): checks.append(f'static_assert(false, "{name}: a null pointer that its test lets be another");')
         size = re.search(r"fixed (\d+)", kind); size = size[1] if size else "0"
         item = re.search(r"items \d+ (\d+)", kind); item = item[1] if item else "0"
         checks.append(f'static_assert(fits<Function<decltype({symbol})>::at<{i}>>(Kind::{word}, {size}, {item}), "{name}: argument {i}");')
@@ -65,7 +72,10 @@ if len(seen) < 60: sys.exit(f"read only {len(seen)} rows")
 source = r'''
 #include <tuple>
 #include <type_traits>
+#include <copyfile.h>
 #include <fcntl.h>
+#include <libproc.h>
+#include <signal.h>
 #include <poll.h>
 #include <time.h>
 #include <unistd.h>
@@ -93,10 +103,14 @@ template <class R, class... A> struct Function<R(A..., ...)> {
   template <int i> using at = std::tuple_element_t<i, std::tuple<A...>>;
 };
 template <class R, class... A> struct Function<R(A...) noexcept> : Function<R(A...)> {};
-enum class Kind { narrow, wide, path, input, output, updated };
-template <class T> constexpr int size_of() { if constexpr (std::is_void_v<T>) return 0; else return sizeof(T); }
+enum class Kind { narrow, wide, path, input, output, updated, null };
+// 0 for `void`, and for a struct that the headers don't define, as `copyfile_state_t` points to.
+template <class T, class = void> struct Size { static constexpr int value = 0; };
+template <class T> struct Size<T, std::void_t<decltype(sizeof(T))>> { static constexpr int value = sizeof(T); };
+template <class T> constexpr int size_of() { return Size<T>::value; }
 // A void * or char * says nothing of a size, and `utimensat` and `pipe` take two of what they name.
 template <class T> constexpr bool fits(Kind kind, int size, int item) {
+  if (kind == Kind::null) return std::is_pointer_v<T>;
   if constexpr (std::is_pointer_v<T>) {
     using To = std::remove_pointer_t<T>; constexpr bool fixed = std::is_const_v<To>; constexpr int own = size_of<std::remove_cv_t<To>>();
     if (kind == Kind::path) return fixed && own == 1;
@@ -114,6 +128,13 @@ static_assert((O_ACCMODE | O_NONBLOCK | O_APPEND | O_SYNC | O_NOFOLLOW | O_CREAT
 static_assert((MSG_PEEK | MSG_WAITALL | MSG_DONTWAIT) == 0xc2 && (MSG_DONTWAIT | MSG_NOSIGNAL) == 0x80080);
 static_assert((LOCK_SH | LOCK_EX | LOCK_NB | LOCK_UN) == 15 && (RENAME_SWAP | RENAME_EXCL) == 6);
 static_assert(AF_UNIX == 1 && AF_INET == 2 && AF_INET6 == 30 && SOCK_STREAM == 1 && SOCK_DGRAM == 2 && IPPROTO_UDP == 17);
+#include <cstddef>
+// `Messages` reads these as Linux's, which they share but for their sizes.
+static_assert(sizeof(struct msghdr) == 48 && offsetof(struct msghdr, msg_namelen) == 8 && offsetof(struct msghdr, msg_iov) == 16
+    && offsetof(struct msghdr, msg_iovlen) == 24 && sizeof(((struct msghdr *)0)->msg_iovlen) == 4
+    && offsetof(struct msghdr, msg_control) == 32 && offsetof(struct msghdr, msg_controllen) == 40
+    && sizeof(((struct msghdr *)0)->msg_controllen) == 4 && offsetof(struct msghdr, msg_flags) == 44 && sizeof(struct iovec) == 16);
+static_assert(sizeof(sigset_t) == 4 && SIG_BLOCK == 1 && COPYFILE_DATA == 8 && PROC_PIDPATHINFO_MAXSIZE == 4096);
 static_assert(sizeof(struct stat) == 144 && sizeof(struct termios) == 72 && sizeof(sockaddr_storage) == 128 && PATH_MAX == 1024);
 '''
 with tempfile.TemporaryDirectory() as folder:

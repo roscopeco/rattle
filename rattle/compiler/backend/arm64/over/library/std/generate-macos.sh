@@ -5,7 +5,9 @@
 # Writes src/os/macos.rt and its proofs from the table of macOS's signatures. It needs antt on the PATH, and runs with
 # the bash and tools that macOS has. `generate-linux.sh` does the same for Linux, and this is that script, for macOS.
 set -euo pipefail
-cd "$(dirname "$0")"
+# Run it as the laid tree's (`layer.py`), whose logic it reads. It writes into `over/`, beside its own file.
+out=$(dirname "$(realpath "$0")"); cd "$(dirname "$0")"
+[ "$(pwd -P)" != "$out" ] || { echo "run the laid tree's $(basename "$0"), which layer.py makes" >&2; exit 1; }
 
 signatures=$(cd ../../logic/macos/signatures && pwd -P) project=$(mktemp -d)
 trap 'rm -r "$project"' EXIT
@@ -167,7 +169,7 @@ add_size() {
 }
 
 # Only these take an empty slice. Given one, getxattr would answer with a size that it didn't fill.
-if_empty() { case $call in read | write | pread64 | pwrite64 | sendto | recvfrom*) echo empty ;; esac; }
+if_empty() { case $call in read | write | pread | pwrite | sendto | recvfrom*) echo empty ;; esac; }
 
 # add_items ROLE ARGUMENT SIZE BYTES [NULLABLE]: a slice of a fixed size, or of a number of items.
 add_items() {
@@ -335,7 +337,8 @@ along() {
     [[ $2 != *${names[index]}* ]] || binders+="let ${names[index]} = $value in "
   done
   term=${term//None/none}
-  echo "(λ i. $binders${term//⊤/Unit {0\}})"
+  local unit='Unit {0}'  # bash 3.2 would keep a backslash before the brace
+  echo "(λ i. $binders${term//⊤/$unit})"
 }
 
 prove_case() {
@@ -506,8 +509,8 @@ done <<< "$calls"
 
 # write FILE HEAD TEXT: the file, as this script has it.
 write() {
-  mkdir -p "$(dirname "$1")"
-  printf '%s%s\n' "$2" "$3" > "$1"
+  mkdir -p "$(dirname "$out/$1")"
+  printf '%s%s\n' "$2" "$3" > "$out/$1"
 }
 
 source_head=$(cat << 'END'
@@ -517,10 +520,35 @@ source_head=$(cat << 'END'
 //! arguments in the order of the table in `logic/macos/calls`, and returns its answer. An answer from -4095 to -1 is
 //! minus an error's number, as macOS numbers them. Any call may wait forever.
 //!
-//! A slice stands for a pointer, as in `os::linux`, whose notes hold here too. `may_pass` is the test of the row in
-//! `logic/macos/calls`: an open needs `O_NOCTTY`, and a command of `fcntl` or `ioctl` has its own name here.
+//! A slice stands for a pointer. If its length is among the request's numbers, as in `read`, it stands for that
+//! size too. `None` is a null pointer, whose number of items has to be 0; macOS may answer it with `EFAULT`. A slice
+//! can't be empty, but for the data that `read`, `write` and the like move. A string ends with its only zero, and a
+//! negative number is passed wrapped. A socket's option is read into 128 bytes, and the last buffer starts as that
+//! size, which macOS replaces with the number of bytes that it filled.
 //!
-//! A call that closes a descriptor is `unsafe`, since something else may own it.
+//! `may_pass` is the test of the row in `logic/macos/calls`: an open needs `O_NOCTTY`, and a command of `fcntl` or
+//! `ioctl` has its own name here.
+//!
+//! The clauses named `io` are a second contract, for a caller that says which calls its program makes.
+//!
+//! A call that closes a descriptor is `unsafe`, since something else may own it. Nothing here protects a `File`'s
+//! descriptor, or 0 to 2. A claim whose `always io` includes `AreFiles` allows no raw `close`.
+
+pub mod fs;
+
+/// Ends the process with this status, and runs nothing first, as `_exit` does in C.
+/// Only unconfined code can call this.
+#[partial]
+#[unconfined]
+pub fn exit(status: u8) -> !
+    panics_only_if { ⊥ }
+{
+    unsafe { raw_exit(status) };
+    crate::intrinsics::abort()
+}
+
+#[system_call = "exit"]
+unsafe fn raw_exit(status: u8) -> isize;
 
 // generate-macos.sh wrote the rest of this file.
 END
@@ -608,19 +636,19 @@ from std.Option use none, some
 from std.Path use refl, transport, transport⁻¹, ◌≡◌
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
-  pub os-linux-exit_group-by_hand : goals.os-linux-exit_group
-  os-linux-exit_group-by_hand G B x uses _ granted =
-      let fact = fact_among G B.callees goals.os-linux-exit_group-uses uses in
+  pub os-macos-exit-by_hand : goals.os-macos-exit
+  os-macos-exit-by_hand G B x uses _ granted =
+      let fact = fact_among G B.callees goals.os-macos-exit-uses uses in
       let instance builtins = G.runtime.builtins in
       let instance calls = host_calls (fact (of_the_host 6 SupportsSystemCalls) refl) in
-      implementing_plain src.os-linux-exit_group [] contracts.os-linux-exit_group-contract none B x
-        (known_by G B.callees goals.os-linux-exit_group-uses uses) refl refl
+      implementing_plain src.os-macos-exit [] contracts.os-macos-exit-contract none B x
+        (known_by G B.callees goals.os-macos-exit-uses uses) refl refl
         λ no_limit (a, _) τ t _ suits. do
           let instance unlimited = no_limit
           let instance calm = entered B t suits
           typed ← typing 0 refl
           rewriting 0 refl (u8_is typed)
-          let can = fact (makes_system_call "exit_group" (named "exit_group")) refl
+          let can = fact (makes_system_call "exit" (named "exit")) refl
           _ ← performing [] "after" refl (by_intrinsic refl) (
               exit_rule can _ ⦃allowed = may_call_system B.wanted _ _⦄ with_no_spec
                 (granted.calls _ refl) itself (exits_freely _ granted refl))
@@ -639,6 +667,7 @@ mod raw {${declarations#?}
 // These take a kind of parameter that has no wrapper here: $(joined ', ' ${skipped[@]+"${skipped[@]}"}).}"
 write proofs/System/Macos/Wrappers.antt "$proofs_head" "
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where$proofs"
+cd "$out"
 names=$(grep -oE '^ *pub [A-Za-z0-9_-]+-by_hand' proofs/System/Macos/Wrappers.antt | sed -E 's/^ *pub //')
 python3 - proofs/Lib.antt "$(joined ', ' $names)" << 'END'
 import re, sys

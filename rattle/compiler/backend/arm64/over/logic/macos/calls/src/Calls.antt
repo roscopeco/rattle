@@ -11,7 +11,7 @@ from Prim.Native.String use String
 from RattleCallTable.Linux.External.Signature use Extent, Result
 from RattleLinux.Translation use Kind, poll_entries, size_of_room
 from std.Bool use false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
 -- Which numbers a call may have. Any other is undefined.
@@ -149,6 +149,7 @@ rows = [
   simple "symlinkat" Result.zero [ path, int, path ],
   simple "readlinkat" Result.wide [ int, path, fills 3, long ],
   simple "fchdir" Result.zero [ int ],
+  simple "chdir" Result.zero [ path ],
   -- The result counts entries, and not bytes.
   simple "getattrlistbulk" Result.small [ int, takes_struct 24, gives 3, long, long ],
   -- Descriptors
@@ -162,10 +163,17 @@ rows = [
   device "ioctl_tiocgeta" 0x4048_7413 Result.zero [ gives_struct 72 ],
   device "ioctl_fionbio" 0x8004_667e Result.zero [ takes_struct 4 ],
   simple "pipe" Result.zero [ gives_struct 8 ],
+  -- `COPYFILE_DATA` with no state, which copies the data from the first file's position on.
+  record (is "fcopyfile_data" Result.zero [ int, int, long, int ] (Test.has_command 2 [ 0, 8 ])) {
+    symbol = "fcopyfile";
+  },
   is "poll" Result.small [ Kind.updated (Extent.items 1 8) poll_entries, int, int ] (Test.at_most 0 1024),
   simple "kqueue" Result.small [],
   simple "kevent" Result.small [ int, Kind.input (Extent.items 2 32) false, int,
       Kind.output (Extent.items 4 32) true, int, takes_struct 16 ],
+  -- Changes alone, with no list of events and no timeout. It answers -1 at the first change that fails.
+  record (is "kevent_change" Result.zero [ int, Kind.input (Extent.items 2 32) false, int, long, int, long ] (
+      Test.has_command 3 [ 0, 0, 0 ])) { symbol = "kevent" },
   -- Sockets
   is "socket" Result.small [ int, int, int ] Test.plain_socket,
   is "socketpair" Result.zero [ int, int, int, gives_struct 8 ] Test.plain_socket,
@@ -210,4 +218,25 @@ rows = [
   simple "getpid" Result.small [],
   simple "getuid" Result.unsigned [],
   is "sysconf" Result.wide [ int ] (Test.has_command 0 [ 58 ]),
+  -- The path of a process's executable. It answers 0 if it fails.
+  simple "proc_pidpath" Result.small [ int, fills 2, int ],
+  -- `SIG_BLOCK`, with no old set. macOS's `sigset_t` is 32 bits.
+  record (is "sigprocmask_block" Result.zero [ int, takes_struct 4, long ] (
+      Test.both (Test.has_command 0 [ 1 ]) (Test.at_most 2 0))) { symbol = "sigprocmask" },
 ]
+
+-- These take a list of buffers or a message's header, and `SystemCalls` says what they mean. They are here for their
+-- slots, and for `tests/headers.py`. A `struct iovec` is 16 bytes, and macOS's `struct msghdr` 48.
+abbrev pub listing : List Row
+listing = [
+  simple "readv" Result.wide [ int, Kind.input (Extent.items 2 16) false, int ],
+  simple "writev" Result.wide [ int, Kind.input (Extent.items 2 16) false, int ],
+  simple "preadv" Result.wide [ int, Kind.input (Extent.items 2 16) false, int, long ],
+  simple "pwritev" Result.wide [ int, Kind.input (Extent.items 2 16) false, int, long ],
+  simple "sendmsg" Result.wide [ int, takes_struct 48, int ],
+  simple "recvmsg" Result.wide [ int, Kind.output (Extent.fixed 48) false, int ],
+]
+
+-- Every function that a program may call, but `report` and `exit`, which the runtime makes itself.
+abbrev pub every_row : List Row
+every_row = rows ++ listing

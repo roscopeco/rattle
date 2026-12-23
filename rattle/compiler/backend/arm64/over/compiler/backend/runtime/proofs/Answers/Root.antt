@@ -17,7 +17,7 @@ from Rattle.runtime.specs.Macos use routine_for, slots_fit
 from native.List use get_or, length
 from Rattle.runtime.specs.Object use HasIfWanted, wanted_by
 from Rattle.runtime.types use macos-Answer as Answer
-from RattleMacos.Calls use rows
+from RattleMacos.Calls use every_row
 from RattleIntegers.Integer use pos
 from RattleLemmas.Proofs.Rules use bounds as rules, elements
 from RattleLemmas.Widths use to_ℤ, w32
@@ -26,8 +26,8 @@ from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ◌≡◌
 
-pub names_of-loop-call-preserved : goal.names_of-loop-call-preserved-goal
-names_of-loop-call-preserved known =
+pub system_call_names-loop-call-preserved : goal.system_call_names-loop-call-preserved-goal
+system_call_names-loop-call-preserved known =
     let call-loop = known.loop-call.invariant in
     let call-steps : known.loop-call.call-iterator ≡ known.in-Some.field-0.now
           ∷ known.borrow-next.new =
@@ -74,7 +74,7 @@ system_calls-returns known =
       (rw known.in-None.is at known.next.ensures.value.lower).0 in
     let call-test = loops.counted_ended call-loop call-same call-steps in
     all_alike (HasIfWanted (wanted_by known.args.wanted.now) known.loop-call.definitions)
-      (λ call. (call.0.now, call.1, call.2, call.3)) routine_for known.args.calls.now rows known.requires.table
+      (λ call. (call.0.now, call.1, call.2, call.3)) routine_for known.args.calls.now every_row known.requires.table
       λ k default inside. call-holds k default (omega only (inside, call-test))
 
 slot_fits : {A B C : Type 0} (calls : List (A × ℕ × B × C)) (k : ℕ) (other : A × ℕ × B × C)

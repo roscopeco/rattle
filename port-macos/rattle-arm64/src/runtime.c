@@ -174,6 +174,13 @@ void *rattle_remap_pages(void *p, uint64_t size, uint64_t new_size) { (void)p; (
 
 // ---- System calls
 
+#ifdef RATTLE_MACOS_CALLS
+// The std of the arm64 compiler makes macOS's own calls, which `runtime-macos.c` passes on as they are.
+#define CALL(name, ...) int64_t rattle_sys_##name(__VA_ARGS__)
+#define ANSWER(x) do { int64_t r = (int64_t)(x); return r == -1 ? -errno : r; } while (0)
+#include "calls-macos.inc"
+#else
+
 static int linux_error(int own) {
     // Up to ERANGE, the numbers agree but for EDEADLK.
     static const int others[][2] = {{EDEADLK, 35}, {EAGAIN, 11}, {EINPROGRESS, 115}, {EALREADY, 114}, {ENOTSOCK, 88}, {EDESTADDRREQ, 89},
@@ -603,3 +610,4 @@ CALL(getsockopt_ipv6_multicast_loop, int64_t fd, int64_t level, int64_t number, 
 CALL(getsockopt_ipv6_v6only, int64_t fd, int64_t level, int64_t number, void *to, uint32_t *room) { return get_option(fd, level, number, to, room); }
 CALL(getsockopt_type, int64_t fd, int64_t level, int64_t number, void *to, uint32_t *room) { return get_option(fd, level, number, to, room); }
 CALL(getsockopt_error, int64_t fd, int64_t level, int64_t number, void *to, uint32_t *room) { return get_option(fd, level, number, to, room); }
+#endif

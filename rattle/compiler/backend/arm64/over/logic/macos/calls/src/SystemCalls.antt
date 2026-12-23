@@ -10,6 +10,7 @@ from RattleLinux.SystemCalls use exit_group, has_flag, report, starts_with
 from RattleLinux.Translation use call_with
 from RattleLinux.Vectored use at_cursor, at_offset, vectored
 from RattleMacos.Calls use Row, Test, rows
+from RattleLinux.Messages use message
 from native.Bool use eqb, leb
 from native.List use drop, get_or
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
@@ -64,8 +65,21 @@ abbrev pub find_row : (name : String) → List Row → Option SystemCall
 find_row _ [] = none
 find_row name (row ∷ rest) = cond (same_name row.name name) (some (meaning row)) (find_row name rest)
 
+abbrev pub sending_flags : (flags : ℕ) → Bool
+sending_flags = has_only_the_bits 0x8_0080
+
+abbrev pub receiving_flags : (flags : ℕ) → Bool
+receiving_flags = has_only_the_bits 0xc2
+
 -- A panic's message, which goes to the standard error as `write` would send it; those whose buffers are in a list;
--- and the one that never returns.
+-- the one that never returns; and messages on a socket. Sending takes `MSG_DONTWAIT` and `MSG_NOSIGNAL`, and
+-- receiving `MSG_PEEK`, `MSG_WAITALL` and `MSG_DONTWAIT`.
+--
+-- A message's header is Linux's, which macOS's 48-byte `struct msghdr` lies in: the same fields at the same offsets.
+-- macOS's list's length and control data's size are 32 bits, with 4 bytes after each, where its flags are after
+-- the second. Linux's reads each of those as 64 bits, so it is only ever stricter: the control data's word has to
+-- be 0, and a length that doesn't fit in 32 bits is more than 1024, which it refuses. It loads 56 bytes, and lets
+-- `recvmsg` write the 4 after macOS's 48, which macOS reads none of and doesn't write.
 abbrev pub macos_calls : (name : String) → Option SystemCall
 macos_calls name =
     cond (same_name name "report") (some report) (
@@ -73,7 +87,10 @@ macos_calls name =
       (cond (same_name name "writev") (some (vectored false at_cursor))
         (cond (same_name name "preadv") (some (vectored true at_offset))
           (cond (same_name name "pwritev") (some (vectored false at_offset))
-            (cond (same_name name "exit") (some exit_group) (find_row name rows))))))
+            (cond (same_name name "exit") (some exit_group) (
+              cond (same_name name "sendmsg") (some (message false sending_flags)) (
+                cond (same_name name "recvmsg") (some (message true receiving_flags))
+                  (find_row name rows))))))))
 
 -- The test of the row that has this name, for `RattleMacosSignatures`.
 abbrev pub row_test : (name : String) → (argument : ℕ → ℕ) → Bool

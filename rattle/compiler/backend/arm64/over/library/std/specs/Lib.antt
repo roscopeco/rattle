@@ -119,7 +119,6 @@ pub from Rattle.std.specs.Lemmas.Shapes use
     lang-rust-collections-btree_set-BTreeSet-first_value, string-String-first_value
 pub use Rattle.std.specs.Collections.Linked as linked
 pub use Rattle.std.specs.Collections.Linked.Owning as linked_owning
-pub use Rattle.std.specs.System.Linux as linux
 pub use Rattle.std.specs.System.Macos as macos
 pub from Rattle.std.specs.Owners.Lives use Count, Sharing, of_owners
 pub use Rattle.std.specs.System.Messages as messages

@@ -9,8 +9,8 @@ use Rattle.runtime.crate.given {𝓁} as goal
 from Rattle.runtime.specs.Lemmas.Lists use AllBefore
 from Rattle.runtime.specs.Object use HasIfWanted, wanted_by
 
-abbrev pub names_of : goal.names_of-given {0}
-names_of = record {
+abbrev pub system_call_names : goal.system_call_names-given {0}
+system_call_names = record {
   loop-call = λ now. loops.Counted now.call-iterator-initial now.call-iterator λ call-index. Unit;
 }
 

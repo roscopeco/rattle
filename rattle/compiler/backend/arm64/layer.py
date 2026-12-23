@@ -6,6 +6,7 @@
 in `rattle/`, or beside upstream's, and `over/absent` names those that the arm64 compiler doesn't have.
 FOLDER/rattle is then a whole tree of sources, with what else a build or a proof reads beside it."""
 import os, subprocess, sys
+import logic
 here = os.path.dirname(os.path.realpath(__file__))
 repo = os.path.realpath(f"{here}/../../../..")
 over = f"{here}/over"
@@ -18,18 +19,24 @@ def files(folder, skipping=()):
 def wanted():
     absent = set(open(f"{over}/absent").read().split())
     links = {f"rattle/compiler/{f}": f"{repo}/rattle/compiler/{f}" for f in files(f"{repo}/rattle/compiler", (over,))}
-    for f in absent: del links[f"rattle/{f}"]  # upstream's own, or this fails
     for f in files(over):
         if f != "absent": links[f"rattle/{f}"] = f"{over}/{f}"
     # A folder with nothing under `over/` is one link, and any other has a link for each of its files.
     for name in ("library", "logic", "tests"):
         if not os.path.isdir(f"{over}/{name}"): links[f"rattle/{name}"] = f"{repo}/rattle/{name}"; continue
         for f in files(f"{repo}/rattle/{name}"): links.setdefault(f"rattle/{name}/{f}", f"{repo}/rattle/{name}/{f}")
+    for f in absent:  # upstream's own, or this fails
+        assert links[f"rattle/{f}"].startswith(f"{repo}/rattle/"), f; del links[f"rattle/{f}"]
     links["rattle/compiler/cli/src/launcher.hex"] = make_launcher()
-    links["rattle/build"] = f"{repo}/port-macos/seed/generated/build"
+    # What Rattle's own build generates, but for the hashes of the logic, which are of this tree's.
+    for f in files(f"{repo}/port-macos/seed/generated/build"):
+        links[f"rattle/build/{f}"] = f"{repo}/port-macos/seed/generated/build/{f}"
+    links[f"rattle/{HASHES}"] = f"{repo}/port-macos/build/logic-hashes.rt"
     links["rattle/antt"] = f"{repo}/rattle/antt"  # where a project file looks for the library of antt
     links["antt"] = f"{repo}/antt"; links["x86-model"] = f"{repo}/x86-model"
     return links
+
+HASHES = "build/compiler/proving/logic-hashes/src/lib.rt"
 
 def make_launcher():
     """The compiler puts this in each executable. Making it takes a C compiler, so a compiler that is built has it."""
@@ -54,6 +61,9 @@ def lay_out(to=f"{repo}/port-macos/build/arm64"):
             else: sys.exit(f"{path} is not a link, and is not from here")
     for rel, target in links.items():
         os.makedirs(os.path.dirname(f"{to}/{rel}"), exist_ok=True); os.symlink(target, f"{to}/{rel}")
+    # Written only when it differs, as the links are.
+    hashes = logic.built(f"{to}/rattle"); at = os.path.realpath(f"{to}/rattle/{HASHES}")
+    if not os.path.exists(at) or open(at).read() != hashes: open(at, "w").write(hashes)
     return f"{to}/rattle"
 
 if __name__ == "__main__": print(lay_out(*map(os.path.abspath, sys.argv[1:2])))
