@@ -17,7 +17,7 @@ use files::Disk;
 use hosted::{Boundary, Image};
 use link_versions::Versions;
 use mir_library::{Foreign, Layouts};
-use object::{Contents, Declaration, Definition, Field, Object};
+use object::{Batch, Contents, Declaration, Definition, Field, Object};
 use pool::Pool;
 use resolve::Interface;
 use std::collections::HashMap;
@@ -329,7 +329,23 @@ fn with_branch_stubs(objects: Vec<Object>, pool: &Pool) -> (Vec<Object>, bool) {
     if code_bytes(&objects) < (1 << 27) - (1 << 20) {
         return (objects, false);
     }
-    let stubbed = link::stubs::added(&objects, pool);
+    let mut stubbed = Vec::new();
+    for object in &objects {
+        let mut batches = Vec::new();
+        for batch in object.batches() {
+            let mut definitions = Vec::new();
+            for definition in batch.definitions() {
+                let contents = match definition.contents() {
+                    Contents::Code(code) => Contents::Code(code.with_a64_stubs()),
+                    other => other.clone(),
+                };
+                definitions.push(Definition::new(definition.declaration().clone(), contents));
+            }
+            batches.push(Batch::new(definitions));
+        }
+        stubbed.push(Object::from_batches(batches, object.imports().to_vec()));
+    }
+    let _ = pool;
     std::mem::forget(objects);
     let has_stubs = !has_branches(&stubbed);
     (stubbed, has_stubs)

@@ -6,15 +6,16 @@
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.base.specs.Text use Bytes
 from Rattle.object.specs.Code use Code, field_value, is_close, is_near, relocate, width
-from Rattle.object.specs.Stubs use jump_end, or_stub, stub, suits_stub, way_back
+from Rattle.object.specs.Stubs use jump_end, or_stub, stub, way_back
 from Rattle.object.types use
+    Address, Near,
     FarHigh, FarLow, relocation-Field as Field, relocation-Relocation as Relocation,
     symbol-Symbol as Symbol
 from RattleLemmas.Quantifiers use All
 from RattleLemmas.Tests use if◌then◌else◌
 from native.Bool use ltb
 from native.List use get_or, length
-from std.Bool use false, true
+from std.Bool use Bool, false, true
 from std.List use map
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -47,11 +48,17 @@ linked_stub field start place target =
     stub field (field_value FarLow (start + 3) target) (field_value FarHigh (start + 17) target)
       (way_back start place)
 
+-- Which fields of arm64's code may go through a stub: not x86's near ones.
+abbrev pub a64_suits_stub : Field → Bool
+a64_suits_stub Near = false
+a64_suits_stub (Address _) = false
+a64_suits_stub _ = true
+
 -- The field at `place` jumps this far, to its stub.
 pub record HasStub (text : Text) (field : Field) (place gap target : ℕ) : Type 0 where
   pub is_far : is_close (place + width field) target ≡ false
   pub is_short : gap + 32 < 2 ^ 31
-  pub suits : suits_stub field ≡ true
+  pub suits : a64_suits_stub field ≡ true
   pub has_text :
       let start = place + jump_end field + gap in
       HasText text start (linked_stub field start place target)

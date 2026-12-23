@@ -28,8 +28,6 @@ through-far : (gap : Option ℕ) (field : Field) → is_near field ≡ false →
 through-far none _ _ = refl
 through-far (some _) Near never = absurd (cc only never)
 through-far (some _) (Address _) never = absurd (cc only never)
-through-far (some _) Call never = absurd (cc only never)
-through-far (some _) Jump never = absurd (cc only never)
 through-far (some _) _ _ = refl
 
 mod _ (detours : Detours) (base : ℕ) where

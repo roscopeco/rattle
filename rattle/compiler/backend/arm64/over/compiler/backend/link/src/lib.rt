@@ -29,7 +29,7 @@ mod recent;
 mod references;
 mod relink;
 mod section;
-pub mod stubs;
+mod stubs;
 
 use base::Name;
 use layout::Layout;
