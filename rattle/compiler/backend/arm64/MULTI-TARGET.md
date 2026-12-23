@@ -41,6 +41,19 @@ Each phase leaves both targets building and proved, as far as each was before it
 
 `over/` shrinks as each area moves; when it is empty, `layer.py` goes.
 
+## What turned up
+
+- **The backend's proofs assume `x86_64`.** 237 places in them rewrite a program's target to `x86_64` and compute
+  its layouts with that. The arm64 generator rests on the same proofs, so arm64's programs say `x86_64` too, and
+  claim its 4 KiB pages, which macOS doesn't have: it maps and unmaps 16 KiB at a time. `aarch64_macos` is in the
+  logic, laid out as `x86_64` is, with 16 KiB pages. Moving arm64 to it means stating those 237 for what a target
+  lays out, not for `x86_64` itself. That goes with the process theorem, where pages matter.
+- **So a system is apart from a target.** `ThisTarget` gets a system, Linux or macOS, beside its target, and the
+  prelude takes a call's signature from that system's table. A processor and a system are two things anyway.
+- **Specs and proofs can't use `cfg`.** A spec names the functions that it covers, and a target's build leaves some
+  out. So a crate's `specs/` and `proofs/` have a folder for each target beside what all share, `targets/NAME/`,
+  and a build for a target reads only its own.
+
 ## Done
 
 - **The choice, in the compiler.** `BuildTarget::Arm64Macos`, named `aarch64-macos`; `--target`; `cfg`'s `target_arch`,

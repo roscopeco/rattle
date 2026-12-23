@@ -11,5 +11,5 @@ library=(); while read -r crate root needs; do needs=${needs% }
   case " core os access global alloc heap std " in *" $crate "*) library+=("$crate=$root${needs:+,${needs// /,}}");; esac
 done < seed/crates.txt
 cd build/arm64/rattle
-exec ../../rattle-a64 build --unproved $level --library-crates core,os,access,global,alloc,heap,std --crate-name "$name" --output "$out" \
+exec ../../rattle-a64 build --unproved --target aarch64-macos $level --library-crates core,os,access,global,alloc,heap,std --crate-name "$name" --output "$out" \
   "${library[@]}" "$name=$file,core,std,alloc,os,access,heap,global"

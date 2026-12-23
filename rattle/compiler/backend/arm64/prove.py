@@ -69,7 +69,7 @@ def antt(opt,n,which):
                     r+=['--antt',f'{key}={os.path.relpath(full,tree)}']
     return r
 def run(name,st,args,o):
-    t=time.time(); r=subprocess.run([R,st,'--library-crates',lib,'--crate-name',name,'--output',o,*args],cwd=tree,capture_output=True,text=True)
+    t=time.time(); r=subprocess.run([R,st,'--target',logic.TARGET,'--library-crates',lib,'--crate-name',name,'--output',o,*args],cwd=tree,capture_output=True,text=True)
     print(f'{name} {st} exit {r.returncode} {time.time()-t:.0f}s',flush=True)
     if r.returncode or r.stderr: open(f'{o}.log','w').write(r.stdout+r.stderr); print((r.stdout+r.stderr)[:int(os.environ.get("SHOW","1500"))],flush=True)
     return r.returncode

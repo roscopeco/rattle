@@ -21,9 +21,10 @@ def wanted():
     links = {f"rattle/compiler/{f}": f"{repo}/rattle/compiler/{f}" for f in files(f"{repo}/rattle/compiler", (over,))}
     for f in files(over):
         if f != "absent": links[f"rattle/{f}"] = f"{over}/{f}"
-    # A folder with nothing under `over/` is one link, and any other has a link for each of its files.
+    # `tests` is one link. `library` and `logic` have a link for each file, since their projects reach what the build
+    # generates, which only this tree has, by relative paths.
     for name in ("library", "logic", "tests"):
-        if not os.path.isdir(f"{over}/{name}"): links[f"rattle/{name}"] = f"{repo}/rattle/{name}"; continue
+        if name == "tests" and not os.path.isdir(f"{over}/{name}"): links[f"rattle/{name}"] = f"{repo}/rattle/{name}"; continue
         for f in files(f"{repo}/rattle/{name}"): links.setdefault(f"rattle/{name}/{f}", f"{repo}/rattle/{name}/{f}")
     for f in absent:  # upstream's own, or this fails
         assert links[f"rattle/{f}"].startswith(f"{repo}/rattle/"), f; del links[f"rattle/{f}"]
