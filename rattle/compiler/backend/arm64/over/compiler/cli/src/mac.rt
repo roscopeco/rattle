@@ -32,16 +32,15 @@ pub fn executable(program: &[u8], name: &str) -> Option<Vec<u8>> {
         next = part.address.checked_add(in_pages(part.size.max(1))?)?;
     }
     let entry = u64_at(program, 24)?.checked_sub(start)?;
-    let bytes = |part: &Part| program.get(part.offset as usize..(part.offset + part.stored) as usize);
     let image = Image {
-        constants: Segment { bytes: bytes(&parts[0])?, size: parts[0].size },
-        code: Segment { bytes: bytes(&parts[1])?, size: parts[1].size },
-        variables: Segment { bytes: bytes(&parts[2])?, size: parts[2].size },
+        constants: Segment { bytes: bytes_of(program, parts[0])?, size: parts[0].size },
+        code: Segment { bytes: bytes_of(program, parts[1])?, size: parts[1].size },
+        variables: Segment { bytes: bytes_of(program, parts[2])?, size: parts[2].size },
         entry,
         imports: runtime::MACOS_IMPORTS,
         name,
     };
-    macho::write(&image, sha256::hash)
+    macho::write(&image)
 }
 
 #[derive(Clone, Copy)]
@@ -50,6 +49,13 @@ struct Part {
     address: u64,
     stored: u64,
     size: u64,
+}
+
+/// What the file holds of a segment, if it has all of it.
+fn bytes_of(program: &[u8], part: Part) -> Option<&[u8]> {
+    let start = usize::try_from(part.offset).ok()?;
+    let end = start.checked_add(usize::try_from(part.stored).ok()?)?;
+    program.get(start..end)
 }
 
 fn in_pages(n: u64) -> Option<u64> {
@@ -62,29 +68,32 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
-    Some(u32_at(bytes, at)? as u64 | (u32_at(bytes, at + 4)? as u64) << 32)
+    Some(u32_at(bytes, at)? as u64 | (u32_at(bytes, at.checked_add(4)?)? as u64) << 32)
 }
 
 /// The segments that are loaded: constants, code and variables.
-fn parts_of(program: &[u8]) -> Option<Vec<Part>> {
-    let table = u64_at(program, 32)? as usize;
+fn parts_of(program: &[u8]) -> Option<[Part; 3]> {
+    let table = usize::try_from(u64_at(program, 32)?).ok()?;
     let count = u32_at(program, 56)? as usize % 0x10000;
     let mut parts = Vec::new();
     for k in 0..count {
-        let at = table.checked_add(k * 56)?;
+        let at = table.checked_add(k.checked_mul(56)?)?;
         if u32_at(program, at)? != 1 {
             continue;
         }
         let part = Part {
-            offset: u64_at(program, at + 8)?,
-            address: u64_at(program, at + 16)?,
-            stored: u64_at(program, at + 32)?,
-            size: u64_at(program, at + 40)?,
+            offset: u64_at(program, at.checked_add(8)?)?,
+            address: u64_at(program, at.checked_add(16)?)?,
+            stored: u64_at(program, at.checked_add(32)?)?,
+            size: u64_at(program, at.checked_add(40)?)?,
         };
         if part.offset % macho::PAGE != 0 || part.address % macho::PAGE != 0 || part.stored > part.size {
             return None;
         }
         parts.push(part);
     }
-    if parts.len() == 3 { Some(parts) } else { None }
+    match parts.as_slice() {
+        [a, b, c] => Some([*a, *b, *c]),
+        _ => None,
+    }
 }

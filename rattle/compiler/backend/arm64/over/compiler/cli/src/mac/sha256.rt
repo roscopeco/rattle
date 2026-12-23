@@ -13,11 +13,11 @@ const K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-fn add_block(state: &mut [u32; 8], block: &[u8]) {
+fn add_block(state: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
     for t in 0..16 {
-        let b = |k: usize| block[4 * t + k] as u32;
-        w[t] = b(0) << 24 | b(1) << 16 | b(2) << 8 | b(3);
+        let at = 4 * t;
+        w[t] = (block[at] as u32) << 24 | (block[at + 1] as u32) << 16 | (block[at + 2] as u32) << 8 | block[at + 3] as u32;
     }
     for t in 16..64 {
         let (x, y) = (w[t - 15], w[t - 2]);
@@ -51,23 +51,32 @@ pub fn hash(bytes: &[u8]) -> [u8; 32] {
         0x5be0cd19u32,
     ];
     let whole = bytes.len() / 64 * 64;
-    for block in bytes[..whole].chunks(64) {
-        add_block(&mut state, block);
+    let (blocks, rest) = bytes.split_at(whole);
+    for block in blocks.chunks_exact(64) {
+        if let Some(block) = block.first_chunk::<64>() {
+            add_block(&mut state, block);
+        }
     }
 
-    // The rest, a one, zeros, and how many bits there were.
-    let mut last = bytes[whole..].to_vec();
+    // The rest, a one, zeros, and how many bits there were, modulo 2^64 as FIPS 180-4 counts them.
+    let mut last = rest.to_vec();
     last.push(0x80);
     let size = if last.len() > 56 { 128 } else { 64 };
     last.resize(size - 8, 0);
-    last.extend_from_slice(&(bytes.len() as u64 * 8).to_be_bytes());
-    for block in last.chunks(64) {
-        add_block(&mut state, block);
+    last.extend_from_slice(&(bytes.len() as u64).wrapping_mul(8).to_be_bytes());
+    for block in last.chunks_exact(64) {
+        if let Some(block) = block.first_chunk::<64>() {
+            add_block(&mut state, block);
+        }
     }
 
     let mut out = [0; 32];
     for k in 0..8 {
-        out[4 * k..4 * k + 4].copy_from_slice(&state[k].to_be_bytes());
+        let [a, b, c, d] = state[k].to_be_bytes();
+        out[4 * k] = a;
+        out[4 * k + 1] = b;
+        out[4 * k + 2] = c;
+        out[4 * k + 3] = d;
     }
     out
 }
