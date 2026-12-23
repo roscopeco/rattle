@@ -3,52 +3,33 @@
 
 -- Stubs only add room.
 
-from Prim.Native.Nat use ◌<◌, ◌≤◌
-from Rattle.limits.specs.TheConstants use MAX_OFFSET
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.link.specs.Link use
     CanLayOut, IsPlaceable, all_relocations, definitions_of, footprint, has_whole_words, image_size, suits
 from Rattle.link.specs.Stubs use as_linked, stubbed, stubbed_contents, stubbed_object
-from Rattle.object.specs.Code use Code, has_near
+from Rattle.object.specs.Code use Code, has_near, width
 from Rattle.object.specs.Contents use align_of, relocations_of
 from Rattle.object.specs.Lemmas.Relocate use has_near-append
-from Rattle.object.specs.Lemmas.Stubs use needs_no_stubs, only_grows
+from Rattle.object.specs.Lemmas.Stubs use by_stubs, first_suits, length-stub, needs_no_stubs, only_grows
 from Rattle.object.specs.Object use Definition, Object, symbol_of
-from Rattle.object.specs.Stubs use extended, takes_stubs, with_stubs
+from Rattle.object.specs.Stubs use
+    extended, stub, stub_size, stubs, suit_stubs, suits_stub, takes_stubs, way_back, with_stubs
 from Rattle.object.specs.Types.Contents use Contents
 from Rattle.object.types use
-    Runtime, Start, contents-Contents as Contents-variants, symbol-Symbol as Symbol
+    Address, Near, Recipe, Runtime, Start, contents-Contents as Contents-variants, relocation-Field as Field,
+    relocation-Relocation as Relocation, symbol-Symbol as Symbol
 from RattleLemmas.Lists use flat_map, sum_by
 from RattleLemmas.Proofs.Lists.Sums use sum_by-cons
 from native.Bool use leb
-from native.List use get_or, get_or-map, length-map
+from native.List use get_or, get_or-map, length, length-append, length-map
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], map, map-append, ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-pub by_size {ℓ} : (P : List Object → Type ℓ) (objects : List Object)
-    → (image_size objects ≤ MAX_OFFSET → P objects)
-    → (MAX_OFFSET < image_size objects → P (map stubbed_object objects))
-    → P (as_linked objects)
+-- The link lays out what it is given.
+pub linked_as_they_are : (objects : List Object) → as_linked objects ≡ objects
 unfolding as_linked
-by_size P objects small large = by _ refl
-  where
-    by : (fits : Bool)
-        → leb (image_size objects) MAX_OFFSET ≡ fits
-        → P (cond fits objects (map stubbed_object objects))
-    by true fits = small (grind_qf only fits)
-    by false fits = large (grind_qf only fits)
-
-pub stays_small :
-    (objects : List Object) → image_size objects ≤ MAX_OFFSET → as_linked objects ≡ objects
-stays_small objects small =
-    by_size (◌≡ objects) objects (λ _. refl) λ large. absurd (omega only (small, large))
-
-pub gets_stubs : (objects : List Object)
-    → MAX_OFFSET < image_size objects
-    → as_linked objects ≡ map stubbed_object objects
-gets_stubs objects large =
-    by_size (◌≡ map stubbed_object objects) objects (λ small. absurd (omega only (small, large)))
-      λ _. refl
+linked_as_they_are _ = refl
 
 pub stubbed_definitions : (objects : List Object)
     → definitions_of (map stubbed_object objects) ≡ map stubbed (definitions_of objects)
@@ -62,32 +43,6 @@ pub stubbed_batches : (batches : List (List Definition))
 stubbed_batches [] = refl
 stubbed_batches (first ∷ rest) =
     ap (map stubbed first ++◌) (stubbed_batches rest) ∙ sym (map-append stubbed first _)
-
--- No field suits a stub on arm64, so no code gets any.
-takes_none : (code : Code) → takes_stubs code ≡ false
-takes_none record { relocations = []; bytes = _ } = refl
-takes_none record { relocations = _ ∷ _; bytes = _ } = grind_qf only tt
-
-no_stubs : (code : Code) → with_stubs code ≡ code
-unfolding with_stubs
-no_stubs code = λ i. cond (takes_none code i) (extended code) code
-
-same_contents : (it : Contents) → stubbed_contents it ≡ it
-same_contents (Contents-variants.Code code) = ap Contents-variants.Code (no_stubs code)
-same_contents _ = refl
-
-same_definitions : (all : List Definition) → map stubbed all ≡ all
-same_definitions [] = refl
-same_definitions (it ∷ rest) =
-    λ i. record it { contents = same_contents it.contents i } ∷ same_definitions rest i
-
-same_objects : (objects : List Object) → map stubbed_object objects ≡ objects
-same_objects [] = refl
-same_objects (it ∷ rest) =
-    λ i. record it { definitions = same_definitions it.definitions i } ∷ same_objects rest i
-
-pub linked_as_they_are : (objects : List Object) → as_linked objects ≡ objects
-linked_as_they_are objects = by_size (◌≡ objects) objects (λ _. refl) λ _. same_objects objects
 
 stays : (it : Contents) → has_near (relocations_of it) ≡ false → stubbed_contents it ≡ it
 stays (Contents-variants.Code code) far = ap Contents-variants.Code (needs_no_stubs code far)
@@ -103,6 +58,39 @@ stay (it ∷ rest) far =
     let later = stay rest (grind_qf only (both, far)) in
     λ i. record it { contents = first i } ∷ later i
 
+-- On arm64 only branches take stubs, and each of theirs is three words, so stubs keep code whole words.
+whole_stub : (field : Field) → suits_stub field ≡ true → stub_size field % 4 ≡ 0
+whole_stub Near suits = absurd (grind_qf only suits)
+whole_stub (Address _) suits = absurd (grind_qf only suits)
+whole_stub _ _ = refl
+
+whole_stubs : (start from : ℕ) (relocations : List (Relocation Symbol)) (to : ℕ)
+    → suit_stubs from relocations to ≡ true
+    → length (stubs start relocations) % 4 ≡ 0
+whole_stubs _ _ [] _ _ = refl
+whole_stubs start from (r ∷ rest) to suit =
+    let first = first_suits from r rest to suit in
+    let next = start + stub_size r.field in
+    let own = stub r.field 0 0 (way_back start r.offset) in
+    omega only (whole_stub r.field first.1,
+      whole_stubs next (r.offset + width r.field) rest to first.2,
+      length-stub r.field 0 0 (way_back start r.offset), length-append own (stubs next rest))
+
+whole_before_stubs : (code : Code) → length (with_stubs code).bytes % 4 ≡ 0 → length code.bytes % 4 ≡ 0
+whole_before_stubs code =
+    by_stubs (λ it. length it.bytes % 4 ≡ 0 → length code.bytes % 4 ≡ 0) code
+      (λ takes whole.
+        let suit : suit_stubs 0 code.relocations (length code.bytes) ≡ true = grind_qf only takes in
+        omega only (whole, whole_stubs (length code.bytes) 0 code.relocations _ suit,
+          length-append code.bytes (stubs (length code.bytes) code.relocations)))
+      (λ whole. whole)
+
+whole_words_before : (symbol : Symbol) (code : Code)
+    → has_whole_words symbol (Contents-variants.Code (with_stubs code)) ≡ true
+    → has_whole_words symbol (Contents-variants.Code code) ≡ true
+whole_words_before (Recipe _) _ _ = refl
+whole_words_before _ code whole = grind_qf only (whole, whole_before_stubs code (grind_qf only whole))
+
 suits_any_code : (symbol : Symbol) (a b : Code)
     → suits symbol (Contents-variants.Code a) ≡ suits symbol (Contents-variants.Code b)
 suits_any_code (Runtime Start) _ _ = refl
@@ -111,7 +99,7 @@ suits_any_code _ _ _ = refl
 was_placeable : (it : Definition) → IsPlaceable (stubbed it) → IsPlaceable it
 was_placeable record { contents = Contents-variants.Code code; declaration = own } can =
     ((rw (suits_any_code own.symbol code (with_stubs code)) can.0.0, λ _ _ never. absurd omega),
-      can.1, ap (λ it. has_whole_words own.symbol (Contents-variants.Code it)) (sym (no_stubs code)) ∙ can.2)
+      can.1, whole_words_before own.symbol code can.2)
 was_placeable _ can = can
 
 keeps_align : (it : Contents) → align_of (stubbed_contents it) ≡ align_of it
@@ -151,6 +139,4 @@ could_lay_out all can = record {
 pub can_lay_out_first : (objects : List Object)
     → CanLayOut (definitions_of (as_linked objects))
     → CanLayOut (definitions_of objects)
-can_lay_out_first objects =
-    by_size (λ it. CanLayOut (definitions_of it) → CanLayOut (definitions_of objects)) objects
-      (λ _ can. can) λ _ can. could_lay_out _ (subst CanLayOut (stubbed_definitions objects) can)
+can_lay_out_first objects = subst (λ it. CanLayOut (definitions_of it)) (linked_as_they_are objects)

@@ -8,12 +8,13 @@
 //! | `__RATTLE_CONST` | Read          | The image's first segment                                |
 //! | `__RATTLE_TEXT`  | Read, execute | Its code                                                 |
 //! | `__RATTLE_DATA`  | Read, write   | Its variables, and zeros up to where the image ends      |
-//! | `__DATA_CONST`   | Read          | A pointer to each function of macOS's that it may call   |
+//! | `__DATA_CONST`   | Read          | A pointer to each foreign function that it may call      |
 //! | `__LINKEDIT`     | Read          | The functions' names, and the signature                  |
 //!
 //! The image lies in memory as the linker laid it out, a page above the headers. The table of pointers starts where the
-//! image ends, so code finds it at `Marker::LocalsEnd`. macOS fills it in and then makes it read-only. The signature
-//! has no identity, as Apple's linker's hasn't.
+//! image ends, so code finds it at `Marker::LocalsEnd`. macOS fills it in and then makes it read-only. Its slots are
+//! for macOS's functions first, and then for those of one other library, if the program calls foreign code. The
+//! signature has no identity, as Apple's linker's hasn't.
 
 /// macOS's pages.
 pub const PAGE: u64 = 0x4000;
@@ -60,15 +61,19 @@ pub struct Image<'a> {
     pub variables: Segment<'a>,
     /// Where the program starts, from the image's start.
     pub entry: u64,
-    /// The functions' names in C, in the order of the table.
+    /// The names in C of macOS's functions, in the order of the table.
     pub imports: &'a [&'a str],
+    /// The path that macOS's loader finds another library at, and the names of its functions, which come next.
+    pub library: Option<&'a str>,
+    pub foreign: &'a [&'a str],
     /// It names the signature.
     pub name: &'a str,
 }
 
 /// Gives nothing if the table takes more than a page, or a size is more than a file can hold.
 pub fn write(image: &Image<'_>) -> Option<Vec<u8>> {
-    if image.imports.is_empty() || image.imports.len() as u64 > PAGE / 8 {
+    let all = image.imports.len().checked_add(image.foreign.len())?;
+    if image.imports.is_empty() || all as u64 > PAGE / 8 || image.foreign.is_empty() != image.library.is_none() {
         return None;
     }
     let parts = [&image.constants, &image.code, &image.variables];
@@ -80,7 +85,7 @@ pub fn write(image: &Image<'_>) -> Option<Vec<u8>> {
     let memory = memory.checked_add(PAGE)?;
     let stored = usize::try_from(stored.checked_add(PAGE)?).ok()?;
 
-    let fixups = fixups(image.imports, table.address)?;
+    let fixups = fixups(image.imports, image.foreign, table.address)?;
     let signature = round_up(stored.checked_add(fixups.len())?, 16)?;
     let room = round_up(signature_size(signature, image.name)?, 16)?;
     let end = signature.checked_add(room)?;
@@ -97,7 +102,7 @@ pub fn write(image: &Image<'_>) -> Option<Vec<u8>> {
         file.extend_from_slice(parts[k].bytes);
         fill(&mut file, usize::try_from(placed[k].offset.checked_add(placed[k].stored)?).ok()?);
     }
-    file.extend_from_slice(&chain(image.imports.len()));
+    file.extend_from_slice(&chain(all));
     fill(&mut file, stored);
     file.extend_from_slice(&fixups);
     fill(&mut file, signature);
@@ -189,8 +194,8 @@ fn put_name(out: &mut Vec<u8>, name: &[u8], room: usize) -> Option<()> {
 }
 
 /// The commands that `write_commands` writes: `__PAGEZERO` and six segments, the fixups, the symbols and their
-/// table, the loader, the version, the entry, the library and the signature.
-const COMMANDS: u32 = 15;
+/// table, the loader, the version, the entry, libSystem, the UUID and the signature. Another library is one more.
+const COMMANDS: u32 = 16;
 
 fn write_commands(
     out: &mut Vec<u8>,
@@ -228,10 +233,20 @@ fn write_commands(
     put_wide(&mut all, &[PAGE.checked_add(image.entry)?, 0]);
     put(&mut all, &[0xC, 56, 24, 2, 1351 << 16, 1 << 16]);
     put_name(&mut all, LIBRARY, 32)?;
+    let mut commands = COMMANDS;
+    if let Some(path) = image.library {
+        // Any version will do.
+        let room = round_up(path.len().checked_add(1)?, 8)?;
+        put(&mut all, &[0xC, narrow(room.checked_add(24)?)?, 24, 2, 0, 0]);
+        put_name(&mut all, path.as_bytes(), room)?;
+        commands = COMMANDS + 1;
+    }
+    put(&mut all, &[0x1B, 24]);
+    all.extend_from_slice(&uuid(image));
     let size = narrow(signature_size(signature, image.name)?)?;
     put(&mut all, &[0x1D, 16, narrow(signature)?, size]);
 
-    put(out, &[MAGIC, ARM64, 0, EXECUTE, COMMANDS, narrow(all.len())?, FLAGS, 0]);
+    put(out, &[MAGIC, ARM64, 0, EXECUTE, commands, narrow(all.len())?, FLAGS, 0]);
     out.extend_from_slice(&all);
     Some(())
 }
@@ -249,19 +264,21 @@ fn chain(count: usize) -> Vec<u8> {
 }
 
 /// A header, where each segment's pointers start, the functions, and their names.
-fn fixups(imports: &[&str], table: u64) -> Option<Vec<u8>> {
+fn fixups(imports: &[&str], foreign: &[&str], table: u64) -> Option<Vec<u8>> {
     let mut names = vec![0];
     let mut functions = Vec::new();
-    for import in imports {
-        // The first library, and where the name is.
-        let at = narrow(names.len())?;
-        if at >= 1 << 23 {
-            return None;
+    for (library, list) in [(1u32, imports), (2, foreign)] {
+        for import in list {
+            // The library, and where the name is.
+            let at = narrow(names.len())?;
+            if at >= 1 << 23 {
+                return None;
+            }
+            put(&mut functions, &[library | at << 9]);
+            names.push(b'_');
+            names.extend_from_slice(import.as_bytes());
+            names.push(0);
         }
-        put(&mut functions, &[1 | at << 9]);
-        names.push(b'_');
-        names.extend_from_slice(import.as_bytes());
-        names.push(0);
     }
     let start = (4 + 4 * SEGMENTS).div_ceil(8) * 8;
     let mut starts = Vec::new();
@@ -277,13 +294,36 @@ fn fixups(imports: &[&str], table: u64) -> Option<Vec<u8>> {
     let first = starts.len().checked_add(32)?;
     let mut out = Vec::new();
     let at_names = first.checked_add(functions.len())?;
-    put(&mut out, &[0, 32, narrow(first)?, narrow(at_names)?, narrow(imports.len())?, 1, 0, 0]);
+    let count = narrow(imports.len().checked_add(foreign.len())?)?;
+    put(&mut out, &[0, 32, narrow(first)?, narrow(at_names)?, count, 1, 0, 0]);
     out.extend_from_slice(&starts);
     out.extend_from_slice(&functions);
     out.extend_from_slice(&names);
     let len = round_up(out.len(), 8)?;
     fill(&mut out, len);
     Some(out)
+}
+
+/// The file's UUID, which tells builds apart as Apple's linker's does: AnTT's cache, in the compiler, keys on it. It is
+/// a hash of the segments' hashes, of the other library's path, of the functions' names, and of the entry.
+fn uuid(image: &Image<'_>) -> [u8; 16] {
+    let mut all = Vec::new();
+    for part in [&image.constants, &image.code, &image.variables] {
+        all.extend_from_slice(&super::sha256::hash(part.bytes));
+        all.extend_from_slice(&part.size.to_le_bytes());
+    }
+    all.extend_from_slice(image.library.unwrap_or("").as_bytes());
+    for name in image.imports.iter().chain(image.foreign.iter()) {
+        all.push(0);
+        all.extend_from_slice(name.as_bytes());
+    }
+    all.extend_from_slice(&image.entry.to_le_bytes());
+    let whole = super::sha256::hash(&all);
+    let mut out = [0u8; 16];
+    for (at, byte) in out.iter_mut().zip(whole.iter()) {
+        *at = *byte;
+    }
+    out
 }
 
 // ## The signature

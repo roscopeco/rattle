@@ -26,6 +26,9 @@ allowances = [
   ("disk::end_executable",
       calls_named
         [ "close", "fstat", "fstatat", "openat", "read", "renameatx_np", "unlinkat", "write" ]),
+  ("disk::end_executable_with",
+      calls_named
+        [ "close", "fstat", "fstatat", "openat", "read", "renameatx_np", "unlinkat", "write" ]),
   ("disk::impl-Opened::len", calls_named [ "fstat", "fstatat" ]),
   ("disk::impl-Opened::new", calls_named [ "openat" ]),
   ("disk::impl-Opened::read_at", calls_named [ "pread" ]),
@@ -50,6 +53,9 @@ allowances = [
   ("disk::write_each", calls_named [ "close", "openat", "write" ]),
   ("disk::write_each_and_tail", calls_named [ "close", "openat", "write" ]),
   ("disk::write_executable",
+      calls_named [ "close", "fstat", "fstatat", "openat", "pwrite", "read", "renameatx_np",
+        "unlinkat", "write" ]),
+  ("disk::write_executable_with",
       calls_named [ "close", "fstat", "fstatat", "openat", "pwrite", "read", "renameatx_np",
         "unlinkat", "write" ]),
   ("disk::write_interface", calls_named [ "close", "openat", "write" ]),

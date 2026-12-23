@@ -53,9 +53,7 @@ fn suit_stubs(relocations: &[Relocation<Symbol>], size: u64) -> bool
 fn suits_stub(field: Field) -> bool
     ensures { result ≡ spec.suits_stub field }
 {
-    // The stubs below are x86's. Until there are some for arm64, code can only reach 2 GiB.
-    let _ = field;
-    false
+    !matches!(field, Field::Near | Field::Address(_))
 }
 
 fn extended(code: &Code) -> Code
@@ -85,7 +83,9 @@ fn to_stub(start: u32, relocation: &Relocation<Symbol>) -> Relocation<Symbol>
 {
     let offset = relocation.offset();
     let field = match relocation.field() {
-        Field::Near | Field::Call | Field::Jump => Field::NearOrStub(start - (offset + 4)),
+        Field::Near => Field::NearOrStub(start - (offset + 4)),
+        Field::Call => Field::CallOrStub(start - (offset + 4)),
+        Field::Jump => Field::JumpOrStub(start - (offset + 4)),
         Field::Address(_) => Field::AddressOrStub(start - (offset + 5)),
         other => other,
     };
@@ -96,10 +96,13 @@ fn push_parts(out: &mut Vec<Relocation<Symbol>>, start: u32, relocation: &Reloca
     requires { start < 2 ^ 31 }
     ensures { out.new ≡ out.old ++ spec.in_stub start relocation.now }
 {
+    let target = relocation.target();
     if matches!(relocation.field(), Field::Near | Field::Address(_)) {
-        let target = relocation.target();
         out.push(Relocation::new(start + 3, Field::FarLow, target));
         out.push(Relocation::new(start + 17, Field::FarHigh, target));
+    } else if matches!(relocation.field(), Field::Call | Field::Jump) {
+        out.push(Relocation::new(start, Field::PageHigh(16), target));
+        out.push(Relocation::new(start + 4, Field::PageLow(16), target));
     }
 }
 
@@ -119,6 +122,11 @@ fn push_stub(out: &mut Vec<u8>, start: u32, relocation: &Relocation<Symbol>)
             push_far_load(out, r);
             out.push(0xE9);
             push_four(out, way_back(start, relocation.offset()));
+        }
+        Field::Call | Field::Jump => {
+            push_four(out, 0x9000_0010);
+            push_four(out, 0x9100_0210);
+            push_four(out, 0xD61F_0200);
         }
         _ => {}
     }

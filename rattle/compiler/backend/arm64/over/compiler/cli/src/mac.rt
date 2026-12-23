@@ -10,16 +10,32 @@ mod macho;
 mod sha256;
 
 use macho::{Image, Segment};
+use object::{Code, Field, Marker, Relocation, Symbol};
 
 pub fn is_program(file: &[u8]) -> bool {
     file.starts_with(b"\x7FELF")
 }
 
+/// A library that a program calls functions of: the path that macOS's loader finds it at, and their names in C.
+#[derive(Drop)]
+pub struct Foreign<'a> {
+    pub library: &'a str,
+    pub names: Vec<&'a str>,
+}
+
+/// What the linker's file has, beyond its own code.
+#[derive(Drop)]
+pub struct Linked<'a> {
+    pub foreign: Option<&'a Foreign<'a>>,
+    /// Each `BL` and `B` of optimized code has a stub, so the code may take 2 GiB. Otherwise they reach 128 MiB.
+    pub has_stubs: bool,
+}
+
 /// Gives nothing if the file isn't laid out as the linker does it.
-pub fn executable(program: &[u8], name: &str) -> Option<Vec<u8>> {
+pub fn executable(program: &[u8], name: &str, linked: &Linked<'_>) -> Option<Vec<u8>> {
     let parts = parts_of(program)?;
-    // A call in optimized code reaches this far, and all of its targets are code.
-    if parts[1].size >= 1 << 27 {
+    // A call in optimized code reaches this far, unless it has a stub, and all of its targets are code.
+    if parts[1].size >= if linked.has_stubs { 1 << 31 } else { 1 << 27 } {
         return None;
     }
     // Each segment has to start where the last one's memory ends, in whole pages, as the Mach-O file has them.
@@ -38,9 +54,54 @@ pub fn executable(program: &[u8], name: &str) -> Option<Vec<u8>> {
         variables: Segment { bytes: bytes_of(program, parts[2])?, size: parts[2].size },
         entry,
         imports: runtime::MACOS_IMPORTS,
+        library: linked.foreign.map(|it| it.library),
+        foreign: match linked.foreign {
+            Some(it) => &it.names,
+            None => &[],
+        },
         name,
     };
     macho::write(&image)
+}
+
+/// The path that a library's own header says that macOS's loader finds it at, if it is a library for arm64.
+pub fn library_path(file: &[u8]) -> Option<&str> {
+    if u32_at(file, 0)? != 0xFEED_FACF || u32_at(file, 4)? != 0x0100_000C || u32_at(file, 12)? != 6 {
+        return None;
+    }
+    let (count, mut at) = (u32_at(file, 16)?, 32usize);
+    for _ in 0..count {
+        let (command, size) = (u32_at(file, at)?, u32_at(file, at.checked_add(4)?)?);
+        if command == 0xD {
+            // `LC_ID_DYLIB`: where its name starts, from the command's start.
+            let start = at.checked_add(usize::try_from(u32_at(file, at.checked_add(8)?)?).ok()?)?;
+            let end = at.checked_add(usize::try_from(size).ok()?)?;
+            let name = file.get(start..end)?;
+            let length = name.iter().position(|&byte| byte == 0)?;
+            return std::str::from_utf8(name.get(..length)?).ok();
+        }
+        at = at.checked_add(usize::try_from(size).ok()?)?;
+    }
+    None
+}
+
+/// A function of the other library, whose pointer is in the table's slot after macOS's functions and the library's
+/// before it: `adrp x16, table; add x16, x16, table; ldr x16, [x16, #8 * slot]; br x16`.
+pub fn stub(index: usize) -> Option<Code> {
+    let slot = u32::try_from(runtime::MACOS_IMPORTS.len().checked_add(index)?).ok()?;
+    if slot >= 4096 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    for word in [0x9000_0010u32, 0x9100_0210, 0xF940_0210 | slot << 10, 0xD61F_0200] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    let table = Symbol::Marker(Marker::LocalsEnd);
+    let relocations = vec![
+        Relocation::new(0, Field::PageHigh(16), table),
+        Relocation::new(4, Field::PageLow(16), table),
+    ];
+    Code::checked(&bytes, relocations)
 }
 
 #[derive(Clone, Copy)]

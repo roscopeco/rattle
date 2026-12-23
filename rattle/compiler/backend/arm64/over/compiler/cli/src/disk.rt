@@ -373,9 +373,15 @@ pub fn axioms_beside(executable: &str) -> String {
 
 #[unconfined]
 pub fn write_executable(path: &str, bytes: &Rope) -> Result<(), String> {
+    write_executable_with(path, bytes, &mac::Linked { foreign: None, has_stubs: false })
+}
+
+/// The same, for a program that calls the functions of another library.
+#[unconfined]
+pub fn write_executable_with(path: &str, bytes: &Rope, linked: &mac::Linked<'_>) -> Result<(), String> {
     let (mut file, partial) = begin_executable(path)?;
     let outcome = write_rope(&mut file, bytes).map_err(|error| cannot("write", path, &error));
-    end_executable(path, file, &partial, outcome)
+    end_executable_with(path, file, &partial, outcome, linked)
 }
 
 /// Gives a new, empty file, which no other build has, and its name. It gets its last name only once it is
@@ -414,9 +420,20 @@ pub fn end_executable(
     partial: &str,
     outcome: Result<(), String>,
 ) -> Result<(), String> {
+    end_executable_with(path, file, partial, outcome, &mac::Linked { foreign: None, has_stubs: false })
+}
+
+#[unconfined]
+pub fn end_executable_with(
+    path: &str,
+    file: File,
+    partial: &str,
+    outcome: Result<(), String>,
+    linked: &mac::Linked<'_>,
+) -> Result<(), String> {
     drop(file);
     let outcome = outcome
-        .and_then(|()| make_for_mac(partial, path));
+        .and_then(|()| make_for_mac(partial, path, linked));
     let outcome = outcome.and_then(|()| fs::rename(partial, path).map_err(|error| cannot(
         "write", path, &error,
     )));
@@ -428,7 +445,7 @@ pub fn end_executable(
 
 /// Turns the linker's file into one that macOS runs.
 #[unconfined]
-fn make_for_mac(partial: &str, path: &str) -> Result<(), String> {
+fn make_for_mac(partial: &str, path: &str, linked: &mac::Linked<'_>) -> Result<(), String> {
     let program = read(partial)?;
     if !mac::is_program(&program) {
         return Ok(());
@@ -437,8 +454,8 @@ fn make_for_mac(partial: &str, path: &str) -> Result<(), String> {
         Some(at) => &path[at + 1..],
         None => path,
     };
-    let Some(whole) = mac::executable(&program, name) else {
-        return Err(format!("error: {path} can't be made an executable for macOS: its segments aren't laid out as the linker does it, or it has 128 MiB of code or more"));
+    let Some(whole) = mac::executable(&program, name, linked) else {
+        return Err(format!("error: {path} can't be made an executable for macOS: its segments aren't laid out as the linker does it, it has 128 MiB of code or more, or 2 GiB from the link step, or it calls more than 2048 foreign functions"));
     };
     let write = || -> io::Result<()> {
         let mut file = OpenOptions::new().write(true).truncate(true).open(partial)?;

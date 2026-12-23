@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory() as folder:
         program += f"""    let code = std::fs::read("{folder}/code{i}").unwrap();
     let constants = vec![7u8; {case[2]}];
     let image = Image {{ constants: Segment {{ bytes: &constants, size: {case[2]} }}, code: Segment {{ bytes: &code, size: code.len() as u64 }},
-        variables: Segment {{ bytes: &41u64.to_le_bytes(), size: {size} }}, entry: {entry}, imports: &[{names}], name: "{case[5]}" }};
+        variables: Segment {{ bytes: &41u64.to_le_bytes(), size: {size} }}, entry: {entry}, imports: &[{names}], library: None, foreign: &[], name: "{case[5]}" }};
     std::fs::write("{folder}/out{i}", &macho::write(&image).unwrap()).unwrap();\n"""
     open(f"{folder}/w.rt", "w").write(program + "}\n")
     subprocess.run([f"{repo}/port-macos/compile.sh", f"{folder}/w.rt", f"{folder}/w"], check=True, stderr=subprocess.PIPE); subprocess.run([f"{folder}/w"], check=True)

@@ -108,8 +108,9 @@ pub fn pid_alive(pid: u32) -> bool {
 #[cfg(target_os = "macos")]
 pub fn executable_uuid() -> Option<[u8; 16]> {
     unsafe extern "C" {
-        /// The linker defines this in every executable: its own Mach-O header, with the load commands after it.
-        static _mh_execute_header: [u32; 8];
+        /// The header of the `index`th image that macOS's loader has loaded: the 0th is the executable, even where
+        /// this runs in a library. The load commands come after it.
+        fn _dyld_get_image_header(index: u32) -> *const [u32; 8];
     }
     const LC_UUID: u32 = 0x1b;
     /// Which of the header's words has the size of the commands, in bytes.
@@ -117,7 +118,10 @@ pub fn executable_uuid() -> Option<[u8; 16]> {
     // SAFETY: the header and its load commands are mapped, read-only, for as long as the process runs. The kernel
     // refuses an executable whose commands run past `sizeofcmds`, and each read below is checked against that.
     let commands = unsafe {
-        let header = &raw const _mh_execute_header;
+        let header = _dyld_get_image_header(0);
+        if header.is_null() {
+            return None;
+        }
         std::slice::from_raw_parts(header.add(1).cast::<u8>(), (*header)[SIZE_OF_COMMANDS] as usize)
     };
     let u32_at = |at: usize| Some(u32::from_le_bytes(commands.get(at..at + 4)?.try_into().ok()?));

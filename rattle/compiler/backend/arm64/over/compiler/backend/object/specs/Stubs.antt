@@ -8,7 +8,8 @@ from Rattle.base.specs.Text use Bytes
 from Rattle.limits.specs.TheConstants use MAX_OFFSET
 from Rattle.object.specs.Code use Code, distance, has_near, is_near, little_endian, width
 from Rattle.object.types use
-    Address, AddressOrStub, Call, FarHigh, FarLow, Jump, Near, NearOrStub, relocation-Field as Field,
+    Address, AddressOrStub, Call, CallOrStub, FarHigh, FarLow, Jump, JumpOrStub, Near, NearOrStub, PageHigh,
+    PageLow, relocation-Field as Field,
     relocation-Relocation as Relocation, symbol-Symbol as Symbol
 from native.Bool use eqb, leb, ltb
 from native.List use length
@@ -32,15 +33,24 @@ far_load r low high =
     ++ little_endian 4 high
     ++ rotation r 33
 
--- It ends with `jmp rax`, or with a jump back.
+-- `adrp x16, target; add x16, x16, target; br x16`, for a `BL` or a `B`. It reaches 4 GiB, and changes no
+-- register but X16, which a call or a jump may change.
+abbrev pub branch_stub : Bytes
+branch_stub = little_endian 4 0x90000010 ++ little_endian 4 0x91000210 ++ little_endian 4 0xD61F0200
+
+-- It ends with `jmp rax`, with a jump back, or with `br x16`.
 abbrev pub stub : Field → (low high back : ℕ) → Bytes
 stub Near low high _ = far_load 0 low high ++ [ 0xFF, 0xE0 ]
 stub (Address r) low high back = far_load r low high ++ 0xE9 ∷ little_endian 4 back
+stub Call _ _ _ = branch_stub
+stub Jump _ _ _ = branch_stub
 stub _ _ _ _ = []
 
 abbrev pub stub_size : Field → ℕ
 stub_size Near = 29
 stub_size (Address _) = 32
+stub_size Call = 12
+stub_size Jump = 12
 stub_size _ = 0
 
 -- From the end of a stub to the end of its `lea`.
@@ -55,13 +65,15 @@ jump_end _ = 4
 abbrev pub or_stub : (gap : ℕ) → Field → Field
 or_stub gap Near = NearOrStub gap
 or_stub gap (Address _) = AddressOrStub gap
-or_stub gap Call = NearOrStub gap
-or_stub gap Jump = NearOrStub gap
+or_stub gap Call = CallOrStub gap
+or_stub gap Jump = JumpOrStub gap
 or_stub _ field = field
 
--- `rsp` can't be an index.
+-- arm64's code has none of x86's near fields, and those that it has are either branches or reach 4 GiB.
 abbrev pub suits_stub : Field → Bool
-suits_stub _ = false  -- There are none for arm64 yet, so code can only reach 2 GiB.
+suits_stub Near = false
+suits_stub (Address _) = false
+suits_stub _ = true
 
 -- ## A stub for each near relocation, the first of which is at `start`
 
@@ -82,6 +94,11 @@ has_parts Near = true
 has_parts (Address _) = true
 has_parts _ = false
 
+abbrev pub is_branch : Field → Bool
+is_branch Call = true
+is_branch Jump = true
+is_branch _ = false
+
 abbrev pub in_stub : (start : ℕ) → Relocation Symbol → List (Relocation Symbol)
 in_stub start r =
     cond (has_parts r.field)
@@ -89,7 +106,12 @@ in_stub start r =
         record r { offset = start + 3; field = FarLow },
         record r { offset = start + 17; field = FarHigh },
       ]
-      []
+      (cond (is_branch r.field)
+        [
+          record r { offset = start; field = PageHigh 16 },
+          record r { offset = start + 4; field = PageLow 16 },
+        ]
+        [])
 
 abbrev pub in_stubs : (start : ℕ) → List (Relocation Symbol) → List (Relocation Symbol)
 in_stubs _ [] = []

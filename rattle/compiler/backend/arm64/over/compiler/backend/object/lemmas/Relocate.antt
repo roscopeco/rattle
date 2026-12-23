@@ -5,10 +5,10 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.object.specs.Code use
-    AreInside, are_inside, distance, field_value, fill, has_near, is_close, little_endian,
+    AreInside, are_inside, branches_to, distance, field_value, fill, has_near, is_close, little_endian,
     overwrite, relocate, width
 from Rattle.object.types use
-    Address, AddressOrStub, Near, NearOrStub, relocation-Field as Field,
+    Address, AddressOrStub, Call, CallOrStub, Jump, JumpOrStub, Near, NearOrStub, relocation-Field as Field,
     relocation-Relocation as Relocation, symbol-Symbol as Symbol
 from native.List use
     drop, drop-append_of_le, get_or, length, length-append, length-drop, length-take, take,
@@ -254,6 +254,15 @@ is_close-shift : (base at offset more target : ℕ)
 unfolding is_close
 is_close-shift base at offset more target = grind_qf
 
+branches_to-wrap : (place target : ℕ) → branches_to (place % 2 ^ 64) target ≡ branches_to place target
+unfolding branches_to
+branches_to-wrap place target = grind_qf
+
+branches_to-shift : (base at offset target : ℕ)
+    → branches_to (base + at + offset) (base + target) ≡ branches_to (at + offset) target
+unfolding branches_to
+branches_to-shift base at offset target = grind_qf
+
 pub close_means : (from to : ℕ)
     → (from < 2 ^ 63) × (to < 2 ^ 63)
     → is_close from to ≡ true
@@ -268,6 +277,10 @@ fill-wrap (NearOrStub _) _ place target _ =
     rw (is_close-wrap place 4 target, field_value-wrap Near place target)
 fill-wrap (AddressOrStub _) _ place target _ =
     rw (is_close-wrap place 7 target, field_value-wrap (Address 0) place target)
+fill-wrap (CallOrStub _) _ place target _ =
+    rw (branches_to-wrap place target, field_value-wrap Call place target)
+fill-wrap (JumpOrStub _) _ place target _ =
+    rw (branches_to-wrap place target, field_value-wrap Jump place target)
 fill-wrap field offset place target bytes =
     ap (λ word. overwrite offset word bytes) (field_value-wrap field place target)
 
@@ -282,6 +295,10 @@ fill-shift (NearOrStub _) base at offset target _ aligned =
 fill-shift (AddressOrStub _) base at offset target _ aligned =
     rw (is_close-shift base at offset 7 target,
       field_value-shift (Address 0) base at offset target aligned)
+fill-shift (CallOrStub _) base at offset target _ aligned =
+    rw (branches_to-shift base at offset target, field_value-shift Call base at offset target aligned)
+fill-shift (JumpOrStub _) base at offset target _ aligned =
+    rw (branches_to-shift base at offset target, field_value-shift Jump base at offset target aligned)
 fill-shift field base at offset target bytes aligned =
     ap (λ word. overwrite offset word bytes) (field_value-shift field base at offset target aligned)
 
