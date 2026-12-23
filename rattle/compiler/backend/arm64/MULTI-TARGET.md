@@ -63,4 +63,9 @@ Each phase leaves both targets building and proved, as far as each was before it
 - **The bootstrap.** The LLVM port's compiler predates `aarch64-macos`, so `port-macos/build-arm64.sh` gives it a
   copy of the tree whose crate roots list only x86-64 Linux. The compiler that it makes builds the native one from the
   tree itself, which builds itself the same, byte for byte.
+- **The prelude, by system.** `logic/generated` takes a call's signature from `RattleSystem`, which each system has
+  its own of (`logic/linux/system`, `logic/macos/system`). The compiler keeps both targets' stated logic, and checks a
+  step's against its target's.
+- **A tree for each target.** `layer.py` and `prove.py` take `TARGET`: arm64 macOS is `rattle/` with `over/`, and
+  x86-64 Linux is `rattle/` as it is. With one compiler, all 207 crates of x86-64 Linux prove, and arm64's 162 do.
 

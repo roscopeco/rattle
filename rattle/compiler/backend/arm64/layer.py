@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""layer.py [FOLDER]: lays the arm64 compiler's sources out as links, by default in port-macos/build/arm64.
+"""layer.py [FOLDER]: lays the compiler's sources out as links, for the target that TARGET names: by default arm64
+macOS, in port-macos/build/arm64, or x86-64 Linux, in port-macos/build/x86.
 
-`rattle/` as it stands is upstream's x86-64 compiler. A file under `over/` stands in for the one at the same path
-in `rattle/`, or beside upstream's, and `over/absent` names those that the arm64 compiler doesn't have.
-FOLDER/rattle is then a whole tree of sources, with what else a build or a proof reads beside it."""
+For arm64, a file under `over/` stands in for the one at the same path in `rattle/`, or beside it, and `over/absent`
+names those that it doesn't have. x86-64 Linux has `rattle/` as it is. FOLDER/rattle is then a whole tree of sources,
+with what else a build or a proof reads beside it."""
 import os, subprocess, sys
 import logic
 here = os.path.dirname(os.path.realpath(__file__))
@@ -16,15 +17,17 @@ def files(folder, skipping=()):
         folders[:] = [f for f in folders if os.path.join(at, f) not in skipping]
         for name in names: yield os.path.relpath(os.path.join(at, name), folder)
 
-def wanted():
-    absent = set(open(f"{over}/absent").read().split())
+def wanted(target):
+    overlays = target == "aarch64-macos"
+    absent = set(open(f"{over}/absent").read().split()) if overlays else set()
     links = {f"rattle/compiler/{f}": f"{repo}/rattle/compiler/{f}" for f in files(f"{repo}/rattle/compiler", (over,))}
-    for f in files(over):
+    for f in files(over) if overlays else ():
         if f != "absent": links[f"rattle/{f}"] = f"{over}/{f}"
     # `tests` is one link. `library` and `logic` have a link for each file, since their projects reach what the build
     # generates, which only this tree has, by relative paths.
     for name in ("library", "logic", "tests"):
-        if name == "tests" and not os.path.isdir(f"{over}/{name}"): links[f"rattle/{name}"] = f"{repo}/rattle/{name}"; continue
+        if name == "tests" and not (overlays and os.path.isdir(f"{over}/{name}")):
+            links[f"rattle/{name}"] = f"{repo}/rattle/{name}"; continue
         for f in files(f"{repo}/rattle/{name}"): links.setdefault(f"rattle/{name}/{f}", f"{repo}/rattle/{name}/{f}")
     for f in absent:  # upstream's own, or this fails
         assert links[f"rattle/{f}"].startswith(f"{repo}/rattle/"), f; del links[f"rattle/{f}"]
@@ -48,9 +51,12 @@ def make_launcher():
         subprocess.run([f"{here}/gate/build.sh", "--launcher", to], check=True)
     return to
 
-def lay_out(to=f"{repo}/port-macos/build/arm64"):
+FOLDERS = {"aarch64-macos": "arm64", "x86_64-linux": "x86"}
+
+def lay_out(to=None, target=logic.TARGET):
     """Changes only the links that differ, so that whoever goes by a file's time sees what is new."""
-    links = wanted()
+    to = to or f"{repo}/port-macos/build/{FOLDERS[target]}"
+    links = wanted(target)
     for at, folders, names in os.walk(to, topdown=False):
         for name in folders + names:
             path = os.path.join(at, name); rel = os.path.relpath(path, to)

@@ -5,26 +5,29 @@ from concurrent.futures import ThreadPoolExecutor
 S=os.path.realpath(os.path.dirname(os.path.abspath(__file__))+'/../../../..'); P=S+'/port-macos'; R=os.environ.get('RATTLE',P+'/build/rattle-a64')
 from layer import lay_out
 import logic
-step,*names=sys.argv[1:]; tree=lay_out(); out=os.environ.get('OUT',P+'/build/proved'); os.makedirs(out,exist_ok=True)
+step,*names=sys.argv[1:]; tree=lay_out(); out=os.environ.get('OUT',P+('/build/proved' if logic.TARGET=='aarch64-macos' else '/build/proved-x86')); os.makedirs(out,exist_ok=True)
+ARM=logic.TARGET=='aarch64-macos' 
 C={l.split()[0]:l.split()[1:] for l in open(P+'/seed/crates.txt')}
-C['arm64_theory']=['compiler/backend/arm64/theory/src/lib.rt','core','os','access','heap','global','alloc','std','std_lemmas','goal_lemmas','limits','base','object','assembler']
-# On this branch the interface's processor is arm64, and nothing rests on the proof about x86's.
-for n in('o3_interface','runtime_theory','x64_linking'): C[n].remove('assembler_theory')
-# These say what x86's bytes are, and what its processor and a process of its Linux do, so only the x86
-# compiler's proofs have them. The proofs about the runtime will come back once they have an arm64 process.
-X86S={'parts','x64_performs','x86_processor','x64_encode','linux','runtime_theory'}
-# A crate whose code uses one of them, as `flat` uses `x64_encode`, keeps it.
-def uses(n,d):
-    base=os.path.dirname(C[n][0]) if C[n][0].endswith('lib.rt') else os.path.dirname(C[n][0])
-    return any(re.search(rf'\b{d}::',open(os.path.join(q,f)).read()) for q,_,ff in os.walk(f'{S}/rattle/{base}') for f in ff if f.endswith('.rt'))
-import re
-for n in C: C[n]=[C[n][0]]+[d for d in C[n][1:] if d not in X86S or uses(n,d)]
-C['o3_interface'].insert(C['o3_interface'].index('assembler')+1,'arm64_theory')
-C['arm64_linking']=['compiler/backend/arm64/linking/src/lib.rt','core','layout','tables','table_linking','table_listings','x64_refinement','x64_backend','o3_interface','x64_linking','object','assembler','arm64_theory','base','mir','std']
-C['arm64_witness']=['compiler/backend/arm64/witness/src/lib.rt',*C['arm64_linking'][1:-3],'arm64_linking','base','mir','std']
-C['arm64_loading']=['compiler/backend/arm64/loading/src/lib.rt',*C['arm64_linking'][1:-3],'link','arm64_linking','base','mir','std']
-C['codegen'].insert(C['codegen'].index('base'),'arm64_loading')
-C['arm64_performs']=['compiler/backend/arm64/performs/src/lib.rt','core','x64','machine','x64_theory','assembler','arm64_theory','object','std']
+# The arm64 tree's own crates, and what it leaves out.
+if ARM:
+    C['arm64_theory']=['compiler/backend/arm64/theory/src/lib.rt','core','os','access','heap','global','alloc','std','std_lemmas','goal_lemmas','limits','base','object','assembler']
+    # On this branch the interface's processor is arm64, and nothing rests on the proof about x86's.
+    for n in('o3_interface','runtime_theory','x64_linking'): C[n].remove('assembler_theory')
+    # These say what x86's bytes are, and what its processor and a process of its Linux do, so only the x86
+    # compiler's proofs have them. The proofs about the runtime will come back once they have an arm64 process.
+    X86S={'parts','x64_performs','x86_processor','x64_encode','linux','runtime_theory'}
+    # A crate whose code uses one of them, as `flat` uses `x64_encode`, keeps it.
+    def uses(n,d):
+        base=os.path.dirname(C[n][0]) if C[n][0].endswith('lib.rt') else os.path.dirname(C[n][0])
+        return any(re.search(rf'\b{d}::',open(os.path.join(q,f)).read()) for q,_,ff in os.walk(f'{S}/rattle/{base}') for f in ff if f.endswith('.rt'))
+    import re
+    for n in C: C[n]=[C[n][0]]+[d for d in C[n][1:] if d not in X86S or uses(n,d)]
+    C['o3_interface'].insert(C['o3_interface'].index('assembler')+1,'arm64_theory')
+    C['arm64_linking']=['compiler/backend/arm64/linking/src/lib.rt','core','layout','tables','table_linking','table_listings','x64_refinement','x64_backend','o3_interface','x64_linking','object','assembler','arm64_theory','base','mir','std']
+    C['arm64_witness']=['compiler/backend/arm64/witness/src/lib.rt',*C['arm64_linking'][1:-3],'arm64_linking','base','mir','std']
+    C['arm64_loading']=['compiler/backend/arm64/loading/src/lib.rt',*C['arm64_linking'][1:-3],'link','arm64_linking','base','mir','std']
+    C['codegen'].insert(C['codegen'].index('base'),'arm64_loading')
+    C['arm64_performs']=['compiler/backend/arm64/performs/src/lib.rt','core','x64','machine','x64_theory','assembler','arm64_theory','object','std']
 libs=logic.libraries()  # those that the compiler is built with come first
 b='compiler/backend/'
 libs+=[(n,p+'/src') for n,p in [('RattleBehavior',b+'refinement/behavior'),('RattleInstances',b+'refinement/instances'),('RattleFunction',b+'refinement/function'),('RattleThreads',b+'refinement/threads'),('RattleUsable',b+'abi/layout/usable'),('RattleTables',b+'abi/tables/model'),('RattleTableRuntime',b+'abi/tables/runtime'),('RattleTableAssembly',b+'abi/tables/assembly'),('RattleTableCache',b+'abi/tables/cache'),('RattleLists','compiler/base/lists'),('RattleLemmas','compiler/lemmas'),('Arm64',b+'arm64/model')]]
@@ -49,6 +52,7 @@ def unproved(n):
 # they are left out with the lines that name them. `arm64_linking` and `arm64_loading` stand in for what's needed.
 WAITS={'runtime_theory':'*','x64_linking':'Compiled Functions Holes Loads Locals Recipes Runtime Serving Statics Stubs Tables Theorem Values Words'.split(),
        'codegen':['AnyClaim']}
+if not ARM: WAITS={}
 def waits(n,rel): return n in WAITS and (WAITS[n]=='*' or rel.split('/')[0].removesuffix('.antt') in WAITS[n])
 def without_waiting(n,path):
     f=f'{out}/{n}.Lemmas.antt'
