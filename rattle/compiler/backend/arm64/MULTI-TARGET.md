@@ -40,3 +40,14 @@ Each phase leaves both targets building and proved, as far as each was before it
    executables: arm64's here, x86's on a Linux machine.
 
 `over/` shrinks as each area moves; when it is empty, `layer.py` goes.
+
+## Done
+
+- **The choice, in the compiler.** `BuildTarget::Arm64Macos`, named `aarch64-macos`; `--target`; `cfg`'s `target_arch`,
+  `target_os` and `target_vendor` from it. Crates that list `x86_64-linux` list `aarch64-macos` too, and a crate that
+  lists none has both, since it assumes nothing of its target. The arm64 build is for `aarch64-macos` now, and the
+  suite is the same.
+- **The bootstrap.** The LLVM port's compiler predates `aarch64-macos`, so `port-macos/build-arm64.sh` gives it a
+  copy of the tree whose crate roots list only x86-64 Linux. The compiler that it makes builds the native one from the
+  tree itself, which builds itself the same, byte for byte.
+

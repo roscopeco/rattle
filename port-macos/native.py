@@ -3,7 +3,7 @@
 seed/crates.txt, or one given with --extra, with build/rattle-a64's own generator, as upstream's
 rattle/bootstrap/steps.sh does: an interface and an object for each crate, then a link. With --image, the program
 calls the functions of that library, which macOS's loader finds where its header says. The executable is
-FOLDER/MAIN. RATTLE names another compiler than build/rattle-a64. A crate waits only for the interfaces of those
+FOLDER/MAIN. RATTLE names another compiler than build/rattle-a64, and TARGET another target than aarch64-macos. A crate waits only for the interfaces of those
 that it depends on.
 
 Objects are built with --baseline, from source, unless -O3 is given: then each crate's bodies are optimized with
@@ -12,6 +12,7 @@ import os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 here = os.path.dirname(os.path.realpath(__file__))
 compiler, tree = os.path.realpath(os.environ.get("RATTLE", f"{here}/build/rattle-a64")), f"{here}/build/arm64/rattle"
+target = ["--target", os.environ.get("TARGET", "aarch64-macos")]
 arguments = sys.argv[1:]
 image = extra = None; optimized = "-O3" in arguments
 if optimized: arguments.remove("-O3")
@@ -34,7 +35,7 @@ failed, done = [], {}
 
 def run(name, step, *options):
     result = subprocess.run([compiler, step, "--library-crates", "core,os,access,heap,global,alloc,std",
-        "--crate-name", name, "--output", f"{out}/{name}.{step}", *options], cwd=tree, capture_output=True, text=True)
+        "--crate-name", name, "--output", f"{out}/{name}.{step}", *target, *options], cwd=tree, capture_output=True, text=True)
     if result.returncode or result.stderr.strip():
         print(f"{name} {step}: exit {result.returncode}\n{result.stderr[-2000:]}", flush=True)
     if result.returncode: failed.append((name, step))

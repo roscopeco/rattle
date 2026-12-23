@@ -6,7 +6,7 @@
 //! V21, hold what is needed within one instruction. C is the opposite of CF, as after a subtraction.
 //! ZF, SF and OF are Z, N and V, and after a comparison of floats V is PF.
 
-#![targets("x86_64-linux")]
+#![targets("x86_64-linux", "aarch64-macos")]
 
 mod bitmask;
 mod general;

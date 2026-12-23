@@ -4,7 +4,7 @@
 //! Macros that nest deeply, invisible characters, saved macros, and the tables and words of `.rs` files.
 //! The programs in the top-level `tests/` cover the rest.
 
-#![targets("x86_64-linux")]
+#![targets("x86_64-linux", "aarch64-macos")]
 #![dialect(Rust)]
 
 #[cfg(test)]

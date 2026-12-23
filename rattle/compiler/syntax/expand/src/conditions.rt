@@ -26,9 +26,17 @@ pub struct TestBelow {
     pub has_io: bool,
 }
 
+/// The processor and the system that a build is for, as `cfg` sees them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Platform {
+    X64Linux,
+    Arm64Macos,
+}
+
 /// What a build chooses for one crate.
 #[derive(Clone, Drop)]
 pub struct Configuration {
+    pub platform: Platform,
     pub tests: Tests,
     /// Each value for which `feature = ".."` holds.
     pub features: Vec<String>,
@@ -45,6 +53,7 @@ impl Configuration {
 
     pub fn without_features(tests: Tests) -> Self {
         Configuration {
+            platform: Platform::X64Linux,
             tests,
             features: Vec::new(),
             has_debug_assertions: true,
@@ -145,14 +154,35 @@ fn has_value(configuration: &Configuration, name: &str, value: &str) -> bool {
         "feature" => configuration.has_feature(value),
         "panic" => value == "abort",
         "target_abi" | "target_env" => value.is_empty(),
-        "target_arch" => value == "x86_64",
+        "target_arch" => value == arch_of(configuration.platform),
         "target_endian" => value == "little",
         "target_family" => value == "unix",
         "target_has_atomic" => matches!(value, "8" | "16" | "32" | "64" | "ptr"),
-        "target_os" => value == "linux",
+        "target_os" => value == os_of(configuration.platform),
         "target_pointer_width" => value == "64",
-        "target_vendor" => value == "unknown",
+        "target_vendor" => value == vendor_of(configuration.platform),
         _ => false,
+    }
+}
+
+fn arch_of(platform: Platform) -> &'static str {
+    match platform {
+        Platform::X64Linux => "x86_64",
+        Platform::Arm64Macos => "aarch64",
+    }
+}
+
+fn os_of(platform: Platform) -> &'static str {
+    match platform {
+        Platform::X64Linux => "linux",
+        Platform::Arm64Macos => "macos",
+    }
+}
+
+fn vendor_of(platform: Platform) -> &'static str {
+    match platform {
+        Platform::X64Linux => "unknown",
+        Platform::Arm64Macos => "apple",
     }
 }
 

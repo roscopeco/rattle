@@ -440,6 +440,7 @@ fn load(
     }
     session.omit_library();
     session.find_tests_below();
+    session.set_target(arguments.target);
     session.set_features(arguments.features_of(arguments.crate_name));
     session.set_debug_assertions(arguments.has_debug_assertions(arguments.crate_name));
     session.set_edition(arguments.edition_of(arguments.crate_name));
