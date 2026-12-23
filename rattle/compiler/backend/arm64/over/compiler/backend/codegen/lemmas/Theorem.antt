@@ -63,7 +63,6 @@ from RattleInstances.Proofs.Calls.Trees use Foreign
 from RattleLanguage.Limits use CompilationConfig
 use RattleLanguage.Syntax as Mir
 from RattleLemmas.Lists use flat_map
-from RattleLinux.SystemCalls use linux_calls
 from RattleTables.Table use IsIn
 from std.Bool use Bool, false, true
 from std.List use List, [], map, ◌++◌

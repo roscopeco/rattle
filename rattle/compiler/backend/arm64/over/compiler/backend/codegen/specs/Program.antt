@@ -21,7 +21,7 @@ from RattleInstances.Program use no_instances
 from RattleLanguage.Limits use CompilationConfig
 use RattleLanguage.Syntax as Mir
 from RattleLanguage.Target use x86_64
-from RattleLinux.SystemCalls use linux_calls
+from RattleMacos.SystemCalls use macos_calls
 from std.List use List, [], map, ◌∷◌
 from std.Option use Option, none, some
 
@@ -68,7 +68,7 @@ code_of it = record {
 }
 
 abbrev pub program_of : CompilationConfig → List CrateCode → Program
-program_of limits = link x86_64 limits linux_calls
+program_of limits = link x86_64 limits macos_calls
 
 -- ## The theorem
 

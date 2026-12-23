@@ -13,7 +13,12 @@ for n in('o3_interface','runtime_theory','x64_linking'): C[n].remove('assembler_
 # These say what x86's bytes are, and what its processor and a process of its Linux do, so only the x86
 # compiler's proofs have them. The proofs about the runtime will come back once they have an arm64 process.
 X86S={'parts','x64_performs','x86_processor','x64_encode','linux','runtime_theory'}
-for n in C: C[n]=[C[n][0]]+[d for d in C[n][1:] if d not in X86S]
+# A crate whose code uses one of them, as `flat` uses `x64_encode`, keeps it.
+def uses(n,d):
+    base=os.path.dirname(C[n][0]) if C[n][0].endswith('lib.rt') else os.path.dirname(C[n][0])
+    return any(re.search(rf'\b{d}::',open(os.path.join(q,f)).read()) for q,_,ff in os.walk(f'{S}/rattle/{base}') for f in ff if f.endswith('.rt'))
+import re
+for n in C: C[n]=[C[n][0]]+[d for d in C[n][1:] if d not in X86S or uses(n,d)]
 C['o3_interface'].insert(C['o3_interface'].index('assembler')+1,'arm64_theory')
 C['arm64_linking']=['compiler/backend/arm64/linking/src/lib.rt','core','layout','tables','table_linking','table_listings','x64_refinement','x64_backend','o3_interface','x64_linking','object','assembler','arm64_theory','base','mir','std']
 C['arm64_witness']=['compiler/backend/arm64/witness/src/lib.rt',*C['arm64_linking'][1:-3],'arm64_linking','base','mir','std']
@@ -90,12 +95,17 @@ def newest(n):
     return max([os.path.getmtime(os.path.join(d,f)) for k in('src','specs','lemmas','proofs') for d,_,ff in os.walk(f'{base}/{k}') for f in ff]+[0])
 def fresh(n):
     f=f'{out}/{n}.contracts'
-    return os.path.exists(f) and os.path.getmtime(f)>max([newest(n)]+[os.path.getmtime(f'{out}/{d}.contracts') for d in closure(n)])
+    # A build of the compiler has its own antt, which can't read what another wrote.
+    return os.path.exists(f) and os.path.getmtime(f)>max([newest(n),os.path.getmtime(R)]+[os.path.getmtime(f'{out}/{d}.contracts') for d in closure(n)])
 if step=='contracts':
+    # A crate that rests on one that failed is skipped; the others go on, and the step fails at the end.
+    failed=[]
     for n in order:
+        if any(d in failed for d in closure(n)): failed.append(n); print(f'{n} contracts skipped',flush=True); continue
         if fresh(n): continue
         subprocess.run(f'rm -rf {out}/{n}.contracts* {out}/{n}.theorem*',shell=True)
-        if run(n,'contracts',['--threads','12',*ck,*L,*ifs(n),*cons(n),*antt('S',n,[('specs',''),('lemmas','Lemmas/')]),*antt('P-impls',n,[('proofs','')]),'--untracked',C[n][0]],f'{out}/{n}.contracts'): sys.exit(1)
+        if run(n,'contracts',['--threads','12',*ck,*L,*ifs(n),*cons(n),*antt('S',n,[('specs',''),('lemmas','Lemmas/')]),*antt('P-impls',n,[('proofs','')]),'--untracked',C[n][0]],f'{out}/{n}.contracts'): failed.append(n)
+    sys.exit(1 if failed else 0)
 if step=='theorem':
     for n in names:
         if run(n,'theorem',['--threads','12',*ck,*L,*ifs(n),*cons(n),'--contracts',f'{out}/{n}.contracts',*unproved(n),*antt('T',n,[('proofs','')]),'--untracked',C[n][0]],f'{out}/{n}.theorem'): sys.exit(1)
