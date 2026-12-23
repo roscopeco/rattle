@@ -246,7 +246,7 @@ fn find_limit(asm: &mut Assembler, reserve: i32, elsewhere: Label)
 
 /// Moves to the spare region or a new one, and leaves the old `rsp` in `r10`.
 fn borrow_stack(asm: &mut Assembler, reserve: i32)
-    ensures settles { SettlesWithin asm.old asm.new 8192 }
+    ensures settles { SettlesWithin asm.old asm.new 16384 }
 {
     let mapped = asm.new_label();
     let failed = asm.new_label();

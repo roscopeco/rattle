@@ -37,7 +37,9 @@ const NO_FILE: i32 = -1;
 
 /// `fn(size: u64) -> *mut u8`, which is null if macOS refuses. macOS has no pages larger than its own for a program
 /// to ask for, so the size doesn't matter beyond that.
-pub fn map(reserve: i32) -> Code {
+pub fn map(reserve: i32) -> Code
+    ensures { Meets result (spec.MapCode reserve) }
+{
     let mut asm = Assembler::new();
     let failed = asm.new_label();
     let to_failed = failed.label();
@@ -58,7 +60,9 @@ pub fn map(reserve: i32) -> Code {
 
 /// `fn(start: *mut u8, size: u64)`. If macOS refuses, the pages leak. A size of 0 does nothing, so an empty
 /// mapping's page leaks too.
-pub fn unmap() -> Code {
+pub fn unmap() -> Code
+    ensures { Meets result spec.UnmapCode }
+{
     let mut asm = Assembler::new();
     let done = asm.new_label();
     let to_done = done.label();
@@ -75,7 +79,9 @@ pub fn unmap() -> Code {
 
 /// `fn(start: *mut u8, size: u64, new_size: u64) -> *mut u8`, which is always null: macOS can't move pages, so the
 /// caller copies them.
-pub fn remap() -> Code {
+pub fn remap() -> Code
+    ensures { Meets result spec.RemapCode }
+{
     let mut asm = Assembler::new();
     asm.emit(Mov(Rax, Imm(0)));
     asm.emit(Ret);
@@ -102,7 +108,10 @@ fn at_least_one_byte(asm: &mut Assembler)
 /// aligned, the same request made longer by the excess is. macOS would put it above, so this asks for the place just
 /// below the lowest mapping so far, from `TOP` down. That is only a hint: macOS never puts a mapping over another,
 /// and goes elsewhere if the place is taken. Threads may race to note the lowest, which only changes the hint.
-pub fn call_mmap(asm: &mut Assembler, flags: i32) {
+pub fn call_mmap(asm: &mut Assembler, flags: i32)
+    ensures appends { Appends asm.old asm.new (spec.CallsMmap flags) }
+    ensures settles { SettlesWithin asm.old asm.new 2048 }
+{
     let anywhere = asm.new_label();
     let to_anywhere = anywhere.label();
     let asked = asm.new_label();
@@ -139,7 +148,10 @@ pub fn call_mmap(asm: &mut Assembler, flags: i32) {
 }
 
 /// The same for a stack. macOS gives a stack no other kind of page.
-pub fn map_stack(asm: &mut Assembler) {
+pub fn map_stack(asm: &mut Assembler)
+    ensures appends { Appends asm.old asm.new (spec.MapsStack) }
+    ensures settles { SettlesWithin asm.old asm.new 2048 }
+{
     call_mmap(asm, MAP_PRIVATE_ANONYMOUS);
 }
 

@@ -4,6 +4,9 @@
 //! Sleeping and waking, with macOS's `os_sync` functions, which wait on a word as Linux's futexes do. The proofs
 //! of these are still Linux's, and don't hold of them.
 
+ghost { from Rattle.assembler.specs.Assembler use Meets };
+ghost { use Rattle.runtime.specs.Routines as spec };
+
 use crate::macos::{self, Host};
 use assembler::Instruction::{Alu, Mov, Ret, ZeroExtend};
 use assembler::Register::{R8, R9, R10, Rcx, Rdx, Rsi};
@@ -23,7 +26,9 @@ const CLOCK: i32 = 32;
 
 /// `fn(word: *const u32, expected: u32, has_timeout: bool, nanoseconds: u64)`. The timeout counts from now, and the
 /// wait may end early. A timeout of zero only lets other threads run, and macOS would refuse it.
-pub fn wait() -> Code {
+pub fn wait() -> Code
+    ensures { Meets result spec.WaitCode }
+{
     let mut asm = Assembler::new();
     let sleep = asm.new_label();
     let to_sleep = sleep.label();
@@ -59,7 +64,9 @@ pub fn wait() -> Code {
 
 /// `fn(address: u64, count: u32)`. macOS wakes one thread or all of them, so a count above one wakes all. A wait may
 /// end early anyway.
-pub fn wake() -> Code {
+pub fn wake() -> Code
+    ensures { Meets result spec.WakeCode }
+{
     let mut asm = Assembler::new();
     let one = asm.new_label();
     let to_one = one.label();

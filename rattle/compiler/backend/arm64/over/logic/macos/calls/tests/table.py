@@ -22,7 +22,7 @@ wanted = f"""// SPDX-License-Identifier: Apache-2.0
 
 //! The functions of macOS's library that a program may call. The logic's `RattleMacos.Calls.rows` has the same.
 
-use crate::foreign::Answer;
+use crate::macos::Answer;
 
 /// The functions that a program's file asks macOS to bind, without C's leading `_`, in the order of their slots in the
 /// table. The runtime's own come first, in the order of `Host`. A program has all of them, whichever it calls, so that

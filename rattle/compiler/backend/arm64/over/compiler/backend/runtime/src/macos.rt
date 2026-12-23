@@ -14,9 +14,13 @@
 //! never uses, and so it doesn't touch the program's stack: it works where there is none yet, and after a thread has
 //! unmapped its own.
 
+ghost { from Rattle.assembler.specs.Assembler use Appends, Meets };
+ghost { from Rattle.assembler.specs.Labels use SettlesWithin };
+ghost { from Rattle.assembler.specs.Encoding use code_bytes };
+ghost { use Rattle.runtime.specs.Macos as spec };
+
 mod calls;
 
-use crate::foreign::{self, Answer, Foreign};
 use assembler::Assembler;
 use object::{Code, Field, Marker, Relocation, Symbol};
 
@@ -57,45 +61,48 @@ pub enum Host {
 
 /// How a function's result says that it failed.
 #[derive(Clone, Copy)]
-enum Kind {
+pub enum Kind {
     /// A 64-bit -1, with the error in `errno`.
-    Long,
+    Wide,
     /// The same as a C `int`.
-    Int,
+    Narrow,
     /// An `int` error number, or 0.
     Status,
     /// It doesn't return, or its result doesn't matter.
-    Nothing,
+    Ignored,
 }
 
 /// `__error` gives the address of a thread's `errno`.
 const ERROR_SLOT: u32 = 0;
 
-/// Each function's slot in [`IMPORTS`], where the runtime's own come first, and how its result says that it failed.
-fn slot_of(host: Host) -> (u32, Kind) {
-    match host {
-        Host::Map => (1, Kind::Long),
-        Host::Unmap => (2, Kind::Int),
-        Host::Wait => (3, Kind::Int),
-        Host::WaitAtMost => (4, Kind::Int),
-        Host::WakeOne => (5, Kind::Int),
-        Host::WakeAll => (6, Kind::Int),
-        Host::Yield => (7, Kind::Int),
-        Host::Exit => (8, Kind::Nothing),
-        Host::Spawn => (9, Kind::Status),
-        Host::Detach => (10, Kind::Status),
-        Host::EndThread => (11, Kind::Nothing),
-        Host::Signal => (12, Kind::Nothing),
-        Host::Write => (13, Kind::Long),
-        Host::Limit => (14, Kind::Int),
-    }
-}
-
 /// The slot of `_exit`, which ends a process.
 pub const EXIT_SLOT: u32 = 8;
 
-/// The words of `sub sp, sp, #128`, then of storing X2 to X10, X12 to X15, X30 and the flags at SP, which are those
-/// that the runtime keeps and a C function may not.
+/// Each function's slot in [`IMPORTS`], where the runtime's own come first, and how its result says that it failed.
+/// `logic/macos/calls/tests/table.py --check` compares these slots with the list.
+fn slot_of(host: Host) -> (u32, Kind)
+    ensures { result ≡ (spec.host_slot host, spec.host_kind host) }
+{
+    match host {
+        Host::Map => (1, Kind::Wide),
+        Host::Unmap => (2, Kind::Narrow),
+        Host::Wait => (3, Kind::Narrow),
+        Host::WaitAtMost => (4, Kind::Narrow),
+        Host::WakeOne => (5, Kind::Narrow),
+        Host::WakeAll => (6, Kind::Narrow),
+        Host::Yield => (7, Kind::Narrow),
+        Host::Exit => (8, Kind::Ignored),
+        Host::Spawn => (9, Kind::Status),
+        Host::Detach => (10, Kind::Status),
+        Host::EndThread => (11, Kind::Ignored),
+        Host::Signal => (12, Kind::Ignored),
+        Host::Write => (13, Kind::Wide),
+        Host::Limit => (14, Kind::Narrow),
+    }
+}
+
+/// Stores X2 to X10, X12 to X15, X30 and the flags below SP, which are those that the runtime keeps and a C function
+/// may not.
 const SAVE: &[u32] = &[
     0xD102_03FF, // sub sp, sp, #128
     0xA900_0FE2, // stp x2, x3, [sp]
@@ -135,101 +142,172 @@ const RESTORE: &[u32] = &[
 /// `cmn x0, #1`, then `b.ne` past the six words that read `errno`.
 const IF_FAILED: &[u32] = &[0xB100_041F, 0x5400_00E1];
 
-const SIGN_EXTEND: u32 = 0x9340_7C00; // sxtw x0, w0
+/// `ldrsw x0, [x0]; neg x0, x0`
+const READ_ERROR: &[u32] = &[0xB980_0000, 0xCB00_03E0];
 
-const NEGATE: u32 = 0xCB00_03E0; // neg x0, x0
+/// `sxtw x0, w0`
+const SIGN_EXTEND: &[u32] = &[0x9340_7C00];
 
-const READ_ERROR: u32 = 0xB980_0000; // ldrsw x0, [x0]
+/// `sxtw x0, w0; neg x0, x0`
+const NEGATE_STATUS: &[u32] = &[0x9340_7C00, 0xCB00_03E0];
 
 /// Calls one of the runtime's functions.
-pub fn call(asm: &mut Assembler, host: Host) {
+pub fn call(asm: &mut Assembler, host: Host)
+    ensures appends { Appends asm.old asm.new (spec.CallsHost host) }
+    ensures settles { SettlesWithin asm.old asm.new 256 }
+{
     let (slot, kind) = slot_of(host);
-    let mut words = Words::new();
-    words.add(SAVE);
-    words.add(ARGUMENTS);
-    words.call(slot);
+    raw(asm, SAVE);
+    raw(asm, ARGUMENTS);
+    call_slot(asm, slot);
+    answer(asm, kind);
+    raw(asm, RESTORE);
+}
+
+fn answer(asm: &mut Assembler, kind: Kind)
+    ensures appends { Appends asm.old asm.new (spec.Answers kind) }
+    ensures settles { SettlesWithin asm.old asm.new 64 }
+{
     match kind {
-        Kind::Long => words.read_error_if_failed(),
-        Kind::Int => {
-            words.add(&[SIGN_EXTEND]);
-            words.read_error_if_failed();
+        Kind::Wide => read_error_if_failed(asm),
+        Kind::Narrow => {
+            raw(asm, SIGN_EXTEND);
+            read_error_if_failed(asm);
         }
-        Kind::Status => words.add(&[SIGN_EXTEND, NEGATE]),
-        Kind::Nothing => {}
+        Kind::Status => raw(asm, NEGATE_STATUS),
+        Kind::Ignored => {}
     }
-    words.add(RESTORE);
-    asm.append(&words.code());
+}
+
+/// Turns -1 into minus the error number.
+fn read_error_if_failed(asm: &mut Assembler)
+    ensures appends { Appends asm.old asm.new spec.ReadsErrorIfFailed }
+    ensures settles { SettlesWithin asm.old asm.new 32 }
+{
+    raw(asm, IF_FAILED);
+    call_slot(asm, ERROR_SLOT);
+    raw(asm, READ_ERROR);
+}
+
+/// `adrp x16, table; add x16, x16, table; ldr x16, [x16, #8 * slot]; blr x16`
+fn call_slot(asm: &mut Assembler, slot: u32)
+    requires { slot < 4096 }
+    ensures appends { Appends asm.old asm.new (spec.CallsSlot slot) }
+    ensures settles { SettlesWithin asm.old asm.new 16 }
+{
+    let bytes = bytes_of(&[0x9000_0010, 0x9100_0210, 0xF940_0210 + slot * 1024, 0xD63F_0200]);
+    let table = Symbol::Marker(Marker::LocalsEnd);
+    let relocations = vec![
+        Relocation::new(0, Field::PageHigh(16), table),
+        Relocation::new(4, Field::PageLow(16), table),
+    ];
+    asm.append(&Code::new(bytes, relocations));
 }
 
 /// Appends words that the runtime's code can't say in its own instructions.
-pub fn raw(asm: &mut Assembler, words: &[u32]) {
-    let mut it = Words::new();
-    it.add(words);
-    asm.append(&it.code());
+pub fn raw(asm: &mut Assembler, words: &[u32])
+    requires { length words.now ≤ 64 }
+    ensures appends { Appends asm.old asm.new (spec.Words words.now) }
+    ensures settles { SettlesWithin asm.old asm.new (4 * length words.now) }
+{
+    asm.append(&Code::new(bytes_of(words), Vec::new()));
 }
 
-/// The routine through which a program calls one of the functions of [`CALLS`].
-pub fn routine(slot: u32, fixed: u32, answer: Answer) -> Code {
-    let it = foreign::routine(Foreign {
-        slot,
-        error_slot: ERROR_SLOT,
-        fixed: if fixed == 0 { None } else { Some(fixed) },
-        answer,
-    });
-    let mut words = Words::new();
-    words.add(it.words.as_slice());
-    for at in &it.tables {
-        words.relocate(*at);
+fn bytes_of(words: &[u32]) -> Vec<u8>
+    ensures { result ≡ code_bytes words.now }
+{
+    let mut bytes = Vec::new();
+    for word in words {
+        bytes.extend_from_slice(&word.to_le_bytes());
     }
-    words.code()
+    bytes
 }
 
-/// Words, and the relocations of those that put the table's address in X16.
-#[derive(Drop)]
-struct Words {
-    words: Vec<u32>,
-    relocations: Vec<Relocation<Symbol>>,
+// ## A program's calls
+//
+// A program's code keeps its values where x86-64's convention has them: arguments in X7, X6, X2, X1, X8 and X9, a
+// result in X0, its own stack at X4 and the address to return to on that stack. Apple's convention has arguments in
+// X0 to X5, and those that C declares with `...` on the stack at SP. A function of macOS's keeps X19 to X28 and no
+// others of ours, so a routine saves the six that our callers count on, and X4.
+
+/// What a function's result is in C. Each but the last is -1 on an error.
+#[derive(Clone, Copy)]
+pub enum Answer {
+    Long,
+    Int,
+    /// It never fails, and any number is an answer. A user's is one, and that of `nobody` is 2^32 - 2.
+    Unsigned,
 }
 
-impl Words {
-    fn new() -> Words {
-        Words {
-            words: Vec::new(),
-            relocations: Vec::new(),
+/// Makes room, saves what the caller keeps, and moves the arguments.
+const ENTER: &[u32] = &[
+    0xD101_83FF, // sub sp, sp, #96
+    0xA902_13E3, // stp x3, x4, [sp, #32]
+    0xA903_33E5, // stp x5, x12, [sp, #48]
+    0xA904_3BED, // stp x13, x14, [sp, #64]
+    0xF900_2BEF, // str x15, [sp, #80]
+    0xAA01_03E3, // mov x3, x1
+    0xAA07_03E0, // mov x0, x7
+    0xAA06_03E1, // mov x1, x6
+    0xAA08_03E4, // mov x4, x8
+    0xAA09_03E5, // mov x5, x9
+];
+
+/// The arguments after C's `...` go to the stack. No function here has more than two of them.
+const AFTER_TWO: &[u32] = &[0xA900_0FE2]; // stp x2, x3, [sp]
+
+const AFTER_THREE: &[u32] = &[0xA900_13E3]; // stp x3, x4, [sp]
+
+/// `mov w0, w0`
+const ZERO_EXTEND: &[u32] = &[0x2A00_03E0];
+
+/// Restores, and returns to the address on the program's stack.
+const LEAVE: &[u32] = &[
+    0xA942_13E3, // ldp x3, x4, [sp, #32]
+    0xA943_33E5, // ldp x5, x12, [sp, #48]
+    0xA944_3BED, // ldp x13, x14, [sp, #64]
+    0xF940_2BEF, // ldr x15, [sp, #80]
+    0x9101_83FF, // add sp, sp, #96
+    0xF840_849E, // ldr x30, [x4], #8
+    0xD65F_03C0, // ret
+];
+
+/// The routine through which a program calls one of the functions of [`CALLS`], which is in `slot`. `fixed` is how
+/// many arguments come before C's `...`, or 0 if it has none.
+pub fn routine(slot: u32, fixed: u32, answer: Answer) -> Code
+    requires { slot < 4096 }
+    ensures { Meets result (spec.ForeignCode slot fixed answer) }
+{
+    let mut asm = Assembler::new();
+    raw(&mut asm, ENTER);
+    after_fixed(&mut asm, fixed);
+    call_slot(&mut asm, slot);
+    foreign_answer(&mut asm, answer);
+    raw(&mut asm, LEAVE);
+    asm.finish_short()
+}
+
+fn after_fixed(asm: &mut Assembler, fixed: u32)
+    ensures appends { Appends asm.old asm.new (spec.AfterFixed fixed) }
+    ensures settles { SettlesWithin asm.old asm.new 4 }
+{
+    if fixed == 2 {
+        raw(asm, AFTER_TWO);
+    } else if fixed == 3 {
+        raw(asm, AFTER_THREE);
+    }
+}
+
+fn foreign_answer(asm: &mut Assembler, answer: Answer)
+    ensures appends { Appends asm.old asm.new (spec.ForeignAnswer answer) }
+    ensures settles { SettlesWithin asm.old asm.new 64 }
+{
+    match answer {
+        Answer::Long => read_error_if_failed(asm),
+        Answer::Int => {
+            raw(asm, SIGN_EXTEND);
+            read_error_if_failed(asm);
         }
-    }
-
-    fn add(&mut self, words: &[u32]) {
-        self.words.extend_from_slice(words);
-    }
-
-    /// The `ADRP` at word `at`, and the `ADD` after it.
-    fn relocate(&mut self, at: usize) {
-        let table = Symbol::Marker(Marker::LocalsEnd);
-        let offset = (at * 4) as u32;
-        self.relocations.push(Relocation::new(offset, Field::PageHigh(16), table));
-        self.relocations.push(Relocation::new(offset + 4, Field::PageLow(16), table));
-    }
-
-    /// `adrp x16, table; add x16, x16, table; ldr x16, [x16, #8 * slot]; blr x16`
-    fn call(&mut self, slot: u32) {
-        let at = self.words.len();
-        self.add(&[0x9000_0010, 0x9100_0210, 0xF940_0210 + slot * 1024, 0xD63F_0200]);
-        self.relocate(at);
-    }
-
-    /// Turns -1 into minus the error number.
-    fn read_error_if_failed(&mut self) {
-        self.add(IF_FAILED);
-        self.call(ERROR_SLOT);
-        self.add(&[READ_ERROR, NEGATE]);
-    }
-
-    fn code(&self) -> Code {
-        let mut bytes = Vec::with_capacity(self.words.len() * 4);
-        for word in &self.words {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        Code::new(bytes, self.relocations.clone())
+        Answer::Unsigned => raw(asm, ZERO_EXTEND),
     }
 }

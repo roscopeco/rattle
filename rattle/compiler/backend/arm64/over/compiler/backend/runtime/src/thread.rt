@@ -62,7 +62,13 @@ pub fn start(
     tables: u64,
     reserve: i32,
     fills: &Fills,
-) -> Code {
+) -> Code
+    requires few { spec.AreFew fills.now.ids fills.now.holes }
+    ensures {
+        Meets result (
+          StartCode main stack tables reserve (spec.FillsTables fills.now.ids fills.now.holes))
+    }
+{
     let mut asm = Assembler::new();
     // `main` has the number of arguments, their list and the environment's in X0, X1 and X2. Then
     // `rbx` points a word before the list of arguments, as Linux's first stack pointer did, and `r13`
@@ -84,6 +90,7 @@ pub fn start_hosted(
     reserve: i32,
     fills: &Fills,
 ) -> Code
+    requires few { spec.AreFew fills.now.ids fills.now.holes }
 {
     let mut asm = Assembler::new();
     asm.emit(Alu(And, Rsp, Imm(-16)));
@@ -103,7 +110,14 @@ fn run_program(
     tables: u64,
     reserve: i32,
     fills: &Fills,
-) {
+)
+    requires few { spec.AreFew fills.now.ids fills.now.holes }
+    ensures appends {
+        Appends asm.old asm.new (
+          RunsProgram main stack tables reserve (spec.FillsTables fills.now.ids fills.now.holes))
+    }
+    ensures settles { SettlesWithin asm.old asm.new (2 ^ 30 + 65536) }
+{
     let failed = asm.new_label();
     let to_failed = failed.label();
 
@@ -131,6 +145,12 @@ pub fn record_settings(asm: &mut Assembler, tables: u64)
 
 /// `r13` has the stack's lowest address.
 fn run_main(asm: &mut Assembler, main: Symbol, reserve: i32, fills: &Fills)
+    requires few { spec.AreFew fills.now.ids fills.now.holes }
+    ensures appends {
+        Appends asm.old asm.new
+          (spec.RunsMain main reserve (spec.FillsTables fills.now.ids fills.now.holes))
+    }
+    ensures settles { SettlesWithin asm.old asm.new (2 ^ 30 + 24576) }
 {
     fill_in_pointers(asm);
 
@@ -150,6 +170,8 @@ fn run_main(asm: &mut Assembler, main: Symbol, reserve: i32, fills: &Fills)
 
 /// Writing to a closed pipe then gives an error, where it would have killed the process.
 fn ignore_broken_pipes(asm: &mut Assembler)
+    ensures appends { Appends asm.old asm.new (spec.IgnoresBrokenPipes) }
+    ensures settles { SettlesWithin asm.old asm.new 1024 }
 {
     asm.emit(Mov(Rdi, Imm(SIGPIPE)));
     asm.emit(Mov(Rsi, Imm(IGNORE)));
@@ -195,7 +217,9 @@ fn fill_in_pointer(asm: &mut Assembler)
 ///
 /// The thread starts as C code that macOS calls with the region in X0. The region's first words hold
 /// what the thread needs until it reads them: the entry, the argument, the region and its stack's end.
-pub fn spawn(reserve: i32) -> Code {
+pub fn spawn(reserve: i32) -> Code
+    ensures { Meets result (spec.SpawnCode reserve) }
+{
     let mut asm = Assembler::new();
     let child = asm.new_label();
     let to_child = child.label();
@@ -260,6 +284,8 @@ pub fn spawn(reserve: i32) -> Code {
 /// Puts in `rax` a region whose size is in `rsi`, or an error. It may come from a slot if the
 /// stack's size in `rdx` is the default, in `r9`.
 fn find_region(asm: &mut Assembler)
+    ensures appends { Appends asm.old asm.new (spec.FindsRegion) }
+    ensures settles { SettlesWithin asm.old asm.new 16384 }
 {
     let fresh = asm.new_label();
     let to_fresh = fresh.label();
@@ -286,6 +312,8 @@ fn find_region(asm: &mut Assembler)
 }
 
 fn run_child(asm: &mut Assembler, reserve: i32)
+    ensures appends { Appends asm.old asm.new (spec.RunsChild reserve) }
+    ensures settles { SettlesWithin asm.old asm.new 32768 }
 {
     asm.emit(Mov(Rbx, Reg(Rdx)));
     enter_region(asm, reserve);
@@ -302,6 +330,8 @@ fn run_child(asm: &mut Assembler, reserve: i32)
 /// The thread gives up its own stack, and doesn't touch it again before it exits. macOS's functions
 /// run on the stack at SP, which isn't in the region.
 fn end_child(asm: &mut Assembler, reserve: i32)
+    ensures appends { Appends asm.old asm.new (spec.EndsChild reserve) }
+    ensures settles { SettlesWithin asm.old asm.new 24576 }
 {
     let not_left = asm.new_label();
     let to_not_left = not_left.label();
@@ -376,6 +406,8 @@ pub fn find_stack_end(asm: &mut Assembler, region: Register)
 
 /// Unmaps a region whose stack ends at `rsi`.
 fn unmap(asm: &mut Assembler, region: Register)
+    ensures appends { Appends asm.old asm.new (spec.UnmapsRegion region) }
+    ensures settles { SettlesWithin asm.old asm.new 4096 }
 {
     asm.emit(Mov(Rdi, Reg(region)));
     load_locals_size(asm);
@@ -422,7 +454,7 @@ pub fn load_stack_size(asm: &mut Assembler, register: Register)
 
 pub fn load_settings(asm: &mut Assembler, register: Register)
     ensures appends { Appends asm.old asm.new (spec.LoadsSettings register) }
-    ensures settles { SettlesWithin asm.old asm.new 512 }
+    ensures settles { SettlesWithin asm.old asm.new 64 }
 {
     asm.refer(LoadAddress(register), Symbol::Runtime(Runtime::Settings));
 }

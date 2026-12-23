@@ -86,14 +86,20 @@ fn skip_string(asm: &mut Assembler)
 }
 
 /// macOS writes the limit at `rsi`, into the settings, which are filled in later.
-pub fn ask_for_limit(asm: &mut Assembler) {
+pub fn ask_for_limit(asm: &mut Assembler)
+    ensures appends { Appends asm.old asm.new (spec.AsksForLimit) }
+    ensures settles { SettlesWithin asm.old asm.new 1024 }
+{
     asm.emit(Mov(Rdi, Imm(RLIMIT_STACK)));
     thread::load_settings(asm, Rsi);
     macos::call(asm, Host::Limit);
 }
 
 /// Puts in `r12` the size of each stack: the limit, or the default if there is none or macOS gave none.
-pub fn pick_size(asm: &mut Assembler, default: u64) {
+pub fn pick_size(asm: &mut Assembler, default: u64)
+    ensures appends { Appends asm.old asm.new (spec.PicksSize default) }
+    ensures settles { SettlesWithin asm.old asm.new 1024 }
+{
     asm.emit(Mov(R12, Mem(at(Rsi, 0))));
     asm.emit(MovAbs(R13, default.min(MAX_STACK_BYTES)));
     asm.emit(Alu(Cmp, Rax, Imm(0)));
@@ -106,7 +112,11 @@ pub fn pick_size(asm: &mut Assembler, default: u64) {
 /// Maps the main thread's region of `r12` bytes, and leaves its lowest address in `r13` and its end in
 /// `rsp`. If macOS refuses, it tries the default size once. It jumps to `failed` if that is refused too,
 /// or leaves no room for a call.
-pub fn claim_stack(asm: &mut Assembler, default: u64, reserve: i32, failed: Label) {
+pub fn claim_stack(asm: &mut Assembler, default: u64, reserve: i32, failed: Label)
+    requires { IsMade asm.old failed }
+    ensures appends { Appends asm.old asm.new (spec.ClaimsStack default reserve failed) }
+    ensures settles { SettlesWithin asm.old asm.new 8192 }
+{
     let claimed = asm.new_label();
     let to_claimed = claimed.label();
 

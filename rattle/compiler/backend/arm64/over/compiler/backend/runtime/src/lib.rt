@@ -17,19 +17,17 @@ ghost { from Rattle.assembler.types use Ud2 };
 ghost { from Rattle.runtime.specs.Launch use StartCode };
 ghost {
   from Rattle.runtime.specs.Object use
-    CountsReserve, HasAllowedCalls, HasReport, IsRoutineOf, IsRuntimeWith, IsSettings, breakpoint,
-    call_named as call_named_, ignore_action, routine_for, wanted_by, wants_clock
+    CountsReserve, HasAllowedCalls, HasExit, HasReport, IsRoutineOf, IsRuntimeWith, IsSettings, breakpoint,
+    call_named as call_named_, ignore_action, wanted_by, wants_clock
 };
-ghost { from Rattle.runtime.specs.Routines use AreFew, ClearsIfOdd, FillsTables };
-ghost { from Rattle.runtime.specs.Vdso use CallCode };
+ghost { from Rattle.runtime.specs.Macos use ForeignCode, routines, slots_fit };
+ghost { from Rattle.runtime.specs.Routines use AreFew, FillsTables };
 ghost { use RattleBehavior.Budget as budget };
-ghost { from RattleLinux.SystemCalls use allowed };
 ghost { from std.List use map };
 
 mod calls;
 mod config;
 mod fills;
-mod foreign;
 mod futex;
 mod inputs;
 mod launch;
@@ -40,7 +38,6 @@ mod pages;
 mod report;
 mod slots;
 mod thread;
-mod vdso;
 mod wanted;
 
 use assembler::{Address, Assembler, Instruction, Register, Source, Width};
@@ -74,6 +71,14 @@ pub fn object(
     defaults: RuntimeConfig,
     reserve: u32,
 ) -> Object
+    requires fits { reserve < 2 ^ 31 }
+    requires few { AreFew fills.now.ids fills.now.holes }
+    ensures {
+        CountsReserve defaults reserve
+        → IsRuntimeWith fills.now.ids fills.now.holes
+            (wanted_by calls.now)
+            main.symbol defaults reserve result
+    }
 {
     let (stack, tables) = (defaults.stack_size(), table_bytes(defaults.table_space()));
     let start = thread::start(
@@ -96,6 +101,8 @@ pub fn unproved_object(
     defaults: RuntimeConfig,
     reserve: u32,
 ) -> Object
+    requires fits { reserve < 2 ^ 31 }
+    requires few { AreFew fills.now.ids fills.now.holes }
 {
     let (stack, tables) = (defaults.stack_size(), table_bytes(defaults.table_space()));
     let start = match starter {
@@ -134,6 +141,17 @@ fn with_start(
     tables: u64,
     reserve: u32,
 ) -> Object
+    requires { (reserve < 2 ^ 31) × (4096 ≤ tables) × (tables ≤ 2 ^ 47) }
+    ensures {
+        (defaults : budget.RuntimeConfig)
+        → Meets start (
+            StartCode main.symbol defaults.stack_size tables (pos reserve)
+              (FillsTables fills.now.ids fills.now.holes))
+        → CountsReserve defaults reserve
+        → IsRuntimeWith fills.now.ids fills.now.holes
+            (wanted_by calls.now)
+            main.symbol defaults reserve result
+    }
 {
     let mut definitions = vec![
         routine(Runtime::Start, "_start", start),
@@ -150,7 +168,8 @@ fn with_start(
         inputs::bounds(),
     ];
     definitions.append(&mut report_if_wanted(calls));
-    definitions.append(&mut system_calls(calls::CALLS, calls));
+    definitions.append(&mut system_calls(macos::CALLS, calls));
+    definitions.append(&mut exit_if_wanted(calls));
     Object::new(definitions, imports(main, fills))
 }
 
@@ -219,6 +238,7 @@ fn ignore_action() -> Code
 }
 
 fn report_if_wanted(wanted: &Calls) -> Vec<Definition>
+    ensures { HasReport (wanted_by wanted.now) result }
 {
     let id = ItemId::root("report");
     if !wanted.has(id) {
@@ -228,31 +248,37 @@ fn report_if_wanted(wanted: &Calls) -> Vec<Definition>
 }
 
 /// A routine for each function of macOS's that the program calls, by the name it calls it by.
-fn system_calls(_linux: &[(&str, u16, u8)], wanted: &Calls) -> Vec<Definition> {
+fn system_calls(calls: &[(&str, u32, u32, macos::Answer)], wanted: &Calls) -> Vec<Definition>
+    requires table { map (λ call. (call.0.now, call.1, call.2, call.3)) calls.now ≡ routines }
+    requires slots { slots_fit calls.now ≡ true }
+    ensures { HasAllowedCalls (wanted_by wanted.now) result }
+{
     let mut definitions = Vec::new();
-    for call in macos::CALLS {
+    for call in calls {
         if wanted.has(ItemId::root(call.0)) {
-            let symbol = Runtime::SystemCall(ItemId::root(call.0));
-            let code = macos::routine(call.1, call.2, call.3);
-            definitions.push(routine(symbol, &format!("_{}", call.0), code));
+            definitions.push(system_call(call.0, call.1, call.2, call.3));
         }
-    }
-    // Ending the process is `_exit`, which runs nothing first, as Linux's `exit_group` doesn't.
-    let exit = ItemId::root("exit_group");
-    if wanted.has(exit) {
-        let code = macos::routine(macos::EXIT_SLOT, 0, foreign::Answer::Int);
-        definitions.push(routine(Runtime::SystemCall(exit), "_exit_group", code));
     }
     definitions
 }
 
-fn clear_if_odd(asm: &mut Assembler, bits: u8, register: Register)
-    ensures appends { Appends asm.old asm.new (ClearsIfOdd bits register) }
-    ensures settles { SettlesWithin asm.old asm.new 64 }
+fn system_call(name: &str, slot: u32, fixed: u32, answer: macos::Answer) -> Definition
+    requires { slot < 4096 }
+    ensures { IsRoutineOf (call_named_ name.now) (ForeignCode slot fixed answer) result }
 {
-    if bits % 2 == 1 {
-        asm.emit(Instruction::ZeroExtend(register, Width::Bits32));
+    let symbol = Runtime::SystemCall(ItemId::root(name));
+    routine(symbol, &format!("_{name}"), macos::routine(slot, fixed, answer))
+}
+
+/// Ending the process is `_exit`, which runs nothing first, as Linux's `exit_group` doesn't.
+fn exit_if_wanted(wanted: &Calls) -> Vec<Definition>
+    ensures { HasExit (wanted_by wanted.now) result }
+{
+    let exit = ItemId::root("exit_group");
+    if !wanted.has(exit) {
+        return Vec::new();
     }
+    vec![system_call("exit_group", macos::EXIT_SLOT, 0, macos::Answer::Int)]
 }
 
 fn at(base: Register, offset: i32) -> Address

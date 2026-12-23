@@ -262,7 +262,7 @@ fn enter_region(asm: &mut Assembler, reserve: i32)
 /// Maps a region and its guard, and leaves the region in `rbx`.
 pub fn map_region(asm: &mut Assembler, failed: Label)
     requires { IsMade asm.old failed }
-    ensures settles { SettlesWithin asm.old asm.new 4096 }
+    ensures settles { SettlesWithin asm.old asm.new 8192 }
 {
     load_mapping_size(asm, Rsi);
     runtime::map_stack(asm);

@@ -1,1 +1,4 @@
 compiler/backend/x86/assembler/lemmas/Stubs.antt
+compiler/backend/runtime/src/vdso.rt
+compiler/backend/runtime/specs/Vdso.antt
+compiler/backend/runtime/proofs/Answers/Vdso.antt
