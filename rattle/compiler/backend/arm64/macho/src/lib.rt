@@ -534,12 +534,14 @@ pub fn bytes_of(program: &[u8], part: Placed) -> Option<&[u8]>
 }
 
 /// The segments that are loaded, in the file's order: each program header of kind `PT_LOAD`, with where its bytes
-/// are, where it goes, how many bytes the file has of it and how many it takes in memory.
+/// are, where it goes, how many bytes the file has of it and how many it takes in memory. Nothing, if one asks for an
+/// alignment larger than a page.
 #[total]
 pub fn loads_of(program: &[u8]) -> Option<Vec<Placed>>
     ensures {
         (some : _) → result ≡ Some some
-        → some ≡ specs.loads_of program.now (specs.read_le program.now 32 8) 0 (specs.read_le program.now 56 4 % 65536)
+        → (some ≡ specs.loads_of program.now (specs.read_le program.now 32 8) 0 (specs.read_le program.now 56 4 % 65536))
+          × (specs.aligns_fit program.now (specs.read_le program.now 32 8) 0 (specs.read_le program.now 56 4 % 65536) ≡ true)
     }
 {
     let table = usize::try_from(u64_at(program, 32)?).ok()?;
@@ -549,6 +551,10 @@ pub fn loads_of(program: &[u8]) -> Option<Vec<Placed>>
         let at = table.checked_add(k.checked_mul(56)?)?;
         if u32_at(program, at)? != 1 {
             continue;
+        }
+        // macOS slides an executable by whole pages, so it keeps no larger alignment.
+        if u64_at(program, at.checked_add(48)?)? > PAGE {
+            return None;
         }
         parts.push(Placed {
             offset: u64_at(program, at.checked_add(8)?)?,

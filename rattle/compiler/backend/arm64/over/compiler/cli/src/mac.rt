@@ -64,6 +64,7 @@ pub fn made_of(
           -- and each segment starts where the last one's memory ends, in whole pages, and the entry is in the image.
           × (k.address ≡ c.address + macho.pages (max c.size 1)) × (v.address ≡ k.address + macho.pages (max k.size 1))
           × (c.address ≤ macho.read_le program.now 24 8)
+          × (macho.aligns_fit program.now (macho.read_le program.now 32 8) 0 (macho.read_le program.now 56 4 % 65536) ≡ true)
     }
 {
     let parts = loads_of(program)?;

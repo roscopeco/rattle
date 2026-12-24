@@ -45,7 +45,8 @@ mac-made_of-returns known file found =
     let c = known.in_ok-c.field-0.now in
     let k = known.in_ok-k.field-0.now in
     let v = known.in_ok-v.field-0.now in
-    let listed = known.loads_of-parts.ensures.value parts known.in_ok-parts.is in
+    let read = known.loads_of-parts.ensures.value parts known.in_ok-parts.is in
+    let listed = read.0 in
     let sized : length parts ≡ 3 = sym known.len.ensures.value ∙ known.if-len-ne3.is in
     let at0 = subst (λ l. get_elem? l 0 ≡ some c) known.deref.ensures.value (rw known.in_ok-c.is at known.get-c.ensures.value).1 in
     let at1 = subst (λ l. get_elem? l 1 ≡ some k) known.deref-2.ensures.value (rw known.in_ok-k.is at known.get-k.ensures.value).1 in
@@ -69,4 +70,5 @@ mac-made_of-returns known file found =
        ∙ ap (λ n. k.address + n) (known.in_pages-else-address-checked_add.ensures.value known.in_ok-in_pages-2.field-0 known.in_ok-in_pages-2.is
            ∙ ap pages known.max-else-address-checked_add.ensures.value),
      subst (λ n. c.address ≤ n) (known.u64_at.ensures.value known.in_ok-u64_at.field-0 known.in_ok-u64_at.is)
-       (rw known.in_ok-entry.is at known.checked_sub-entry.ensures.value).0)
+       (rw known.in_ok-entry.is at known.checked_sub-entry.ensures.value).0,
+     read.1)

@@ -23,9 +23,9 @@ from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
 from Rattle.goal_lemmas.specs.Bridge use usual
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
-from std.Bool use Bool, and-eq-true_iff, not, true, ◌&&◌
-from native.Bool use eqb, ltb
-from Rattle.arm64_macho.specs use loads_of, names_fit, name_bytes, part_at, read_le
+from std.Bool use Bool, and-eq-true_iff, not, true, ◌&&◌, ◌||◌
+from native.Bool use eqb, leb, ltb
+from Rattle.arm64_macho.specs use aligns_fit, loads_of, names_fit, name_bytes, part_at, read_le
 from std.Bool use cond, false
 
 -- Each number after the others adds its own bytes after theirs.
@@ -138,6 +138,19 @@ loads_of-snoc bytes table first (suc left) =
     let more = cond (eqb (read_le bytes (table + 56 * (first + suc left)) 4) 1) [ part_at bytes (table + 56 * (first + suc left)) ] [] in
     rw (later, moved, cond-append here (part_at bytes (table + 56 * first) ∷ loads_of bytes table (suc first) left)
           (loads_of bytes table (suc first) left) more) refl
+
+-- One more header, which fits if it isn't a load or asks for at most a page.
+pub aligns_fit-snoc : (bytes : List ℕ) (table first left : ℕ) → aligns_fit bytes table first left ≡ true
+    → (not (eqb (read_le bytes (table + 56 * (first + left)) 4) 1) || leb (read_le bytes (table + 56 * (first + left) + 48) 8) 16384)
+      ≡ true
+    → aligns_fit bytes table first (suc left) ≡ true
+aligns_fit-snoc bytes table first zero _ last =
+    let same : first + 0 ≡ first = omega in
+    rw (← same, last) refl
+aligns_fit-snoc bytes table first (suc left) all last =
+    let parts = (and-eq-true_iff _ _).0 all in
+    let moved : suc first + left ≡ first + suc left = omega in
+    rw (parts.0, aligns_fit-snoc bytes table (suc first) left parts.1 (rw moved last)) refl
 
 pub texts-snoc : (list : List (RefValue (List ℕ))) (it : RefValue (List ℕ)) → texts (list ++ [ it ]) ≡ texts list ++ [ it.now ]
 texts-snoc [] it = refl

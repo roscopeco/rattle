@@ -9,8 +9,8 @@ from native.List use length, replicate, take
 pub from native.List use get_or
 pub from Rattle.core.specs.Sequences.Slice use between
 from Prim.Native.Nat use bit_or, max, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from native.Bool use eqb, ltb
-from std.Bool use Bool, cond, not, true, ◌&&◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, not, true, ◌&&◌, ◌||◌
 from RattleOwnership.References use RefValue
 from Rattle.arm64_macho.types use Placed
 from std.Option use Option, none, some
@@ -379,3 +379,11 @@ Writes constants constants_size code code_size variables variables_size entry im
     × (library ≡ none → length foreign ≡ 0)
     -- and that the loader reads each import's name back.
     × (names_fit 1 imports ≡ true)
+
+-- Whether each header of kind `PT_LOAD` among them asks for an alignment of at most a page, which macOS keeps, as
+-- it slides an executable by whole pages.
+abbrev pub aligns_fit : List ℕ → (table k left : ℕ) → Bool
+aligns_fit _ _ _ zero = true
+aligns_fit bytes table k (suc left) =
+    (not (eqb (read_le bytes (table + 56 * k) 4) 1) || leb (read_le bytes (table + 56 * k + 48) 8) 16384)
+    && aligns_fit bytes table (suc k) left

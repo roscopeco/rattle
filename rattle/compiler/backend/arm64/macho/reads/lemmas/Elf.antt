@@ -4,7 +4,9 @@
 -- What `arm64_macho`'s reading of the linker's file finds in the headers that the linker writes.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_macho.specs use loads_of, read_le
+from Rattle.arm64_macho.specs use aligns_fit, loads_of, read_le
+from native.Bool use leb, leb-eq-true_iff
+from std.Bool use and-eq-true_iff, true
 from Rattle.link.specs.Internal.Bytes use HasAt
 from std.List use [], ◌∷◌
 from Rattle.link.specs.Internal.Elf use Bounds, bounds_of, headers
@@ -87,3 +89,28 @@ laid-loads objects file laid =
     let writes = can_write objects laid.is_layout laid.is_pointers laid.is_rodata laid.is_text laid.is_variables in
     linker-loads file (bounds_of sizes) (address_in laid.layout (Runtime Start)) laid.table laid.has_headers
       omega omega omega (omega (s0, s1, s2, s3, s4, s5, s6)) (omega (s0, s1, s2, s3, s4, s5, s6, writes.has_entry))
+
+-- What `link` promises of its file, with `mac.rt`'s check of each load's alignment: the layout's is at most a page.
+pub laid-align : (objects : List Object) (file : List ℕ) (laid : LaidOut objects file)
+    → aligns_fit file (read_le file 32 8) 0 (read_le file 56 4 % 65536) ≡ true
+    → laid.layout.sizes.align ≤ 16384
+laid-align objects file laid fits =
+    let sizes = laid.layout.sizes in
+    let H = headers (bounds_of sizes) (address_in laid.layout (Runtime Start)) laid.table in
+    let has = laid.has_headers in
+    let sized : length H ≡ 456 = refl in
+    let small : sizes.align < 2 ^ 64 = omega sizes.fits in
+    let r32 = read-in file H 0 has 8 32 (omega sized) in
+    let r56 = read-in file H 0 has 4 56 (omega sized) in
+    let k0 = read-in file H 0 has 4 64 (omega sized) in
+    let k1 = read-in file H 0 has 4 120 (omega sized) in
+    let k2 = read-in file H 0 has 4 176 (omega sized) in
+    let k3 = read-in file H 0 has 4 232 (omega sized) in
+    let k4 = read-in file H 0 has 4 288 (omega sized) in
+    let k5 = read-in file H 0 has 4 344 (omega sized) in
+    let k6 = read-in file H 0 has 4 400 (omega sized) in
+    let a1 : read_le file 168 8 ≡ sizes.align = read-in file H 0 has 8 168 (omega sized) ∙ omega small in
+    let a2 = read-in file H 0 has 8 224 (omega sized) in
+    let a3 = read-in file H 0 has 8 280 (omega sized) in
+    let opened = rw (r32, r56, k0, k1, k2, k3, k4, k5, k6, a1, a2, a3) at fits in
+    (leb-eq-true_iff _ _).0 ((and-eq-true_iff (leb sizes.align 16384) true).0 opened).0
