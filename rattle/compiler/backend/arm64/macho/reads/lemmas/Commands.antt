@@ -3,7 +3,7 @@
 
 -- Each command of the headers, as the loader reads it.
 
-from Arm64Process.Loading use Command, command_here, commands_here, little, u32_at, u64_at
+from Arm64Process.Loading use Command, command_here, commands_here, commands_size, little, u32_at, u64_at
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_macho_reads.specs.Lemmas.Reading use read-past, read4, read8
 from Rattle.arm64_macho.specs use named, segment_command as segment_bytes, wides, words, zeros
@@ -37,6 +37,12 @@ step bytes rest it count size big whole here =
     let small : ltb (length bytes) 8 ≡ false = grind in
     let even : eqb (length bytes % 8) 0 ≡ true = (eqb-eq-true_iff (length bytes % 8) 0).1 whole in
     rw (size, small, even, here, drop-past bytes rest) refl
+
+-- A command's size, and then the others'.
+pub size-step : (bytes rest : List ℕ) (count : ℕ) → u32_at (bytes ++ rest) 4 ≡ length bytes
+    → commands_size (suc count) (bytes ++ rest) ≡ length bytes + commands_size count rest
+unfolding commands_size
+size-step bytes rest count size = rw (size, drop-past bytes rest) refl
 
 -- A name's field has 16 bytes, if the name fits.
 pub length-named : (name : List ℕ) → length name ≤ 16 → length (named 16 name) ≡ 16
