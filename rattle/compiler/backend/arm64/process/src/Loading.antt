@@ -11,17 +11,16 @@
 --
 -- **Assumed:** macOS accepts the file's signature. Checking it needs SHA-256, and this doesn't check it.
 
-from Arm64.Execute use Bytes, load, wrap
-from Arm64.State use Registers, reg
+from Arm64.Execute use Bytes, load
 from Arm64Process.Process use Activity, Callee, Own, Pages, Process, Readable, Rights, Writable, page_bytes
 from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Prim.Native.String use String
 from Prim.Native.Char use code
 from RattleMacos.Calls use Row, every_row
 from native.Bool use eqb, leb, ltb
-from native.List use get_or, length
+from native.List use drop, get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
-from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -75,50 +74,51 @@ pub data Command : Type 0 where
   -- the signature.
   quiet : Command
 
-abbrev pub command_at : File → (at : ℕ) → Option Command
-command_at file at =
-    let kind = u32_at file at in
-    let size = u32_at file (at + 4) in
+-- The command at the start of these bytes.
+abbrev pub command_here : File → Option Command
+command_here bytes =
+    let kind = u32_at bytes 0 in
+    let size = u32_at bytes 4 in
     cond (eqb kind 0x19) (
-      cond (eqb size 72 && eqb (u32_at file (at + 64)) 0 && eqb (u32_at file (at + 56)) (u32_at file (at + 60)))
+      cond (eqb size 72 && eqb (u32_at bytes 64) 0 && eqb (u32_at bytes 56) (u32_at bytes 60))
         (some (segment_command (record {
-          address = u64_at file (at + 24);
-          size = u64_at file (at + 32);
-          offset = u64_at file (at + 40);
-          stored = u64_at file (at + 48);
-          rights = u32_at file (at + 60);
-          flags = u32_at file (at + 68);
+          address = u64_at bytes 24;
+          size = u64_at bytes 32;
+          offset = u64_at bytes 40;
+          stored = u64_at bytes 48;
+          rights = u32_at bytes 60;
+          flags = u32_at bytes 68;
         })))
         none) (
-    cond (eqb kind 0x8000_0034) (cond (eqb size 16) (some (fixups_command (u32_at file (at + 8)) (u32_at file (at + 12)))) none) (
-    cond (eqb kind 0x8000_0028) (cond (eqb size 24) (some (entry_command (u64_at file (at + 8)))) none) (
+    cond (eqb kind 0x8000_0034) (cond (eqb size 16) (some (fixups_command (u32_at bytes 8) (u32_at bytes 12))) none) (
+    cond (eqb kind 0x8000_0028) (cond (eqb size 24) (some (entry_command (u64_at bytes 8))) none) (
     cond (eqb kind 0xc) (
-      elim (name_at size file (at + u32_at file (at + 8))) [
-        | some path ↦ cond (ltb (u32_at file (at + 8)) size) (some (library_command path)) none
+      elim (name_at size bytes (u32_at bytes 8)) [
+        | some path ↦ cond (ltb (u32_at bytes 8) size) (some (library_command path)) none
         | none ↦ none
       ]) (
     cond (eqb kind 2 || eqb kind 0xb || eqb kind 0xe || eqb kind 0x32 || eqb kind 0x1b || eqb kind 0x1d)
       (some quiet) none))))
 
--- The commands, each after the last, `count` of them.
-unfoldable pub commands_from : (count : ℕ) → File → (at : ℕ) → Option (List Command)
-commands_from zero _ _ = some []
-commands_from (suc count) file at =
-    let size = u32_at file (at + 4) in
+-- The commands from the start of these bytes, each after the last, `count` of them.
+unfoldable pub commands_here : (count : ℕ) → File → Option (List Command)
+commands_here zero _ = some []
+commands_here (suc count) bytes =
+    let size = u32_at bytes 4 in
     cond (ltb size 8 || not (eqb (size % 8) 0)) none (
-      elim (command_at file at) [
+      elim (command_here bytes) [
         | some it ↦
-            elim (commands_from count file (at + size)) [
+            elim (commands_here count (drop size bytes)) [
               | some rest ↦ some (it ∷ rest)
               | none ↦ none
             ]
         | none ↦ none
       ])
 
--- Where the commands end.
-unfoldable pub commands_end : (count : ℕ) → File → (at : ℕ) → ℕ
-commands_end zero _ at = at
-commands_end (suc count) file at = commands_end count file (at + u32_at file (at + 4))
+-- How many bytes they take.
+unfoldable pub commands_size : (count : ℕ) → File → ℕ
+commands_size zero _ = 0
+commands_size (suc count) bytes = u32_at bytes 4 + commands_size count (drop (u32_at bytes 4) bytes)
 
 -- The magic number of a 64-bit file, arm64, an executable, and flags that let it slide and bind by library.
 abbrev pub has_header : File → Bool
@@ -281,10 +281,10 @@ pub record Executable : Type 0 where
 abbrev pub executable_of : File → Option Executable
 executable_of file =
     cond (not (has_header file)) none (
-      elim (commands_from (u32_at file 16) file 32) [
+      elim (commands_here (u32_at file 16) (drop 32 file)) [
         | some commands ↦
             let segments = segments_in commands in
-            cond (not (eqb (commands_end (u32_at file 16) file 32) (32 + u32_at file 20)) || not (are_segments file segments))
+            cond (not (eqb (commands_size (u32_at file 16) (drop 32 file)) (u32_at file 20)) || not (are_segments file segments))
               none (
               elim (the_one (entries_in commands)) [
                 | some entry_at ↦

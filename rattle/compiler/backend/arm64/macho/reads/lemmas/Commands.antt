@@ -1,0 +1,19 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Each command of the headers, as the loader reads it.
+
+from Arm64Process.Loading use Command, Segment, byte_at, command_at, little, u32_at, u64_at
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from Rattle.arm64_macho.specs use segment_command, text_name
+from std.List use List, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+test : (x : ℕ) (rest : List ℕ)
+    → command_at (segment_command text_name x 16384 0 16384 5 0 ++ rest) 0
+      ≡ some (Command.segment_command (record { address = x % 2 ^ 64; size = 16384; offset = 0; stored = 16384; rights = 5; flags = 0 }))
+unfolding command_at u32_at u64_at little byte_at native.List.replicate native.List.get_or
+test x rest =
+    let read : u64_at (segment_command text_name x 16384 0 16384 5 0 ++ rest) 24 ≡ x % 2 ^ 64 = omega in
+    ap (λ v. some (Command.segment_command (record { address = v; size = 16384; offset = 0; stored = 16384; rights = 5; flags = 0 }))) read

@@ -21,14 +21,12 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<�
 from Prim.Native.String use String
 from RattleBehavior.Behavior use Ledger, Snapshot, Status
 from RattleBehavior.Budget use Resource
-from RattleDenotation.Platform use Event, Exchange, SystemCall
-from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleDenotation.Platform use Event, Exchange
 from RattleCallTable.Linux.External.Signature use Extent, Result
 from RattleLinux.Translation use Kind
 from RattleMacos.Calls use Row, Test, rows
 from RattleMacos.SystemCalls use macos_calls, same_name
 from native.Bool use eqb, ltb
-from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
