@@ -145,11 +145,9 @@ From the review of this step (roscopeco/rattle#1):
 
 - Programs with foreign code are outside the end-to-end theorem. `writes-loads` covers no other library, and the
   model takes one `LC_LOAD_DYLIB` and binds only libSystem's ordinal. Covering them changes the trusted model.
-- The model accepts some files that dyld refuses: it doesn't check `32 + sizeofcmds` against the file or
-  `__TEXT`, a library's path may end past its command, the fixups aren't bounded by `datasize` or `__LINKEDIT`,
-  and segments' names aren't read. None of this touches the files that `write` makes, but closing it makes the
-  model say more. It changes every crate's logic hash, so it goes with a full run, and with a lemma that the new
-  definitions read our files as the old ones did.
+- The model accepted some files that dyld refuses. It now checks that the commands fit in the file and `__TEXT`,
+  that a library's path ends inside its command, and that the fixups lie in the file with what they point to inside
+  their size. It still doesn't read segments' names, which needs a field that `Segment` hasn't.
 
 ## Threads
 
