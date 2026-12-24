@@ -6,7 +6,11 @@
 
 from Arm64.Execute use Bytes, stored, wrap
 from Arm64Process.Calls use Answers, Range, Reading, error_of, filled_in, in_frame, with_error, written
-from Arm64Process.Process use Process
+from Arm64Process.Process use Callee, KeepsOf, Own, OwnStep, Process, ReturnsFrom, running
+from Arm64.State use with_pc, with_reg
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, own-call
+from native.Bool use eqb, eqb-eq-false_iff
+from std.Bool use and-eq-true_iff
 from Arm64.State use Registers
 from RattleDenotation.Platform use Exchange
 from RattleMacos.Calls use Row
@@ -85,6 +89,27 @@ pub with-error-outside : (errno_at : ℕ) (error : Option ℕ) (bytes : Bytes) (
 with-error-outside errno_at (some e) bytes a apart = stored-outside 4 errno_at e bytes a apart
 with-error-outside errno_at none bytes a _ = refl
 
+-- An image byte isn't in a function's frame, whose pages the thread may write.
+pub image-outside-frame : {image : Image} {rights : Rights} {p : Process} (a x : ℕ)
+    → Agrees image rights p
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
+    → image.bytes a ≡ some x
+    → in_frame (p.registers.sp % 2 ^ 64) p.frame_room a ≡ false
+image-outside-frame {image} {rights} {p} a x agrees room holds =
+    let (unwritable, small, _) = agrees.fixed a x holds in
+    let sp = p.registers.sp % 2 ^ 64 in
+    let inside : ltb a sp ≡ true → ltb a (sp - p.frame_room) ≡ false → ⊥ = λ below above.
+        let at : a ≡ wrap (sp - p.frame_room + (a - (sp - p.frame_room))) =
+            omega ((ltb-eq-true_iff _ _).0 below, (ltb-eq-false_iff _ _).0 above, small) in
+        false≢true (sym unwritable
+          ∙ ap (can_write p.pages) at
+          ∙ room (a - (sp - p.frame_room)) (omega ((ltb-eq-true_iff _ _).0 below, (ltb-eq-false_iff _ _).0 above))) in
+    cond-split (ltb a sp)
+      (λ below. cond-split (ltb a (sp - p.frame_room))
+        (λ deeper. rw (below, deeper) refl)
+        (λ above. absurd (inside below above)))
+      (λ above. rw above refl)
+
 -- After the world answers a call made where the process agreed, it agrees again: the image's bytes are on pages the
 -- thread can't write, so they are outside the call's frame and buffers, and apart from `errno`.
 pub answered-agrees : {image : Image} {rights : Rights} {p : Process} (r : Row) (it : Reading) (reply : Exchange)
@@ -122,3 +147,68 @@ answered-agrees {image} {rights} {p} r it reply registers bytes agrees room fill
   fixed = agrees.fixed;
   errno_apart = agrees.errno_apart;
 }
+
+-- ## `__error`, one of the runtime's own functions in the model
+
+abbrev pub is_error : Own → Bool
+is_error Own.error_address = true
+is_error _ = false
+
+-- After a function of the runtime's own returns, with memory as it was but in its frame, the process agrees.
+pub returns-agrees : {image : Image} {rights : Rights} {p g : Process} {x0 : ℕ}
+    → Agrees image rights p
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
+    → ReturnsFrom p p.bytes x0 none g
+    → g ≡ record p { registers = g.registers; bytes = g.bytes; activity = running }
+    → Agrees image rights g
+returns-agrees {image} {rights} {p} {g} agrees room returned same =
+    let (_, _, outside, _, bytes) = returned in
+    let there : Agrees image rights (record p { registers = g.registers; bytes = g.bytes; activity = running }) = record {
+      is_running = refl;
+      holds_bytes = bytes;
+      code = λ a x holds. ap (λ b. b % 256) (outside a (image-outside-frame a x agrees room holds)) ∙ agrees.code a x holds;
+      fetch = agrees.fetch;
+      reads = agrees.reads;
+      writes = agrees.writes;
+      fixed = agrees.fixed;
+      errno_apart = agrees.errno_apart;
+    } in
+    subst (Agrees image rights) (sym same) there
+
+pub not-error : (w : Own) → is_error w ≡ false → Own.error_address ≡ w → ⊥
+not-error w other is = false≢true (sym (ap is_error is ∙ other))
+
+pub error-returns : {e g : Process} → OwnStep e Own.error_address g
+    → ReturnsFrom e e.bytes e.errno_at none g × (g ≡ record e { registers = g.registers; bytes = g.bytes; activity = running })
+error-returns (OwnStep.gives_errno returned same) = (returned, same)
+error-returns (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ not-error _ refl is | inr is ↦ not-error _ refl is ])
+error-returns (OwnStep.stops_waiting _ _ which _ _) =
+    absurd (elim which [ inl is ↦ not-error _ refl is | inr is ↦ not-error _ refl is ])
+error-returns (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ not-error _ refl is | inr is ↦ not-error _ refl is ])
+
+-- Where PC is `__error`, with room for its frame, the process calls it, and it returns with `errno`'s address in X0.
+pub error-call : {image : Image} {rights : Rights} {P : Process → Type 0} (e : Process)
+    → Agrees image rights e
+    → e.bound e.registers.pc ≡ some (Callee.own Own.error_address)
+    → Writable e.pages (record { start = e.registers.sp % 2 ^ 64 - e.frame_room; size = e.frame_room })
+    → e.errno_at < 2 ^ 64
+    → ((g : Process) → Agrees image rights g → ReturnsFrom e e.bytes e.errno_at none g
+        → g ≡ record e { registers = g.registers; bytes = g.bytes; activity = running } → ProcRuns P g)
+    → ProcRuns P e
+error-call {image} {rights} {P} e agrees bound room small rest =
+    let after0 = record e {
+      registers = with_pc (e.registers.x 30 % 2 ^ 64) (with_reg 0 e.errno_at e.registers);
+      activity = running;
+    } in
+    let keeps : KeepsOf e.registers after0.registers = record {
+      saved = λ n range.
+          let low : 17 < n = (ltb-eq-true_iff 17 n).0 ((and-eq-true_iff (ltb 17 n) (ltb n 30)).0 range).0 in
+          rw ((eqb-eq-false_iff _ _).1 (omega low)) refl;
+      stack = refl;
+      vectors = λ _ _. refl;
+      returns_to = refl;
+    } in
+    let returned0 : ReturnsFrom e e.bytes e.errno_at none after0 = (keeps, omega small, λ a _. refl, refl, agrees.holds_bytes) in
+    own-call Own.error_address agrees.is_running bound room (λ is. false≢true (sym (ap is_error is)))
+      (after0, OwnStep.gives_errno returned0 refl)
+      (λ g step. let (returned, same) = error-returns step in rest g (returns-agrees agrees room returned same) returned same)
