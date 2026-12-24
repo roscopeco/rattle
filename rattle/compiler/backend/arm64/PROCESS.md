@@ -119,14 +119,15 @@ bind the wrong name. A name with a zero, or of 4094 bytes or more, now makes `wr
 entry. `linker-loads` says that a file with `link`'s headers at its start has the entry and the three segments of
 its layout, each at its address in the file.
 
+`link` now also promises `LaidOut` (`specs/Shape.antt`): its layout, each section's contents, its headers at 0 and
+the body at 16384, which name nothing of Linux.
+
 What the join still needs of this step:
 
-- `link`'s `write` to promise its file's shape, beside what Linux makes of it: `link`'s headers at 0 and the body
-  at 16384. `first_page` already promises the headers; `elf::write` and `lib.rt`'s `write` and `link` pass on only
-  what Linux loads.
 - The CLI writes the ELF to disk and reads it back before `made_of`, so the join needs what the disk gives back.
-- `runtime::MACOS_IMPORTS` is tied to `Macos.imports` only by `table.py`'s test. The join takes them as equal by
-  a lemma that reads the constant, or by a contract on a function that gives it.
+- `runtime::MACOS_IMPORTS` is tied to `Macos.imports` only by `table.py`'s test. A constant that is a slice of
+  strings doesn't reach AnTT (numbers like `macos-EXIT_SLOT` do), so no lemma can read it. It needs a function
+  that builds the list, with a contract that it is `Macos.imports`.
 - A `HasProgram` for macOS: `link`'s proof of Linux's goes through `IsInBody` and the body's bytes, which name no
   Linux, so the macOS one can share that and swap only how memory is read.
 
