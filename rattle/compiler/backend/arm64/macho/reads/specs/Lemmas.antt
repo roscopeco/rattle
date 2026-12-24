@@ -8,6 +8,7 @@ pub mod Chain
 pub mod Binds
 pub mod Loads
 pub mod Elf
+pub mod Memory
 pub mod Commands
 pub mod Others
 pub mod Parse
