@@ -22,11 +22,14 @@ from std.Path use ap, refl, subst, ◌≡◌
 from Prim.Native.Nat use ◌≤◌
 
 -- A segment as the loader reads it from where `write` placed it.
-abbrev pub segment_read : Placed → (rights flags : ℕ) → Command
-segment_read at rights flags = Command.segment_command (record {
+abbrev pub segment_of : Placed → (rights flags : ℕ) → Segment
+segment_of at rights flags = record {
   address = (2 ^ 32 + at.address) % 2 ^ 64; size = at.size % 2 ^ 64; offset = at.offset % 2 ^ 64;
   stored = at.stored % 2 ^ 64; rights = rights; flags = flags;
-})
+}
+
+abbrev pub segment_read : Placed → (rights flags : ℕ) → Command
+segment_read at rights flags = Command.segment_command (segment_of at rights flags)
 
 abbrev pub commands_read : (constants code variables table link : Placed) (fixups entry : ℕ) → List Command
 commands_read constants code variables table link fixups entry = [

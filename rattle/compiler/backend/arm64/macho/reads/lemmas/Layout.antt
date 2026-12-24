@@ -3,9 +3,17 @@
 
 -- Where `write` lays the segments out, as the loader checks it.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from std.Path use ◌≡◌
-from Rattle.arm64_macho.specs use pages, rounded
+from Arm64Process.Loading use Segment, are_laid_out, are_segments
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-true_iff, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from native.List use length
+from Rattle.arm64_macho.specs use Sizes, code_place, constants_place, file_end, link_after, pages, rounded, table_place, variables_place
+from Rattle.arm64_macho.types use Placed
+from Rattle.arm64_macho_reads.specs.Lemmas.Parse use segment_of
+from Prim.Native.Nat use ◌^◌
+from std.Path use refl, ◌∙◌, ◌≡◌
 
 -- Whole pages.
 pub pages-whole : (n : ℕ) → pages n % 16384 ≡ 0
@@ -16,3 +24,51 @@ pages-past n = omega
 
 pub pages-some : (n : ℕ) → 0 < n → 0 < pages n
 pages-some n some = omega
+
+-- One segment that the loader accepts, and then the rest after it.
+pub laid-step : (after file_size : ℕ) (it : Segment) (rest : List Segment)
+    → it.address % 16384 ≡ 0 → it.size % 16384 ≡ 0 → it.offset % 16384 ≡ 0 → after ≤ it.address → 0 < it.size
+    → it.stored ≤ it.size → it.offset + it.stored ≤ file_size
+    → ltb it.rights 8 ≡ true → not (eqb (bit_and it.rights 6) 6) ≡ true
+    → are_laid_out after file_size (it ∷ rest) ≡ are_laid_out (it.address + it.size) file_size rest
+unfolding are_laid_out
+laid-step after file_size it rest address size offset ordered some fits in_file rights apart =
+    rw ((eqb-eq-true_iff _ _).1 address, (eqb-eq-true_iff _ _).1 size, (eqb-eq-true_iff _ _).1 offset,
+        (leb-eq-true_iff _ _).1 ordered, (ltb-eq-true_iff _ _).1 some, (leb-eq-true_iff _ _).1 fits,
+        (leb-eq-true_iff _ _).1 in_file, rights, apart)
+      refl
+
+-- The seven segments, as the loader reads them from where `write` placed them.
+abbrev pub segments_read : (constants code variables table link : Placed) → List Segment
+segments_read constants code variables table link = [
+  record { address = 0; size = 2 ^ 32; offset = 0; stored = 0; rights = 0; flags = 0 },
+  record { address = 2 ^ 32; size = 16384; offset = 0; stored = 16384; rights = 5; flags = 0 },
+  segment_of constants 1 0, segment_of code 5 0, segment_of variables 3 0, segment_of table 3 16, segment_of link 1 0
+]
+
+-- The loader accepts them, if they fit where `write` checked that they do.
+pub segments-laid : (s : Sizes) (fixups name : ℕ) (file : List ℕ)
+    → let C = constants_place s in let K = code_place s in let V = variables_place s in let T = table_place s in
+      let L = link_after T fixups name in
+      C.stored ≤ C.size → K.stored ≤ K.size → V.stored ≤ V.size → file_end T fixups name < 2 ^ 64
+    → 2 ^ 32 + L.address + L.size < 2 ^ 64 → file_end T fixups name ≤ length file
+    → are_segments file (segments_read C K V T L) ≡ true
+unfolding are_laid_out
+segments-laid s fixups name file c_fits k_fits v_fits end memory whole =
+    let C = constants_place s in let K = code_place s in let V = variables_place s in let T = table_place s in
+    let L = link_after T fixups name in
+    let fs = length file in
+    let text : Segment = record { address = 2 ^ 32; size = 16384; offset = 0; stored = 16384; rights = 5; flags = 0 } in
+    let s0 : are_laid_out (2 ^ 32) fs (text ∷ segment_of C 1 0 ∷ segment_of K 5 0 ∷ segment_of V 3 0 ∷ segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) ≡ are_laid_out (2 ^ 32 + 16384) fs (segment_of C 1 0 ∷ segment_of K 5 0 ∷ segment_of V 3 0 ∷ segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) =
+        laid-step (2 ^ 32) fs text (segment_of C 1 0 ∷ segment_of K 5 0 ∷ segment_of V 3 0 ∷ segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) (omega) (omega) (omega) (omega) (omega) (omega) (omega) refl refl in
+    let s1 : are_laid_out (2 ^ 32 + 16384) fs (segment_of C 1 0 ∷ segment_of K 5 0 ∷ segment_of V 3 0 ∷ segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) ≡ are_laid_out ((2 ^ 32 + C.address) % 2 ^ 64 + C.size % 2 ^ 64) fs (segment_of K 5 0 ∷ segment_of V 3 0 ∷ segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) =
+        laid-step (2 ^ 32 + 16384) fs (segment_of C 1 0) (segment_of K 5 0 ∷ segment_of V 3 0 ∷ segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) (omega) (omega) (omega) (omega) (omega) (omega) (omega) refl refl in
+    let s2 : are_laid_out ((2 ^ 32 + C.address) % 2 ^ 64 + C.size % 2 ^ 64) fs (segment_of K 5 0 ∷ segment_of V 3 0 ∷ segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) ≡ are_laid_out ((2 ^ 32 + K.address) % 2 ^ 64 + K.size % 2 ^ 64) fs (segment_of V 3 0 ∷ segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) =
+        laid-step ((2 ^ 32 + C.address) % 2 ^ 64 + C.size % 2 ^ 64) fs (segment_of K 5 0) (segment_of V 3 0 ∷ segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) (omega) (omega) (omega) (omega) (omega) (omega) (omega) refl refl in
+    let s3 : are_laid_out ((2 ^ 32 + K.address) % 2 ^ 64 + K.size % 2 ^ 64) fs (segment_of V 3 0 ∷ segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) ≡ are_laid_out ((2 ^ 32 + V.address) % 2 ^ 64 + V.size % 2 ^ 64) fs (segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) =
+        laid-step ((2 ^ 32 + K.address) % 2 ^ 64 + K.size % 2 ^ 64) fs (segment_of V 3 0) (segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) (omega) (omega) (omega) (omega) (omega) (omega) (omega) refl refl in
+    let s4 : are_laid_out ((2 ^ 32 + V.address) % 2 ^ 64 + V.size % 2 ^ 64) fs (segment_of T 3 16 ∷ segment_of L 1 0 ∷ []) ≡ are_laid_out ((2 ^ 32 + T.address) % 2 ^ 64 + T.size % 2 ^ 64) fs (segment_of L 1 0 ∷ []) =
+        laid-step ((2 ^ 32 + V.address) % 2 ^ 64 + V.size % 2 ^ 64) fs (segment_of T 3 16) (segment_of L 1 0 ∷ []) (omega) (omega) (omega) (omega) (omega) (omega) (omega) refl refl in
+    let s5 : are_laid_out ((2 ^ 32 + T.address) % 2 ^ 64 + T.size % 2 ^ 64) fs (segment_of L 1 0 ∷ []) ≡ are_laid_out ((2 ^ 32 + L.address) % 2 ^ 64 + L.size % 2 ^ 64) fs [] =
+        laid-step ((2 ^ 32 + T.address) % 2 ^ 64 + T.size % 2 ^ 64) fs (segment_of L 1 0) [] (omega) (omega) (omega) (omega) (omega) (omega) (omega) refl refl in
+    rw (s0 ∙ s1 ∙ s2 ∙ s3 ∙ s4 ∙ s5) refl
