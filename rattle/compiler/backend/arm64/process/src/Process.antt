@@ -26,7 +26,7 @@ from RattleCallTable.Linux.External.Signature use Extent, Result
 from RattleLinux.Translation use Kind
 from RattleMacos.Calls use Row, Test, rows
 from RattleMacos.SystemCalls use macos_calls, same_name
-from native.Bool use eqb, ltb
+from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
@@ -210,9 +210,21 @@ CanFetch p =
 abbrev pub in_system : Process → (address : ℕ) → Bool
 in_system p address = p.system (address / page_bytes)
 
+-- A read of `errno`'s four bytes, which are in a page of the system's (dyld's, for the first thread) that the thread
+-- may read: the runtime reads it after `__error`.
+abbrev pub reads_errno : Process → Option Access → Bool
+reads_errno p (some (Access.reads address size)) = leb p.errno_at address && leb (address + size) (p.errno_at + 4)
+reads_errno _ _ = false
+
+-- What an instruction may reach: what its pages allow, and `errno`, to read.
+abbrev pub may_reach : Process → Option Access → Type 0
+may_reach p access = cond (reads_errno p access) Unit (may_access p.pages access)
+
 abbrev pub touches_system : Process → Option Access → Bool
 touches_system p none = false
-touches_system p (some (Access.reads address size)) = in_system p address || in_system p (wrap (address + size - 1))
+touches_system p (some (Access.reads address size)) =
+    not (reads_errno p (some (Access.reads address size)))
+      && (in_system p address || in_system p (wrap (address + size - 1)))
 touches_system p (some (Access.writes address size)) = in_system p address || in_system p (wrap (address + size - 1))
 touches_system p (some (Access.updates address size)) = in_system p address || in_system p (wrap (address + size - 1))
 
@@ -399,7 +411,7 @@ pub data Step (p : Process) : Process → Type 0 where
       → CanFetch p
       → decode (word_at p) ≡ some i
       → is_predictable i ≡ true
-      → may_access p.pages (access_of i p.registers)
+      → may_reach p (access_of i p.registers)
       → Step p (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes)
   panics : p.activity ≡ running → p.bound p.registers.pc ≡ none → CanFetch p → word_at p ≡ panic_word
       → Step p (with_activity p (signalled SIGILL))
@@ -409,7 +421,7 @@ pub data Step (p : Process) : Process → Type 0 where
   strays : p.activity ≡ running → p.bound p.registers.pc ≡ none → Strays p → Step p (with_activity p undefined)
   -- It can't fetch, or the instruction's access isn't allowed. macOS kills the process.
   faults : p.activity ≡ running → p.bound p.registers.pc ≡ none → (Strays p → ⊥)
-      → ((i : Instr) → CanFetch p → decode (word_at p) ≡ some i → may_access p.pages (access_of i p.registers) → ⊥)
+      → ((i : Instr) → CanFetch p → decode (word_at p) ≡ some i → may_reach p (access_of i p.registers) → ⊥)
       → ((CanFetch p → ⊥) ⊎ ((i : Instr) × (decode (word_at p) ≡ some i)))
       → Step p (with_activity p (signalled SIGSEGV))
   -- A word that `../model` doesn't know, or an instruction whose result Arm leaves open.

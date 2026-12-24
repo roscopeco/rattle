@@ -17,7 +17,9 @@ from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
 from std.Bool use Bool, and-eq-true_iff, false, false≢true, true, ◌&&◌
 from Rattle.assembler.specs.Follows use Allows
 from Rattle.arm64_theory.specs.Chip use wanted
-from Arm64Process.Process use may_access, touches_system
+from Arm64Process.Process use may_access, may_reach, reads_errno, touches_system
+from std.Bool use cond
+from std.Path use subst⁻¹
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use keeps-bytes, access-has_bytes, cond-split, has_bytes, set_bytes-outside
 from std.Option use Option, none, none-ne-some, some, some-injective, some-ne-none
 from Prim.Native.String use String
@@ -90,6 +92,16 @@ inside address size a above below = rw ((leb-eq-true_iff _ _).1 above, (ltb-eq-t
 
 -- What the chip allows of an access, the process's pages allow, it reaches none of the system's pages, and each
 -- byte that it writes is one that the rights let the thread write.
+pub and-false : (b : Bool) → (b && false) ≡ false
+and-false true = refl
+and-false false = refl
+
+-- What the pages allow, the process may reach.
+pub may-reach : {p : Process} (made : Option Access) → may_access p.pages made → may_reach p made
+may-reach {p} made ok = cond-split (reads_errno p made)
+    (λ yes. subst⁻¹ (λ b. cond b Unit (may_access p.pages made)) yes tt)
+    (λ no. subst⁻¹ (λ b. cond b Unit (may_access p.pages made)) no ok)
+
 pub allowed : {image : Image} {p : Process} (rights : Rights) → Agrees image rights p
     → (made : Option Access) → has_bytes made → Allows rights (wanted made)
     → (may_access p.pages made) × (touches_system p made ≡ false)
@@ -100,7 +112,7 @@ allowed {image} {p} (plain readable writable) agrees (some (Access.reads address
           → (can_read p.pages (wrap a) ≡ true) × (in_system p a ≡ false) × (in_system p (wrap a) ≡ false) =
         λ a above below. agrees.reads a (fine.each a above below) in
     (λ k early. (ok (address + k) omega (omega early)).0,
-     rw ((ok address omega (omega one)).1, (ok (address + size - 1) (omega one) (omega one)).2) refl,
+     rw ((ok address omega (omega one)).1, (ok (address + size - 1) (omega one) (omega one)).2) (and-false _),
      λ a never. absurd (false≢true never))
 allowed {image} {p} (plain readable writable) agrees (some (Access.writes address size)) one fine =
     let ok : (a : ℕ) → address ≤ a → a < address + size
@@ -119,7 +131,7 @@ allowed {image} {p} (atomic only) agrees (some (Access.reads address size)) one 
     let r_ok : (x : ℕ) → address ≤ x → x < address + size → (can_read p.pages (wrap x) ≡ true) × (in_system p x ≡ false) × (in_system p (wrap x) ≡ false) =
         λ x above below. agrees.reads x (in_only x above below) in
     (λ k early. (r_ok (address + k) omega (omega early)).0,
-     rw ((r_ok address omega (omega one)).1, (r_ok (address + size - 1) (omega one) (omega one)).2) refl,
+     rw ((r_ok address omega (omega one)).1, (r_ok (address + size - 1) (omega one) (omega one)).2) (and-false _),
      λ x never. absurd (false≢true never))
 allowed {image} {p} (atomic only) agrees (some (Access.writes address size)) one fine =
     let in_only : (x : ℕ) → address ≤ x → x < address + size → in_range (range_of only) x ≡ true =
@@ -197,7 +209,7 @@ cases i mine _ _ _ _ _ _ _ _ _ (Step.overflows _ _ _ is_overflow) = absurd (some
 cases i _ _ pc_free end_free _ _ _ _ _ _ (Step.strays _ _ (inl at_system)) = absurd (false≢true (rw (pc_free, end_free) at at_system))
 cases {p} i _ same _ _ quiet _ _ _ _ _ (Step.strays _ _ (inr (j, decoded, touches))) =
     absurd (false≢true (sym quiet ∙ subst (λ k. touches_system p (access_of k p.registers) ≡ true) (same j decoded) touches))
-cases i mine _ _ _ _ fetch access _ _ _ (Step.faults _ _ _ cannot _) = absurd (cannot i fetch mine access)
+cases {p} i mine _ _ _ _ fetch access _ _ _ (Step.faults _ _ _ cannot _) = absurd (cannot i fetch mine (may-reach {p = p} _ access))
 cases i mine _ _ _ _ _ _ _ _ _ (Step.is_unknown _ _ _ (inl (none_there, _, _))) = absurd (some-ne-none i (sym mine ∙ none_there))
 cases i _ same _ _ _ _ _ known _ _ (Step.is_unknown _ _ _ (inr (j, decoded, left_open))) =
     absurd (false≢true (sym left_open ∙ ap is_predictable (same j decoded) ∙ known))
@@ -247,7 +259,7 @@ runs-step {image} {p} rights agrees i next fine =
     let at0 : in_range image.code pc ≡ true = subst (λ a. in_range image.code a ≡ true) zero_more (next.has_word.is_code 0 omega) in
     let checked = allowed rights agrees (access_of i p.registers) (access-has_bytes i p.registers) fine in
     Step.runs i agrees.is_running (agrees.fetch pc at0).3 (can_fetch agrees next) (ap decode (fetches agrees next) ∙ next.means)
-      next.is_predictable checked.0
+      next.is_predictable (may-reach {p = p} _ checked.0)
 
 -- The chip's runs over the image, from the process's registers and bytes, are the process's.
 pub bridge : {image : Image} {rights : Rights} {Then : Cpu Registers → Type 0} (now : Cpu Registers)
