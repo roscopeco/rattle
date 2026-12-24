@@ -8,8 +8,15 @@ from Rattle.arm64_macho.specs use
     Sizes, binds_of, chain_words, code_place, constants_place, file_end, file_fixups, file_headers, file_of, fixups_body,
     fixups_of, headers_of, rounded, link_after, link_start, signature_bytes, signature_start, sizes_of, table_place, variables_place,
     wides, zeros
-from Rattle.arm64_macho_reads.specs.Lemmas.Lies use Lies, lies-end, lies-left, lies-more
-from Rattle.arm64_macho_reads.specs.Lemmas.Parse use headers-length
+from Rattle.arm64_macho_reads.specs.Lemmas.Lies use Lies, lies-end, lies-left, lies-more, lies-start
+from Rattle.arm64_macho_reads.specs.Lemmas.Layout use segments-laid, segments_read, table-found
+from Rattle.arm64_macho_reads.specs.Lemmas.Binds use binds-read
+from Rattle.arm64_macho_reads.specs.Lemmas.Chain use binds_from
+from Arm64Process.Loading use entries_in, executable_of, fixups_in, libraries_in, segments_in
+from std.Option use some
+from std.Bool use true
+from Rattle.arm64_macho.specs use commands_of, names_fit
+from Rattle.arm64_macho_reads.specs.Lemmas.Parse use commands-length, commands-read, commands-size, header-read, headers-length
 from native.List use length, length-append, length-replicate
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from Rattle.core.specs.Numbers.Bits use little_endian
@@ -26,6 +33,11 @@ length-wides (x ∷ rest) =
 pub length-chain_words : (count first left : ℕ) → length (chain_words count first left) ≡ left
 length-chain_words count first zero = refl
 length-chain_words count first (suc left) = ap suc (length-chain_words count (suc first) left)
+
+-- A list of no bytes.
+pub no-front : (front : List ℕ) → length front ≡ 0 → front ≡ []
+no-front [] _ = refl
+no-front (x ∷ rest) none_there = absurd (omega none_there)
 
 mod _ (constants code variables : List ℕ) (constants_size code_size variables_size entry name : ℕ) (imports : List (List ℕ))
     (id tail : List ℕ) where
@@ -89,3 +101,62 @@ mod _ (constants code variables : List ℕ) (constants_size code_size variables_
           rw (length-append (Q ++ Fx ++ Zs) tail, length-append (Q ++ Fx) Zs, length-append Q Fx,
               length-replicate {A = ℕ} (signature_start T F - (link_start T + F)) 0, Q_size) refl in
       (pointers, fixups, whole)
+
+  -- The loader reads the file: its segments, from the header at 2^32, its entry, and each import's bind.
+  pub loads : length id ≡ 16 → length imports ≤ 2048 → 0 < length imports
+      → let s = sizes_of (length constants) constants_size (length code) code_size (length variables) variables_size in
+        let C = constants_place s in let K = code_place s in let V = variables_place s in let T = table_place s in
+        let F = length (file_fixups s imports []) in
+        let L = link_after T F name in
+        length tail ≡ file_end T F name - signature_start T F
+      → C.stored ≤ C.size → K.stored ≤ K.size → V.stored ≤ V.size → file_end T F name < 2 ^ 64
+      → 2 ^ 32 + L.address + L.size < 2 ^ 64 → L.offset < 2 ^ 32 → F < 2 ^ 32 → names_fit 1 imports ≡ true
+      → executable_of (file_of s constants code variables entry imports [] none name id tail)
+        ≡ some (record {
+            segments = segments_read C K V T L; base = 2 ^ 32; entry = (16384 + entry) % 2 ^ 64;
+            binds = binds_from T.address 0 imports;
+          })
+  unfolding segments_in entries_in fixups_in libraries_in Arm64Process.Loading.same_bytes
+  loads id_size few some_imports tail_size c_fits k_fits v_fits end memory link_small fixups_small fits =
+      let s = sizes_of (length constants) constants_size (length code) code_size (length variables) variables_size in
+      let C = constants_place s in let K = code_place s in let V = variables_place s in let T = table_place s in
+      let Fx = file_fixups s imports [] in
+      let F = length Fx in
+      let L = link_after T F name in
+      let H = file_headers s entry imports [] none name id in
+      let n = length imports in
+      let B = binds_of (n + length {A = List ℕ} []) in
+      let Zb = zeros (16384 - length B) in
+      let Zs = zeros (signature_start T F - (link_start T + F)) in
+      let file = file_of s constants code variables entry imports [] none name id tail in
+      let first : Lies file 0 H = lies-more (((((((((((H ++ zeros (16384 - length H)) ++ constants) ++ zeros (C.stored - length constants)) ++ code) ++ zeros (K.stored - length code)) ++ variables) ++ zeros (V.stored - length variables)) ++ B) ++ Zb) ++ Fx) ++ Zs) 0 H (tail) (lies-more ((((((((((H ++ zeros (16384 - length H)) ++ constants) ++ zeros (C.stored - length constants)) ++ code) ++ zeros (K.stored - length code)) ++ variables) ++ zeros (V.stored - length variables)) ++ B) ++ Zb) ++ Fx) 0 H (Zs) (lies-more (((((((((H ++ zeros (16384 - length H)) ++ constants) ++ zeros (C.stored - length constants)) ++ code) ++ zeros (K.stored - length code)) ++ variables) ++ zeros (V.stored - length variables)) ++ B) ++ Zb) 0 H (Fx) (lies-more ((((((((H ++ zeros (16384 - length H)) ++ constants) ++ zeros (C.stored - length constants)) ++ code) ++ zeros (K.stored - length code)) ++ variables) ++ zeros (V.stored - length variables)) ++ B) 0 H (Zb) (lies-more (((((((H ++ zeros (16384 - length H)) ++ constants) ++ zeros (C.stored - length constants)) ++ code) ++ zeros (K.stored - length code)) ++ variables) ++ zeros (V.stored - length variables)) 0 H (B) (lies-more ((((((H ++ zeros (16384 - length H)) ++ constants) ++ zeros (C.stored - length constants)) ++ code) ++ zeros (K.stored - length code)) ++ variables) 0 H (zeros (V.stored - length variables)) (lies-more (((((H ++ zeros (16384 - length H)) ++ constants) ++ zeros (C.stored - length constants)) ++ code) ++ zeros (K.stored - length code)) 0 H (variables) (lies-more ((((H ++ zeros (16384 - length H)) ++ constants) ++ zeros (C.stored - length constants)) ++ code) 0 H (zeros (K.stored - length code)) (lies-more (((H ++ zeros (16384 - length H)) ++ constants) ++ zeros (C.stored - length constants)) 0 H (code) (lies-more ((H ++ zeros (16384 - length H)) ++ constants) 0 H (zeros (C.stored - length constants)) (lies-more (H ++ zeros (16384 - length H)) 0 H (constants) (lies-start H (zeros (16384 - length H))))))))))))) in
+      let rest = first.1 in
+      let e : file ≡ H ++ rest = first.3 ∙ ap (λ l. l ++ (H ++ rest)) (no-front first.0 first.2) in
+      let f = H ++ rest in
+      let r = regions id_size few in
+      let pointers : Lies f T.offset (wides (chain_words n 0 n)) =
+          let same : n + length {A = List ℕ} [] ≡ n = omega in
+          subst (λ m. Lies f T.offset (wides (chain_words m 0 m))) same (subst (λ x. Lies x T.offset B) e r.0) in
+      let body : Lies f (L.offset % 2 ^ 32) (fixups_body imports [] T.address) =
+          let same : link_start T ≡ L.offset % 2 ^ 32 = omega link_small in
+          subst (λ k. Lies f k (fixups_body imports [] T.address)) same (subst (λ x. Lies x (link_start T) (fixups_body imports [] T.address)) e r.1) in
+      let f_size : file_end T F name ≤ length f = subst (λ x. file_end T F name ≤ length x) e (rw r.2 (omega tail_size)) in
+      let sig = signature_start T F in
+      let header = header-read C K V T L F sig (signature_bytes sig name) entry id rest id_size in
+      let commands = commands_of C K V T L F sig (signature_bytes sig name) entry none id in
+      let read = commands-read C K V T L F sig (signature_bytes sig name) entry id rest id_size in
+      let sized = commands-size C K V T L F sig (signature_bytes sig name) entry id rest id_size
+          ∙ commands-length C K V T L F sig (signature_bytes sig name) entry id id_size in
+      let laid = segments-laid s F name f c_fits k_fits v_fits end memory f_size in
+      let found = table-found s F name n c_fits k_fits v_fits end memory few in
+      let binds = binds-read f (2 ^ 32) (L.offset % 2 ^ 32) T.address T.offset (segments_read C K V T L) imports found few body pointers refl
+          fits some_imports (omega memory) in
+      let main : executable_of f ≡ some (record {
+            segments = segments_read C K V T L; base = 2 ^ 32; entry = (16384 + entry) % 2 ^ 64;
+            binds = binds_from T.address 0 imports;
+          }) =
+          rw (header.0, header.1, header.3, read, sized, header.2, laid, binds) refl in
+      subst (λ x. executable_of x ≡ some (record {
+            segments = segments_read C K V T L; base = 2 ^ 32; entry = (16384 + entry) % 2 ^ 64;
+            binds = binds_from T.address 0 imports;
+          })) (sym e) main
