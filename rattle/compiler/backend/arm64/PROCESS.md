@@ -66,6 +66,12 @@ So step 1 is done. Each of these is trusted, and assumes:
 Step 2 tests what can be tested of these on this Mac: the registers that each function keeps, how much stack
 each uses, and that the loader's reading of our files is what dyld does with them.
 
+- `process/tests/frames/run.sh` calls each function that a program may call, and the runtime's own but `_exit` and
+  the threads', with arguments that do real work, on a stack of its own. Each kept X19 to X28 and D8 to D15, and
+  none changed its arguments on the stack, which Apple's convention would allow and the model says doesn't happen.
+  The deepest went 5,416 bytes below SP (`fcopyfile`), a third of `frame_room_bound`. That shows the bound for
+  these calls, not for all that a function may do.
+
 ## Threads
 
 `../refinement/threads` proves the program from its functions on a machine with store buffers, which is x86's
