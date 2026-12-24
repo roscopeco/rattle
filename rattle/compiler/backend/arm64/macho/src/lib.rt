@@ -187,7 +187,9 @@ fn put_big(out: &mut Vec<u8>, numbers: &[u32])
 
 /// A number that a header holds in 32 bits.
 #[total]
-fn narrow(n: usize) -> Option<u32> {
+fn narrow(n: usize) -> Option<u32>
+    ensures { (m : ℕ) → result ≡ Some m → m ≡ n }
+{
     u32::try_from(n).ok()
 }
 
@@ -298,24 +300,35 @@ fn chain(count: usize) -> Vec<u8>
     out
 }
 
+/// Each import's word, with its library and where its name is, and its name, with C's `_` before it and a zero after.
+#[total]
+fn add_imports(names: &mut Vec<u8>, functions: &mut Vec<u8>, library: u32, list: &[&str]) -> Option<()>
+    ensures {
+        result ≡ Some tt
+        → (names.new ≡ names.old ++ specs.import_names (specs.texts list.now))
+          × (functions.new ≡ functions.old ++ specs.words (specs.import_words library (length names.old) (specs.texts list.now)))
+    }
+{
+    for import in list {
+        let at = narrow(names.len())?;
+        if at >= 1 << 23 {
+            return None;
+        }
+        put(functions, &[library | at << 9]);
+        names.push(b'_');
+        names.extend_from_slice(import.as_bytes());
+        names.push(0);
+    }
+    Some(())
+}
+
 /// A header, where each segment's pointers start, the functions, and their names.
 #[total]
 fn fixups(imports: &[&str], foreign: &[&str], table: u64) -> Option<Vec<u8>> {
     let mut names = vec![0];
     let mut functions = Vec::new();
-    for (library, list) in [(1u32, imports), (2, foreign)] {
-        for import in list {
-            // The library, and where the name is.
-            let at = narrow(names.len())?;
-            if at >= 1 << 23 {
-                return None;
-            }
-            put(&mut functions, &[library | at << 9]);
-            names.push(b'_');
-            names.extend_from_slice(import.as_bytes());
-            names.push(0);
-        }
-    }
+    add_imports(&mut names, &mut functions, 1, imports)?;
+    add_imports(&mut names, &mut functions, 2, foreign)?;
     let start = (4 + 4 * SEGMENTS).div_ceil(8) * 8;
     let mut starts = Vec::new();
     put(&mut starts, &[SEGMENTS as u32]);

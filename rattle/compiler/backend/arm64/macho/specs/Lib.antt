@@ -9,6 +9,7 @@ from native.List use length, replicate, take
 from Prim.Native.Nat use bit_or, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
 from native.Bool use eqb
 from std.Bool use cond
+from RattleOwnership.References use RefValue
 from std.List use List, [], ◌++◌, ◌∷◌
 
 pub mod Allows
@@ -51,3 +52,21 @@ chain_word count i = bit_or (bit_or (2 ^ 63) (cond (eqb (i + 1) count) 0 2 * 2 ^
 abbrev pub chain_words : (count first left : ℕ) → List ℕ
 chain_words _ _ zero = []
 chain_words count first (suc left) = chain_word count first ∷ chain_words count (suc first) left
+
+-- ## Fixups
+
+-- The bytes of each text that a list refers to.
+abbrev pub texts : List (RefValue (List ℕ)) → List (List ℕ)
+texts [] = []
+texts (it ∷ rest) = it.now ∷ texts rest
+
+-- The names of the imports, each with C's `_` before it and a zero after.
+abbrev pub import_names : List (List ℕ) → List ℕ
+import_names [] = []
+import_names (name ∷ rest) = (95 ∷ name ++ [ 0 ]) ++ import_names rest
+
+-- Each import's word: its library, and where its name starts in the names, from `at`.
+abbrev pub import_words : (library at : ℕ) → List (List ℕ) → List ℕ
+import_words _ _ [] = []
+import_words library at (name ∷ rest) =
+    bit_or library (at * 2 ^ 9 % 2 ^ 32) ∷ import_words library (at + length name + 2) rest

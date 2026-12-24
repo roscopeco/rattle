@@ -3,8 +3,9 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.arm64_macho.crate.given use chain-given, put-given, put_big-given, put_wide-given
-from Rattle.arm64_macho.specs use big_words, chain_words, wides, words
+from Rattle.arm64_macho.crate.given use add_imports-given, chain-given, put-given, put_big-given, put_wide-given
+from Rattle.arm64_macho.specs use big_words, chain_words, import_names, import_words, texts, wides, words
+from native.List use length
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 use Rattle.goal_lemmas.specs.Loops as loops
@@ -28,3 +29,11 @@ put_big = record {
 -- The entries before `i`.
 abbrev pub chain {𝓁} : chain-given {𝓁, _}
 chain = record { loop-i = λ now. now.out ≡ wides (chain_words now.count 0 now.i) }
+
+-- The names and the words of the imports done so far.
+abbrev pub add_imports {𝓁} : add_imports-given {𝓁, _}
+add_imports = record {
+  loop-import = λ now. loops.Yielded now.import-iterator-initial now.import-iterator λ done.
+      (now.names.old ≡ now.args.names.old ++ import_names (texts done))
+      × (now.functions.old ≡ now.args.functions.old ++ words (import_words now.library (length now.args.names.old) (texts done)));
+}
