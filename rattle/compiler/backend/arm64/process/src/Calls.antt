@@ -23,7 +23,7 @@ from RattleLinux.Translation use Kind, may_be_null
 from RattleMacos.Calls use Row
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -178,6 +178,14 @@ abbrev pub with_error : (errno_at : ℕ) → Option ℕ → Bytes → Bytes
 with_error errno_at (some error) bytes = stored 4 errno_at error bytes
 with_error _ none bytes = bytes
 
+-- The bytes just below SP, which a function may use for its own frame, `room` of them.
+abbrev pub in_frame : (sp room address : ℕ) → Bool
+in_frame sp room address = ltb address sp && not (ltb address (sp - room))
+
+-- The memory is as expected, but in the function's frame, which may hold anything.
+abbrev pub AgreesOutside : (sp room : ℕ) (now expected : Bytes) → Type 0
+AgreesOutside sp room now expected = (address : ℕ) → in_frame sp room address ≡ false → now address ≡ expected address
+
 -- A function keeps X19 to X29, SP and X18, which is Apple's own, and the low 64 bits of V8 to V15. It returns to
 -- the address that was in X30. It may leave anything in the other registers, and in the flags.
 pub record Keeps (before after : Registers) : Type 0 where
@@ -187,11 +195,11 @@ pub record Keeps (before after : Registers) : Type 0 where
   pub returns_to : after.pc ≡ before.x 30 % 2 ^ 64
 
 -- The thread after the function has returned with this reply.
-pub record Answers (row : Row) (it : Reading) (reply : Exchange) (errno_at : ℕ)
+pub record Answers (row : Row) (it : Reading) (reply : Exchange) (errno_at room : ℕ)
     (before : Registers) (bytes : Bytes) (after : Registers) (now : Bytes) : Type 0 where
   pub is_its_reply : reply.request ≡ request_of row it
   pub keeps : Keeps before after
   pub result : Returns (answer_of row.result) reply.result (after.x 0)
   pub filled : Bytes
   pub fills : filled_in it.fills reply.received bytes ≡ some filled
-  pub memory : now ≡ with_error errno_at (error_of reply.result) filled
+  pub memory : AgreesOutside (before.sp % 2 ^ 64) room now (with_error errno_at (error_of reply.result) filled)
