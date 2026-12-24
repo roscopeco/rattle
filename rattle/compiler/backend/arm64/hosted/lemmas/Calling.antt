@@ -31,10 +31,11 @@ from Rattle.assembler.specs.Machine use Core
 from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
 from Rattle.assembler.specs.Encoding use number
 from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip, cpu_of, machine_of, wanted
-from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, first_step, on, word_at
+from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, ends, first_step, on, then, word_at
 from Rattle.assembler.specs.Follows use AllPass, Allows, Runs
 from RattleFunction.Processor use Cpu, Image, Rights, plain
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from native.List use length
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -564,3 +565,69 @@ pub slot-call-flags : (slot : ℕ) (now : Cpu Registers)
     → ((after_slot_call slot now).registers.n ≡ now.registers.n) × ((after_slot_call slot now).registers.z ≡ now.registers.z)
       × ((after_slot_call slot now).registers.c ≡ now.registers.c) × ((after_slot_call slot now).registers.v ≡ now.registers.v)
 slot-call-flags slot now = (refl, refl, refl, refl)
+
+-- Words one after another.
+pub split_words : {image : Image} (first : List ℕ) {address : ℕ} {rest : List ℕ}
+    → HasWords image address (first ++ rest)
+    → HasWords image address first × HasWords image (address + 4 * length first) rest
+split_words {image} [] {address} {rest} words =
+    (ends, subst (λ at. HasWords image at rest) {x = address} (omega only) words)
+split_words {image} (word ∷ first) {address} {rest} (then it words) =
+    let (some_words, others) = split_words first words in
+    (then it some_words, subst (λ at. HasWords image at rest) (omega only) others)
+
+-- ## A request: the save, the arguments, the table's address, and the call
+
+abbrev pub request_words : (distance slot : ℕ) → List ℕ
+request_words distance slot =
+    save_words ++ (argument_words ++ (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance)
+      ++ [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]))
+
+-- The core where the call is made: memory as the save leaves it, Apple's arguments, and the table in R11.
+abbrev pub calling_core : (core : Core) (now : Cpu Registers) (table : ℕ) → Core
+calling_core core now table = set_register R11 table (with_arguments (record core { bytes = (after_save now).bytes }))
+
+pub request-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core}
+    (distance slot start : ℕ) (now : Cpu Registers)
+    → IsSlotLoad slot
+    → HasWords image start (request_words distance slot)
+    → Stands no_hole core start now → start % 4 ≡ 0 → start + 112 < 2 ^ 47
+    → 128 ≤ now.registers.sp % 2 ^ 64 → now.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → now.registers.sp % 2 ^ 64 - 128 ≤ a → a < now.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → HasImage image (after_save now).bytes → ReadsImage image (plain readable writable)
+    → Allows (plain readable writable)
+        (wanted (some (Access.reads ((displace (start + 104) distance + 8 * slot) % 2 ^ 64) 8)))
+    → ((mid : Cpu Registers) → Stands no_hole (calling_core core now (displace (start + 104) distance)) (start + 104) mid
+        → Then (after_slot_call slot mid))
+    → Runs arm64_chip image (plain readable writable) Then now
+request-runs {image} {readable} {writable} {Then} {core} distance slot start now decodes words stands aligned low deep high
+    room has reads allowed done =
+    let (saving, rest0) = split_words save_words words in
+    let (moving, rest1) = split_words argument_words rest0 in
+    let (loading, calling) = split_words (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance)) rest1 in
+    let saved = save-stands now stands (omega low) in
+    let R = Runs arm64_chip image (plain readable writable) Then in
+    let calls : (mid : Cpu Registers)
+        → Stands no_hole (calling_core core now (displace (start + 84 + 20) distance)) (start + 84 + 20) mid → R mid =
+      λ mid stands2.
+        let there : Stands no_hole (calling_core core now (displace (start + 104) distance)) (start + 104) mid =
+          subst (λ a. Stands no_hole (calling_core core now (displace a distance)) a mid) (omega only) stands2 in
+        slot-call-runs slot (start + 104) mid decodes
+          (subst (λ a. HasWords image a [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]) (omega only) calling) there
+          (omega aligned) (omega low) allowed (done mid there) in
+    let loads : (moved : Cpu Registers)
+        → Stands no_hole (with_arguments (record core { bytes = (after_save now).bytes })) (start + 64 + 20) moved
+        → R moved =
+      λ moved stands1. chip-then
+        (load-address-runs {Then = R} distance (start + 84) moved
+          (subst (λ a. HasWords image a (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance))) (omega only) loading)
+          has reads
+          (subst (λ a. Stands no_hole (with_arguments (record core { bytes = (after_save now).bytes })) a moved) (omega only) stands1)
+          (omega aligned) (omega low)
+          calls)
+        (λ _ inner. inner) in
+    let moves : R (after_save now) = chip-then
+        (arguments-runs {Then = R} (start + 64) (after_save now)
+          (subst (λ a. HasWords image a argument_words) (omega only) moving) saved (omega aligned) (omega low) loads)
+        (λ _ inner. inner) in
+    chip-then (save-runs {Then = R} start now saving stands.is_at aligned (omega low) deep high room moves) (λ _ inner. inner)
