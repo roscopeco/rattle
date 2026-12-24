@@ -26,7 +26,7 @@ from Rattle.assembler.specs.Encoding use number
 from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, first_step, on, word_at
 from Rattle.assembler.specs.Follows use AllPass, Allows, Runs
-from RattleFunction.Processor use Cpu, Image, plain
+from RattleFunction.Processor use Cpu, Image, Rights, plain
 from std.List use List, [], ◌∷◌
 from std.Option use some
 from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
@@ -444,3 +444,10 @@ arguments-runs {image} {readable} {writable} {Then} {core} pc now words stands a
       (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now))) (Instr.logic Logic.orr 4 31 8) (word_at s2.is_at w3.0) (omega (s2.is_at, aligned)) refl refl tt
       (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now)))) (Instr.logic Logic.orr 5 31 9) (word_at s3.is_at w4.0) (omega (s3.is_at, aligned)) refl refl tt
       (Runs.arrives {now = (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now)))))} (done (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now))))) (subst (λ a. Stands no_hole (with_arguments core) a (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now)))))) twenty s4)))))))
+
+-- The chip's runs one after another: from where the first arrives, the second.
+pub chip-then : {image : Image} {rights : Rights} {P Q : Cpu Registers → Type 0} {now : Cpu Registers}
+    → Runs arm64_chip image rights P now → ((after : Cpu Registers) → P after → Runs arm64_chip image rights Q after)
+    → Runs arm64_chip image rights Q now
+chip-then (Runs.arrives here) more = more _ here
+chip-then (Runs.advances may after) more = Runs.advances may (λ next step. chip-then (after next step) more)

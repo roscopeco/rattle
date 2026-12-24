@@ -183,8 +183,17 @@ Done of it, in `hosted/` (the crate `arm64_hosted`):
   to libSystem used them, so each would have been undefined in the model. They are now single loads and stores
   (`over/compiler/backend/runtime/src/macos.rt`), checked against clang and on a program, and the suite and the
   native compiler's fixed point are as before.
-- Of a request (1): the save runs on the chip (`save-runs`, `lemmas/Calling.antt`), and leaves SP 128 lower, the
-  registers but X16 as they were, each in its slot, and no other byte changed.
+- Of a request (1), in `lemmas/Calling.antt`: the save runs on the chip (`save-runs`) and leaves SP 128 lower, the
+  registers but X16 as they were (`save-stands`, in the machine's terms), each in its slot (`saved-2` to `saved-30`),
+  and no other byte changed (`save-outside`); the moves of the arguments run (`arguments-runs`). `chip-then` and
+  `then-runs` join runs, and `own-call` (`lemmas/Steps.antt`) is the call itself.
+- Also found: `call_slot` found the table with `adrp`, whose page is known only at link time, so its decoding would
+  have been a proof of its own. It now uses the machine's `LoadAddress`, which arm64's theory proves
+  (`does_load_address`), into R11, which a call may change.
+
+Next of 1: `LoadAddress` by `does_load_address`, from what the image and the pages give (`Site`, `HasImage`,
+`ReadsImage`); the slot's `ldr`, which reads the pointer that `Starts`' `BindsAll` says dyld put there; `blr`, to the
+bound function; `own-call`; then the answer and the restore, which read back the saved slots, by the bridge again.
 
 Then the join (3e) puts `mac-image`, `elf-entry` and these together into `IsCompiledFrom` for macOS.
 
