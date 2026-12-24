@@ -4,11 +4,11 @@
 -- The chip's runs over an image are the process's steps, where the process holds the image's code and its pages let
 -- the thread do what the rights let it.
 
-from Arm64.Decode use Instr
-from Arm64.Execute use Access, access_of, load, wrap
-from Rattle.arm64_theory.specs.Chip use IsNext
+from Arm64.Decode use Instr, decode
+from Arm64.Execute use Access, access_of, execute, is_predictable, load, wrap
+from Rattle.arm64_theory.specs.Chip use IsNext, arm64_chip, cpu_of, machine_of as chip_machine
 from Arm64.State use Registers
-from Arm64Process.Process use CanFetch, Process, can_execute, can_read, can_write, in_system, word_at
+from Arm64Process.Process use Callee, Step, overflow_word, panic_word, Activity, CanFetch, Process, machine_of, running, running_with, can_execute, can_read, can_write, in_system, word_at
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use reaches
 from RattleFunction.Processor use Cpu, Image, Rights, atomic, plain
@@ -18,10 +18,11 @@ from std.Bool use Bool, and-eq-true_iff, false, false≢true, true, ◌&&◌
 from Rattle.assembler.specs.Follows use Allows
 from Rattle.arm64_theory.specs.Chip use wanted
 from Arm64Process.Process use may_access, touches_system
-from Rattle.arm64_hosted.specs.Lemmas.Bridge use has_bytes
-from std.Option use Option, none, some
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use access-has_bytes, cond-split, has_bytes, set_bytes-outside
+from std.Option use Option, none, some, some-injective, some-ne-none
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-from Rattle.assembler.specs.Follows use range_of
+from Rattle.assembler.specs.Follows use Runs, range_of
 
 -- What the rights let the thread read and write.
 abbrev pub may_read : Rights → ℕ → Bool
@@ -39,6 +40,7 @@ view p = record { registers = p.registers; bytes = p.bytes }
 -- The process holds the image's code and constants, its code may be run and isn't the system's or bound, and what
 -- the thread may read and write is its own.
 pub record Agrees (image : Image) (rights : Rights) (p : Process) : Type 0 where
+  pub is_running : p.activity ≡ running
   pub code : (a x : ℕ) → image.bytes a ≡ some x → p.bytes a % 256 ≡ x
   pub fetch : (a : ℕ) → in_range image.code a ≡ true
       → (can_execute p.pages (wrap a) ≡ true) × (in_system p a ≡ false) × (in_system p (wrap a) ≡ false)
@@ -127,3 +129,125 @@ allowed {image} {p} (atomic only) agrees (some (Access.updates address size)) on
      λ x reached.
        let parts = (and-eq-true_iff _ _).0 reached in
        in_only x ((leb-eq-true_iff _ _).0 parts.0) ((ltb-eq-true_iff _ _).0 parts.1))
+
+-- Only `running` is running.
+abbrev pub runs_now : Activity → Type 0
+runs_now running = Unit {0}
+runs_now _ = ⊥
+
+pub not-running : {a : Activity} → a ≡ running → runs_now a
+not-running same = subst runs_now (sym same) tt
+
+-- After the instruction runs, the process still agrees.
+pub stays : {image : Image} {p : Process} (rights : Rights) → Agrees image rights p → (i : Instr)
+    → Allows rights (wanted (access_of i p.registers))
+    → Agrees image rights (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes)
+stays {image} {p} rights agrees i fine =
+    let checked = allowed rights agrees (access_of i p.registers) (access-has_bytes i p.registers) fine in
+    record {
+      is_running = refl;
+      code = λ a x holds.
+          cond-split (reaches (access_of i p.registers) a)
+            (λ hit. absurd (some-ne-none x (sym holds ∙ (agrees.writes a (checked.2 a hit)).3)))
+            (λ miss. ap (λ b. b % 256) (set_bytes-outside i p.registers p.bytes a miss) ∙ agrees.code a x holds);
+      fetch = agrees.fetch;
+      reads = agrees.reads;
+      writes = agrees.writes;
+    }
+
+pub panic-unknown : decode panic_word ≡ none
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+panic-unknown = refl
+
+pub overflow-unknown : decode overflow_word ≡ none
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+overflow-unknown = refl
+
+-- The cases of a step, from what holds where the chip may run.
+pub cases : {p q : Process} (i : Instr)
+    → (mine : decode (word_at p) ≡ some i)
+    → (same : (j : Instr) → decode (word_at p) ≡ some j → j ≡ i)
+    → (in_system p p.registers.pc ≡ false) → (in_system p (wrap (p.registers.pc + 3)) ≡ false)
+    → (touches_system p (access_of i p.registers) ≡ false)
+    → CanFetch p → may_access p.pages (access_of i p.registers) → is_predictable i ≡ true
+    → ((c : Callee) → p.bound p.registers.pc ≡ some c → ⊥)
+    → ((a : Activity) → p.activity ≡ a → runs_now a)
+    → Step p q → (q.killed ≡ true) ⊎ (q ≡ running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes)
+cases {p} i mine same _ _ _ _ _ _ _ _ (Step.runs j _ _ _ decoded _ _) =
+    inr (ap (λ k. running_with p (execute k (machine_of p)).registers (execute k (machine_of p)).bytes) (same j decoded))
+cases i mine _ _ _ _ _ _ _ _ _ (Step.panics _ _ _ is_panic) = absurd (some-ne-none i (sym mine ∙ ap decode is_panic ∙ panic-unknown))
+cases i mine _ _ _ _ _ _ _ _ _ (Step.overflows _ _ _ is_overflow) = absurd (some-ne-none i (sym mine ∙ ap decode is_overflow ∙ overflow-unknown))
+cases i _ _ pc_free end_free _ _ _ _ _ _ (Step.strays _ _ (inl at_system)) = absurd (false≢true (rw (pc_free, end_free) at at_system))
+cases {p} i _ same _ _ quiet _ _ _ _ _ (Step.strays _ _ (inr (j, decoded, touches))) =
+    absurd (false≢true (sym quiet ∙ subst (λ k. touches_system p (access_of k p.registers) ≡ true) (same j decoded) touches))
+cases i mine _ _ _ _ fetch access _ _ _ (Step.faults _ _ _ cannot _) = absurd (cannot i fetch mine access)
+cases i mine _ _ _ _ _ _ _ _ _ (Step.is_unknown _ _ _ (inl (none_there, _, _))) = absurd (some-ne-none i (sym mine ∙ none_there))
+cases i _ same _ _ _ _ _ known _ _ (Step.is_unknown _ _ _ (inr (j, decoded, left_open))) =
+    absurd (false≢true (sym left_open ∙ ap is_predictable (same j decoded) ∙ known))
+cases i _ _ _ _ _ _ _ _ unbound _ (Step.calls _ _ _ _ bound _ _ _ _) = absurd (unbound _ bound)
+cases i _ _ _ _ _ _ _ _ unbound _ (Step.calls_badly _ _ _ bound _ _) = absurd (unbound _ bound)
+cases i _ _ _ _ _ _ _ _ _ not_calling (Step.replies _ _ _ _ _ calling _ _) = absurd (not_calling _ calling)
+cases i _ _ _ _ _ _ _ _ unbound _ (Step.calls_unlisted _ _ bound _) = absurd (unbound _ bound)
+cases i _ _ _ _ _ _ _ _ unbound _ (Step.calls_own _ _ _ bound _) = absurd (unbound _ bound)
+cases i _ _ _ _ _ _ _ _ unbound _ (Step.lacks_room _ _ bound _) = absurd (unbound _ bound)
+cases i _ _ _ _ _ _ _ _ _ not_calling (Step.breaks_pipe _ _ calling _) = absurd (not_calling _ calling)
+cases i _ _ _ _ _ _ _ _ unbound _ (Step.reports _ _ bound _ _ _) = absurd (unbound _ bound)
+cases i _ _ _ _ _ _ _ _ unbound _ (Step.reports_badly _ bound _) = absurd (unbound _ bound)
+cases i _ _ _ _ _ _ _ _ unbound _ (Step.calls_unknown _ _ bound _ _) = absurd (unbound _ bound)
+cases i _ _ _ _ _ _ _ _ _ _ (Step.is_killed _) = inl refl
+
+-- Where the chip may run, the process's next step is the same instruction's, unless the world kills it.
+pub step-cases : {image : Image} {p q : Process} (rights : Rights) (agrees : Agrees image rights p) (i : Instr)
+    (next : IsNext image p.registers i) (fine : Allows rights (wanted (access_of i p.registers)))
+    → Step p q → (q.killed ≡ true) ⊎ (q ≡ running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes)
+step-cases {image} {p} rights agrees i next fine step =
+    let pc = p.registers.pc in
+    let mine : decode (word_at p) ≡ some i = ap decode (fetches agrees next) ∙ next.means in
+    let zero_more : pc + 0 ≡ pc = omega in
+    let at0 : in_range image.code pc ≡ true = subst (λ a. in_range image.code a ≡ true) zero_more (next.has_word.is_code 0 omega) in
+    let f0 = agrees.fetch pc at0 in
+    let f3 = agrees.fetch (pc + 3) (next.has_word.is_code 3 omega) in
+    let checked = allowed rights agrees (access_of i p.registers) (access-has_bytes i p.registers) fine in
+    cases i mine (λ j decoded. some-injective _ _ (sym decoded ∙ mine)) f0.1 f3.2 checked.1 (can_fetch agrees next)
+      checked.0 next.is_predictable (λ c bound. some-ne-none c (sym bound ∙ f0.3))
+      (λ a is. not-running (sym is ∙ agrees.is_running)) step
+
+-- The process runs till `Then`, or till the world kills it: it may take a step, and each step that it may take
+-- runs on.
+pub data ProcRuns (Then : Process → Type 0) : Process → Type 0 where
+  arrives : {p : Process} → Then p → ProcRuns Then p
+  killed : {p : Process} → p.killed ≡ true → ProcRuns Then p
+  advances : {p : Process} → (q : Process) × Step p q → ((q : Process) → Step p q → ProcRuns Then q)
+      → ProcRuns Then p
+
+-- Where the chip may run, so may the process, by the same instruction.
+pub runs-step : {image : Image} {p : Process} (rights : Rights) (agrees : Agrees image rights p) (i : Instr)
+    (next : IsNext image p.registers i) (fine : Allows rights (wanted (access_of i p.registers)))
+    → Step p (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes)
+runs-step {image} {p} rights agrees i next fine =
+    let pc = p.registers.pc in
+    let zero_more : pc + 0 ≡ pc = omega in
+    let at0 : in_range image.code pc ≡ true = subst (λ a. in_range image.code a ≡ true) zero_more (next.has_word.is_code 0 omega) in
+    let checked = allowed rights agrees (access_of i p.registers) (access-has_bytes i p.registers) fine in
+    Step.runs i agrees.is_running (agrees.fetch pc at0).3 (can_fetch agrees next) (ap decode (fetches agrees next) ∙ next.means)
+      next.is_predictable checked.0
+
+-- The chip's runs over the image, from the process's registers and bytes, are the process's.
+pub bridge : {image : Image} {rights : Rights} {Then : Cpu Registers → Type 0} (now : Cpu Registers)
+    → Runs arm64_chip image rights Then now → (p : Process) → view p ≡ now → Agrees image rights p
+    → ProcRuns (λ q. Agrees image rights q × Then (view q)) p
+bridge {image} {rights} {Then} now (Runs.arrives then) p same agrees = ProcRuns.arrives (agrees, subst Then (sym same) then)
+bridge {image} {rights} {Then} now (Runs.advances may after) p same agrees =
+    let i = may.0 in
+    let next : IsNext image p.registers i = subst (λ c. IsNext image c.registers i) (sym same) may.1 in
+    let fine : Allows rights (wanted (access_of i p.registers)) =
+        subst (λ c. Allows rights (wanted (access_of i c.registers))) (sym same) may.2 in
+    let q0 = running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes in
+    let viewed : view q0 ≡ cpu_of (execute i (chip_machine now)) = ap (λ c. cpu_of (execute i (chip_machine c))) same in
+    let rest = bridge (cpu_of (execute i (chip_machine now))) (after (cpu_of (execute i (chip_machine now))) (i, may.1, refl)) q0 viewed
+        (stays rights agrees i fine) in
+    ProcRuns.advances (q0, runs-step rights agrees i next fine)
+      (λ q step. elim (step-cases rights agrees i next fine step) [
+        | inl dead ↦ ProcRuns.killed dead
+        | inr is ↦ subst (ProcRuns (λ q'. Agrees image rights q' × Then (view q'))) (sym is) rest
+      ])
