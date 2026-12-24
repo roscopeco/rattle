@@ -198,7 +198,7 @@ pub cases : {p q : Process} (i : Instr)
     → (same : (j : Instr) → decode (word_at p) ≡ some j → j ≡ i)
     → (in_system p p.registers.pc ≡ false) → (in_system p (wrap (p.registers.pc + 3)) ≡ false)
     → (touches_system p (access_of i p.registers) ≡ false)
-    → CanFetch p → may_access p.pages (access_of i p.registers) → is_predictable i ≡ true
+    → CanFetch p → may_reach p (access_of i p.registers) → is_predictable i ≡ true
     → ((c : Callee) → p.bound p.registers.pc ≡ some c → ⊥)
     → ((a : Activity) → p.activity ≡ a → runs_now a)
     → Step p q → (q.killed ≡ true) ⊎ (q ≡ running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes)
@@ -209,7 +209,7 @@ cases i mine _ _ _ _ _ _ _ _ _ (Step.overflows _ _ _ is_overflow) = absurd (some
 cases i _ _ pc_free end_free _ _ _ _ _ _ (Step.strays _ _ (inl at_system)) = absurd (false≢true (rw (pc_free, end_free) at at_system))
 cases {p} i _ same _ _ quiet _ _ _ _ _ (Step.strays _ _ (inr (j, decoded, touches))) =
     absurd (false≢true (sym quiet ∙ subst (λ k. touches_system p (access_of k p.registers) ≡ true) (same j decoded) touches))
-cases {p} i mine _ _ _ _ fetch access _ _ _ (Step.faults _ _ _ cannot _) = absurd (cannot i fetch mine (may-reach {p = p} _ access))
+cases i mine _ _ _ _ fetch access _ _ _ (Step.faults _ _ _ cannot _) = absurd (cannot i fetch mine access)
 cases i mine _ _ _ _ _ _ _ _ _ (Step.is_unknown _ _ _ (inl (none_there, _, _))) = absurd (some-ne-none i (sym mine ∙ none_there))
 cases i _ same _ _ _ _ _ known _ _ (Step.is_unknown _ _ _ (inr (j, decoded, left_open))) =
     absurd (false≢true (sym left_open ∙ ap is_predictable (same j decoded) ∙ known))
@@ -238,7 +238,7 @@ step-cases {image} {p} rights agrees i next fine step =
     let f3 = agrees.fetch (pc + 3) (next.has_word.is_code 3 omega) in
     let checked = allowed rights agrees (access_of i p.registers) (access-has_bytes i p.registers) fine in
     cases i mine (λ j decoded. some-injective _ _ (sym decoded ∙ mine)) f0.1 f3.2 checked.1 (can_fetch agrees next)
-      checked.0 next.is_predictable (λ c bound. some-ne-none c (sym bound ∙ f0.3))
+      (may-reach {p = p} _ checked.0) next.is_predictable (λ c bound. some-ne-none c (sym bound ∙ f0.3))
       (λ a is. not-running (sym is ∙ agrees.is_running)) step
 
 -- The process runs till `Then`, or till the world kills it: it may take a step, and each step that it may take
@@ -248,6 +248,56 @@ pub data ProcRuns (Then : Process → Type 0) : Process → Type 0 where
   killed : {p : Process} → p.killed ≡ true → ProcRuns Then p
   advances : {p : Process} → (q : Process) × Step p q → ((q : Process) → Step p q → ProcRuns Then q)
       → ProcRuns Then p
+
+-- A read of `errno` doesn't stray, and writes nothing.
+pub errno-quiet : (p : Process) (made : Option Access) → reads_errno p made ≡ true → touches_system p made ≡ false
+errno-quiet p (some (Access.reads address size)) reading = rw reading refl
+errno-quiet p none none_here = absurd (false≢true none_here)
+errno-quiet p (some (Access.writes address size)) none_here = absurd (false≢true none_here)
+errno-quiet p (some (Access.updates address size)) none_here = absurd (false≢true none_here)
+
+pub errno-writes-nothing : (p : Process) (made : Option Access) (a : ℕ) → reads_errno p made ≡ true → reaches made a ≡ false
+errno-writes-nothing p (some (Access.reads address size)) a _ = refl
+errno-writes-nothing p none a none_here = absurd (false≢true none_here)
+errno-writes-nothing p (some (Access.writes address size)) a none_here = absurd (false≢true none_here)
+errno-writes-nothing p (some (Access.updates address size)) a none_here = absurd (false≢true none_here)
+
+-- An instruction of the image's that reads `errno`, which the chip's rights don't reach: the process takes it, and
+-- agrees after it.
+pub errno-read : {image : Image} {rights : Rights} {P : Process → Type 0} (p : Process) (agrees : Agrees image rights p)
+    (i : Instr) (next : IsNext image p.registers i)
+    → reads_errno p (access_of i p.registers) ≡ true
+    → (Agrees image rights (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes)
+        → ProcRuns P (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes))
+    → ProcRuns P p
+errno-read {image} {rights} {P} p agrees i next reading rest =
+    let pc = p.registers.pc in
+    let mine : decode (word_at p) ≡ some i = ap decode (fetches agrees next) ∙ next.means in
+    let zero_more : pc + 0 ≡ pc = omega in
+    let at0 : in_range image.code pc ≡ true = subst (λ a. in_range image.code a ≡ true) zero_more (next.has_word.is_code 0 omega) in
+    let f0 = agrees.fetch pc at0 in
+    let f3 = agrees.fetch (pc + 3) (next.has_word.is_code 3 omega) in
+    let reach : may_reach p (access_of i p.registers) =
+        subst⁻¹ (λ b. cond b Unit (may_access p.pages (access_of i p.registers))) reading tt in
+    let q0 = running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes in
+    let after : Agrees image rights q0 = record {
+      is_running = refl;
+      holds_bytes = λ a. keeps-bytes i p.registers p.bytes a agrees.holds_bytes;
+      code = λ a x holds.
+          ap (λ b. b % 256) (set_bytes-outside i p.registers p.bytes a (errno-writes-nothing p _ a reading)) ∙ agrees.code a x holds;
+      fetch = agrees.fetch;
+      reads = agrees.reads;
+      writes = agrees.writes;
+      fixed = agrees.fixed;
+      errno_apart = agrees.errno_apart;
+    } in
+    ProcRuns.advances (q0, Step.runs i agrees.is_running f0.3 (can_fetch agrees next) mine next.is_predictable reach)
+      (λ q step. elim (cases i mine (λ j decoded. some-injective _ _ (sym decoded ∙ mine)) f0.1 f3.2
+          (errno-quiet p _ reading) (can_fetch agrees next) reach next.is_predictable (λ c bound. some-ne-none c (sym bound ∙ f0.3))
+          (λ a is. not-running (sym is ∙ agrees.is_running)) step) [
+        | inl dead ↦ ProcRuns.killed dead
+        | inr is ↦ subst (ProcRuns P) (sym is) (rest after)
+      ])
 
 -- Where the chip may run, so may the process, by the same instruction.
 pub runs-step : {image : Image} {p : Process} (rights : Rights) (agrees : Agrees image rights p) (i : Instr)
