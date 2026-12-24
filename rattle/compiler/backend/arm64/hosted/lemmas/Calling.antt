@@ -16,7 +16,7 @@ from Rattle.arm64_theory.specs.Lemmas.Control use does_load_address
 from Rattle.arm64_theory.specs.Lemmas.Steps use on
 from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
 from Rattle.assembler.types use R10, R11, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rsi, Rsp
-from Arm64.Execute use access_of, execute, is_predictable, load, signed, wrap
+from Arm64.Execute use Access, access_of, execute, is_predictable, load, signed, wrap
 from Arm64.State use base, reg
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load-stored8, richer-load-outside, richer-load-stored8
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use richer-stored-outside, stored-outside
@@ -36,7 +36,7 @@ from Rattle.assembler.specs.Follows use AllPass, Allows, Runs
 from RattleFunction.Processor use Cpu, Image, Rights, plain
 from std.List use List, [], ◌∷◌
 from std.Option use some
-from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- One word of the image, run.
 pub runs-word : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} (now : Cpu Registers) {word : ℕ}
@@ -491,3 +491,76 @@ load-address-runs {image} {readable} {writable} {Then} {core} distance pc now wo
     } in
     chip-then (on (does_load_address R11 distance pc (pc + 20) core now (has, reads) site))
       (λ after executed. let (_, _, shows, same) = executed in Runs.arrives (done after (shows-stands shows same)))
+
+-- The slot's load and the call.
+abbrev pub slot_load : ℕ → Instr
+slot_load slot = Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 11 (8 * slot)) 16)
+
+abbrev pub call_x16 : Instr
+call_x16 = Instr.richer (Richer.call_register 16)
+
+-- Each slot's word decodes so, as `refl` shows for a slot that is a number: over a slot that is a variable, ruling
+-- out each of the decoder's other cases is past what `grind_qf` takes in its steps.
+abbrev pub IsSlotLoad : ℕ → Type 0
+IsSlotLoad slot = decode (0xF940_0170 + slot * 1024) ≡ some (slot_load slot)
+
+pub is_slot_load-3 : IsSlotLoad 3
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+is_slot_load-3 = refl
+
+pub is_call_x16 : decode 0xD63F_0200 ≡ some call_x16
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+is_call_x16 = refl
+
+-- The slot's load and the call: X16 holds what the slot holds, X30 the address after, and PC X16.
+pub slot-call-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core}
+    (slot pc : ℕ) (now : Cpu Registers)
+    → IsSlotLoad slot
+    → HasWords image pc [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
+    → Stands no_hole core pc now → pc % 4 ≡ 0 → pc + 8 < 2 ^ 47
+    → Allows (plain readable writable) (wanted (some (Access.reads ((core.register R11 + 8 * slot) % 2 ^ 64) 8)))
+    → Then (left call_x16 (left (slot_load slot) now))
+    → Runs arm64_chip image (plain readable writable) Then now
+slot-call-runs {image} {readable} {writable} {Then} {core} slot pc now decodes words stands aligned low allowed done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let table : now.registers.x 11 % 2 ^ 64 ≡ core.register R11 = stands.register R11 refl in
+    let fine : Allows (plain readable writable) (wanted (access_of (slot_load slot) now.registers)) =
+        subst (λ v. Allows (plain readable writable) (wanted (some (Access.reads ((v + 8 * slot) % 2 ^ 64) 8))))
+          (sym table) allowed in
+    let next = left (slot_load slot) now in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (slot_load slot)
+      (word_at stands.is_at w0.0) (omega (stands.is_at, aligned)) decodes refl fine
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} next call_x16
+        (word_at (omega (stands.is_at, low)) w1.0) (omega (stands.is_at, aligned, low)) is_call_x16 refl tt (Runs.arrives done))
+
+abbrev pub after_slot_call : ℕ → Cpu Registers → Cpu Registers
+after_slot_call slot now = left call_x16 (left (slot_load slot) now)
+
+pub slot-call-pc : (slot : ℕ) (now : Cpu Registers)
+    → (after_slot_call slot now).registers.pc
+      ≡ Arm64.RicherRuns.load_bytes 8 ((now.registers.x 11 % 2 ^ 64 + 8 * slot) % 2 ^ 64) now.bytes % 2 ^ 64
+slot-call-pc slot now = refl
+
+pub slot-call-x30 : (slot : ℕ) (now : Cpu Registers)
+    → (after_slot_call slot now).registers.x 30 ≡ (wrap (now.registers.pc + 4) + 4) % 2 ^ 64
+slot-call-x30 slot now = refl
+
+pub slot-call-sp : (slot : ℕ) (now : Cpu Registers) → (after_slot_call slot now).registers.sp ≡ now.registers.sp
+slot-call-sp slot now = refl
+
+pub slot-call-bytes : (slot : ℕ) (now : Cpu Registers) → (after_slot_call slot now).bytes ≡ now.bytes
+slot-call-bytes slot now = refl
+
+-- But for X16 and X30 the registers are as they were, and the flags and vectors.
+pub slot-call-x : (slot : ℕ) (now : Cpu Registers) (n : ℕ) → eqb n 16 ≡ false → eqb n 30 ≡ false
+    → (after_slot_call slot now).registers.x n ≡ now.registers.x n
+slot-call-x slot now n not16 not30 = rw (not16, not30) refl
+
+pub slot-call-q : (slot : ℕ) (now : Cpu Registers) → (after_slot_call slot now).registers.q ≡ now.registers.q
+slot-call-q slot now = refl
+
+pub slot-call-flags : (slot : ℕ) (now : Cpu Registers)
+    → ((after_slot_call slot now).registers.n ≡ now.registers.n) × ((after_slot_call slot now).registers.z ≡ now.registers.z)
+      × ((after_slot_call slot now).registers.c ≡ now.registers.c) × ((after_slot_call slot now).registers.v ≡ now.registers.v)
+slot-call-flags slot now = (refl, refl, refl, refl)
