@@ -135,7 +135,8 @@ than a page's alignment, which dyld wouldn't have kept.
 
 What the join still needs of this step:
 
-- The CLI writes the ELF to disk and reads it back before `made_of`, so the join needs what the disk gives back.
+- The CLI writes the ELF to disk, as it streams a large link, and reads it back before `made_of`. The join takes
+  the file system to give back what was written, which upstream's claim also trusts when it writes the executable.
 - `runtime::MACOS_IMPORTS` is tied to `Macos.imports` only by `table.py`'s test. A constant that is a slice of
   strings doesn't reach AnTT (numbers like `macos-EXIT_SLOT` do), so no lemma can read it. It needs a function
   that builds the list, with a contract that it is `Macos.imports`.
