@@ -6,6 +6,8 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
 from native.List use length, replicate, take
+pub from native.List use get_or
+pub from Rattle.core.specs.Sequences.Slice use between
 from Prim.Native.Nat use bit_or, max, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, not, true, ◌&&◌
@@ -317,3 +319,26 @@ file_of s constants code variables entry imports foreign library name id tail =
     ++ zeros (signature_start (table_place s) (length (file_fixups s imports foreign))
         - (link_start (table_place s) + length (file_fixups s imports foreign)))
     ++ tail
+
+-- ## The linker's file
+
+-- A number of so many bytes from `at`, low byte first.
+abbrev pub read_le : List ℕ → (at count : ℕ) → ℕ
+read_le _ _ zero = 0
+read_le bytes at (suc count) = get_or bytes at 0 + 256 * read_le bytes (at + 1) count
+
+-- The program header at `at`: where its bytes are, where it goes, and how much of it the file has and memory takes.
+abbrev pub part_at : List ℕ → ℕ → Placed
+part_at bytes at = record {
+  address = read_le bytes (at + 16) 8;
+  size = read_le bytes (at + 40) 8;
+  offset = read_le bytes (at + 8) 8;
+  stored = read_le bytes (at + 32) 8;
+}
+
+-- The headers of kind `PT_LOAD`, from the `k`th of the table at `table`, with `left` more after it.
+abbrev pub loads_of : List ℕ → (table k left : ℕ) → List Placed
+loads_of _ _ _ zero = []
+loads_of bytes table k (suc left) =
+    cond (eqb (read_le bytes (table + 56 * k) 4) 1) (part_at bytes (table + 56 * k) ∷ loads_of bytes table (suc k) left)
+      (loads_of bytes table (suc k) left)

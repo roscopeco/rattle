@@ -187,11 +187,11 @@ fn place(part: &Segment<'_>, memory: u64, stored: u64) -> Option<(Placed, u64, u
 
 /// Where a segment lies. The address counts from `BASE`.
 #[derive(Clone, Copy)]
-struct Placed {
-    address: u64,
-    size: u64,
-    offset: u64,
-    stored: u64,
+pub struct Placed {
+    pub address: u64,
+    pub size: u64,
+    pub offset: u64,
+    pub stored: u64,
 }
 
 #[total]
@@ -511,4 +511,77 @@ fn sign(file: &mut Vec<u8>, name: &str) -> Option<()>
     }
     file.extend_from_slice(&out);
     Some(())
+}
+
+// ## The linker's file
+
+/// A byte of the file.
+#[total]
+fn byte_at(bytes: &[u8], at: usize) -> Option<u64>
+    ensures { (x : ℕ) → result ≡ Some x → (at < length bytes.now) × (x ≡ specs.get_or bytes.now at 0) × (x < 256) }
+{
+    let it = bytes.get(at)?;
+    Some(*it as u64)
+}
+
+/// A number of 32 bits, low byte first.
+#[total]
+pub fn u32_at(bytes: &[u8], at: usize) -> Option<u64>
+    ensures { (x : ℕ) → result ≡ Some x → (x ≡ specs.read_le bytes.now at 4) × (x < 2 ^ 32) }
+{
+    let a = byte_at(bytes, at)?;
+    let b = byte_at(bytes, at.checked_add(1)?)?;
+    let c = byte_at(bytes, at.checked_add(2)?)?;
+    let d = byte_at(bytes, at.checked_add(3)?)?;
+    Some(a + 256 * (b + 256 * (c + 256 * d)))
+}
+
+/// A number of 64 bits, low byte first.
+#[total]
+pub fn u64_at(bytes: &[u8], at: usize) -> Option<u64>
+    ensures { (x : ℕ) → result ≡ Some x → x ≡ specs.read_le bytes.now at 8 }
+{
+    let low = u32_at(bytes, at)?;
+    let high = u32_at(bytes, at.checked_add(4)?)?;
+    Some(low + (1 << 32) * high)
+}
+
+/// What the file holds of a segment, if it has all of it.
+#[total]
+pub fn bytes_of(program: &[u8], part: Placed) -> Option<&[u8]>
+    ensures {
+        (some : _) → result ≡ Some some
+        → some.now ≡ specs.between program.now part.offset (part.offset + part.stored)
+    }
+{
+    let start = usize::try_from(part.offset).ok()?;
+    let end = start.checked_add(usize::try_from(part.stored).ok()?)?;
+    program.get(start..end)
+}
+
+/// The segments that are loaded, in the file's order: each program header of kind `PT_LOAD`, with where its bytes
+/// are, where it goes, how many bytes the file has of it and how many it takes in memory.
+#[total]
+pub fn loads_of(program: &[u8]) -> Option<Vec<Placed>>
+    ensures {
+        (some : _) → result ≡ Some some
+        → some ≡ specs.loads_of program.now (specs.read_le program.now 32 8) 0 (specs.read_le program.now 56 4 % 65536)
+    }
+{
+    let table = usize::try_from(u64_at(program, 32)?).ok()?;
+    let count = u32_at(program, 56)? as usize % 0x10000;
+    let mut parts = Vec::new();
+    for k in 0..count {
+        let at = table.checked_add(k.checked_mul(56)?)?;
+        if u32_at(program, at)? != 1 {
+            continue;
+        }
+        parts.push(Placed {
+            offset: u64_at(program, at.checked_add(8)?)?,
+            address: u64_at(program, at.checked_add(16)?)?,
+            stored: u64_at(program, at.checked_add(32)?)?,
+            size: u64_at(program, at.checked_add(40)?)?,
+        });
+    }
+    Some(parts)
 }

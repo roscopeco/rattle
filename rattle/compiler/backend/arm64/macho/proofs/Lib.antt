@@ -9,6 +9,7 @@ pub mod Commands
 pub mod Parts
 pub mod Write
 pub mod Names
+pub mod Elf
 from Prim.Native.Nat use ℕ
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌
 from Rattle.arm64_macho.specs use big_words, chain_word, chain_words, import_names, import_words, named, rounded, texts, wides, words, zeros
@@ -24,7 +25,8 @@ from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 from std.Bool use Bool, and-eq-true_iff, not, true, ◌&&◌
 from native.Bool use eqb, ltb
-from Rattle.arm64_macho.specs use names_fit, name_bytes
+from Rattle.arm64_macho.specs use loads_of, names_fit, name_bytes, part_at, read_le
+from std.Bool use cond, false
 
 -- Each number after the others adds its own bytes after theirs.
 pub words-snoc : (xs : List ℕ) (x : ℕ) → words (xs ++ [ x ]) ≡ words xs ++ little_endian 4 x
@@ -115,6 +117,27 @@ names_fit-snoc at (first ∷ rest) name all fits =
     let moved : at + length (import_names (first ∷ rest)) ≡ at + length first + 2 + length (import_names rest) =
         rw (length-append (95 ∷ first ++ [ 0 ]) (import_names rest), length-append first [ 0 ]) omega in
     rw (parts.0, parts.1, parts.2, names_fit-snoc (at + length first + 2) rest name head.1 (rw moved at fits)) refl
+
+-- A choice of lists, with more after either.
+pub cond-append : {A : Type 0} (c : Bool) (a b more : List A) → cond c a b ++ more ≡ cond c (a ++ more) (b ++ more)
+cond-append true a b more = refl
+cond-append false a b more = refl
+
+-- The loads among one more header.
+pub loads_of-snoc : (bytes : List ℕ) (table first left : ℕ)
+    → loads_of bytes table first (suc left)
+      ≡ loads_of bytes table first left
+        ++ cond (eqb (read_le bytes (table + 56 * (first + left)) 4) 1) [ part_at bytes (table + 56 * (first + left)) ] []
+loads_of-snoc bytes table first zero =
+    let same : first + 0 ≡ first = omega in
+    rw same refl
+loads_of-snoc bytes table first (suc left) =
+    let later = loads_of-snoc bytes table (suc first) left in
+    let moved : suc first + left ≡ first + suc left = omega in
+    let here = eqb (read_le bytes (table + 56 * first) 4) 1 in
+    let more = cond (eqb (read_le bytes (table + 56 * (first + suc left)) 4) 1) [ part_at bytes (table + 56 * (first + suc left)) ] [] in
+    rw (later, moved, cond-append here (part_at bytes (table + 56 * first) ∷ loads_of bytes table (suc first) left)
+          (loads_of bytes table (suc first) left) more) refl
 
 pub texts-snoc : (list : List (RefValue (List ℕ))) (it : RefValue (List ℕ)) → texts (list ++ [ it ]) ≡ texts list ++ [ it.now ]
 texts-snoc [] it = refl
