@@ -15,7 +15,7 @@ from Rattle.arm64_macho_reads.specs.Lemmas.Chain use binds_from
 from Arm64Process.Loading use entries_in, executable_of, fixups_in, libraries_in, segments_in
 from std.Option use some
 from std.Bool use true
-from Rattle.arm64_macho.specs use commands_of, names_fit
+from Rattle.arm64_macho.specs use Writes, commands_of, names_fit
 from Rattle.arm64_macho_reads.specs.Lemmas.Parse use commands-length, commands-read, commands-size, header-read, headers-length
 from native.List use length, length-append, length-replicate
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
@@ -160,3 +160,28 @@ mod _ (constants code variables : List ℕ) (constants_size code_size variables_
             segments = segments_read C K V T L; base = 2 ^ 32; entry = (16384 + entry) % 2 ^ 64;
             binds = binds_from T.address 0 imports;
           })) (sym e) main
+
+-- The same, of what `write` promises of a file that it gives, with no other library.
+pub writes-loads : (constants code variables : List ℕ) (constants_size code_size variables_size entry name : ℕ)
+    (imports : List (List ℕ)) (file : List ℕ)
+    → Writes constants constants_size code code_size variables variables_size entry imports [] none name file
+    → let s = sizes_of (length constants) constants_size (length code) code_size (length variables) variables_size in
+      let C = constants_place s in let K = code_place s in let V = variables_place s in let T = table_place s in
+      let L = link_after T (length (file_fixups s imports [])) name in
+      executable_of file
+      ≡ some (record {
+          segments = segments_read C K V T L; base = 2 ^ 32; entry = (16384 + entry) % 2 ^ 64;
+          binds = binds_from T.address 0 imports;
+        })
+writes-loads constants code variables constants_size code_size variables_size entry name imports file
+    (id, tail, id_size, tail_size, is_file, c_fits, k_fits, v_fits, end, memory, link_small, fixups_small, some_imports,
+     few, _, fits) =
+    let s = sizes_of (length constants) constants_size (length code) code_size (length variables) variables_size in
+    let C = constants_place s in let K = code_place s in let V = variables_place s in let T = table_place s in
+    let L = link_after T (length (file_fixups s imports [])) name in
+    subst (λ f. executable_of f ≡ some (record {
+          segments = segments_read C K V T L; base = 2 ^ 32; entry = (16384 + entry) % 2 ^ 64;
+          binds = binds_from T.address 0 imports;
+        })) (sym is_file)
+      (loads constants code variables constants_size code_size variables_size entry name imports id tail id_size (omega few)
+        some_imports tail_size c_fits k_fits v_fits end memory link_small fixups_small fits)

@@ -22,10 +22,17 @@ from Rattle.arm64_macho.specs use
 from native.List use length
 from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
 from std.Bool use Bool, beq, true, false
+from std.Option use Option, none, some, some-ne-none
+from RattleOwnership.References use RefValue
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 use Rattle.arm64_macho.crate.needs as goal
 
 -- Where `write` put each part, and then the file itself.
+-- No text, of no library.
+no-library : (library : Option (RefValue (List ℕ))) → text_of library ≡ none → library ≡ none
+no-library none _ = refl
+no-library (some it) absent = absurd (some-ne-none it.now absent)
+
 -- An equality test against `true` that passes.
 beq-true : (b : Bool) → beq b true ≡ true → b ≡ true
 beq-true true _ = refl
@@ -231,7 +238,7 @@ write-returns known file found =
      subst (λ n. n < 2 ^ 32) fixups_size_2 wc.4,
      some_imports, few,
      λ absent.
-         let none_is : known.is_none.result ≡ true = rw absent at known.is_none.ensures.value in
+         let none_is : known.is_none.result ≡ true = rw (no-library known.args.image.now.library absent) at known.is_none.ensures.value in
          let empty : known.is_empty-else-all.result ≡ true = beq-true _ (rw none_is at known.if-is_empty-is_none.is) in
          rw (texts-length known.args.image.now.foreign.now)
            ((eqb-eq-true_iff _ _).0 (sym known.is_empty-else-all.ensures.value ∙ empty)),

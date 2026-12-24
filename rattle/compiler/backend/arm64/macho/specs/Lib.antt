@@ -8,12 +8,13 @@ from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
 from native.List use length, replicate, take
 pub from native.List use get_or
 pub from Rattle.core.specs.Sequences.Slice use between
-from Prim.Native.Nat use bit_or, max, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Prim.Native.Nat use bit_or, max, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, not, true, ◌&&◌
 from RattleOwnership.References use RefValue
 from Rattle.arm64_macho.types use Placed
 from std.Option use Option, none, some
+from std.Path use ◌≡◌
 from std.List use List, [], ◌++◌, ◌∷◌
 
 pub mod Allows
@@ -342,3 +343,37 @@ loads_of _ _ _ zero = []
 loads_of bytes table k (suc left) =
     cond (eqb (read_le bytes (table + 56 * k) 4) 1) (part_at bytes (table + 56 * k) ∷ loads_of bytes table (suc k) left)
       (loads_of bytes table (suc k) left)
+
+-- What `write` promises of the file it gives, from an image with these segments, entry, imports, library and a name
+-- of `name` bytes: the file's bytes, and what it checked.
+abbrev pub Writes : (constants : List ℕ) (constants_size : ℕ) (code : List ℕ) (code_size : ℕ) (variables : List ℕ)
+    (variables_size entry : ℕ) (imports foreign : List (List ℕ)) (library : Option (List ℕ)) (name : ℕ) (file : List ℕ)
+    → Type 0
+Writes constants constants_size code code_size variables variables_size entry imports foreign library name file =
+    let s = sizes_of (length constants) constants_size (length code) code_size (length variables) variables_size in
+    (id tail : List ℕ) × (length id ≡ 16)
+    × (length tail
+      ≡ file_end (table_place s) (length (file_fixups s imports foreign)) name
+        - signature_start (table_place s) (length (file_fixups s imports foreign)))
+    × (file
+      ≡ file_of s constants code variables
+          entry imports foreign library name id tail)
+    -- What it checked: each segment's bytes fit its memory, and the file and memory end in 64 bits.
+    × ((constants_place s).stored ≤ (constants_place s).size)
+    × ((code_place s).stored ≤ (code_place s).size)
+    × ((variables_place s).stored ≤ (variables_place s).size)
+    × (file_end (table_place s) (length (file_fixups s imports foreign)) name
+      < 2 ^ 64)
+    × (2 ^ 32
+        + (link_after (table_place s) (length (file_fixups s imports foreign)) name).address
+        + (link_after (table_place s) (length (file_fixups s imports foreign)) name).size
+      < 2 ^ 64)
+    -- and the headers hold __LINKEDIT's offset and the fixups' size in 32 bits.
+    × ((link_after (table_place s) (length (file_fixups s imports foreign)) name).offset
+      < 2 ^ 32)
+    × (length (file_fixups s imports foreign) < 2 ^ 32)
+    -- and that there are imports, at most 2048 of them, and other libraries' only with a library.
+    × (0 < length imports) × (length imports + length foreign ≤ 2048)
+    × (library ≡ none → length foreign ≡ 0)
+    -- and that the loader reads each import's name back.
+    × (names_fit 1 imports ≡ true)
