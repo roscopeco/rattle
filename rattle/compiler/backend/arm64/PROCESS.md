@@ -122,14 +122,20 @@ its layout, each at its address in the file.
 `link` now also promises `LaidOut` (`specs/Shape.antt`): its layout, each section's contents, its headers at 0 and
 the body at 16384, which name nothing of Linux.
 
+From those, `elf-memory` (`macho/reads/lemmas/Image.antt`) reads the image in a process that dyld starts of
+`made_of`'s file. Each of the linker's addresses up to the image's end, 16 KiB past the header at 2^32 and the
+slide, holds the linker's byte there below the zeros, and zero past them. That is the macOS side of what Linux's
+`MapsBody` gives `link`'s `has_program`.
+
 What the join still needs of this step:
 
 - The CLI writes the ELF to disk and reads it back before `made_of`, so the join needs what the disk gives back.
 - `runtime::MACOS_IMPORTS` is tied to `Macos.imports` only by `table.py`'s test. A constant that is a slice of
   strings doesn't reach AnTT (numbers like `macos-EXIT_SLOT` do), so no lemma can read it. It needs a function
   that builds the list, with a contract that it is `Macos.imports`.
-- A `HasProgram` for macOS: `link`'s proof of Linux's goes through `IsInBody` and the body's bytes, which name no
-  Linux, so the macOS one can share that and swap only how memory is read.
+- A `HasProgram` for macOS, from `elf-memory`, the pages' rights from `Places.pages`, and the entry. `link`'s proof
+  of Linux's goes through `IsInBody` and the body's bytes, which name no Linux, so the macOS one can share that and
+  swap only how memory is read.
 
 ## Threads
 
