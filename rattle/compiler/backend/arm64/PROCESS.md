@@ -71,6 +71,11 @@ each uses, and that the loader's reading of our files is what dyld does with the
   none changed its arguments on the stack, which Apple's convention would allow and the model says doesn't happen.
   The deepest went 5,416 bytes below SP (`fcopyfile`), a third of `frame_room_bound`. That shows the bound for
   these calls, not for all that a function may do.
+- `process/tests/start/check.py FILE` reads an executable as `executable_of` does, starts it under lldb with ASLR
+  on, and checks the process at its entry against `Starts`: the slide, each segment's place, rights and bytes,
+  nothing of the process's below the image, each slot's function, X0 to X2, SP, the 64 KiB below it, and X30. All
+  248 checks pass for a program that returns 0. The reading of the file is a copy in Python of the AnTT, checked
+  against it only by reading: AnTT can't evaluate the parser over a file of 200 KB.
 
 ## Threads
 
