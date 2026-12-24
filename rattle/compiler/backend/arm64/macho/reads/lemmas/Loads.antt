@@ -15,6 +15,7 @@ from Rattle.arm64_macho_reads.specs.Lemmas.Chain use binds_from
 from Arm64Process.Loading use entries_in, executable_of, fixups_in, libraries_in, segments_in
 from std.Option use some
 from std.Bool use true
+from native.Bool use leb, leb-eq-true_iff
 from Rattle.arm64_macho.specs use Writes, commands_of, names_fit
 from Rattle.arm64_macho_reads.specs.Lemmas.Parse use commands-length, commands-read, commands-size, header-read, headers-length
 from native.List use get_or, length, length-append, length-replicate
@@ -202,13 +203,20 @@ mod _ (constants code variables : List ℕ) (constants_size code_size variables_
           ∙ commands-length C K V T L F sig (signature_bytes sig name) entry id id_size in
       let laid = segments-laid s F name f c_fits k_fits v_fits end memory f_size in
       let found = table-found s F name n c_fits k_fits v_fits end memory few in
+      let FB = fixups_body imports [] T.address in
+      let n_body = length FB in
+      let grows : F ≡ n_body + (rounded n_body 8 - n_body) =
+          length-append FB (zeros (rounded n_body 8 - n_body)) ∙ ap (λ m. n_body + m) (length-replicate {A = ℕ} (rounded n_body 8 - n_body) 0) in
+      let fixups_whole : n_body ≤ F % 2 ^ 32 = omega only (grows, fixups_small) in
+      let fixups_in : L.offset % 2 ^ 32 + F % 2 ^ 32 ≤ length f = omega (link_small, fixups_small, f_size) in
       let binds = binds-read f (2 ^ 32) (L.offset % 2 ^ 32) T.address T.offset (segments_read C K V T L) imports found few body pointers refl
-          fits some_imports (omega memory) in
+          fits some_imports (omega memory) (F % 2 ^ 32) fixups_in fixups_whole in
+      let commands_in : leb (32 + 800) (length f) ≡ true = (leb-eq-true_iff _ _).1 (omega f_size) in
       let main : executable_of f ≡ some (record {
             segments = segments_read C K V T L; base = 2 ^ 32; entry = (16384 + entry) % 2 ^ 64;
             binds = binds_from T.address 0 imports;
           }) =
-          rw (header.0, header.1, header.3, read, sized, header.2, laid, binds) refl in
+          rw (header.0, header.1, header.3, read, sized, header.2, laid, commands_in, binds) refl in
       subst (λ x. executable_of x ≡ some (record {
             segments = segments_read C K V T L; base = 2 ^ 32; entry = (16384 + entry) % 2 ^ 64;
             binds = binds_from T.address 0 imports;

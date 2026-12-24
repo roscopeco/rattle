@@ -5,7 +5,7 @@
 --
 -- macOS's kernel maps dyld, and dyld maps the file's segments where it chooses, binds each pointer that the file
 -- asks for to its function in libSystem, and calls the entry with the program's arguments and environment. This
--- describes that for the files that `cli/src/mac/macho.rt` writes: arm64, an executable that may slide, segments
+-- describes that for the files that `backend/arm64/macho/src/lib.rt` writes: arm64, an executable that may slide, segments
 -- with no sections, chained fixups that only bind, of libSystem's functions only, and an entry. Any other file is
 -- refused here, which isn't to say that macOS refuses it, so a theorem that rests on this is about such files.
 --
@@ -93,7 +93,8 @@ command_here bytes =
     cond (eqb kind 0x8000_0034) (cond (eqb size 16) (some (fixups_command (u32_at bytes 8) (u32_at bytes 12))) none) (
     cond (eqb kind 0x8000_0028) (cond (eqb size 24) (some (entry_command (u64_at bytes 8))) none) (
     cond (eqb kind 0xc) (
-      elim (name_at size bytes (u32_at bytes 8)) [
+      -- The path ends with its zero inside the command.
+      elim (name_at (size - u32_at bytes 8) bytes (u32_at bytes 8)) [
         | some path ↦ cond (ltb (u32_at bytes 8) size) (some (library_command path)) none
         | none ↦ none
       ]) (
@@ -247,15 +248,18 @@ segments_from (suc left) file base fixups imports names count starts segments in
           | none ↦ none
         ]))
 
--- A header of version 0, imports of the plain form, names that aren't compressed, and starts for each segment.
-abbrev pub binds_of : File → (base : ℕ) → List Segment → (fixups : ℕ) → Option (List Bind)
-binds_of file base segments fixups =
+-- A header of version 0, imports of the plain form, names that aren't compressed, and starts for each segment, all
+-- of it in the file and the starts, the imports and where the names start in its `size` bytes.
+abbrev pub binds_of : File → (base : ℕ) → List Segment → (fixups size : ℕ) → Option (List Bind)
+binds_of file base segments fixups size =
     let starts = u32_at file (fixups + 4) in
     let imports = u32_at file (fixups + 8) in
     let names = u32_at file (fixups + 12) in
     let count = u32_at file (fixups + 16) in
     cond (not (eqb (u32_at file fixups) 0) || not (eqb (u32_at file (fixups + 20)) 1) || not (eqb (u32_at file (fixups + 24)) 0)
-        || not (eqb (u32_at file (fixups + starts)) (length segments)))
+        || not (eqb (u32_at file (fixups + starts)) (length segments))
+        || not (leb (fixups + size) (length file)) || not (leb 28 size) || not (leb (starts + 4) size)
+        || not (leb (imports + 4 * count) size) || not (leb names size))
       none
       (segments_from (length segments) file base fixups imports names count starts segments 0)
 
@@ -284,7 +288,8 @@ executable_of file =
       elim (commands_here (u32_at file 16) (drop 32 file)) [
         | some commands ↦
             let segments = segments_in commands in
-            cond (not (eqb (commands_size (u32_at file 16) (drop 32 file)) (u32_at file 20)) || not (are_segments file segments))
+            cond (not (eqb (commands_size (u32_at file 16) (drop 32 file)) (u32_at file 20)) || not (are_segments file segments)
+                || not (leb (32 + u32_at file 20) (length file)))
               none (
               elim (the_one (entries_in commands)) [
                 | some entry_at ↦
@@ -294,8 +299,9 @@ executable_of file =
                             | some path ↦
                                 elim (second segments) [
                                   | some first ↦
-                                      cond (not (same_bytes path lib_system)) none (
-                                        elim (binds_of file first.address segments fixups_at.0) [
+                                      -- The headers are in `__TEXT`, which they start.
+                                      cond (not (same_bytes path lib_system) || not (leb (32 + u32_at file 20) first.stored)) none (
+                                        elim (binds_of file first.address segments fixups_at.0 fixups_at.1) [
                                           | some binds ↦
                                               some (record { segments = segments; base = first.address; entry = entry_at; binds = binds })
                                           | none ↦ none

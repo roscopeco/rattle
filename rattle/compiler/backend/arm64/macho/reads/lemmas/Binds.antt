@@ -12,6 +12,7 @@ from Rattle.arm64_macho_reads.specs.Lemmas.Lies use Lies, lies-halves, lies-left
 from native.Bits use bit_or_comm, mul-two-pow-bit_or
 from native.List use get_or, length, length-append
 from std.Bool use true
+from native.Bool use leb, leb-eq-true_iff
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -33,9 +34,10 @@ mod _ (file : List ℕ) (base fixups table stored : ℕ) (segments : List Segmen
   pub binds-read : Lies file fixups (fixups_body imports [] table)
       → Lies file stored (wides (chain_words (length imports) 0 (length imports)))
       → length segments ≡ 7 → names_fit 1 imports ≡ true → 0 < length imports → table < 2 ^ 64
-      → binds_of file base segments fixups ≡ some (binds_from table 0 imports)
+      → (size : ℕ) → fixups + size ≤ length file → length (fixups_body imports [] table) ≤ size
+      → binds_of file base segments fixups size ≡ some (binds_from table 0 imports)
   unfolding segments_from pages_from
-  binds-read body pointers seven fits some_imports small =
+  binds-read body pointers seven fits some_imports small size in_file whole =
       let region : fixups_body imports [] table ≡ words [ 0, 32, 88, 88 + length (functions_of imports []), length imports + length {A = List ℕ} [], 1, 0, 0 ] ++ (words [ 7, 0, 0, 0, 0, 0, 32, 0 ] ++ (words [ 24, bit_or 16384 (6 * 2 ^ 16 % 2 ^ 32) ] ++ (wides [ table ] ++ (words [ 0, 1 ] ++ (words (import_words 1 1 imports) ++ (0 ∷ import_names imports)))))) =
           simp (append_assoc, append-nil) refl in
       let all = subst (Lies file fixups) region body in
@@ -123,5 +125,14 @@ mod _ (file : List ℕ) (base fixups table stored : ℕ) (segments : List Segmen
           fits (omega count_is) (omega few) some_imports in
       let start : table + 0 + 0 ≡ table + 8 * 0 = omega in
       let chain' = subst (λ o. chain_from 4096 file base fixups 88 names count segments o ≡ some (binds_from table 0 imports)) (sym start) chain in
-      rw (h1, h2, h3, h4, h5, h6, h0, s0, seven, i0, i1, i2, i3, i4, i5, i6, page_size, format, one_page, segment_offset, first_start, chain')
+      let body_size : length (fixups_body imports [] table) ≡ 88 + 4 * n + (1 + length (import_names imports)) =
+          ap length region
+          ∙ simp (length-append) (rw (length-words (import_words 1 1 imports), length-import_words 1 1 imports) omega) in
+      let t_file : leb (fixups + size) (length file) ≡ true = (leb-eq-true_iff _ _).1 in_file in
+      let t_header : leb 28 size ≡ true = (leb-eq-true_iff _ _).1 (omega (whole, body_size)) in
+      let t_starts : leb (32 + 4) size ≡ true = (leb-eq-true_iff _ _).1 (omega (whole, body_size)) in
+      let t_imports : leb (88 + 4 * count) size ≡ true = (leb-eq-true_iff _ _).1 (omega (whole, body_size, few)) in
+      let t_names : leb names size ≡ true = (leb-eq-true_iff _ _).1 (omega (whole, body_size, functions_size, few)) in
+      rw (h1, h2, h3, h4, h5, h6, h0, s0, seven, t_file, t_header, t_starts, t_imports, t_names,
+          i0, i1, i2, i3, i4, i5, i6, page_size, format, one_page, segment_offset, first_start, chain')
         (simp (append-nil) refl)

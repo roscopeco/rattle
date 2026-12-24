@@ -41,13 +41,14 @@ for _ in range(count):
         assert size == 72 and u(at + 64, 4) == 0 and u(at + 56, 4) == u(at + 60, 4), "segment"
         segments.append(dict(name=data[at + 8:at + 24].rstrip(b"\0").decode(), address=u(at + 24, 8), size=u(at + 32, 8),
                              offset=u(at + 40, 8), stored=u(at + 48, 8), rights=u(at + 60, 4), flags=u(at + 68, 4)))
-    elif kind == 0x80000034: assert size == 16; fixups.append(u(at + 8, 4))
+    elif kind == 0x80000034: assert size == 16; fixups.append((u(at + 8, 4), u(at + 12, 4)))
     elif kind == 0x80000028: assert size == 24; entries.append(u(at + 8, 8))
     elif kind == 0xC:
-        libraries.append(name_at(at + u(at + 8, 4), size))
+        # The path ends with its zero inside the command.
+        libraries.append(name_at(at + u(at + 8, 4), size - u(at + 8, 4)))
     else: assert kind in (2, 0xB, 0xE, 0x32, 0x1B, 0x1D), f"command {kind:#x}"
     at += size
-assert at == 32 + sizes, "commands' size"
+assert at == 32 + sizes and 32 + sizes <= len(data), "commands' size"
 assert len(entries) == 1 and len(fixups) == 1 and libraries == [b"/usr/lib/libSystem.B.dylib"], "one each"
 zero, rest = segments[0], segments[1:]
 assert zero["address"] == 0 and zero["stored"] == 0 and zero["rights"] == 0 and zero["size"] > 0, "__PAGEZERO"
@@ -58,11 +59,13 @@ for s in rest:
     assert s["rights"] < 8 and s["rights"] & 6 != 6, "never written and run"
     after = s["address"] + s["size"]
 base, entry = rest[0]["address"], entries[0]
-assert rest[0]["offset"] == 0 and rest[0]["rights"] & 5 == 5, "the headers' segment"
+assert rest[0]["offset"] == 0 and rest[0]["rights"] & 5 == 5 and 32 + sizes <= rest[0]["stored"], "the headers' segment"
 
-f = fixups[0]
+f, f_size = fixups[0]
 starts, imports, names, imports_count = u(f + 4, 4), u(f + 8, 4), u(f + 12, 4), u(f + 16, 4)
 assert u(f, 4) == 0 and u(f + 20, 4) == 1 and u(f + 24, 4) == 0 and u(f + starts, 4) == len(segments), "fixups"
+assert f + f_size <= len(data) and 28 <= f_size and starts + 4 <= f_size and imports + 4 * imports_count <= f_size \
+    and names <= f_size, "fixups' size"
 
 def file_offset(offset):
     for s in segments:
