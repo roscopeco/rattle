@@ -1,0 +1,12 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Mac {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.cli.crate.given {𝓁} as goal
+use Rattle.goal_lemmas.specs.Loops as loops
+
+-- The loop only checks that each segment starts where the last one's pages end, so it keeps nothing else.
+abbrev pub mac-executable : goal.mac-executable-given {0}
+mac-executable = record {
+  loop-part = λ now. loops.Counted now.part-iterator-initial now.part-iterator λ part-index. Unit;
+}

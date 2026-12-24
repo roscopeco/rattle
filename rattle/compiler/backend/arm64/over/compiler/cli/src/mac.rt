@@ -4,12 +4,10 @@
 //!
 //! The linker lays a program out as an ELF file of three segments, and its proof is about those. Here they become
 //! the same three segments of a Mach-O file, with the same bytes at the same distances, which `macho` writes. macOS's
-//! own loader starts it. **This module is trusted, and so is `macho`, until a proof of it puts it in the linker.**
+//! own loader starts it. Its proof so far, and `arm64_macho`'s, shows only that it never panics and only allocates. That the file is the one
+//! that the linker laid out is step 3 of `backend/arm64/PROCESS.md`.
 
-mod macho;
-mod sha256;
-
-use macho::{Image, Segment};
+use arm64_macho::{Image, Segment};
 use object::{Code, Field, Marker, Relocation, Symbol};
 
 pub fn is_program(file: &[u8]) -> bool {
@@ -54,14 +52,17 @@ pub fn executable(program: &[u8], name: &str, linked: &Linked<'_>) -> Option<Vec
         variables: Segment { bytes: bytes_of(program, parts[2])?, size: parts[2].size },
         entry,
         imports: runtime::MACOS_IMPORTS,
-        library: linked.foreign.map(|it| it.library),
+        library: match linked.foreign {
+            Some(it) => Some(it.library),
+            None => None,
+        },
         foreign: match linked.foreign {
             Some(it) => &it.names,
             None => &[],
         },
         name,
     };
-    macho::write(&image)
+    arm64_macho::write(&image)
 }
 
 /// The path that a library's own header says that macOS's loader finds it at, if it is a library for arm64.
@@ -120,7 +121,7 @@ fn bytes_of(program: &[u8], part: Part) -> Option<&[u8]> {
 }
 
 fn in_pages(n: u64) -> Option<u64> {
-    Some(n.checked_add(macho::PAGE - 1)? / macho::PAGE * macho::PAGE)
+    Some(n.checked_add(arm64_macho::PAGE - 1)? / arm64_macho::PAGE * arm64_macho::PAGE)
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
@@ -148,7 +149,7 @@ fn parts_of(program: &[u8]) -> Option<[Part; 3]> {
             stored: u64_at(program, at.checked_add(32)?)?,
             size: u64_at(program, at.checked_add(40)?)?,
         };
-        if part.offset % macho::PAGE != 0 || part.address % macho::PAGE != 0 || part.stored > part.size {
+        if part.offset % arm64_macho::PAGE != 0 || part.address % arm64_macho::PAGE != 0 || part.stored > part.size {
             return None;
         }
         parts.push(part);

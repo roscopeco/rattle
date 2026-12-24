@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Writes an executable for macOS, which macOS's own loader starts.
+//! Writes an executable for macOS, which macOS's own loader starts. `cli`'s `mac` makes one of the linker's file.
+//!
+//! Each function is total, and the crate only allocates (`specs/Allows.antt`). That the file is what
+//! `process/src/Loading.antt` reads as the image is step 3 of `../PROCESS.md`.
 //!
 //! | Segment          | Rights        | What it has                                              |
 //! |------------------|---------------|----------------------------------------------------------|
@@ -17,6 +20,8 @@
 //! signature has no identity, as Apple's linker's hasn't.
 
 /// macOS's pages.
+mod sha256;
+
 pub const PAGE: u64 = 0x4000;
 
 /// Where macOS puts an executable before it slides it. All below is left unmapped.
@@ -71,6 +76,7 @@ pub struct Image<'a> {
 }
 
 /// Gives nothing if the table takes more than a page, or a size is more than a file can hold.
+#[total]
 pub fn write(image: &Image<'_>) -> Option<Vec<u8>> {
     let all = image.imports.len().checked_add(image.foreign.len())?;
     if image.imports.is_empty() || all as u64 > PAGE / 8 || image.foreign.is_empty() != image.library.is_none() {
@@ -112,6 +118,7 @@ pub fn write(image: &Image<'_>) -> Option<Vec<u8>> {
 }
 
 /// Where a segment goes, after what the file and memory have so far, and how far each then reaches.
+#[total]
 fn place(part: &Segment<'_>, memory: u64, stored: u64) -> Option<(Placed, u64, u64)> {
     let own = in_pages(part.bytes.len() as u64)?;
     let size = in_pages(part.size.max(1))?;
@@ -131,26 +138,31 @@ struct Placed {
     stored: u64,
 }
 
+#[total]
 fn in_pages(size: u64) -> Option<u64> {
     size.div_ceil(PAGE).checked_mul(PAGE)
 }
 
+#[total]
 fn round_up(size: usize, unit: usize) -> Option<usize>
     requires { 0 < unit }
 {
     size.div_ceil(unit).checked_mul(unit)
 }
 
+#[total]
 fn fill(out: &mut Vec<u8>, len: usize) {
     out.resize(len, 0);
 }
 
+#[total]
 fn put(out: &mut Vec<u8>, numbers: &[u32]) {
     for n in numbers {
         out.extend_from_slice(&n.to_le_bytes());
     }
 }
 
+#[total]
 fn put_wide(out: &mut Vec<u8>, numbers: &[u64]) {
     for n in numbers {
         out.extend_from_slice(&n.to_le_bytes());
@@ -158,6 +170,7 @@ fn put_wide(out: &mut Vec<u8>, numbers: &[u64]) {
 }
 
 /// The signature's numbers have their high bytes first.
+#[total]
 fn put_big(out: &mut Vec<u8>, numbers: &[u32]) {
     for n in numbers {
         out.extend_from_slice(&n.to_be_bytes());
@@ -165,6 +178,7 @@ fn put_big(out: &mut Vec<u8>, numbers: &[u32]) {
 }
 
 /// A number that a header holds in 32 bits.
+#[total]
 fn narrow(n: usize) -> Option<u32> {
     u32::try_from(n).ok()
 }
@@ -178,6 +192,7 @@ const RUN: u32 = 4;
 /// Its pointers are read-only once they are filled in.
 const FIXED_LATER: u32 = 0x10;
 
+#[total]
 fn put_segment(out: &mut Vec<u8>, name: &[u8], at: Placed, rights: u32, flags: u32) -> Option<()> {
     put(out, &[SEGMENT, 72]);
     put_name(out, name, 16)?;
@@ -186,6 +201,7 @@ fn put_segment(out: &mut Vec<u8>, name: &[u8], at: Placed, rights: u32, flags: u
     Some(())
 }
 
+#[total]
 fn put_name(out: &mut Vec<u8>, name: &[u8], room: usize) -> Option<()> {
     let end = out.len().checked_add(room)?;
     out.extend_from_slice(name);
@@ -197,6 +213,7 @@ fn put_name(out: &mut Vec<u8>, name: &[u8], room: usize) -> Option<()> {
 /// table, the loader, the version, the entry, libSystem, the UUID and the signature. Another library is one more.
 const COMMANDS: u32 = 16;
 
+#[total]
 fn write_commands(
     out: &mut Vec<u8>,
     image: &Image<'_>,
@@ -254,6 +271,7 @@ fn write_commands(
 // ## Functions of macOS's
 
 /// Each entry has its function's number, and how many units of 4 bytes there are to the next. The last has 0.
+#[total]
 fn chain(count: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for i in 0..count {
@@ -264,6 +282,7 @@ fn chain(count: usize) -> Vec<u8> {
 }
 
 /// A header, where each segment's pointers start, the functions, and their names.
+#[total]
 fn fixups(imports: &[&str], foreign: &[&str], table: u64) -> Option<Vec<u8>> {
     let mut names = vec![0];
     let mut functions = Vec::new();
@@ -306,10 +325,11 @@ fn fixups(imports: &[&str], foreign: &[&str], table: u64) -> Option<Vec<u8>> {
 
 /// The file's UUID, which tells builds apart as Apple's linker's does: AnTT's cache, in the compiler, keys on it. It is
 /// a hash of the segments' hashes, of the other library's path, of the functions' names, and of the entry.
+#[total]
 fn uuid(image: &Image<'_>) -> [u8; 16] {
     let mut all = Vec::new();
     for part in [&image.constants, &image.code, &image.variables] {
-        all.extend_from_slice(&super::sha256::hash(part.bytes));
+        all.extend_from_slice(&sha256::hash(part.bytes));
         all.extend_from_slice(&part.size.to_le_bytes());
     }
     all.extend_from_slice(image.library.unwrap_or("").as_bytes());
@@ -318,7 +338,7 @@ fn uuid(image: &Image<'_>) -> [u8; 16] {
         all.extend_from_slice(name.as_bytes());
     }
     all.extend_from_slice(&image.entry.to_le_bytes());
-    let whole = super::sha256::hash(&all);
+    let whole = sha256::hash(&all);
     let mut out = [0u8; 16];
     for (at, byte) in out.iter_mut().zip(whole.iter()) {
         *at = *byte;
@@ -328,12 +348,14 @@ fn uuid(image: &Image<'_>) -> [u8; 16] {
 
 // ## The signature
 
+#[total]
 fn signature_size(signed: usize, name: &str) -> Option<usize> {
     let hashes = signed.div_ceil(HASHED).checked_mul(HASH_BYTES)?;
     (20 + DIRECTORY_BYTES + 1).checked_add(name.len())?.checked_add(hashes)
 }
 
 /// A list of one item: a directory with a hash of each piece of the file so far.
+#[total]
 fn sign(file: &mut Vec<u8>, name: &str) -> Option<()> {
     let signed = file.len();
     let whole = narrow(signature_size(signed, name)?)?;
@@ -352,7 +374,7 @@ fn sign(file: &mut Vec<u8>, name: &str) -> Option<()> {
     out.extend_from_slice(name.as_bytes());
     out.push(0);
     for piece in file.chunks(HASHED) {
-        out.extend_from_slice(&super::sha256::hash(piece));
+        out.extend_from_slice(&sha256::hash(piece));
     }
     file.extend_from_slice(&out);
     Some(())
