@@ -101,11 +101,20 @@ is proved to return `specs.file_of`, byte for byte, but for the UUID's 16 bytes 
 signature starts. A segment, the table's chain, the fixups and every command are each stated in `macho/specs`, and
 each helper is proved to write its own (`macho/proofs`).
 
-Next, 3: a crate that only arm64 builds, beside `arm64_loading`, since it reads the file with `Arm64Process`,
-which x86 doesn't have. Its lemma reads `file_of` as `executable_of` does: a number at the start of
-`little_endian`'s bytes, a read past a list that is before it, each command, the chain and the imports' names. It
-needs of `write` what it checks and doesn't yet promise: the headers fit their page, there are at most 2048 imports,
-and there is no other library.
+3 is done too, in `macho/reads`, the crate `arm64_macho_reads`, which only arm64 builds since it reads the file
+with `Arm64Process`. Its `loads` says that `executable_of` of `file_of`, with no other library, is the seven
+segments from the header at 2^32, the entry 16 KiB past the header plus the image's, and each import bound to its
+slot of the table, 8 bytes apart, by C's name for it. It takes what `write` promises when it succeeds, and
+`write` now promises all that it checks: each segment's bytes fit its memory, the file and the memory end in 64
+bits, the headers' 32-bit fields hold their numbers, there is at least one import and at most 2048, with no
+library there is no other library's import, and each import's name `names_fit`.
+
+Proving it found two things that `write` didn't check, which it now does. `__LINKEDIT`'s memory could end past
+2^64 from the base, and a name could have a zero byte or be longer than dyld's model reads, so that dyld would
+bind the wrong name. A name with a zero, or of 4094 bytes or more, now makes `write` fail.
+
+Next, 4: `mac.rt`'s `executable`, from the ELF to the image, and the wrapper that takes `write`'s promise to
+`loads`.
 
 ## Threads
 
