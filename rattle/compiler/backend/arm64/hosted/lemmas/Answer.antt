@@ -38,6 +38,29 @@ written-outside (byte ∷ more) address bytes a small apart =
             let not_same : a ≡ address → ⊥ = λ same. apart 0 (omega) (omega (same, small)) in
             inr (omega ((ltb-eq-false_iff _ _).0 above, not_same))))
 
+-- A byte that no buffer covers.
+pub data Misses (a : ℕ) : List Range → Type 0 where
+  none_left : Misses a []
+  one_more : {range : Range} {rest : List Range}
+      → ((j : ℕ) → j < range.size → wrap (range.start + j) ≡ a → ⊥) → Misses a rest → Misses a (range ∷ rest)
+
+-- A byte that no buffer covers is as it was.
+pub filled-misses : (fills : List Range) (got : List (List ℕ)) (bytes filled : Bytes) (a : ℕ)
+    → filled_in fills got bytes ≡ some filled → Misses a fills → a < 2 ^ 64
+    → filled a ≡ bytes a
+unfolding filled_in
+filled-misses [] got bytes filled a is _ _ = ap (λ f. f a) (sym (some-injective _ _ is))
+filled-misses (range ∷ ranges) [] bytes filled a is (Misses.one_more _ rest) small =
+    filled-misses ranges [] bytes filled a is rest small
+filled-misses (range ∷ ranges) (got ∷ more) bytes filled a is (Misses.one_more apart rest) small =
+    cond-split (ltb range.size (length got))
+      (λ long. absurd (none-ne-some filled (subst (λ b. cond b none (filled_in ranges more (written got range.start bytes)) ≡ some filled) long is)))
+      (λ fits.
+        let inner = subst (λ b. cond b none (filled_in ranges more (written got range.start bytes)) ≡ some filled) fits is in
+        filled-misses ranges more (written got range.start bytes) filled a inner rest small
+        ∙ written-outside got range.start bytes a small (λ j short hits.
+            apart j (omega ((ltb-eq-false_iff _ _).0 fits, short)) hits))
+
 -- Every buffer that a call fills is writable, so a byte that isn't is as it was.
 pub filled-outside : {pages : Pages} (fills : List Range) (got : List (List ℕ)) (bytes filled : Bytes) (a : ℕ)
     → filled_in fills got bytes ≡ some filled → AllWritable pages fills
@@ -97,4 +120,5 @@ answered-agrees {image} {rights} {p} r it reply registers bytes agrees room fill
   reads = agrees.reads;
   writes = agrees.writes;
   fixed = agrees.fixed;
+  errno_apart = agrees.errno_apart;
 }
