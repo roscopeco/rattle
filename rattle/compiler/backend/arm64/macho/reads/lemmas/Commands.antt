@@ -82,3 +82,13 @@ mod _ (a s o st r f : ℕ) (rest : List ℕ) where
       rw (kind, size, past 4 40, read.6, past 4 32, read.4, past 4 36, read.5, past 8 0, read.0, past 8 8, read.1,
           past 8 16, read.2, past 8 24, read.3, past 4 44, read.7, eqb-refl (r % 2 ^ 32))
         refl
+
+  -- What `step` needs of a segment's command: it says its size, which is 72.
+  pub segment-size : (name : List ℕ) → length name ≤ 16
+      → (u32_at (segment_bytes name a s o st r f ++ rest) 4 ≡ length (segment_bytes name a s o st r f))
+        × (8 ≤ length (segment_bytes name a s o st r f)) × (length (segment_bytes name a s o st r f) % 8 ≡ 0)
+  segment-size name fits =
+      let size : length (segment_bytes name a s o st r f) ≡ 72 =
+          simp (length-append) (rw (length-take 16 name, length-replicate {A = ℕ} (16 - length name) 0) omega) in
+      let read : u32_at (segment_bytes name a s o st r f ++ rest) 4 ≡ 72 = unfold little native.List.get_or in refl in
+      (read ∙ sym size, rw size omega, rw size refl)
