@@ -8,8 +8,12 @@ from Arm64.Execute use Bytes, stored, wrap
 from Arm64Process.Calls use Answers, Range, Reading, error_of, filled_in, in_frame, with_error, written
 from Arm64Process.Process use Callee, KeepsOf, Own, OwnStep, Process, ReturnsFrom, running
 from Arm64.State use with_pc, with_reg
+from Arm64.Decode use Instr
+from Arm64.Richer use Richer
+from Rattle.arm64_hosted.specs.Lemmas.Calling use left
+from RattleFunction.Processor use Cpu
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, own-call
-from native.Bool use eqb, eqb-eq-false_iff
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
 from std.Bool use and-eq-true_iff
 from Arm64.State use Registers
 from RattleDenotation.Platform use Exchange
@@ -212,3 +216,31 @@ error-call {image} {rights} {P} e agrees bound room small rest =
     own-call Own.error_address agrees.is_running bound room (λ is. false≢true (sym (ap is_error is)))
       (after0, OwnStep.gives_errno returned0 refl)
       (λ g step. let (returned, same) = error-returns step in rest g (returns-agrees agrees room returned same) returned same)
+
+-- ## `Wide`'s answer: `cmn x0, #1; b.ne` past the nine words that read `errno`
+
+abbrev pub checked : Cpu Registers → Cpu Registers
+checked now = left (Instr.branch_if 1 10) (left (Instr.richer (Richer.sum_constant true false true 1 31 0)) now)
+
+-- X0 isn't -1: the branch is taken, past the nine words.
+pub checked-passes : (now : Cpu Registers) (pc : ℕ) → now.registers.pc ≡ pc → pc + 44 < 2 ^ 47
+    → eqb (now.registers.x 0 % 2 ^ 64) (2 ^ 64 - 1) ≡ false
+    → (checked now).registers.pc ≡ pc + 44
+checked-passes now pc at low other =
+    let z : eqb ((now.registers.x 0 % 2 ^ 64 % 2 ^ 64 + 1 + 0) % 2 ^ 64) 0 ≡ false =
+        (eqb-eq-false_iff _ _).1 (omega ((eqb-eq-false_iff _ _).0 other)) in
+    rw z (omega (at, low))
+
+-- X0 is -1: on to the words that read `errno`.
+pub checked-fails : (now : Cpu Registers) (pc : ℕ) → now.registers.pc ≡ pc → pc + 44 < 2 ^ 47
+    → eqb (now.registers.x 0 % 2 ^ 64) (2 ^ 64 - 1) ≡ true
+    → (checked now).registers.pc ≡ pc + 8
+checked-fails now pc at low failed =
+    let z : eqb ((now.registers.x 0 % 2 ^ 64 % 2 ^ 64 + 1 + 0) % 2 ^ 64) 0 ≡ true =
+        (eqb-eq-true_iff _ _).1 (omega ((eqb-eq-true_iff _ _).0 failed)) in
+    rw z (omega (at, low))
+
+pub checked-keeps : (now : Cpu Registers)
+    → ((n : ℕ) → eqb n 31 ≡ false → (checked now).registers.x n ≡ now.registers.x n)
+      × ((checked now).registers.sp ≡ now.registers.sp) × ((checked now).bytes ≡ now.bytes)
+checked-keeps now = (λ n other. rw other refl, refl, refl)
