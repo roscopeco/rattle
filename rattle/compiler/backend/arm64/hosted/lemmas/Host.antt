@@ -332,3 +332,55 @@ wide-answer {image} {readable} {writable} distance start S function a agrees wor
         ap (λ d. d.registers.pc) is1 ∙ checked-passes (view a) (start + 112) at (omega low) passes,
         sp_1, (λ c _ _. ap (λ f. f c) bytes_1),
         (λ _. x0_1, λ fails. absurd (false≢true (sym passes ∙ fails))))))
+
+-- ## `Narrow`'s answer: `sxtw x0, w0`, then `Wide`'s
+
+abbrev pub sign_extended : Process → Process
+sign_extended a = running_with a (left (Instr.sbfm 0 0 31) (view a)).registers (left (Instr.sbfm 0 0 31) (view a)).bytes
+
+abbrev pub NarrowSays : Process → Process → Type 0
+NarrowSays a b = WideSays (sign_extended a) b
+
+pub narrow-answer : {image : Image} {readable writable : ℕ → Bool} (distance start S function : ℕ) (a : Process)
+    → Agrees image (plain readable writable) a
+    → HasWords image (start + 112) (0x9340_7C00 ∷ wide_words distance)
+    → a.registers.pc ≡ start + 112 → start % 4 ≡ 0 → start + 160 < 2 ^ 47
+    → a.registers.sp % 2 ^ 64 ≡ S
+    → ReadsImage image (plain readable writable)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((displace (start + 4 + 140) distance + 8 * 0) % 2 ^ 64) 8)))
+    → load 8 ((displace (start + 4 + 140) distance + 8 * 0) % 2 ^ 64) a.bytes ≡ function → function < 2 ^ 64
+    → a.bound function ≡ some (Callee.own Own.error_address)
+    → Writable a.pages (record { start = S - a.frame_room; size = a.frame_room })
+    → a.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame S a.frame_room (a.errno_at + i) ≡ false)
+    → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ start + 112 + 48)
+        × (b.registers.sp % 2 ^ 64 ≡ S) × ((c : ℕ) → S ≤ c → c < S + 128 → b.bytes c ≡ a.bytes c) × NarrowSays a b) a
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+narrow-answer {image} {readable} {writable} distance start S function a agrees words at aligned low sp reads allowed holds
+    small bound room errno_small errno_out =
+  let w0 = split words in
+  let X = left (Instr.sbfm 0 0 31) (view a) in
+  let runs : Runs arm64_chip image (plain readable writable) (λ c. c ≡ X) (view a) =
+      runs-word {image = image} {readable = readable} {writable = writable} {Then = λ c. c ≡ X} (view a) (Instr.sbfm 0 0 31)
+        (word_at at w0.0) (omega (at, aligned)) refl refl tt (Runs.arrives refl) in
+  then-runs (bridge-keeps (view a) runs a refl agrees) (λ a1 arrived.
+    let (agrees1, is1, kept1) = arrived in
+    let same : a1 ≡ sign_extended a = kept1 ∙ ap (λ c. running_with a c.registers c.bytes) is1 in
+    let bytes_1 : a1.bytes ≡ a.bytes = ap (λ d. d.bytes) is1 in
+    let pc_1 : a1.registers.pc ≡ start + 4 + 112 = ap (λ d. d.registers.pc) is1 ∙ omega (at, low) in
+    let sp_1 : a1.registers.sp % 2 ^ 64 ≡ S = ap (λ d. d.registers.sp % 2 ^ 64) is1 ∙ sp in
+    let pages_1 : a1.pages ≡ a.pages = ap (λ q. q.pages) kept1 in
+    let room_1 : Writable a1.pages (record { start = S - a1.frame_room; size = a1.frame_room }) =
+        subst (λ q. Writable q.pages (record { start = S - q.frame_room; size = q.frame_room })) (sym same) room in
+    let wide = wide-answer {image = image} {readable = readable} {writable = writable} distance (start + 4) S function a1
+        agrees1 (subst (λ x. HasWords image x (wide_words distance)) (omega only) w0.1)
+        pc_1 (omega aligned) (omega low) sp_1 reads allowed
+        (ap (λ f. load 8 ((displace (start + 4 + 140) distance + 8 * 0) % 2 ^ 64) f) bytes_1 ∙ holds) small
+        (ap (λ q. q.bound function) kept1 ∙ bound) room_1
+        (omega (ap (λ q. q.errno_at) kept1, errno_small))
+        (λ i small_i. subst (λ q. in_frame S q.frame_room (q.errno_at + i) ≡ false) (sym same) (errno_out i small_i)) in
+    weaken-runs (λ b finished.
+        let (agrees_b, pc_b, sp_b, bytes_b, says) = finished in
+        let says_a : NarrowSays a b = subst (λ x. WideSays x b) same says in
+        (agrees_b, omega pc_b, sp_b, (λ c above below. bytes_b c above below ∙ ap (λ f. f c) bytes_1), says_a))
+      wide)
