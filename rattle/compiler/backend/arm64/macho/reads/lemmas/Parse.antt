@@ -3,15 +3,16 @@
 
 -- All the headers' commands, as the loader reads them.
 
-from Arm64Process.Loading use Command, Segment, commands_here, commands_size, little
+from Arm64Process.Loading use Command, Segment, commands_here, commands_size, has_header, little, u32_at
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌^◌
 from Rattle.arm64_macho.specs use
-    code_name, commands_of, constants_name, dyld_path, lib_system_path, link_name, named, page_zero_name,
+    code_name, commands_of, headers_of, constants_name, dyld_path, lib_system_path, link_name, named, page_zero_name,
     segment_command as segment_bytes, table_name, text_name, variables_name, wides, words, zeros
-from native.List use length, length-append, length-replicate
+from native.List use drop, length, length-append, length-replicate
+from std.Bool use true
 from std.Path use sym, ◌∙◌
 from Rattle.arm64_macho.types use Placed
-from Rattle.arm64_macho_reads.specs.Lemmas.Commands use segment-here, segment-size, size-step, step
+from Rattle.arm64_macho_reads.specs.Lemmas.Commands use drop-past, segment-here, segment-size, size-step, step
 from Rattle.arm64_macho_reads.specs.Lemmas.Others use
     dynamic-here, entry-here, fixups-here, loader-here, signature-here, symbols-here, system-here, uuid-here,
     version-here
@@ -140,3 +141,22 @@ pub commands-length : (constants code variables table link : Placed) (fixups sig
     → length (commands_of constants code variables table link fixups signature size entry none id) ≡ 800
 commands-length constants code variables table link fixups signature size entry id id_size =
     simp (length-append, length-replicate, id_size) omega
+
+-- The file's header: its magic number, processor, kind and flags, 16 commands, and their 800 bytes.
+pub header-read : (constants code variables table link : Placed) (fixups signature size entry : ℕ) (id rest : List ℕ)
+    → length id ≡ 16
+    → let file = headers_of constants code variables table link fixups signature size entry none id ++ rest in
+      (has_header file ≡ true) × (u32_at file 16 ≡ 16) × (u32_at file 20 ≡ 800)
+      × (drop 32 file ≡ commands_of constants code variables table link fixups signature size entry none id ++ rest)
+header-read constants code variables table link fixups signature size entry id rest id_size =
+    let commands = commands_of constants code variables table link fixups signature size entry none id in
+    let header = words [ 0xfeed_facf, 0x0100_000c, 0, 2, 16, length commands, 0x20_0085, 0 ] in
+    let sized : length commands ≡ 800 = commands-length constants code variables table link fixups signature size entry id id_size in
+    let shape : headers_of constants code variables table link fixups signature size entry none id ++ rest ≡ header ++ (commands ++ rest) =
+        append_assoc header commands rest in
+    let at20 : little 4 (header ++ (commands ++ rest)) 20 ≡ length commands % 2 ^ 32 =
+        unfold little native.List.get_or in omega in
+    (unfold has_header little native.List.get_or in refl,
+     unfold little native.List.get_or in refl,
+     ap (λ f. little 4 f 20) shape ∙ at20 ∙ ap (λ n. n % 2 ^ 32) sized,
+     ap (drop 32) shape ∙ drop-past header (commands ++ rest))
