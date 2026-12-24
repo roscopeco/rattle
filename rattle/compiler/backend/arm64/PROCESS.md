@@ -207,10 +207,21 @@ Done of it, in `hosted/` (the crate `arm64_hosted`):
 - The slot's word decodes by `refl` where the slot is a number, as at each call site; over a variable slot `grind_qf`
   runs out of steps, so the lemmas take it as `IsSlotLoad`.
 
-Next of 1: the answers with words, `Status` (`NEGATE_STATUS`) and `Wide` and `Narrow`, whose failure calls `__error`
-(slot 0, one of the runtime's own functions in the model, by `own-call`); and the call's row from the arguments that
-the runtime's convention names (`with_arguments`). For the join: `Agrees` at the start, from `Starts`, with
-`fixed` and `errno_apart` from the image's segments being mapped without write and `errno`'s page being the system's.
+Since then, also done in `lemmas/Host.antt`: the call for any callee, `call-runs`, which takes the callee's part as a
+hypothesis (it returns with SP and the save's bytes kept, or it ends); the callee as one of libSystem's rows
+(`row-callee`, the shape the routines need) and as one of the runtime's own functions (`own-callee`, the shape
+`macos::call` needs, as its 14 hosts bind to `Own` functions); and the answers `no-answer`, `status-answer`,
+`wide-answer` and `narrow-answer`. Wide's failure path calls `__error` (`error-call`) and reads errno in the process
+(`errno-read`).
+
+Found and fixed in the model: errno is on a page of the system's (dyld's `__DATA_DIRTY` for the first thread, `rw-`),
+and the system's pages were no page of the thread's, so the runtime's read of errno would have been undefined. A read
+within errno's four bytes is now allowed (`reads_errno`, `may_reach`).
+
+Next of 1: for each own function, the step that classifies its `OwnStep`s for `own-callee` (`map` and `unmap` change
+pages, so `Agrees` after them needs its own lemma); each row's reading from the argument registers; and, for the join,
+`Agrees` at the start from `Starts` (`fixed`, `errno_apart`, errno an address apart from the frame), and that the
+table's slots keep dyld's binds.
 
 Then the join (3e) puts `mac-image`, `elf-entry` and these together into `IsCompiledFrom` for macOS.
 
