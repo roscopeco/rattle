@@ -58,6 +58,10 @@ pub record Agrees (image : Image) (rights : Rights) (p : Process) : Type 0 where
   pub writes : (a : ℕ) → may_write rights a ≡ true
       → (can_write p.pages (wrap a) ≡ true) × (in_system p a ≡ false) × (in_system p (wrap a) ≡ false)
         × (image.bytes a ≡ none)
+  -- The image's bytes are on pages the thread can't write, and apart from `errno`, so no call of libSystem's writes
+  -- them.
+  pub fixed : (a x : ℕ) → image.bytes a ≡ some x
+      → (can_write p.pages a ≡ false) × (a < 2 ^ 64) × ((a < p.errno_at) ⊎ (p.errno_at + 4 ≤ a))
 
 mod _ {image : Image} {rights : Rights} {p : Process} (agrees : Agrees image rights p) where
 
@@ -162,6 +166,7 @@ stays {image} {p} rights agrees i fine =
       fetch = agrees.fetch;
       reads = agrees.reads;
       writes = agrees.writes;
+      fixed = agrees.fixed;
     }
 
 pub panic-unknown : decode panic_word ≡ none

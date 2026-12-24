@@ -1,0 +1,100 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a call of libSystem's leaves in memory: the buffers it fills are where the pages let the thread write, so a
+-- byte that the thread can't write, outside the call's frame and `errno`, is as it was.
+
+from Arm64.Execute use Bytes, stored, wrap
+from Arm64Process.Calls use Answers, Range, Reading, error_of, filled_in, in_frame, with_error, written
+from Arm64Process.Process use Process
+from Arm64.State use Registers
+from RattleDenotation.Platform use Exchange
+from RattleMacos.Calls use Row
+from RattleFunction.Processor use Image, Rights
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, answered
+from Arm64Process.Process use AllWritable, Pages, Writable, can_write
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split, stored-outside
+from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A write of bytes from an address reaches only the bytes it writes.
+pub written-outside : (got : List ℕ) (address : ℕ) (bytes : Bytes) (a : ℕ) → a < 2 ^ 64
+    → ((j : ℕ) → j < length got → wrap (address + j) ≡ a → ⊥)
+    → written got address bytes a ≡ bytes a
+unfolding written
+written-outside [] address bytes a _ _ = refl
+written-outside (byte ∷ more) address bytes a small apart =
+    written-outside more (wrap (address + 1)) (stored 1 address byte bytes) a small
+      (λ j short hits. apart (suc j) (omega short) (omega hits))
+    ∙ stored-outside 1 address byte bytes a
+        (cond-split (ltb a address) (λ below. inl ((ltb-eq-true_iff _ _).0 below))
+          (λ above.
+            let not_same : a ≡ address → ⊥ = λ same. apart 0 (omega) (omega (same, small)) in
+            inr (omega ((ltb-eq-false_iff _ _).0 above, not_same))))
+
+-- Every buffer that a call fills is writable, so a byte that isn't is as it was.
+pub filled-outside : {pages : Pages} (fills : List Range) (got : List (List ℕ)) (bytes filled : Bytes) (a : ℕ)
+    → filled_in fills got bytes ≡ some filled → AllWritable pages fills
+    → can_write pages a ≡ false → a < 2 ^ 64
+    → filled a ≡ bytes a
+unfolding filled_in
+filled-outside [] got bytes filled a is _ _ _ = ap (λ f. f a) (sym (some-injective _ _ is))
+filled-outside (range ∷ ranges) [] bytes filled a is (AllWritable.one_more _ rest) fixed small =
+    filled-outside ranges [] bytes filled a is rest fixed small
+filled-outside {pages} (range ∷ ranges) (got ∷ more) bytes filled a is (AllWritable.one_more room rest) fixed small =
+    cond-split (ltb range.size (length got))
+      (λ long. absurd (none-ne-some filled (subst (λ b. cond b none (filled_in ranges more (written got range.start bytes)) ≡ some filled) long is)))
+      (λ fits.
+        let inner = subst (λ b. cond b none (filled_in ranges more (written got range.start bytes)) ≡ some filled) fits is in
+        filled-outside ranges more (written got range.start bytes) filled a inner rest fixed small
+        ∙ written-outside got range.start bytes a small (λ j short hits.
+            false≢true (sym fixed ∙ ap (can_write pages) (sym hits) ∙ room j (omega ((ltb-eq-false_iff _ _).0 fits, short)))))
+
+-- `errno`'s four bytes, on a failure, and no others.
+pub with-error-outside : (errno_at : ℕ) (error : Option ℕ) (bytes : Bytes) (a : ℕ)
+    → (a < errno_at) ⊎ (errno_at + 4 ≤ a) → with_error errno_at error bytes a ≡ bytes a
+with-error-outside errno_at (some e) bytes a apart = stored-outside 4 errno_at e bytes a apart
+with-error-outside errno_at none bytes a _ = refl
+
+-- After the world answers a call made where the process agreed, it agrees again: the image's bytes are on pages the
+-- thread can't write, so they are outside the call's frame and buffers, and apart from `errno`.
+pub answered-agrees : {image : Image} {rights : Rights} {p : Process} (r : Row) (it : Reading) (reply : Exchange)
+    (registers : Registers) (bytes : Bytes)
+    → Agrees image rights p
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
+    → AllWritable p.pages it.fills
+    → Answers r it reply p.errno_at p.frame_room p.registers p.bytes registers bytes
+    → Agrees image rights (answered p r it reply registers bytes)
+answered-agrees {image} {rights} {p} r it reply registers bytes agrees room fills answers = record {
+  is_running = refl;
+  holds_bytes = answers.are_bytes;
+  code = λ a x holds.
+      let (unwritable, small, apart) = agrees.fixed a x holds in
+      let sp = p.registers.sp % 2 ^ 64 in
+      let outside : in_frame sp p.frame_room a ≡ false → bytes a ≡ p.bytes a = λ out.
+          answers.memory a out ∙ with-error-outside p.errno_at (error_of reply.result) answers.filled a apart
+          ∙ filled-outside it.fills reply.received p.bytes answers.filled a answers.fills fills unwritable small in
+      let inside : ltb a sp ≡ true → ltb a (sp - p.frame_room) ≡ false → ⊥ = λ below above.
+          let at : a ≡ wrap (sp - p.frame_room + (a - (sp - p.frame_room))) =
+              omega ((ltb-eq-true_iff _ _).0 below, (ltb-eq-false_iff _ _).0 above, small) in
+          false≢true (sym unwritable
+            ∙ ap (can_write p.pages) at
+            ∙ room (a - (sp - p.frame_room)) (omega ((ltb-eq-true_iff _ _).0 below, (ltb-eq-false_iff _ _).0 above))) in
+      let same : bytes a ≡ p.bytes a =
+          cond-split (ltb a sp)
+            (λ below. cond-split (ltb a (sp - p.frame_room))
+              (λ deeper. outside (rw (below, deeper) refl))
+              (λ above. absurd (inside below above)))
+            (λ above. outside (rw above refl)) in
+      ap (λ b. b % 256) same ∙ agrees.code a x holds;
+  fetch = agrees.fetch;
+  reads = agrees.reads;
+  writes = agrees.writes;
+  fixed = agrees.fixed;
+}
