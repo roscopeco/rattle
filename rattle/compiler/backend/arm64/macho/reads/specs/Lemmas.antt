@@ -2,6 +2,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 pub mod Reading
+pub mod Lies
+pub mod Words
 pub mod Commands
 pub mod Others
 pub mod Parse

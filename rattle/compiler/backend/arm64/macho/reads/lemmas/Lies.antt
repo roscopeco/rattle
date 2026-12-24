@@ -1,0 +1,80 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Bytes that lie in a file from a place, and what the loader reads of them there.
+
+from Arm64Process.Loading use byte_at, little, name_at, u16_at, u32_at, u64_at
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.arm64_macho_reads.specs.Lemmas.Reading use read-past, read4, read8
+from native.List use length, length-append
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.arm64_macho.specs use name_bytes
+from native.Bool use eqb, ltb, ltb-eq-true_iff
+from std.Bool use Bool, false, not, true, ◌&&◌, and-eq-true_iff
+from std.Option use some
+
+-- The parts of a test that passes.
+pub passes-3 : (a b c : Bool) → (a && b && c) ≡ true → (a ≡ true) × (b ≡ true) × (c ≡ true)
+passes-3 a b c all =
+    let first = (and-eq-true_iff (a && b) c).0 all in
+    let more = (and-eq-true_iff a b).0 first.0 in
+    (more.0, more.1, first.1)
+
+pub not-true : {a : Bool} → not a ≡ true → a ≡ false
+not-true {a = true} e = sym e
+not-true {a = false} _ = refl
+
+-- The file has these bytes from `at`.
+abbrev pub Lies : List ℕ → ℕ → List ℕ → Type 0
+Lies file at bytes = (pre rest : List ℕ) × (length pre ≡ at) × (file ≡ pre ++ (bytes ++ rest))
+
+-- The first part from there, and the second after it.
+pub lies-left : (file : List ℕ) (at : ℕ) (a b : List ℕ) → Lies file at (a ++ b) → Lies file at a
+lies-left file at a b (pre, rest, place, whole) = (pre, b ++ rest, place, whole ∙ ap (λ l. pre ++ l) (append_assoc a b rest))
+
+pub lies-right : (file : List ℕ) (at : ℕ) (a b : List ℕ) → Lies file at (a ++ b) → Lies file (at + length a) b
+lies-right file at a b (pre, rest, place, whole) =
+    (pre ++ a, rest, length-append pre a ∙ ap (λ n. n + length a) place,
+     whole ∙ ap (λ l. pre ++ l) (append_assoc a b rest) ∙ sym (append_assoc pre a (b ++ rest)))
+
+-- A number's bytes, read back.
+pub lies-read4 : (file : List ℕ) (at x : ℕ) → Lies file at (little_endian 4 x) → u32_at file at ≡ x % 2 ^ 32
+lies-read4 file at x (pre, rest, place, whole) =
+    let past : length pre + 0 ≡ at = omega in
+    ap (λ f. u32_at f at) whole ∙ ap (λ k. little 4 (pre ++ (little_endian 4 x ++ rest)) k) (sym past)
+    ∙ read-past pre (little_endian 4 x ++ rest) 4 0 ∙ read4 x rest
+
+pub lies-read8 : (file : List ℕ) (at x : ℕ) → Lies file at (little_endian 8 x) → u64_at file at ≡ x % 2 ^ 64
+lies-read8 file at x (pre, rest, place, whole) =
+    let past : length pre + 0 ≡ at = omega in
+    ap (λ f. u64_at f at) whole ∙ ap (λ k. little 8 (pre ++ (little_endian 8 x ++ rest)) k) (sym past)
+    ∙ read-past pre (little_endian 8 x ++ rest) 8 0 ∙ read8 x rest
+
+-- A byte, read back.
+pub lies-byte : (file : List ℕ) (at b : ℕ) (more : List ℕ) → Lies file at (b ∷ more) → byte_at file at ≡ b % 256
+unfolding little byte_at
+lies-byte file at b more (pre, rest, place, whole) =
+    let past : length pre + 0 ≡ at = omega in
+    let read : little 1 file at ≡ b % 256 =
+        ap (λ f. little 1 f at) whole ∙ ap (λ k. little 1 (pre ++ ((b ∷ more) ++ rest)) k) (sym past)
+        ∙ read-past pre ((b ∷ more) ++ rest) 1 0 ∙ omega in
+    omega read
+
+-- A name and its zero: the loader reads the name, if it has room.
+pub lies-name : (file : List ℕ) (at room : ℕ) (name more : List ℕ) → Lies file at (name ++ (0 ∷ more))
+    → name_bytes name ≡ true → length name < room → name_at room file at ≡ some name
+unfolding name_at
+lies-name file at zero name more _ _ short = absurd (omega short)
+lies-name file at (suc room) [] more lies _ _ =
+    let zero_here : byte_at file at ≡ 0 = lies-byte file at 0 more lies ∙ omega in
+    rw zero_here refl
+lies-name file at (suc room) (b ∷ rest) more lies bytes short =
+    let parts = passes-3 (not (eqb b 0)) (ltb b 256) (name_bytes rest) bytes in
+    let byte : b < 256 = (ltb-eq-true_iff _ _).0 parts.1 in
+    let here : byte_at file at ≡ b = lies-byte file at b (rest ++ (0 ∷ more)) lies ∙ omega byte in
+    let some_byte : eqb b 0 ≡ false = not-true parts.0 in
+    let next : at + 1 ≡ at + length [ b ] = refl in
+    let later = lies-name file (at + 1) room rest more (rw next (lies-right file at [ b ] (rest ++ (0 ∷ more)) lies)) parts.2 (omega short) in
+    rw (here, some_byte, later) refl
