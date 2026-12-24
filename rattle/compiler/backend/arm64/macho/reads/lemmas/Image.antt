@@ -36,6 +36,31 @@ pub between-length : (bytes : List ℕ) (start end : ℕ) → start ≤ end → 
 between-length bytes start end ordered fits =
     length-drop start (take end bytes) ∙ ap (λ n. n - start) (length-take_of_le end bytes fits)
 
+-- What `made_of` promises, with `link`'s three segments for its three.
+pub as-laid : (objects : List Object) (elf : List ℕ) (laid : LaidOut objects elf) (c k v : Placed)
+    → loads_of elf (read_le elf 32 8) 0 (read_le elf 56 4 % 65536) ≡ c ∷ k ∷ v ∷ []
+    → (imports : List (List ℕ)) (name : ℕ) (file : List ℕ)
+    → Writes (between elf c.offset (c.offset + c.stored)) c.size (between elf k.offset (k.offset + k.stored)) k.size
+        (between elf v.offset (v.offset + v.stored)) v.size (read_le elf 24 8 - c.address) imports [] none name file
+    → let b = bounds_of laid.layout.sizes in
+      Writes (between elf 0 (0 + b.text)) b.text (between elf b.text (b.text + (b.variables - b.text))) (b.variables - b.text)
+        (between elf b.variables (b.variables + (b.zeros - b.variables))) (b.end - b.variables) (read_le elf 24 8 - 0)
+        imports [] none name file
+as-laid objects elf laid c k v listed imports name file w =
+    let b = bounds_of laid.layout.sizes in
+    let T = b.text in let D = b.variables in let Z = b.zeros in let E = b.end in
+    let ro : Placed = record { address = 0; size = T; offset = 0; stored = T } in
+    let tx : Placed = record { address = T; size = D - T; offset = T; stored = D - T } in
+    let wr : Placed = record { address = D; size = E - D; offset = D; stored = Z - D } in
+    let three : c ∷ k ∷ v ∷ [] ≡ ro ∷ tx ∷ wr ∷ [] = sym listed ∙ (laid-loads objects elf laid).1 in
+    let cq : c ≡ ro = ap (λ l. get_or l 0 c) three in
+    let kq : k ≡ tx = ap (λ l. get_or l 1 c) three in
+    let vq : v ≡ wr = ap (λ l. get_or l 2 c) three in
+    let W : Placed → Placed → Placed → Type 0 = λ x y z.
+        Writes (between elf x.offset (x.offset + x.stored)) x.size (between elf y.offset (y.offset + y.stored)) y.size
+          (between elf z.offset (z.offset + z.stored)) z.size (read_le elf 24 8 - x.address) imports [] none name file in
+    subst (λ z. W ro tx z) vq (subst (λ y. W ro y v) kq (subst (λ x. W x k v) cq w))
+
 -- The rights of the image's three segments.
 abbrev pub read_only : Rights
 read_only = record { read = true; write = false; execute = false }

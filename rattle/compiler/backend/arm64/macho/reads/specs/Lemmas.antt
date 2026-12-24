@@ -10,6 +10,7 @@ pub mod Loads
 pub mod Elf
 pub mod Memory
 pub mod Image
+pub mod Maps
 pub mod Commands
 pub mod Others
 pub mod Parse
