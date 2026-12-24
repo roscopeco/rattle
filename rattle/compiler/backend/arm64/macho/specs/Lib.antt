@@ -6,7 +6,9 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
 from native.List use length, replicate, take
-from Prim.Native.Nat use ◌-◌
+from Prim.Native.Nat use bit_or, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from native.Bool use eqb
+from std.Bool use cond
 from std.List use List, [], ◌++◌, ◌∷◌
 
 pub mod Allows
@@ -38,3 +40,14 @@ named room name = take room name ++ zeros (room - length name)
 abbrev pub segment_command : (name : List ℕ) (address size offset stored rights flags : ℕ) → List ℕ
 segment_command name address size offset stored rights flags =
     words [ 0x19, 72 ] ++ named 16 name ++ wides [ address, size, offset, stored ] ++ words [ rights, rights, 0, flags ]
+
+-- ## The chain of binds
+
+-- Entry `i` of `count`: a bind of import `i`, with 2 units of 4 bytes to the next, or 0 for the last.
+abbrev pub chain_word : (count i : ℕ) → ℕ
+chain_word count i = bit_or (bit_or (2 ^ 63) (cond (eqb (i + 1) count) 0 2 * 2 ^ 51 % 2 ^ 64)) i
+
+-- Entries `first` to `first + left - 1`.
+abbrev pub chain_words : (count first left : ℕ) → List ℕ
+chain_words _ _ zero = []
+chain_words count first (suc left) = chain_word count first ∷ chain_words count (suc first) left

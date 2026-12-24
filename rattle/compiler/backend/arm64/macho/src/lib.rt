@@ -287,7 +287,9 @@ fn write_commands(
 
 /// Each entry has its function's number, and how many units of 4 bytes there are to the next. The last has 0.
 #[total]
-fn chain(count: usize) -> Vec<u8> {
+fn chain(count: usize) -> Vec<u8>
+    ensures { result ≡ specs.wides (specs.chain_words count 0 count) }
+{
     let mut out = Vec::new();
     for i in 0..count {
         let next = if i + 1 == count { 0 } else { 2 };

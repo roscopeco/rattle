@@ -4,8 +4,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
-from Prim.Native.Nat use ◌+◌, ◌-◌
-from Rattle.arm64_macho.specs use big_words, named, wides, words, zeros
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌
+from Rattle.arm64_macho.specs use big_words, chain_word, chain_words, named, wides, words, zeros
 from native.List use drop-length, length, length-append, take, take-add, take-append, take-length, take-nil
 from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
 from Rattle.goal_lemmas.specs.Bridge use usual
@@ -45,4 +45,13 @@ named-after old name room =
     ∙ ap (λ count. (old ++ take room name) ++ zeros count) spare
     ∙ append_assoc old (take room name) (zeros (room - length name))
 
-pub ruleset default_tactic = (usual, named-after, words-snoc, wides-snoc, big_words-snoc, append-nil, append_assoc)
+-- One more entry at the end.
+pub chain_words-snoc : (count first left : ℕ)
+    → chain_words count first (left + 1) ≡ chain_words count first left ++ [ chain_word count (first + left) ]
+chain_words-snoc count first zero = let same : first + 0 ≡ first = omega in rw same refl
+chain_words-snoc count first (suc left) =
+    let shifted : suc first + left ≡ first + suc left = omega in
+    let one : suc left + 1 ≡ suc (left + 1) = omega in
+    rw (one, chain_words-snoc count (suc first) left, shifted) refl
+
+pub ruleset default_tactic = (usual, named-after, chain_words-snoc, words-snoc, wides-snoc, big_words-snoc, append-nil, append_assoc)

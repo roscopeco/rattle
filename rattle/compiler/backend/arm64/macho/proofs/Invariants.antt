@@ -3,8 +3,8 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.arm64_macho.crate.given use put-given, put_big-given, put_wide-given
-from Rattle.arm64_macho.specs use big_words, wides, words
+from Rattle.arm64_macho.crate.given use chain-given, put-given, put_big-given, put_wide-given
+from Rattle.arm64_macho.specs use big_words, chain_words, wides, words
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 use Rattle.goal_lemmas.specs.Loops as loops
@@ -24,3 +24,7 @@ abbrev pub put_big {𝓁} : put_big-given {𝓁, _}
 put_big = record {
   loop-n = λ now. loops.Yielded now.n-iterator-initial now.n-iterator λ done. now.out.old ≡ now.args.out.old ++ big_words done;
 }
+
+-- The entries before `i`.
+abbrev pub chain {𝓁} : chain-given {𝓁, _}
+chain = record { loop-i = λ now. now.out ≡ wides (chain_words now.count 0 now.i) }
