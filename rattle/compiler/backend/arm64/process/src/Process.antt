@@ -13,7 +13,7 @@
 -- thread, a function that dyld bound but that isn't here, a buffer that the thread can't read or write, and an
 -- instruction that `../model` doesn't have.
 
-from Arm64Process.Calls use AgreesOutside, Answers, Keeps, Range, Reading, argument, reading_of, request_of
+from Arm64Process.Calls use AgreesOutside, Answers, Keeps, Range, Reading, argument, nothing_read, read_all, reading_of, request_of
 from Arm64.Decode use Instr, decode
 from Arm64.Execute use Access, Bytes, Machine, access_of, execute, is_predictable, load, stored, wrap
 from Arm64.State use Registers, reg
@@ -23,6 +23,8 @@ from RattleBehavior.Behavior use Ledger, Snapshot, Status
 from RattleBehavior.Budget use Resource
 from RattleDenotation.Platform use Event, Exchange, SystemCall
 from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleCallTable.Linux.External.Signature use Extent, Result
+from RattleLinux.Translation use Kind
 from RattleMacos.Calls use Row, Test, rows
 from RattleMacos.SystemCalls use macos_calls, same_name
 from native.Bool use eqb, ltb
@@ -102,7 +104,7 @@ pub data Own : Type 0 where
   detach : Own  -- `pthread_detach`
   end_thread : Own  -- `pthread_exit`
   handle : Own  -- `signal`
-  write : Own  -- `write`, for a panic's message
+  write : Own  -- `write$NOCANCEL`, for a panic's message, which no program calls
   stack_limit : Own  -- `getrlimit`
 
 -- A function of libSystem: one that rows of `logic/macos/calls` name as their symbol, or one of the runtime's own.
@@ -363,6 +365,22 @@ pub data OwnStep (p : Process) : Own → Process → Type 0 where
       → (after.pages ≡ p.pages)
       → OwnStep p stack_limit after
 
+-- ## A panic's message
+
+-- The runtime sends it with `write$NOCANCEL(2, text, size)`, which MIR calls a report: the text, and its size.
+abbrev pub report_row : Row
+report_row = record {
+  name = "report";
+  symbol = "write$NOCANCEL";
+  fixed = none;
+  result = Result.wide;
+  kinds = [ Kind.input (Extent.items 2 1) true, Kind.wide ];
+  test = Test.anything;
+}
+
+abbrev pub report_reading : Registers → Bytes → Option Reading
+report_reading s bytes = read_all 1 report_row.kinds (argument none s bytes) bytes nothing_read
+
 -- ## A step
 
 -- What the world may answer a call of this row: what `macos_calls` says that the function may answer, if MIR's
@@ -448,10 +466,28 @@ pub data Step (p : Process) : Process → Type 0 where
       → p.activity ≡ calling r it
       → p.ignores_broken_pipes ≡ false
       → Step p (with_activity p (signalled 13))
+  -- A panic's message, to the standard error.
+  reports : (it : Reading)
+      → p.activity ≡ running
+      → p.bound p.registers.pc ≡ some (own write)
+      → reg p.registers 0 % 2 ^ 32 ≡ 2
+      → report_reading p.registers p.bytes ≡ some it
+      → AllReadable p.pages it.reads
+      → Step p (record p {
+            activity = calling report_row it;
+            trace = p.trace ++ [ Event.requested 0 (request_of report_row it) ];
+          })
+  reports_badly :
+      p.activity ≡ running
+      → p.bound p.registers.pc ≡ some (own write)
+      → ((it : Reading) → reg p.registers 0 % 2 ^ 32 ≡ 2 → report_reading p.registers p.bytes ≡ some it
+          → AllReadable p.pages it.reads → ⊥)
+      → Step p (with_activity p undefined)
   -- Any other call, such as one that starts a thread, isn't described.
   calls_unknown : (which : Own)
       → p.activity ≡ running
       → p.bound p.registers.pc ≡ some (own which)
+      → (which ≡ write → ⊥)
       → ((after : Process) → OwnStep p which after → ⊥)
       → Step p (with_activity p undefined)
   -- The world may kill the process at any time.

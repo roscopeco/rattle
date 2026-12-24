@@ -95,7 +95,7 @@ calls = open(os.path.join(here, "../../../../../../logic/macos/calls/src/Calls.a
 symbols = set(re.findall(r'"(\w+)"', calls))
 own = {"__error", "mmap", "munmap", "os_sync_wait_on_address", "os_sync_wait_on_address_with_timeout",
        "os_sync_wake_by_address_any", "os_sync_wake_by_address_all", "sched_yield", "_exit", "pthread_create",
-       "pthread_detach", "pthread_exit", "signal", "getrlimit"}
+       "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit"}
 for _, name in binds:
     check(name.startswith("_") and (name[1:] in own or name[1:] in symbols), f"{name} names a function of the model's")
 

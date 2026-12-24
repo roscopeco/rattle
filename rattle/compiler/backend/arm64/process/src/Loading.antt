@@ -317,14 +317,15 @@ abbrev pub codes : String → List ℕ
 codes Prim.Native.String.[] = []
 codes (Prim.Native.String.◌∷◌ first rest) = Prim.Native.Char.code first ∷ codes rest
 
--- The runtime's own, by their names in C. `write` isn't one: a program's `write` is the same function.
+-- The runtime's own, by their names in C. It reports through `write$NOCANCEL`, which no program calls, as a
+-- program's `write` would be the same function.
 abbrev pub own_names : List (String × Own)
 own_names = [
   ("__error", Own.error_address), ("mmap", Own.map), ("munmap", Own.unmap),
   ("os_sync_wait_on_address", Own.wait), ("os_sync_wait_on_address_with_timeout", Own.wait_at_most),
   ("os_sync_wake_by_address_any", Own.wake_one), ("os_sync_wake_by_address_all", Own.wake_all),
   ("sched_yield", Own.yield), ("_exit", Own.exit), ("pthread_create", Own.spawn), ("pthread_detach", Own.detach),
-  ("pthread_exit", Own.end_thread), ("signal", Own.handle), ("getrlimit", Own.stack_limit)
+  ("pthread_exit", Own.end_thread), ("signal", Own.handle), ("write$NOCANCEL", Own.write), ("getrlimit", Own.stack_limit)
 ]
 
 unfoldable pub own_in : List (String × Own) → List ℕ → Option Own

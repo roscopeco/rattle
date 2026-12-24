@@ -40,11 +40,11 @@ writes are run, and what they do is compared with what the model says that they 
 
 ## Found on the way
 
-- **A panic's report looks like a `write`.** The runtime sends a panic's message with `write(2, text, size)`,
-  through the same function of libSystem as a program's own `write`. MIR's trace tells a `report` from a `write`,
-  and nothing in a process can. Linux's runtime uses a form that no program can make (`pwritev2` with reserved
-  flags). macOS's has to report through a function that a program can't call, such as `dprintf` or `fwrite` to
-  `stderr`.
+- **A panic's report looked like a `write`.** The runtime sent a panic's message through the same function of
+  libSystem as a program's own `write`, so a process couldn't show a `report` as MIR's trace does. It now sends it
+  with `write$NOCANCEL`, which is `write` without the point where a thread may be cancelled, which Apple's headers
+  name with `__DARWIN_NOCANCEL`, and which no program calls. It writes every byte, zeros too. The model shows it as
+  MIR's `report`. `fwrite` to `stderr` would have had to read libSystem's memory, and `dprintf` stops at a zero.
 - **Only a result's size is checked against Apple's headers.** `logic/macos/calls/tests/headers.py` checks that
   a result has 8 bytes if its row says `wide`, and 4 otherwise. That a `uid_t` is unsigned isn't checked.
 

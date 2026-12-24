@@ -53,7 +53,8 @@ pub enum Host {
     EndThread,
     /// `signal(number, handler)`
     Signal,
-    /// `write(file, bytes, size)`
+    /// `write$NOCANCEL(file, bytes, size)`, for a panic's message. It is `write`, which a program calls by its own
+    /// name, so a process tells the two apart.
     Write,
     /// `getrlimit(resource, limits)`
     Limit,

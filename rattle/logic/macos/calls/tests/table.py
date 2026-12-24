@@ -5,16 +5,18 @@
 Run it in the laid out logic/macos/calls. With --check it only says whether the copy is the same."""
 import os, re, subprocess, sys
 here = os.path.dirname(os.path.realpath(__file__)); antt = os.path.abspath(sys.argv[1])
-target = os.path.realpath(f"{here}/../../../../compiler/backend/runtime/src/macos/calls.rt")
+# macOS's runtime is the arm64 overlay's.
+target = os.path.realpath(f"{here}/../../../../compiler/backend/arm64/over/compiler/backend/runtime/src/macos/calls.rt")
 text = " ".join(subprocess.run([antt, "nf", "--whole", "src/Calls.antt", "every_row"], capture_output=True, text=True, check=True).stdout.split())
 rows = [(re.match(r'"(\w+)"', r)[1], re.search(r'symbol = "(\w+)"', r)[1], re.search(r"fixed = (?:none|some (\d+))", r)[1] or "0",
          re.search(r"result = [\w.]*\b(\w+);", r)[1]) for r in re.split(r"record \{name = ", text)[1:]]
 if len(rows) < 60: sys.exit(f"read only {len(rows)} rows")
 ANSWER = {"wide": "Long", "small": "Int", "zero": "Int", "unsigned": "Unsigned"}
-# The runtime's own functions take the first slots, in the order of `macos::Host`, after `__error`.
+# The runtime's own functions take the first slots, in the order of `macos::Host`, after `__error`. A panic's message
+# goes through `write$NOCANCEL`, which no program calls, so that a process tells it from a program's `write`.
 RUNTIME = ["__error", "mmap", "munmap", "os_sync_wait_on_address", "os_sync_wait_on_address_with_timeout",
            "os_sync_wake_by_address_any", "os_sync_wake_by_address_all", "sched_yield", "_exit", "pthread_create",
-           "pthread_detach", "pthread_exit", "signal", "write", "getrlimit"]
+           "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit"]
 imports = RUNTIME + [s for s in dict.fromkeys(r[1] for r in rows) if s not in RUNTIME]
 lines = [f'    ("{name}", {imports.index(symbol)}, {fixed}, Answer::{ANSWER[result]}),' for name, symbol, fixed, result in rows]
 names = [f'    "{name}",' for name in imports]
@@ -44,7 +46,7 @@ pub const CALLS: &[(&str, u32, u32, Answer)] = &[
 # `macos::slot_of` gives each of the runtime's functions its slot by hand, so this checks those against the list.
 HOSTS = {"Map": "mmap", "Unmap": "munmap", "Wait": "os_sync_wait_on_address", "WaitAtMost": "os_sync_wait_on_address_with_timeout",
          "WakeOne": "os_sync_wake_by_address_any", "WakeAll": "os_sync_wake_by_address_all", "Yield": "sched_yield", "Exit": "_exit",
-         "Spawn": "pthread_create", "Detach": "pthread_detach", "EndThread": "pthread_exit", "Signal": "signal", "Write": "write",
+         "Spawn": "pthread_create", "Detach": "pthread_detach", "EndThread": "pthread_exit", "Signal": "signal", "Write": "write$NOCANCEL",
          "Limit": "getrlimit"}
 code = open(os.path.join(os.path.dirname(target), "../macos.rt")).read()
 given = dict(re.findall(r"Host::(\w+) => \((\d+),", code))

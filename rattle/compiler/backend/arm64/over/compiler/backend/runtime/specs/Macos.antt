@@ -135,7 +135,7 @@ abbrev pub runtime_imports : List String
 runtime_imports = [
   "__error", "mmap", "munmap", "os_sync_wait_on_address", "os_sync_wait_on_address_with_timeout",
   "os_sync_wake_by_address_any", "os_sync_wake_by_address_all", "sched_yield", "_exit", "pthread_create",
-  "pthread_detach", "pthread_exit", "signal", "write", "getrlimit"
+  "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit"
 ]
 
 abbrev pub same : List ℕ → List ℕ → Bool
