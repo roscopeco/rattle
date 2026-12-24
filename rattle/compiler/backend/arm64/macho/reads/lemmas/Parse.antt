@@ -163,3 +163,12 @@ header-read constants code variables table link fixups signature size entry id r
      unfold little native.List.get_or in refl,
      ap (λ f. little 4 f 20) shape ∙ at20 ∙ ap (λ n. n % 2 ^ 32) sized,
      ap (drop 32) shape ∙ drop-past header (commands ++ rest))
+
+-- With the commands, the headers take 832 bytes.
+pub headers-length : (constants code variables table link : Placed) (fixups signature size entry : ℕ) (id : List ℕ)
+    → length id ≡ 16
+    → length (headers_of constants code variables table link fixups signature size entry none id) ≡ 832
+headers-length constants code variables table link fixups signature size entry id id_size =
+    let commands = commands_of constants code variables table link fixups signature size entry none id in
+    length-append (words [ 0xfeed_facf, 0x0100_000c, 0, 2, 16, length commands, 0x20_0085, 0 ]) commands
+    ∙ ap (λ m. 32 + m) (commands-length constants code variables table link fixups signature size entry id id_size)

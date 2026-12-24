@@ -8,7 +8,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.arm64_macho_reads.specs.Lemmas.Reading use read-past, read4, read8
 from native.List use get_or, length, length-append
-from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 from Rattle.arm64_macho.specs use name_bytes, words
 from native.Bool use eqb, ltb, ltb-eq-true_iff
@@ -114,3 +114,21 @@ lies-halves file at (x ∷ rest) lies (suc k) early =
     let moved : at + length (little_endian 4 x) + 4 * k ≡ at + 4 * suc k = rw four omega in
     let later = lies-halves file (at + length (little_endian 4 x)) rest (lies-right file at (little_endian 4 x) (words rest) lies) k (omega early) in
     (ap (u16_at file) (sym moved) ∙ later.0, ap (λ n. u16_at file (n + 2)) (sym moved) ∙ later.1)
+
+-- Bytes at the start, and with more in front.
+pub lies-start : (bytes rest : List ℕ) → Lies (bytes ++ rest) 0 bytes
+lies-start bytes rest = ([], rest, refl, refl)
+
+pub lies-after : (front file : List ℕ) (at : ℕ) (bytes : List ℕ) → Lies file at bytes → Lies (front ++ file) (length front + at) bytes
+lies-after front file at bytes (pre, rest, place, whole) =
+    (front ++ pre, rest, length-append front pre ∙ ap (λ n. length front + n) place,
+     ap (λ l. front ++ l) whole ∙ sym (append_assoc front pre (bytes ++ rest)))
+
+-- Bytes after a prefix, and with more after them.
+pub lies-end : (front bytes : List ℕ) → Lies (front ++ bytes) (length front) bytes
+lies-end front bytes = (front, [], refl, ap (λ l. front ++ l) (sym (append-nil bytes)))
+
+pub lies-more : (file : List ℕ) (at : ℕ) (bytes more : List ℕ) → Lies file at bytes → Lies (file ++ more) at bytes
+lies-more file at bytes more (pre, rest, place, whole) =
+    (pre, rest ++ more, place,
+     ap (λ l. l ++ more) whole ∙ append_assoc pre (bytes ++ rest) more ∙ ap (λ l. pre ++ l) (append_assoc bytes rest more))
