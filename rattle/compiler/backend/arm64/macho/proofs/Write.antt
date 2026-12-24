@@ -20,10 +20,17 @@ from Rattle.arm64_macho.specs use
     binds_of, chain_words, file_of, signature_bytes, signature_start, sizes_of, table_place, text_of, texts, variables_place,
     zeros
 from native.List use length
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from std.Bool use Bool, beq, true, false
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 use Rattle.arm64_macho.crate.needs as goal
 
 -- Where `write` put each part, and then the file itself.
+-- An equality test against `true` that passes.
+beq-true : (b : Bool) → beq b true ≡ true → b ≡ true
+beq-true true _ = refl
+beq-true false passes = passes
+
 pub write-returns : goal.write-returns-goal {𝓁}
 write-returns known file found =
     let s = sizes_of (length known.args.image.now.constants.bytes.now) known.args.image.now.constants.size
@@ -211,6 +218,9 @@ write-returns known file found =
           (ap (λ m. m + known.in_ok-in_pages.field-0) (base.1 ∙ ap (λ m. 2 ^ 32 + m) memory)
            ∙ ap (λ m. 2 ^ 32 + (T.address + 16384) + m) link_pages)
           it.0 in
+    let some_imports : 0 < length imports =
+        let not_zero = (eqb-eq-false_iff _ _).0 (sym known.is_empty.ensures.value ∙ known.if-is_empty.is) in
+        rw (texts-length known.args.image.now.imports.now) (omega not_zero) in
     (id, tail, wc.1, tail_length,
      whole ∙ rw (p11, p9, p8, p7, p6, p5, p4, p3, f2, signature) (simp (append_assoc) refl),
      subst (λ it. it.stored ≤ it.size) constants c.4,
@@ -218,4 +228,10 @@ write-returns known file found =
      subst (λ it. it.stored ≤ it.size) variables v.4,
      end_fits, memory_fits,
      subst (λ l. l.offset < 2 ^ 32) link_record wc.3,
-     subst (λ n. n < 2 ^ 32) fixups_size_2 wc.4)
+     subst (λ n. n < 2 ^ 32) fixups_size_2 wc.4,
+     some_imports, few,
+     λ absent.
+         let none_is : known.is_none.result ≡ true = rw absent at known.is_none.ensures.value in
+         let empty : known.is_empty-else-all.result ≡ true = beq-true _ (rw none_is at known.if-is_empty-is_none.is) in
+         rw (texts-length known.args.image.now.foreign.now)
+           ((eqb-eq-true_iff _ _).0 (sym known.is_empty-else-all.ensures.value ∙ empty)))

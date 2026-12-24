@@ -1,0 +1,18 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Where `write` lays the segments out, as the loader checks it.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Path use ◌≡◌
+from Rattle.arm64_macho.specs use pages, rounded
+
+-- Whole pages.
+pub pages-whole : (n : ℕ) → pages n % 16384 ≡ 0
+pages-whole n = omega
+
+pub pages-past : (n : ℕ) → n ≤ pages n
+pages-past n = omega
+
+pub pages-some : (n : ℕ) → 0 < n → 0 < pages n
+pages-some n some = omega
