@@ -113,8 +113,22 @@ Proving it found two things that `write` didn't check, which it now does. `__LIN
 2^64 from the base, and a name could have a zero byte or be longer than dyld's model reads, so that dyld would
 bind the wrong name. A name with a zero, or of 4094 bytes or more, now makes `write` fail.
 
-Next, 4: `mac.rt`'s `executable`, from the ELF to the image, and the wrapper that takes `write`'s promise to
-`loads`.
+4 is done as far as `mac.rt` goes. `write`'s promise is now `specs.Writes`, over plain lists and numbers, and
+`writes-loads` takes it to what dyld reads. `mac.rt`'s `executable` calls `made_of`, which reads the ELF with
+`arm64_macho`'s reads and promises that its file is `Writes` of the three `PT_LOAD` segments' bytes, sizes and the
+entry. `linker-loads` says that a file with `link`'s headers at its start has the entry and the three segments of
+its layout, each at its address in the file.
+
+What the join still needs of this step:
+
+- `link`'s `write` to promise its file's shape, beside what Linux makes of it: `link`'s headers at 0 and the body
+  at 16384. `first_page` already promises the headers; `elf::write` and `lib.rt`'s `write` and `link` pass on only
+  what Linux loads.
+- The CLI writes the ELF to disk and reads it back before `made_of`, so the join needs what the disk gives back.
+- `runtime::MACOS_IMPORTS` is tied to `Macos.imports` only by `table.py`'s test. The join takes them as equal by
+  a lemma that reads the constant, or by a contract on a function that gives it.
+- A `HasProgram` for macOS: `link`'s proof of Linux's goes through `IsInBody` and the body's bytes, which name no
+  Linux, so the macOS one can share that and swap only how memory is read.
 
 ## Threads
 
