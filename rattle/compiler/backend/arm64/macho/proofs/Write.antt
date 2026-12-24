@@ -204,9 +204,12 @@ write-returns known file found =
           (subst (λ m. known.in_ok-end.field-0 < m) bits
             (subst (λ n. n < 2 ^ usize_bits) (sym (rw known.in_ok-end.is at known.checked_add-end.ensures.value).1)
               (rw known.in_ok-end.is at known.checked_add-end.ensures.value).0)) in
-    let memory_fits : (link_after T (length F) name).address + (link_after T (length F) name).size < 2 ^ 64 =
-        let it = rw known.in_ok-checked_add-3.is at known.checked_add-3.ensures.value in
-        subst (λ n. n < 2 ^ 64) (ap (λ m. m + known.in_ok-in_pages.field-0) memory ∙ ap (λ m. (T.address + 16384) + m) link_pages)
+    let memory_fits : 2 ^ 32 + (link_after T (length F) name).address + (link_after T (length F) name).size < 2 ^ 64 =
+        let base = rw known.in_ok-checked_add-3.is at known.checked_add-3.ensures.value in
+        let it = rw known.in_ok-checked_add-4.is at known.checked_add-4.ensures.value in
+        subst (λ n. n < 2 ^ 64)
+          (ap (λ m. m + known.in_ok-in_pages.field-0) (base.1 ∙ ap (λ m. 2 ^ 32 + m) memory)
+           ∙ ap (λ m. 2 ^ 32 + (T.address + 16384) + m) link_pages)
           it.0 in
     (id, tail, wc.1, tail_length,
      whole ∙ rw (p11, p9, p8, p7, p6, p5, p4, p3, f2, signature) (simp (append_assoc) refl),

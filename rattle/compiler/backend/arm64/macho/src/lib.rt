@@ -98,7 +98,8 @@ pub fn write(image: &Image<'_>) -> Option<Vec<u8>>
           × ((specs.variables_place s).stored ≤ (specs.variables_place s).size)
           × (specs.file_end (specs.table_place s) (length (specs.file_fixups s imports foreign)) (length image.now.name.now)
             < 2 ^ 64)
-          × ((specs.link_after (specs.table_place s) (length (specs.file_fixups s imports foreign)) (length image.now.name.now)).address
+          × (2 ^ 32
+              + (specs.link_after (specs.table_place s) (length (specs.file_fixups s imports foreign)) (length image.now.name.now)).address
               + (specs.link_after (specs.table_place s) (length (specs.file_fixups s imports foreign)) (length image.now.name.now)).size
             < 2 ^ 64)
     }
@@ -121,8 +122,8 @@ pub fn write(image: &Image<'_>) -> Option<Vec<u8>>
     let end = signature.checked_add(room)?;
     let last = end.checked_sub(stored)? as u64;
     let link = Placed { address: memory, size: in_pages(last)?, offset: stored as u64, stored: last };
-    // Memory ends in 64 bits too, so that macOS's loader reads each segment as it is.
-    memory.checked_add(link.size)?;
+    // Memory ends in 64 bits too, from `BASE`, so that macOS's loader reads each segment as it is.
+    BASE.checked_add(memory)?.checked_add(link.size)?;
 
     let mut file = Vec::new();
     write_commands(&mut file, image, constants, code, variables, table, link, fixups.len(), signature)?;
