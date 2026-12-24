@@ -17,7 +17,12 @@ from Rattle.arm64_hosted.specs.Lemmas.Calling use
     IsSlotLoad, after_restore, after_save, after_slot_call, before_slot, request-sp, request-x30, request_words,
     restore-runs, restore_words, restored-sp, restored-stands, returned, save-sp
 from Rattle.arm64_hosted.specs.Lemmas.Request use Arrived, request-arrives
-from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, answered, asked, bridge-keeps, system-call, then-runs, view
+from Rattle.arm64_hosted.specs.Lemmas.Steps use
+    Agrees, ProcRuns, answered, asked, bridge-keeps, system-call, then-runs, view, weaken-runs
+from Rattle.arm64_hosted.specs.Lemmas.Calling use left, runs-word, split
+from Rattle.arm64_theory.specs.Lemmas.Steps use word_at
+from Rattle.assembler.specs.Follows use Runs
+from Arm64.Decode use Instr, Sum, decode
 from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
 from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, Stands, no_hole
 from Rattle.assembler.specs.Follows use Allows, HasImage, ReadsImage, core_of
@@ -37,12 +42,12 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 abbrev pub arrival : (slot : ℕ) (p : Process) → Process
 arrival slot p = running_with p (after_slot_call slot (before_slot (view p))).registers (after_slot_call slot (before_slot (view p))).bytes
 
-pub ignored-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
-    (distance slot start function : ℕ) (symbol : String) (r : Row) (it : Reading) (p : Process)
+pub host-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (Says : Process → Process → Type 0) (len distance slot start function : ℕ) (symbol : String) (r : Row) (it : Reading) (p : Process)
     → Agrees image (plain readable writable) p
     → IsSlotLoad slot
-    → HasWords image start (request_words distance slot) → HasWords image (start + 112) restore_words
-    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 176 < 2 ^ 47
+    → HasWords image start (request_words distance slot) → HasWords image (start + 112 + len) restore_words
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → len % 4 ≡ 0 → start + 176 + len < 2 ^ 47
     → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
     -- The save's 128 bytes, which the thread may read and write.
     → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
@@ -62,19 +67,27 @@ pub ignored-call : {image : Image} {readable writable : ℕ → Bool} {P : Proce
     → ((b : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ b → b < p.registers.sp % 2 ^ 64 → Misses b it.fills)
     → Writable p.pages
         (record { start = (arrival slot p).registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
-    → ((reply : Exchange) (registers : Registers) (bytes : Bytes) (f : Process)
+    -- The answer's words: from where the function returns to the restore, they keep SP and the save's bytes.
+    → ((a : Process) → Agrees image (plain readable writable) a → a.registers.pc ≡ start + 112
+        → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
+        → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ start + 112 + len)
+            × (b.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128)
+            × ((c : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ a.bytes c)
+            × Says a b) a)
+    → ((reply : Exchange) (registers : Registers) (bytes : Bytes) (b f : Process)
         → MayReply r (asked (arrival slot p) r it).trace reply
         → Answers r it reply p.errno_at p.frame_room (arrival slot p).registers (arrival slot p).bytes registers bytes
+        → Says (answered (arrival slot p) r it reply registers bytes) b
         → Agrees image (plain readable writable) f
-        → f ≡ running_with (answered (arrival slot p) r it reply registers bytes) f.registers f.bytes
-        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 176) (view f)
+        → f ≡ running_with b f.registers f.bytes
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 176 + len) (view f)
         → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
         → ProcRuns P f)
     → (p.ignores_broken_pipes ≡ false → ProcRuns P (with_activity (asked (arrival slot p) r it) (Activity.signalled 13)))
     → ProcRuns P p
-ignored-call {image} {readable} {writable} {P} {core} distance slot start function symbol r it p agrees decodes words
-    restoring stands aligned low deep high room back has reads allowed holds small apart bound row reading
-    in_reads in_fills misses frame done pipe =
+host-call {image} {readable} {writable} {P} {core} Says len distance slot start function symbol r it p agrees decodes words
+    restoring stands aligned four low deep high room back has reads allowed holds small apart bound row reading
+    in_reads in_fills misses frame answering done pipe =
     let q0 = arrival slot p in
     let X = after_slot_call slot (before_slot (view p)) in
     let S = p.registers.sp % 2 ^ 64 - 128 in
@@ -97,18 +110,24 @@ ignored-call {image} {readable} {writable} {P} {core} distance slot start functi
                   (agrees_q.errno_apart b (room b (omega above) (omega below)))
               ∙ filled-misses it.fills reply.received X.bytes answers.filled b answers.fills
                   (misses b (omega above) (omega below)) (omega (high, below)) in
-          let runs = restore-runs {Then = λ c. c ≡ after_restore (view a)} (start + 112) (view a) restoring pc_a
-              (omega aligned) (omega low) (omega (sp_a, deep, high))
-              (λ c above below. back c (omega (sp_a, above)) (omega (sp_a, deep, below))) refl in
-          then-runs (bridge-keeps (view a) runs a refl agrees_a) (λ f arrived.
-            let (agrees_f, is_f, kept_f) = arrived in
-            let st = restored-stands (view p) (view a) stands deep high sp_a kept (start + 176) (omega pc_a) (omega low) in
-            let st_f : Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 176) (view f) =
-                subst (λ c. Stands no_hole (returned (c.registers.x 0 % 2 ^ 64) (core_of arm64_chip c) core) (start + 176) c)
-                  (sym is_f) st in
-            let sp_f : f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 =
-                ap (λ c. c.registers.sp % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (restored-sp (view a)) ∙ omega (sp_a, deep, high) in
-            done reply registers bytes f may answers agrees_f kept_f st_f sp_f))
+          then-runs (answering a agrees_a pc_a sp_a) (λ b answered_b.
+            let (agrees_b, pc_b, sp_b, same_b, says) = answered_b in
+            let kept_b : (c : ℕ) → S ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ (after_save (view p)).bytes c =
+                λ c above below. same_b c above below ∙ kept c above below in
+            let runs = restore-runs {Then = λ c. c ≡ after_restore (view b)} (start + 112 + len) (view b) restoring pc_b
+                (omega (aligned, four)) (omega low) (omega (sp_b, deep, high))
+                (λ c above below. back c (omega (sp_b, above)) (omega (sp_b, deep, below))) refl in
+            then-runs (bridge-keeps (view b) runs b refl agrees_b) (λ f arrived.
+              let (agrees_f, is_f, kept_f) = arrived in
+              let st = restored-stands (view p) (view b) stands deep high sp_b kept_b (start + 176 + len) (omega pc_b)
+                  (omega low) in
+              let st_f : Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core)
+                  (start + 176 + len) (view f) =
+                  subst (λ c. Stands no_hole (returned (c.registers.x 0 % 2 ^ 64) (core_of arm64_chip c) core) (start + 176 + len) c)
+                    (sym is_f) st in
+              let sp_f : f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 =
+                  ap (λ c. c.registers.sp % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (restored-sp (view b)) ∙ omega (sp_b, deep, high) in
+              done reply registers bytes b f may answers says agrees_f kept_f st_f sp_f)))
         pipe in
     request-arrives distance slot start function symbol p agrees decodes words stands aligned (omega low) deep high room has
       reads allowed holds small apart bound
@@ -118,3 +137,37 @@ ignored-call {image} {readable} {writable} {P} {core} distance slot start functi
         subst (λ x. ProcRuns P x) (sym same)
           (at_q0 (subst (λ x. Agrees image (plain readable writable) x) same agrees_q)
             (subst (λ x. x.bound x.registers.pc ≡ some (Callee.system symbol)) same bound_q)))
+
+-- An answer with no words.
+pub no-answer : {image : Image} {rights : RattleFunction.Processor.Rights} (start S : ℕ) (a : Process)
+    → Agrees image rights a → a.registers.pc ≡ start + 112 → a.registers.sp % 2 ^ 64 ≡ S
+    → ProcRuns (λ b. Agrees image rights b × (b.registers.pc ≡ start + 112 + 0) × (b.registers.sp % 2 ^ 64 ≡ S)
+        × ((c : ℕ) → S ≤ c → c < S + 128 → b.bytes c ≡ a.bytes c) × (b ≡ a)) a
+no-answer start S a agrees pc sp = ProcRuns.arrives (agrees, omega pc, sp, λ c _ _. refl, refl)
+
+-- `Status`'s: `sxtw x0, w0; neg x0, x0`, a status that is 0 or an error number, as minus it.
+abbrev pub negated : Cpu Registers → Cpu Registers
+negated now = left (Instr.sum Sum.sub 0 31 0) (left (Instr.sbfm 0 0 31) now)
+
+pub status-answer : {image : Image} {readable writable : ℕ → Bool} (start S : ℕ) (a : Process)
+    → Agrees image (plain readable writable) a
+    → HasWords image (start + 112) [ 0x9340_7C00, 0xCB00_03E0 ]
+    → a.registers.pc ≡ start + 112 → start % 4 ≡ 0 → start + 120 < 2 ^ 47 → a.registers.sp % 2 ^ 64 ≡ S
+    → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ start + 112 + 8)
+        × (b.registers.sp % 2 ^ 64 ≡ S) × ((c : ℕ) → S ≤ c → c < S + 128 → b.bytes c ≡ a.bytes c)
+        × (b.registers.x 0 ≡ (negated (view a)).registers.x 0)) a
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+status-answer {image} {readable} {writable} start S a agrees words pc aligned low sp =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let runs : Runs arm64_chip image (plain readable writable) (λ c. c ≡ negated (view a)) (view a) =
+        runs-word {image = image} {readable = readable} {writable = writable} {Then = λ c. c ≡ negated (view a)} (view a)
+          (Instr.sbfm 0 0 31) (word_at pc w0.0) (omega (pc, aligned)) refl refl tt
+          (runs-word {image = image} {readable = readable} {writable = writable} {Then = λ c. c ≡ negated (view a)}
+            (left (Instr.sbfm 0 0 31) (view a)) (Instr.sum Sum.sub 0 31 0) (word_at (omega (pc, low)) w1.0)
+            (omega (pc, aligned, low)) refl refl tt (Runs.arrives refl)) in
+    weaken-runs (λ b arrived.
+        let (agrees_b, is, _) = arrived in
+        (agrees_b, ap (λ c. c.registers.pc) is ∙ omega (pc, low), ap (λ c. c.registers.sp % 2 ^ 64) is ∙ sp,
+         λ c _ _. ap (λ d. d.bytes c) is, ap (λ d. d.registers.x 0) is))
+      (bridge-keeps (view a) runs a refl agrees)
