@@ -3,10 +3,10 @@
 -- What the backend's definitions have to hold, which is what `x64_linking` asks of them.
 
 from Prim.Native.Nat use ◌<◌, ◌^◌
-pub from Rattle.x64_linking.specs.Objects use
+pub from Rattle.linked.specs.Objects use
     AreAdjacent, Choices, Defines, DefinesCode, DefinesDescriptor, DefinesLabel, DefinesRoutine,
     HasOwnTables, HoldsCode, HoldsFunction, HoldsLocals, HoldsStartup, HoldsThunk, system_call_id
-pub from Rattle.x64_linking.specs.Foreign use HoldsForeign
+pub from Rattle.linked.specs.Foreign use HoldsForeign
 use RattleBehavior.Behavior
 from RattleLanguage.Target use x86_64
 from std.Path use ◌≡◌

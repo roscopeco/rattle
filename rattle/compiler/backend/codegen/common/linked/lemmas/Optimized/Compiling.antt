@@ -10,7 +10,7 @@ from Rattle.o3_interface.specs.Compiled use Input, IsRight, RunsDirectly, host_o
 from Rattle.object.specs.Code use Code
 from Rattle.object.specs.Object use Definition
 from Rattle.x64_backend.specs.Inputs use signature_for
-from Rattle.x64_linking.specs.Objects use Choices, RunsWhenLinked
+from Rattle.linked.specs.Objects use Choices, RunsWhenLinked
 from Rattle.x64_refinement.specs.Convention use Signature
 from Rattle.x64_refinement.specs.Internal.Frame use Plan
 from Rattle.x64_refinement.specs.Internal.Layouts use shapes_of

@@ -8,7 +8,7 @@
 #![never_panics]
 
 ghost { from Rattle.x64_assembly.specs.Assembly use IsAssembled, IsDefinitionOf };
-ghost { from Rattle.x64_linking.specs.Foreign use HoldsForeign };
+ghost { from Rattle.linked.specs.Foreign use HoldsForeign };
 ghost { from RattleLemmas.Options use IfSome };
 ghost { from RattleRoutines.Verified use trees_of };
 

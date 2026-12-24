@@ -75,5 +75,6 @@ Each phase leaves both targets building and proved, as far as each was before it
   its own of (`logic/linux/system`, `logic/macos/system`). The compiler keeps both targets' stated logic, and checks a
   step's against its target's.
 - **A tree for each target.** `layer.py` and `prove.py` take `TARGET`: arm64 macOS is `rattle/` with `over/`, and
-  x86-64 Linux is `rattle/` as it is. With one compiler, all 207 crates of x86-64 Linux prove, from nothing. arm64's 156 do, now that a crate keeps each x86 crate that its logic imports (`prove.py`'s `uses`): before, arm64's `codegen` passed on results kept from earlier.
+  x86-64 Linux is `rattle/` as it is. With one compiler, all 208 crates of x86-64 Linux prove, from nothing. arm64's 168 of 213 do, now that a crate keeps each x86 crate that its logic imports (`prove.py`'s `uses`): before, arm64's `codegen` passed on results kept from earlier.
+- **What a linked program holds is apart from Linux.** `codegen/common/linked` has what the objects have to hold, for any target, and `x64_linking` keeps x86's proof that a Linux process runs them. `entry_of` is in `object`, and `RattleSystem.Calls.calls` names the system's call table, which the objects' spec uses. So arm64's `codegen`, CLI and prover rest on no Linux theory, and prove from nothing. The macOS process theorem will stand beside `x64_linking`.
 

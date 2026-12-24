@@ -8,7 +8,7 @@ from Rattle.object.specs.Contents use align_of, pointers_of, size_of
 from Rattle.object.specs.Object use Definition
 from Rattle.object.specs.Types.Contents use Contents
 from Rattle.object.types use symbol-Symbol as Symbols
-from Rattle.x64_linking.specs.Objects use Defines
+from Rattle.linked.specs.Objects use Defines
 from Rattle.x64_refinement.specs.Internal.StaticDefinitions use HasBytes, IsVariable, with_pointers
 from Rattle.x64_refinement.specs.Internal.Statics use CompiledStatic, IsCompiledStatic, tables_in
 from Rattle.x64_refinement.specs.Internal.Uses use function_constants

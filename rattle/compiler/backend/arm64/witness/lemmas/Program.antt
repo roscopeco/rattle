@@ -7,7 +7,7 @@
 from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌, ◌^◌
 use Rattle.arm64_linking.specs.Lemmas.Items
 from Rattle.arm64_linking.specs.Lemmas.Items use linked_of
-from Rattle.x64_linking.specs.Lemmas.Foreign use holds_no_foreign
+from Rattle.linked.specs.Lemmas.Foreign use holds_no_foreign
 from Rattle.arm64_linking.specs.Lemmas.Theorem use arm64_host, arm64_implements
 from Rattle.arm64_linking.specs.Mapped use Layout
 from Rattle.arm64_linking.specs.Objects use

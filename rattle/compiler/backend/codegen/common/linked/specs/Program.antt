@@ -6,12 +6,12 @@
 from Prim.Native.Nat use ℕ
 from Rattle.link.specs.Link use definitions_of, local_ids
 from Rattle.object.specs.Object use Object
-from Rattle.object.types use symbol-Symbol as Symbol, symbol-Symbol as Symbols
 from Rattle.runtime.specs.Object use IsRuntime
-from Rattle.x64_linking.specs.Fills use HoldsFills, holes_of
-from Rattle.x64_linking.specs.Foreign use HoldsForeign
-from Rattle.x64_linking.specs.Objects use Choices, FitsBackend, HoldsCode, system_call_id
-from Rattle.x64_linking.specs.Statics use HoldsStatics
+from Rattle.object.specs.Symbol use entry_of
+from Rattle.linked.specs.Fills use HoldsFills, holes_of
+from Rattle.linked.specs.Foreign use HoldsForeign
+from Rattle.linked.specs.Objects use Choices, FitsBackend, HoldsCode, system_call_id
+from Rattle.linked.specs.Statics use HoldsStatics
 from Rattle.x64_refinement.specs.Convention use reserved_stack
 use RattleBehavior.Behavior
 from RattleDenotation.Operations use call
@@ -20,15 +20,10 @@ from RattleInstances.Calls use CallOnly
 from RattleLanguage.Syntax use FunctionId, StaticId, ThreadLocal, Ty, u8
 from RattleLanguage.Types use scalar
 from RattleTables.Table use IsIn
-from std.Bool use Bool, false, true
+from std.Bool use Bool, true
 from std.List use List, []
 from std.Option use some
 from std.Path use ◌≡◌
-
--- The runtime calls `main` by this symbol.
-abbrev pub entry_of : (by_thunk : Bool) → FunctionId → Symbol
-entry_of true main = Symbols.Thunk main
-entry_of false main = Symbols.Function main
 
 abbrev pub DeclaresLocals : Program → List Object → Type 0
 DeclaresLocals program objects =

@@ -21,7 +21,7 @@ from Rattle.arm64_linking.specs.Lemmas.Tables use image_in, linking_for, setting
 from Rattle.arm64_linking.specs.Lemmas.Words use HasLinkedTables, HasSharedWords, filled_word
 from Rattle.arm64_linking.specs.Objects use
     Choices, FitsBackend, HoldsCode, HoldsForeign, HoldsFunction
-from Rattle.x64_linking.specs.Lemmas.Optimized.Ways use direct_code_implements
+from Rattle.linked.specs.Lemmas.Optimized.Ways use direct_code_implements
 from Rattle.x64_refinement.specs.Host use HasSteps
 from Rattle.x64_refinement.specs.Internal.Planned use context_in
 from Rattle.x64_refinement.specs.Internal.Statics use AreUnique, IsConstantDescriptor

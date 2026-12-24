@@ -8,8 +8,8 @@ from Rattle.assembler.specs.Lemmas.Running use the_processor
 from Rattle.assembler.specs.Loaded use Linked
 from Rattle.o3_interface.specs.Compiled use RunsDirectly
 from Rattle.object.types use symbol-Symbol as Symbol
-from Rattle.x64_linking.specs.Lemmas.Optimized.Signatures use signature_by_shapes, thunk_has_reprs
-from Rattle.x64_linking.specs.Objects use HasShapes
+from Rattle.linked.specs.Lemmas.Optimized.Signatures use signature_by_shapes, thunk_has_reprs
+from Rattle.linked.specs.Objects use HasShapes
 from Rattle.x64_refinement.specs.Internal.Frame use Plan
 from Rattle.x64_refinement.specs.Internal.Startup use IsLikeMain
 from Rattle.x64_refinement.specs.Internal.Thunk use HaveReprs

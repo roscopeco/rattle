@@ -10,8 +10,8 @@ from Rattle.object.specs.Object use Definition
 from Rattle.object.specs.Types.Contents use Contents
 from Rattle.object.types use symbol-Symbol as Symbol
 from Rattle.x64_backend.specs.Statics use OnlyAsks, Slots, static_needs
-from Rattle.x64_linking.specs.Objects use Defines
-from Rattle.x64_linking.specs.Statics use HoldsStatic, IsTyped
+from Rattle.linked.specs.Objects use Defines
+from Rattle.linked.specs.Statics use HoldsStatic, IsTyped
 from Rattle.x64_refinement.specs.Internal.Layouts use shapes_of
 from Rattle.x64_refinement.specs.Internal.StaticDefinitions use IsStatic
 from Rattle.x64_refinement.specs.Internal.Statics use CompiledStatic, holder_for, nothing_written

@@ -4,7 +4,7 @@
 -- Lemmas on `HoldsForeign`.
 
 from Rattle.object.specs.Object use Definition
-from Rattle.x64_linking.specs.Foreign use HoldsForeign
+from Rattle.linked.specs.Foreign use HoldsForeign
 from RattleDenotation.Program use no_foreign_code
 from RattleInstances.Proofs.Calls.Trees use Foreign, no_foreign_keeps
 from RattleTables.Table use IsIn

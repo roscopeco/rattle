@@ -49,14 +49,15 @@ o3_graph compiler/backend/codegen/common/graph/src/lib.rt core layout recipes x6
 link compiler/backend/link/src/lib.rt core object base goal_lemmas std_lemmas limits pool std 
 linux compiler/backend/refinement/linux/src/lib.rt core x86_processor std 
 runtime_theory compiler/backend/runtime/theory/src/lib.rt core x64_refinement link object linux x86_processor runtime assembler assembler_theory base std 
-x64_linking compiler/backend/codegen/common/linking/src/lib.rt core layout tables table_linking table_listings x64_refinement x64_backend o3_interface link object linux x86_processor runtime runtime_theory assembler assembler_theory base mir std 
-codegen compiler/backend/codegen/src/lib.rt core hosted layout tables table_linking recipes x64_refinement x64_backend o3_graph o3_interface x64_linking link object linux runtime runtime_theory assembler base encoding goal_lemmas std_lemmas limits mir pool parallel std 
+linked compiler/backend/codegen/common/linked/src/lib.rt core layout tables table_linking x64_refinement x64_backend o3_interface link object runtime assembler base mir std 
+x64_linking compiler/backend/codegen/common/linking/src/lib.rt core layout tables table_linking table_listings x64_refinement x64_backend o3_interface linked link object linux x86_processor runtime runtime_theory assembler assembler_theory base mir std 
+codegen compiler/backend/codegen/src/lib.rt core hosted layout tables table_linking recipes x64_refinement x64_backend o3_graph o3_interface linked x64_linking link object linux runtime runtime_theory assembler base encoding goal_lemmas std_lemmas limits mir pool parallel std 
 mir_library compiler/backend/bodies/src/lib.rt core foreign layout codegen object base memo encoding goal_lemmas std_lemmas limits mir pool std 
-beside compiler/backend/build/beside/src/lib.rt core codegen x64_linking link object linux base goal_lemmas mir std 
+beside compiler/backend/build/beside/src/lib.rt linked core codegen x64_linking link object linux base goal_lemmas mir std 
 x64_routines compiler/backend/codegen/common/routines/src/lib.rt core x64_refinement object assembler std 
 assembly_theory compiler/backend/refinement/assembly/src/lib.rt core x86_processor assembler_theory parts x64 machine x64_theory x64_performs std 
-x64_assembly compiler/backend/codegen/common/assembly/src/lib.rt core codegen x64_refinement o3_interface x64_linking x64_routines object assembly_theory assembler assembler_theory goal_lemmas std 
-assembled compiler/backend/build/assembled/src/lib.rt core beside codegen x64_refinement x64_assembly x64_linking link object linux goal_lemmas std 
+x64_assembly compiler/backend/codegen/common/assembly/src/lib.rt core codegen x64_refinement o3_interface linked x64_linking x64_routines object assembly_theory assembler assembler_theory goal_lemmas std 
+assembled compiler/backend/build/assembled/src/lib.rt linked core beside codegen x64_refinement x64_assembly x64_linking link object linux goal_lemmas std 
 evidence compiler/backend/passes/common/evidence/src/lib.rt core goal_lemmas std 
 lanes compiler/backend/build/lanes/src/lib.rt core layout recipes mir_library codegen x64_backend object evidence base goal_lemmas limits mir pool parallel std 
 image_theory compiler/backend/codegen/optimizing/theory/back/image/src/lib.rt core wide_run std 
@@ -142,7 +143,7 @@ o3 compiler/backend/codegen/optimizing/src/lib.rt core layout x64_backend o3_gra
 profile compiler/backend/profile/src/lib.rt core base goal_lemmas std 
 o3_worker compiler/backend/codegen/optimizing/worker/src/lib.rt core layout x64_backend o3_graph o3_interface o3_emit equation_func ids wide_low mid refusal register_alloc simplify tails o3_passes o3_pipeline x64_double x64_layout wide_x64_low x64_select o3 fallback profile x64 base goal_lemmas mir std 
 flat_ir compiler/backend/codegen/quick/ir/src/lib.rt core x64_refinement o3_interface mid wide_run object x64 machine goal_lemmas std_lemmas std 
-flat_stages compiler/backend/codegen/quick/stages/src/lib.rt core layout x64_refinement x64_backend o3_interface x64_linking o3_refinement wide_run flat_ir object assembler mir std 
+flat_stages compiler/backend/codegen/quick/stages/src/lib.rt core layout x64_refinement x64_backend o3_interface linked x64_linking o3_refinement wide_run flat_ir object assembler mir std 
 flat_machine compiler/backend/codegen/quick/machine/src/lib.rt core o3_interface o3_bytes wide_run flat_ir object x86_processor assembler x64 machine std 
 flat_rules compiler/backend/codegen/quick/rules/src/lib.rt core x64_refinement o3_interface o3_refinement o3_rules o3_tracking mid wide_run flat_ir flat_stages object assembler assembler_theory std 
 flat_emission compiler/backend/codegen/quick/emission/src/lib.rt core x64_refinement o3_interface o3_bytes o3_emission mid wide_run x64_layout_theory flat_ir flat_machine flat_rules flat_stages object x86_processor assembler assembler_theory parts x64 machine x64_theory x64_performs std 
@@ -162,14 +163,14 @@ rewrite compiler/backend/passes/optimize/rewrite/src/lib.rt core codegen inlined
 apply compiler/backend/passes/optimize/apply/src/lib.rt core layout codegen rewrite folded base goal_lemmas std_lemmas limits mir std 
 pruned compiler/backend/passes/prune/executable/src/lib.rt core beside codegen x64_refinement link object inlined linux mir std 
 pruning compiler/backend/passes/prune/pass/src/lib.rt core layout codegen pruned base stack walk goal_lemmas std_lemmas limits mir pool std 
-specialized compiler/backend/passes/quick-specialize/executable/src/lib.rt core tables table_linking recipes beside codegen x64_refinement x64_linking link object inlined pruned specializer_passes folded linux runtime runtime_theory mir std 
-specializing compiler/backend/build/specializing/src/lib.rt core layout tables recipes beside lanes codegen x64_refinement x64_backend x64_linking o3_worker flat_stages flat fallback link object evidence apply pruning specialized specializer_passes specializer_rules specializer folded runtime base base_slices goal_lemmas std_lemmas limits mir pool std 
+specialized compiler/backend/passes/quick-specialize/executable/src/lib.rt linked core tables table_linking recipes beside codegen x64_refinement x64_linking link object inlined pruned specializer_passes folded linux runtime runtime_theory mir std 
+specializing compiler/backend/build/specializing/src/lib.rt linked core layout tables recipes beside lanes codegen x64_refinement x64_backend x64_linking o3_worker flat_stages flat fallback link object evidence apply pruning specialized specializer_passes specializer_rules specializer folded runtime base base_slices goal_lemmas std_lemmas limits mir pool std 
 one_thread compiler/backend/passes/atomics/executable/src/lib.rt core codegen link inlined pruned linux mir std 
 rewrite_theory compiler/backend/build/theory/src/lib.rt core beside codegen link one_thread inlined rewrite pruned pruning recurred folded linux mir std 
 plain_atomics compiler/backend/passes/atomics/pass/src/lib.rt core codegen one_thread stack goal_lemmas mir std 
 mir_optimizer compiler/backend/passes/optimize/src/lib.rt core layout mir_library codegen x64_backend hooks inlined resume rewrite folded static_loads profile base stack goal_lemmas std_lemmas limits mir pool std 
 recursion compiler/backend/passes/recursion/pass/src/lib.rt core recursion_outcome base stack goal_lemmas mir std 
-backend compiler/backend/build/src/lib.rt core layout mir_library beside lanes specializing rewrite_theory codegen x64_backend x64_linking o3_worker fallback link object one_thread plain_atomics apply rewrite mir_optimizer pruned pruning specializer recurred recursion_outcome recursion folded static_loads profile linux runtime base goal_lemmas limits mir pool std 
+backend compiler/backend/build/src/lib.rt linked core layout mir_library beside lanes specializing rewrite_theory codegen x64_backend x64_linking o3_worker fallback link object one_thread plain_atomics apply rewrite mir_optimizer pruned pruning specializer recurred recursion_outcome recursion folded static_loads profile linux runtime base goal_lemmas limits mir pool std 
 objects compiler/backend/build/objects/src/lib.rt core layout tables mir_library backend codegen x64_backend o3_worker flat fallback object mir_optimizer specializer profile parts base encoding goal_lemmas std_lemmas limits mir pool parallel std 
 field_order compiler/lower/order/src/lib.rt core layout base goal_lemmas limits mir types std 
 syntax compiler/syntax/src/lib.rt core base goal_lemmas std_lemmas limits std 

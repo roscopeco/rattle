@@ -15,7 +15,7 @@ if ARM:
     for n in('o3_interface','runtime_theory','x64_linking'): C[n].remove('assembler_theory')
     # These say what x86's bytes are, and what its processor and a process of its Linux do, so only the x86
     # compiler's proofs have them. The proofs about the runtime will come back once they have an arm64 process.
-    X86S={'parts','x64_performs','x86_processor','x64_encode','linux','runtime_theory'}
+    X86S={'parts','x64_performs','x86_processor','x64_encode','linux','runtime_theory','x64_linking'}
     # A crate whose code uses one of them, as `flat` uses `x64_encode`, or whose logic does, keeps it.
     def uses(n,d):
         # The crate's own folders, in the target's tree: the overlay replaces some of upstream's files, and other
@@ -26,7 +26,7 @@ if ARM:
     import re
     for n in C: C[n]=[C[n][0]]+[d for d in C[n][1:] if d not in X86S or uses(n,d)]
     C['o3_interface'].insert(C['o3_interface'].index('assembler')+1,'arm64_theory')
-    C['arm64_linking']=['compiler/backend/arm64/linking/src/lib.rt','core','layout','tables','table_linking','table_listings','x64_refinement','x64_backend','o3_interface','x64_linking','object','assembler','arm64_theory','base','mir','std']
+    C['arm64_linking']=['compiler/backend/arm64/linking/src/lib.rt','core','layout','tables','table_linking','table_listings','x64_refinement','x64_backend','o3_interface','linked','object','assembler','arm64_theory','base','mir','std']
     C['arm64_witness']=['compiler/backend/arm64/witness/src/lib.rt',*C['arm64_linking'][1:-3],'arm64_linking','base','mir','std']
     C['arm64_loading']=['compiler/backend/arm64/loading/src/lib.rt',*C['arm64_linking'][1:-3],'link','arm64_linking','base','mir','std']
     C['codegen'].insert(C['codegen'].index('base'),'arm64_loading')

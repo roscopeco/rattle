@@ -15,5 +15,6 @@ want=[n for n in C if n in up or n.startswith('arm64_') or n in ('core','os','ac
 print(' '.join(want))")
 echo "$(echo $names | wc -w) crates"
 python3 prove.py iface $names > /dev/null 2>&1 || echo "iface failed"
-python3 prove.py contracts $names 2>&1 | grep -v "exit 0" | cut -c1-200 | grep -Ev "^ |^$|^error|^found|^warning|^ *[0-9]* *[|]|^ *-->"
+# CONTRACTS_LOG, if set, keeps the whole output, errors and all.
+python3 prove.py contracts $names 2>&1 | tee "${CONTRACTS_LOG:-/dev/null}" | grep -v "exit 0" | cut -c1-200 | grep -Ev "^ |^$|^error|^found|^warning|^ *[0-9]* *[|]|^ *-->"
 echo $names | tr ' ' '\n' | xargs -P 4 -I{} sh -c 'python3 prove.py theorem {} 2>&1 | head -1'
