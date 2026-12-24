@@ -127,15 +127,18 @@ From those, `elf-memory` (`macho/reads/lemmas/Image.antt`) reads the image in a 
 slide, holds the linker's byte there below the zeros, and zero past them. That is the macOS side of what Linux's
 `MapsBody` gives `link`'s `has_program`.
 
+`link`'s `HasProgram` is now `HasImage`, over how a system holds bytes, and the entry's registers; `has_image` is its
+proof over `MapsImage`. `mac-image` (`macho/reads/lemmas/Maps.antt`) is `HasImage` for macOS: in a process that dyld
+starts of `made_of`'s file, the linker's program with each byte and its page's rights, 16 KiB past the header, by
+`link`'s own proof. `elf-entry` gives the entry. On the way, `mac.rt` now refuses an ELF whose loads ask for more
+than a page's alignment, which dyld wouldn't have kept.
+
 What the join still needs of this step:
 
 - The CLI writes the ELF to disk and reads it back before `made_of`, so the join needs what the disk gives back.
 - `runtime::MACOS_IMPORTS` is tied to `Macos.imports` only by `table.py`'s test. A constant that is a slice of
   strings doesn't reach AnTT (numbers like `macos-EXIT_SLOT` do), so no lemma can read it. It needs a function
   that builds the list, with a contract that it is `Macos.imports`.
-- A `HasProgram` for macOS, from `elf-memory`, the pages' rights from `Places.pages`, and the entry. `link`'s proof
-  of Linux's goes through `IsInBody` and the body's bytes, which name no Linux, so the macOS one can share that and
-  swap only how memory is read.
 
 From the review of this step (roscopeco/rattle#1):
 
