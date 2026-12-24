@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 from RattleGenerated.Prelude use ThisTarget
-mod Elf {𝓁} ⦃this_target : ThisTarget⦄ where
+mod ElfReads {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.arm64_macho.crate.needs as goal
 from Rattle.arm64_macho.crate.proofs use loads_of-snoc
 from Rattle.arm64_macho.specs use loads_of, read_le
