@@ -21,6 +21,12 @@ from Arm64Process.Process use may_access, touches_system
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use keeps-bytes, access-has_bytes, cond-split, has_bytes, set_bytes-outside
 from std.Option use Option, none, none-ne-some, some, some-injective, some-ne-none
 from Prim.Native.String use String
+from Arm64Process.Process use AllReadable, AllWritable, MayReply, row_for, with_activity
+from Arm64Process.Calls use Answers, Reading, reading_of, request_of
+from RattleDenotation.Platform use Event, Exchange
+from RattleMacos.Calls use Row
+from Arm64.Execute use Bytes
+from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from Rattle.assembler.specs.Follows use Runs, range_of
@@ -324,3 +330,120 @@ own-call {P} {p} which active bound room not_write some_step rest =
     let not_calling : (a : Activity) → p.activity ≡ a → runs_now a = λ a is. not-running (sym is ∙ active) in
     ProcRuns.advances (some_step.0, Step.calls_own which some_step.0 active bound some_step.1)
       (λ q step. own-cases which same_own not_system not_free not_calling room not_write some_step rest step)
+
+-- ## A call of one of libSystem's functions
+
+-- The symbol that PC's callee is, if one of the system's.
+abbrev pub system_of : Option Callee → Option String
+system_of (some (Callee.system s)) = some s
+system_of _ = none
+
+-- The call that an activity waits on.
+abbrev pub waits_on : Activity → Option (Row × Reading)
+waits_on (Activity.calling r it) = some (r, it)
+waits_on _ = none
+
+-- The process once it has asked.
+abbrev pub asked : Process → Row → Reading → Process
+asked p r it = record p {
+  activity = Activity.calling r it;
+  trace = p.trace ++ [ Event.requested 0 (request_of r it) ];
+}
+
+-- And once the world has answered.
+abbrev pub answered : Process → Row → Reading → Exchange → Registers → Bytes → Process
+answered p r it reply registers bytes =
+    record (running_with (asked p r it) registers bytes) { trace = (asked p r it).trace ++ [ Event.replied 0 reply ] }
+
+pub asks-cases : {P : Process → Type 0} {p q : Process} (symbol : String) (r : Row) (it : Reading)
+    → p.activity ≡ running → p.bound p.registers.pc ≡ some (Callee.system symbol)
+    → row_for symbol p.registers p.bytes ≡ some r → reading_of r p.registers p.bytes ≡ some it
+    → AllReadable p.pages it.reads → AllWritable p.pages it.fills
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
+    → ProcRuns P (asked p r it)
+    → Step p q → ProcRuns P q
+asks-cases {P} {p} symbol r it active bound row reading _ _ _ rest (Step.calls s r' it' _ bound' row' reading' _ _) =
+    let same_s : s ≡ symbol = some-injective _ _ (ap system_of (sym bound' ∙ bound)) in
+    let same_r : r' ≡ r = some-injective _ _ (sym row' ∙ ap (λ x. row_for x p.registers p.bytes) same_s ∙ row) in
+    let same_it : it' ≡ it =
+        some-injective _ _ (sym reading' ∙ ap (λ x. reading_of x p.registers p.bytes) same_r ∙ reading) in
+    subst (λ a. ProcRuns P (asked p a it')) (sym same_r) (subst (λ b. ProcRuns P (asked p r b)) (sym same_it) rest)
+asks-cases {P} {p} symbol r it active bound row reading reads fills _ _ (Step.calls_badly s r' _ bound' row' bad) =
+    let same_s : s ≡ symbol = some-injective _ _ (ap system_of (sym bound' ∙ bound)) in
+    let same_r : r' ≡ r = some-injective _ _ (sym row' ∙ ap (λ x. row_for x p.registers p.bytes) same_s ∙ row) in
+    absurd (bad it (subst (λ x. reading_of x p.registers p.bytes ≡ some it) (sym same_r) reading) reads fills)
+asks-cases {P} {p} symbol r it active bound row _ _ _ _ _ (Step.calls_unlisted s _ bound' none_row) =
+    let same_s : s ≡ symbol = some-injective _ _ (ap system_of (sym bound' ∙ bound)) in
+    absurd (none-ne-some r (sym none_row ∙ ap (λ x. row_for x p.registers p.bytes) same_s ∙ row))
+asks-cases _ _ _ _ _ _ _ _ _ room _ (Step.lacks_room _ _ _ no_room) = absurd (no_room room)
+asks-cases symbol _ _ _ bound _ _ _ _ _ _ (Step.calls_own _ _ _ bound' _) =
+    absurd (none-ne-some symbol (ap system_of (sym bound' ∙ bound)))
+asks-cases symbol _ _ _ bound _ _ _ _ _ _ (Step.reports _ _ bound' _ _ _) =
+    absurd (none-ne-some symbol (ap system_of (sym bound' ∙ bound)))
+asks-cases symbol _ _ _ bound _ _ _ _ _ _ (Step.reports_badly _ bound' _) =
+    absurd (none-ne-some symbol (ap system_of (sym bound' ∙ bound)))
+asks-cases symbol _ _ _ bound _ _ _ _ _ _ (Step.calls_unknown _ _ bound' _ _) =
+    absurd (none-ne-some symbol (ap system_of (sym bound' ∙ bound)))
+asks-cases symbol _ _ _ bound _ _ _ _ _ _ (Step.runs _ _ unbound _ _ _ _) =
+    absurd (none-ne-some symbol (ap system_of (sym unbound ∙ bound)))
+asks-cases symbol _ _ _ bound _ _ _ _ _ _ (Step.panics _ unbound _ _) =
+    absurd (none-ne-some symbol (ap system_of (sym unbound ∙ bound)))
+asks-cases symbol _ _ _ bound _ _ _ _ _ _ (Step.overflows _ unbound _ _) =
+    absurd (none-ne-some symbol (ap system_of (sym unbound ∙ bound)))
+asks-cases symbol _ _ _ bound _ _ _ _ _ _ (Step.strays _ unbound _) =
+    absurd (none-ne-some symbol (ap system_of (sym unbound ∙ bound)))
+asks-cases symbol _ _ _ bound _ _ _ _ _ _ (Step.faults _ unbound _ _ _) =
+    absurd (none-ne-some symbol (ap system_of (sym unbound ∙ bound)))
+asks-cases symbol _ _ _ bound _ _ _ _ _ _ (Step.is_unknown _ unbound _ _) =
+    absurd (none-ne-some symbol (ap system_of (sym unbound ∙ bound)))
+asks-cases _ _ _ active _ _ _ _ _ _ _ (Step.replies _ _ _ _ _ is _ _) = absurd (not-running (sym is ∙ active))
+asks-cases _ _ _ active _ _ _ _ _ _ _ (Step.breaks_pipe _ _ is _) = absurd (not-running (sym is ∙ active))
+asks-cases _ _ _ _ _ _ _ _ _ _ _ (Step.is_killed _) = ProcRuns.killed refl
+
+pub answers-cases : {P : Process → Type 0} {q t : Process} (r : Row) (it : Reading)
+    → q.activity ≡ Activity.calling r it
+    → ((reply : Exchange) (registers : Registers) (bytes : Bytes) → MayReply r q.trace reply
+        → Answers r it reply q.errno_at q.frame_room q.registers q.bytes registers bytes
+        → ProcRuns P (record (running_with q registers bytes) { trace = q.trace ++ [ Event.replied 0 reply ] }))
+    → (q.ignores_broken_pipes ≡ false → ProcRuns P (with_activity q (Activity.signalled 13)))
+    → Step q t → ProcRuns P t
+answers-cases {P} {q} r it calling rest _ (Step.replies r' it' reply registers bytes is may answers) =
+    let same : (r', it') ≡ (r, it) = some-injective _ _ (ap waits_on (sym is ∙ calling)) in
+    rest reply registers bytes (subst (λ x. MayReply x.0 q.trace reply) same may)
+      (subst (λ x. Answers x.0 x.1 reply q.errno_at q.frame_room q.registers q.bytes registers bytes) same answers)
+answers-cases _ _ _ _ pipe (Step.breaks_pipe _ _ _ ignores) = pipe ignores
+answers-cases _ _ _ _ _ (Step.is_killed _) = ProcRuns.killed refl
+answers-cases _ _ calling _ _ (Step.runs _ active _ _ _ _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.panics active _ _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.overflows active _ _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.strays active _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.faults active _ _ _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.is_unknown active _ _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.calls _ _ _ active _ _ _ _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.calls_badly _ _ active _ _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.calls_unlisted _ active _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.calls_own _ _ active _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.lacks_room _ active _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.reports _ active _ _ _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.reports_badly active _ _) = absurd (not-running (sym calling ∙ active))
+answers-cases _ _ calling _ _ (Step.calls_unknown _ active _ _ _) = absurd (not-running (sym calling ∙ active))
+
+-- Where PC is one of libSystem's functions, with a row for the call, buffers it can reach and room for its frame, the
+-- process asks, and the world answers as the row's function may, or the pipe breaks, or the world kills it.
+pub system-call : {P : Process → Type 0} {p : Process} (symbol : String) (r : Row) (it : Reading)
+    → p.activity ≡ running → p.bound p.registers.pc ≡ some (Callee.system symbol)
+    → row_for symbol p.registers p.bytes ≡ some r → reading_of r p.registers p.bytes ≡ some it
+    → AllReadable p.pages it.reads → AllWritable p.pages it.fills
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
+    → ((reply : Exchange) (registers : Registers) (bytes : Bytes) → MayReply r (asked p r it).trace reply
+        → Answers r it reply p.errno_at p.frame_room p.registers p.bytes registers bytes
+        → ProcRuns P (answered p r it reply registers bytes))
+    → (p.ignores_broken_pipes ≡ false → ProcRuns P (with_activity (asked p r it) (Activity.signalled 13)))
+    → ProcRuns P p
+system-call {P} {p} symbol r it active bound row reading reads fills room rest pipe =
+    let q = asked p r it in
+    let waits : ProcRuns P q =
+        ProcRuns.advances (record q { activity = Activity.signalled 9; killed = true }, Step.is_killed (inr (inl (r, it, refl))))
+          (λ t step. answers-cases r it refl rest pipe step) in
+    ProcRuns.advances (q, Step.calls symbol r it active bound row reading reads fills)
+      (λ t step. asks-cases symbol r it active bound row reading reads fills room waits step)
