@@ -7,11 +7,11 @@ from Arm64Process.Loading use byte_at, little, name_at, u16_at, u32_at, u64_at
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.arm64_macho_reads.specs.Lemmas.Reading use read-past, read4, read8
-from native.List use get_or, length, length-append
+from native.List use get_or, get_or-append as get-or-append, get_or-append_right as get-or-append_right, get_or-eq_default as get-or-eq_default, get_or-replicate as get-or-replicate, length, length-append, length-replicate, replicate
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 from Rattle.arm64_macho.specs use name_bytes, words
-from native.Bool use eqb, ltb, ltb-eq-true_iff
+from native.Bool use eqb, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from std.Bool use Bool, false, not, true, ◌&&◌, and-eq-true_iff
 from std.Option use some
 
@@ -132,3 +132,35 @@ pub lies-more : (file : List ℕ) (at : ℕ) (bytes more : List ℕ) → Lies fi
 lies-more file at bytes more (pre, rest, place, whole) =
     (pre, rest ++ more, place,
      ap (λ l. l ++ more) whole ∙ append_assoc pre (bytes ++ rest) more ∙ ap (λ l. pre ++ l) (append_assoc bytes rest more))
+
+-- A byte of the bytes there.
+pub lies-get : (file : List ℕ) (at : ℕ) (bytes : List ℕ) → Lies file at bytes
+    → (i : ℕ) → i < length bytes → get_or file (at + i) 0 ≡ get_or bytes i 0
+lies-get file at bytes (pre, rest, place, whole) i early =
+    let past : length pre ≤ at + i = omega place in
+    let back : at + i - length pre ≡ i = omega place in
+    ap (λ f. get_or f (at + i) 0) whole
+    ∙ get-or-append_right pre (bytes ++ rest) 0 (at + i) past
+    ∙ ap (λ k. get_or (bytes ++ rest) k 0) back
+    ∙ get-or-append bytes rest 0 i early
+
+-- A test, and what follows when it passes and when it fails.
+pub cond-split : {P : Type 0} (b : Bool) → (b ≡ true → P) → (b ≡ false → P) → P
+cond-split true passes _ = passes refl
+cond-split false _ fails = fails refl
+
+-- Bytes and zeros after them, up to `room`: a byte there is the bytes', or zero past them.
+pub part-bytes : (file : List ℕ) (at : ℕ) (bytes : List ℕ) (room : ℕ) → Lies file at bytes
+    → Lies file (at + length bytes) (replicate (room - length bytes) 0) → length bytes ≤ room
+    → (i : ℕ) → i < room → get_or file (at + i) 0 ≡ get_or bytes i 0
+part-bytes file at bytes room here zeros fits i early =
+    cond-split (ltb i (length bytes))
+      (λ inside. lies-get file at bytes here i ((ltb-eq-true_iff _ _).0 inside))
+      (λ outside.
+        let past : length bytes ≤ i = (ltb-eq-false_iff _ _).0 outside in
+        let moved : at + length bytes + (i - length bytes) ≡ at + i = omega past in
+        ap (λ k. get_or file k 0) (sym moved)
+        ∙ lies-get file (at + length bytes) (replicate (room - length bytes) 0) zeros (i - length bytes)
+            (rw (length-replicate {A = ℕ} (room - length bytes) 0) (omega (past, early)))
+        ∙ get-or-replicate 0 0 (room - length bytes) (omega (past, early))
+        ∙ sym (get-or-eq_default bytes 0 past))
