@@ -1,4 +1,26 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-pub from Rattle.goal_lemmas.specs.Bridge use usual as default_tactic
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.arm64_macho.specs use big_words, wides, words
+from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
+from Rattle.goal_lemmas.specs.Bridge use usual
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Each number after the others adds its own bytes after theirs.
+pub words-snoc : (xs : List ℕ) (x : ℕ) → words (xs ++ [ x ]) ≡ words xs ++ little_endian 4 x
+words-snoc [] x = sym (append-nil (little_endian 4 x)) ∙ refl
+words-snoc (y ∷ ys) x = ap (λ rest. little_endian 4 y ++ rest) (words-snoc ys x) ∙ sym (append_assoc (little_endian 4 y) (words ys) (little_endian 4 x))
+
+pub wides-snoc : (xs : List ℕ) (x : ℕ) → wides (xs ++ [ x ]) ≡ wides xs ++ little_endian 8 x
+wides-snoc [] x = sym (append-nil (little_endian 8 x)) ∙ refl
+wides-snoc (y ∷ ys) x = ap (λ rest. little_endian 8 y ++ rest) (wides-snoc ys x) ∙ sym (append_assoc (little_endian 8 y) (wides ys) (little_endian 8 x))
+
+pub big_words-snoc : (xs : List ℕ) (x : ℕ) → big_words (xs ++ [ x ]) ≡ big_words xs ++ big_endian 4 x
+big_words-snoc [] x = sym (append-nil (big_endian 4 x)) ∙ refl
+big_words-snoc (y ∷ ys) x = ap (λ rest. big_endian 4 y ++ rest) (big_words-snoc ys x) ∙ sym (append_assoc (big_endian 4 y) (big_words ys) (big_endian 4 x))
+
+pub ruleset default_tactic = (usual, words-snoc, wides-snoc, big_words-snoc, append-nil, append_assoc)

@@ -151,19 +151,25 @@ fn round_up(size: usize, unit: usize) -> Option<usize>
 }
 
 #[total]
-fn fill(out: &mut Vec<u8>, len: usize) {
+fn fill(out: &mut Vec<u8>, len: usize)
+    ensures { out.new ≡ take len out.old ++ specs.zeros (len - length out.old) }
+{
     out.resize(len, 0);
 }
 
 #[total]
-fn put(out: &mut Vec<u8>, numbers: &[u32]) {
+fn put(out: &mut Vec<u8>, numbers: &[u32])
+    ensures { out.new ≡ out.old ++ specs.words numbers.now }
+{
     for n in numbers {
         out.extend_from_slice(&n.to_le_bytes());
     }
 }
 
 #[total]
-fn put_wide(out: &mut Vec<u8>, numbers: &[u64]) {
+fn put_wide(out: &mut Vec<u8>, numbers: &[u64])
+    ensures { out.new ≡ out.old ++ specs.wides numbers.now }
+{
     for n in numbers {
         out.extend_from_slice(&n.to_le_bytes());
     }
@@ -171,7 +177,9 @@ fn put_wide(out: &mut Vec<u8>, numbers: &[u64]) {
 
 /// The signature's numbers have their high bytes first.
 #[total]
-fn put_big(out: &mut Vec<u8>, numbers: &[u32]) {
+fn put_big(out: &mut Vec<u8>, numbers: &[u32])
+    ensures { out.new ≡ out.old ++ specs.big_words numbers.now }
+{
     for n in numbers {
         out.extend_from_slice(&n.to_be_bytes());
     }

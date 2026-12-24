@@ -1,4 +1,30 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
+-- What the writer puts in a file.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
+from native.List use replicate
+from std.List use List, [], ◌++◌, ◌∷◌
+
 pub mod Allows
+
+-- So many zeros.
+abbrev pub zeros : ℕ → List ℕ
+zeros n = replicate n 0
+
+-- Numbers of 32 bits, each low byte first, as the headers have them.
+abbrev pub words : List ℕ → List ℕ
+words [] = []
+words (n ∷ rest) = little_endian 4 n ++ words rest
+
+-- Numbers of 64 bits, the same way.
+abbrev pub wides : List ℕ → List ℕ
+wides [] = []
+wides (n ∷ rest) = little_endian 8 n ++ wides rest
+
+-- Numbers of 32 bits, each high byte first, as the signature has them.
+abbrev pub big_words : List ℕ → List ℕ
+big_words [] = []
+big_words (n ∷ rest) = big_endian 4 n ++ big_words rest
