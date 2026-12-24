@@ -173,6 +173,19 @@ Linux's routines. So:
    they are split out of it, which x86's 209 of 209 checks.
 3. **The start.** The routines that run before `main`, from what `Starts` gives, to `Started`.
 
+Done of it, in `hosted/` (the crate `arm64_hosted`):
+
+- The bridge (`lemmas/Steps.antt`): where a process holds an image's code and its pages let the thread do what the
+  chip's rights let it (`Agrees`), the chip's runs over the image are the process's runs (`bridge`), over all 20
+  kinds of step; `set_bytes-outside` (`lemmas/Bridge.antt`) shows each instruction of the model writes only its
+  own bytes. `own-call` is a call of one of the runtime's own functions, as a step.
+- Found on the way: the model of A64 has no `stp`, no `ldp` and no `add` or `sub` of SP, and the runtime's calls
+  to libSystem used them, so each would have been undefined in the model. They are now single loads and stores
+  (`over/compiler/backend/runtime/src/macos.rt`), checked against clang and on a program, and the suite and the
+  native compiler's fixed point are as before.
+- Of a request (1): the save runs on the chip (`save-runs`, `lemmas/Calling.antt`), and leaves SP 128 lower, the
+  registers but X16 as they were, each in its slot, and no other byte changed.
+
 Then the join (3e) puts `mac-image`, `elf-entry` and these together into `IsCompiledFrom` for macOS.
 
 ## Threads
