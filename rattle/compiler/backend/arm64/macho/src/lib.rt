@@ -201,7 +201,12 @@ const RUN: u32 = 4;
 const FIXED_LATER: u32 = 0x10;
 
 #[total]
-fn put_segment(out: &mut Vec<u8>, name: &[u8], at: Placed, rights: u32, flags: u32) -> Option<()> {
+fn put_segment(out: &mut Vec<u8>, name: &[u8], at: Placed, rights: u32, flags: u32) -> Option<()>
+    ensures {
+        result ≡ Some tt
+        → out.new ≡ out.old ++ specs.segment_command name.now (2 ^ 32 + at.address) at.size at.offset at.stored rights flags
+    }
+{
     put(out, &[SEGMENT, 72]);
     put_name(out, name, 16)?;
     put_wide(out, &[BASE.checked_add(at.address)?, at.size, at.offset, at.stored]);
@@ -210,7 +215,9 @@ fn put_segment(out: &mut Vec<u8>, name: &[u8], at: Placed, rights: u32, flags: u
 }
 
 #[total]
-fn put_name(out: &mut Vec<u8>, name: &[u8], room: usize) -> Option<()> {
+fn put_name(out: &mut Vec<u8>, name: &[u8], room: usize) -> Option<()>
+    ensures { result ≡ Some tt → out.new ≡ out.old ++ specs.named room name.now }
+{
     let end = out.len().checked_add(room)?;
     out.extend_from_slice(name);
     fill(out, end);

@@ -5,7 +5,8 @@
 
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
-from native.List use replicate
+from native.List use length, replicate, take
+from Prim.Native.Nat use ◌-◌
 from std.List use List, [], ◌++◌, ◌∷◌
 
 pub mod Allows
@@ -28,3 +29,12 @@ wides (n ∷ rest) = little_endian 8 n ++ wides rest
 abbrev pub big_words : List ℕ → List ℕ
 big_words [] = []
 big_words (n ∷ rest) = big_endian 4 n ++ big_words rest
+
+-- A name in a field of `room` bytes: as much of it as fits, then zeros.
+abbrev pub named : (room : ℕ) → List ℕ → List ℕ
+named room name = take room name ++ zeros (room - length name)
+
+-- `LC_SEGMENT_64` of a segment with no sections: its name, where it lies in memory and in the file, and its rights.
+abbrev pub segment_command : (name : List ℕ) (address size offset stored rights flags : ℕ) → List ℕ
+segment_command name address size offset stored rights flags =
+    words [ 0x19, 72 ] ++ named 16 name ++ wides [ address, size, offset, stored ] ++ words [ rights, rights, 0, flags ]

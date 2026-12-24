@@ -4,7 +4,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
-from Rattle.arm64_macho.specs use big_words, wides, words
+from Prim.Native.Nat use ◌+◌, ◌-◌
+from Rattle.arm64_macho.specs use big_words, named, wides, words, zeros
+from native.List use drop-length, length, length-append, take, take-add, take-append, take-length, take-nil
 from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
 from Rattle.goal_lemmas.specs.Bridge use usual
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
@@ -23,4 +25,24 @@ pub big_words-snoc : (xs : List ℕ) (x : ℕ) → big_words (xs ++ [ x ]) ≡ b
 big_words-snoc [] x = sym (append-nil (big_endian 4 x)) ∙ refl
 big_words-snoc (y ∷ ys) x = ap (λ rest. big_endian 4 y ++ rest) (big_words-snoc ys x) ∙ sym (append_assoc (big_endian 4 y) (big_words ys) (big_endian 4 x))
 
-pub ruleset default_tactic = (usual, words-snoc, wides-snoc, big_words-snoc, append-nil, append_assoc)
+-- A name after what is already there, in its field, as `put_name` writes it.
+pub named-after : (old name : List ℕ) (room : ℕ)
+    → take (length old + room) (old ++ name) ++ zeros (length old + room - length (old ++ name)) ≡ old ++ named room name
+named-after old name room =
+    let kept : take (length old + room) old ≡ old =
+        take-add (length old) room old
+        ∙ ap (λ rest. take (length old) old ++ take room rest) (drop-length old)
+        ∙ ap (λ first. first ++ take room []) (take-length old)
+        ∙ ap (λ rest. old ++ rest) (take-nil room)
+        ∙ append-nil old in
+    let past : length old + room - length old ≡ room = omega in
+    let spare : length old + room - length (old ++ name) ≡ room - length name = rw (length-append old name) omega in
+    let taken : take (length old + room) (old ++ name) ≡ old ++ take room name =
+        take-append (length old + room) old name
+        ∙ ap (λ first. first ++ take (length old + room - length old) name) kept
+        ∙ ap (λ count. old ++ take count name) past in
+    ap (λ first. first ++ zeros (length old + room - length (old ++ name))) taken
+    ∙ ap (λ count. (old ++ take room name) ++ zeros count) spare
+    ∙ append_assoc old (take room name) (zeros (room - length name))
+
+pub ruleset default_tactic = (usual, named-after, words-snoc, wides-snoc, big_words-snoc, append-nil, append_assoc)
