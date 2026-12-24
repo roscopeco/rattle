@@ -6,7 +6,7 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
 from native.List use length, replicate, take
-from Prim.Native.Nat use bit_or, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Prim.Native.Nat use bit_or, max, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from native.Bool use eqb
 from std.Bool use cond
 from RattleOwnership.References use RefValue
@@ -204,3 +204,105 @@ headers_of constants code variables table link fixups signature size entry libra
 -- So many bytes in whole pages of 16 KiB.
 abbrev pub pages : ℕ → ℕ
 pages n = rounded n 16384
+
+-- A segment of so many bytes, and so many in memory, from these places in memory and in the file.
+abbrev pub segment_at : (address offset bytes size : ℕ) → Placed
+segment_at address offset bytes size = record {
+  address = address;
+  size = pages (max size 1);
+  offset = offset;
+  stored = pages bytes;
+}
+
+-- The next one, after this one's pages.
+abbrev pub segment_after : Placed → (bytes size : ℕ) → Placed
+segment_after it bytes size = segment_at (it.address + it.size) (it.offset + it.stored) bytes size
+
+-- The table's page, after the variables.
+abbrev pub table_after : Placed → Placed
+table_after it = record { address = it.address + it.size; size = 16384; offset = it.offset + it.stored; stored = 16384 }
+
+-- Where `__LINKEDIT` starts in the file, after the table.
+abbrev pub link_start : Placed → ℕ
+link_start table = table.offset + 16384
+
+-- Where the signature starts: after the fixups, in units of 16 bytes.
+abbrev pub signature_start : (table : Placed) (fixups : ℕ) → ℕ
+signature_start table fixups = rounded (link_start table + fixups) 16
+
+-- Where the file ends: after the signature's room, in units of 16 bytes.
+abbrev pub file_end : (table : Placed) (fixups name : ℕ) → ℕ
+file_end table fixups name =
+    signature_start table fixups + rounded (signature_bytes (signature_start table fixups) name) 16
+
+abbrev pub link_after : (table : Placed) (fixups name : ℕ) → Placed
+link_after table fixups name = record {
+  address = table.address + 16384;
+  size = pages (file_end table fixups name - link_start table);
+  offset = link_start table;
+  stored = file_end table fixups name - link_start table;
+}
+
+-- How many bytes each of the image's segments has, and how many in memory.
+pub record Sizes : Type 0 where
+  pub constants : ℕ
+  pub constants_size : ℕ
+  pub code : ℕ
+  pub code_size : ℕ
+  pub variables : ℕ
+  pub variables_size : ℕ
+
+abbrev pub sizes_of : (constants constants_size code code_size variables variables_size : ℕ) → Sizes
+sizes_of constants constants_size code code_size variables variables_size = record {
+  constants = constants;
+  constants_size = constants_size;
+  code = code;
+  code_size = code_size;
+  variables = variables;
+  variables_size = variables_size;
+}
+
+abbrev pub constants_place : Sizes → Placed
+constants_place s = segment_at 16384 16384 s.constants s.constants_size
+
+abbrev pub code_place : Sizes → Placed
+code_place s = segment_after (constants_place s) s.code s.code_size
+
+abbrev pub variables_place : Sizes → Placed
+variables_place s = segment_after (code_place s) s.variables s.variables_size
+
+abbrev pub table_place : Sizes → Placed
+table_place s = table_after (variables_place s)
+
+abbrev pub file_fixups : Sizes → (imports foreign : List (List ℕ)) → List ℕ
+file_fixups s imports foreign = fixups_of imports foreign (table_place s).address
+
+abbrev pub file_headers : Sizes → (entry : ℕ) (imports foreign : List (List ℕ)) (library : Option (List ℕ)) (name : ℕ)
+    (id : List ℕ) → List ℕ
+file_headers s entry imports foreign library name id =
+    headers_of (constants_place s) (code_place s) (variables_place s) (table_place s)
+      (link_after (table_place s) (length (file_fixups s imports foreign)) name)
+      (length (file_fixups s imports foreign))
+      (signature_start (table_place s) (length (file_fixups s imports foreign)))
+      (signature_bytes (signature_start (table_place s) (length (file_fixups s imports foreign))) name)
+      entry library id
+
+abbrev pub binds_of : (count : ℕ) → List ℕ
+binds_of count = wides (chain_words count 0 count)
+
+-- The whole file: the headers in their page, each segment in its pages, the table, the fixups, and then what is
+-- past where the signature starts, `tail`, which has the signature.
+abbrev pub file_of : Sizes → (constants code variables : List ℕ) (entry : ℕ) (imports foreign : List (List ℕ))
+    (library : Option (List ℕ)) (name : ℕ) (id tail : List ℕ) → List ℕ
+file_of s constants code variables entry imports foreign library name id tail =
+    file_headers s entry imports foreign library name id
+    ++ zeros (16384 - length (file_headers s entry imports foreign library name id))
+    ++ constants ++ zeros ((constants_place s).stored - length constants)
+    ++ code ++ zeros ((code_place s).stored - length code)
+    ++ variables ++ zeros ((variables_place s).stored - length variables)
+    ++ binds_of (length imports + length foreign)
+    ++ zeros (16384 - length (binds_of (length imports + length foreign)))
+    ++ file_fixups s imports foreign
+    ++ zeros (signature_start (table_place s) (length (file_fixups s imports foreign))
+        - (link_start (table_place s) + length (file_fixups s imports foreign)))
+    ++ tail

@@ -78,19 +78,33 @@ pub struct Image<'a> {
 
 /// Gives nothing if the table takes more than a page, or a size is more than a file can hold.
 #[total]
-pub fn write(image: &Image<'_>) -> Option<Vec<u8>> {
+pub fn write(image: &Image<'_>) -> Option<Vec<u8>>
+    ensures {
+        (file : List ℕ) → result ≡ Some file
+        → let s = specs.sizes_of (length image.now.constants.bytes.now) image.now.constants.size
+              (length image.now.code.bytes.now) image.now.code.size (length image.now.variables.bytes.now) image.now.variables.size in
+          let imports = specs.texts image.now.imports.now in
+          let foreign = specs.texts image.now.foreign.now in
+          (id tail : List ℕ) × (length id ≡ 16)
+          × (length tail
+            ≡ specs.file_end (specs.table_place s) (length (specs.file_fixups s imports foreign)) (length image.now.name.now)
+              - specs.signature_start (specs.table_place s) (length (specs.file_fixups s imports foreign)))
+          × (file
+            ≡ specs.file_of s image.now.constants.bytes.now image.now.code.bytes.now image.now.variables.bytes.now
+                image.now.entry imports foreign (specs.text_of image.now.library) (length image.now.name.now) id tail)
+    }
+{
     let all = image.imports.len().checked_add(image.foreign.len())?;
     if image.imports.is_empty() || all as u64 > PAGE / 8 || image.foreign.is_empty() != image.library.is_none() {
         return None;
     }
-    let parts = [&image.constants, &image.code, &image.variables];
-    let (constants, memory, stored) = place(parts[0], PAGE, PAGE)?;
-    let (code, memory, stored) = place(parts[1], memory, stored)?;
-    let (variables, memory, stored) = place(parts[2], memory, stored)?;
-    let placed = [constants, code, variables];
+    let (constants, memory, stored) = place(&image.constants, PAGE, PAGE)?;
+    let (code, memory, stored) = place(&image.code, memory, stored)?;
+    let (variables, memory, stored) = place(&image.variables, memory, stored)?;
     let table = Placed { address: memory, size: PAGE, offset: stored, stored: PAGE };
     let memory = memory.checked_add(PAGE)?;
-    let stored = usize::try_from(stored.checked_add(PAGE)?).ok()?;
+    // A `usize` has 64 bits on every target of this crate's.
+    let stored = stored.checked_add(PAGE)? as usize;
 
     let fixups = fixups(image.imports, image.foreign, table.address)?;
     let signature = round_up(stored.checked_add(fixups.len())?, 16)?;
@@ -100,14 +114,14 @@ pub fn write(image: &Image<'_>) -> Option<Vec<u8>> {
     let link = Placed { address: memory, size: in_pages(last)?, offset: stored as u64, stored: last };
 
     let mut file = Vec::new();
-    write_commands(&mut file, image, placed[0], placed[1], placed[2], table, link, fixups.len(), signature)?;
+    write_commands(&mut file, image, constants, code, variables, table, link, fixups.len(), signature)?;
     if file.len() as u64 > PAGE {
         return None;
     }
     fill(&mut file, PAGE as usize);
-    put_part(&mut file, parts[0].bytes, placed[0])?;
-    put_part(&mut file, parts[1].bytes, placed[1])?;
-    put_part(&mut file, parts[2].bytes, placed[2])?;
+    put_part(&mut file, image.constants.bytes, constants)?;
+    put_part(&mut file, image.code.bytes, code)?;
+    put_part(&mut file, image.variables.bytes, variables)?;
     file.extend_from_slice(&chain(all));
     fill(&mut file, stored);
     file.extend_from_slice(&fixups);
