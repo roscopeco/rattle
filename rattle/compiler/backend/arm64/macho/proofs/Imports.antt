@@ -28,7 +28,7 @@ add_imports-loop-import-preserved known =
             bytes, it.holds.0)
           (simp (append_assoc) refl) in
     let at : known.in_ok-at.field-0 ≡ length known.args.names.old + length (import_names (texts it.yielded)) =
-        known.narrow-at.ensures.value known.in_ok-at.field-0 known.in_ok-at.is
+        (known.narrow-at.ensures.value known.in_ok-at.field-0 known.in_ok-at.is).0
         ∙ known.len.ensures.value
         ∙ ap length it.holds.0
         ∙ length-append known.args.names.old (import_names (texts it.yielded)) in

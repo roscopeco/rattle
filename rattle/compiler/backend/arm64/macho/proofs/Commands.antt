@@ -3,7 +3,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Commands {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ◌+◌
+from Prim.Native.Nat use ◌+◌, ◌<◌, ◌^◌
 from Rattle.arm64_macho.crate.proofs use padded
 from Rattle.arm64_macho.specs use
     command_count, commands_of, headers_of, library_command, named, others_head, others_of, rounded, segments_of, signature_bytes,
@@ -11,7 +11,7 @@ from Rattle.arm64_macho.specs use
 from Rattle.goal_lemmas.specs.Bridge {𝓁} use appended
 from native.List use length
 from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from std.Logic use inl, inr
 use Rattle.arm64_macho.crate.needs as goal
 
@@ -26,9 +26,9 @@ write_commands-returns known _ =
             known.put.ensures.value, known.new-all.ensures.value)
           (simp (append_assoc) refl) in
     let link_offset : known.in_ok-link_offset.field-0 ≡ known.args.link.offset =
-        known.narrow_wide-link_offset.ensures.value known.in_ok-link_offset.field-0 known.in_ok-link_offset.is in
+        (known.narrow_wide-link_offset.ensures.value known.in_ok-link_offset.field-0 known.in_ok-link_offset.is).0 in
     let fixups_count : known.in_ok-narrow.field-0 ≡ known.args.fixups =
-        known.narrow.ensures.value known.in_ok-narrow.field-0 known.in_ok-narrow.is in
+        (known.narrow.ensures.value known.in_ok-narrow.field-0 known.in_ok-narrow.is).0 in
     let end : known.in_ok-end.field-0 ≡ length known.borrow-put-5.new + 72 =
         (rw known.in_ok-end.is at known.checked_add-end.ensures.value).1 ∙ ap (λ n. n + 72) known.len.ensures.value in
     let symbols : known.borrow-fill.new ≡ known.borrow-put-5.new ++ zeros 72 =
@@ -56,7 +56,7 @@ write_commands-returns known _ =
               let room : way.in_ok-room.field-0 ≡ rounded (length path.now + 1) 8 =
                   way.round_up-room.ensures.value way.in_ok-room.field-0 way.in_ok-room.is ∙ ap (λ n. rounded n 8) size in
               let command_size : way.in_ok-narrow-2.field-0 ≡ rounded (length path.now + 1) 8 + 24 =
-                  way.narrow-in-Some.ensures.value way.in_ok-narrow-2.field-0 way.in_ok-narrow-2.is
+                  (way.narrow-in-Some.ensures.value way.in_ok-narrow-2.field-0 way.in_ok-narrow-2.is).0
                   ∙ (rw way.in_ok-checked_add-3.is at way.checked_add-in-Some-2.ensures.value).1
                   ∙ ap (λ n. n + 24) room in
               (rw (way.in-Some.is, way.all-is, way.put_name-in-Some.ensures.value way.in_ok-put_name-4.is, way.as_bytes.ensures.same,
@@ -68,10 +68,10 @@ write_commands-returns known _ =
                rw (way.in-None.is, way.commands-is) refl)
         ] in
     let signature : known.in_ok-narrow-3.field-0 ≡ known.args.signature =
-        known.narrow-2.ensures.value known.in_ok-narrow-3.field-0 known.in_ok-narrow-3.is in
+        (known.narrow-2.ensures.value known.in_ok-narrow-3.field-0 known.in_ok-narrow-3.is).0 in
     let signature_size :
           known.in_ok-size.field-0 ≡ signature_bytes known.args.signature (length known.args.image.now.name.now) =
-        known.narrow-size.ensures.value known.in_ok-size.field-0 known.in_ok-size.is
+        (known.narrow-size.ensures.value known.in_ok-size.field-0 known.in_ok-size.is).0
         ∙ known.signature_size.ensures.value known.in_ok-signature_size.field-0 known.in_ok-signature_size.is in
     let id = known.uuid.result in
     let all :
@@ -84,8 +84,10 @@ write_commands-returns known _ =
             known.put-10.ensures.value, library.0, head)
           (simp (append_assoc) refl) in
     let size : known.in_ok-narrow-4.field-0 ≡ length known.borrow-put-11.new =
-        known.narrow-3.ensures.value known.in_ok-narrow-4.field-0 known.in_ok-narrow-4.is ∙ known.len-2.ensures.value in
+        (known.narrow-3.ensures.value known.in_ok-narrow-4.field-0 known.in_ok-narrow-4.is).0 ∙ known.len-2.ensures.value in
     (id, known.uuid.range-length,
      rw (appended known.extend_from_slice-2.ensures.value, known.deref.ensures.value, known.put-12.ensures.value,
          library.1, size, all)
-       (append_assoc known.args.out.old _ _))
+       (append_assoc known.args.out.old _ _),
+     (known.narrow_wide-link_offset.ensures.value known.in_ok-link_offset.field-0 known.in_ok-link_offset.is).1,
+     (known.narrow.ensures.value known.in_ok-narrow.field-0 known.in_ok-narrow.is).1)

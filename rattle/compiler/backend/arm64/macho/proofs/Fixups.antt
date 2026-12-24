@@ -43,11 +43,11 @@ fixups-returns known out found =
         ∙ ap (λ n. n + known.len-4.result) (known.len-3.ensures.value ∙ sym (texts-length known.args.imports.now))
         ∙ ap (λ n. length imports + n) (known.len-4.ensures.value ∙ sym (texts-length known.args.foreign.now)) in
     let header_first : known.in_ok-narrow.field-0 ≡ 88 =
-        known.narrow.ensures.value known.in_ok-narrow.field-0 known.in_ok-narrow.is ∙ first in
+        (known.narrow.ensures.value known.in_ok-narrow.field-0 known.in_ok-narrow.is).0 ∙ first in
     let header_names : known.in_ok-narrow-2.field-0 ≡ 88 + length (functions_of imports foreign) =
-        known.narrow-2.ensures.value known.in_ok-narrow-2.field-0 known.in_ok-narrow-2.is ∙ at_names in
+        (known.narrow-2.ensures.value known.in_ok-narrow-2.field-0 known.in_ok-narrow-2.is).0 ∙ at_names in
     let header_count : known.in_ok-count.field-0 ≡ length imports + length foreign =
-        known.narrow-count.ensures.value known.in_ok-count.field-0 known.in_ok-count.is ∙ count in
+        (known.narrow-count.ensures.value known.in_ok-count.field-0 known.in_ok-count.is).0 ∙ count in
     let body : known.borrow-extend_from_slice-3.new ≡ fixups_body imports foreign known.args.table =
         rw (appended known.extend_from_slice-3.ensures.value, known.deref-3.ensures.value, names,
             appended known.extend_from_slice-2.ensures.value, known.deref-2.ensures.value, functions,

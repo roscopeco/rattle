@@ -216,4 +216,6 @@ write-returns known file found =
      subst (λ it. it.stored ≤ it.size) constants c.4,
      subst (λ it. it.stored ≤ it.size) code k.4,
      subst (λ it. it.stored ≤ it.size) variables v.4,
-     end_fits, memory_fits)
+     end_fits, memory_fits,
+     subst (λ l. l.offset < 2 ^ 32) link_record wc.3,
+     subst (λ n. n < 2 ^ 32) fixups_size_2 wc.4)

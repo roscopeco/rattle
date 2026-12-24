@@ -102,6 +102,10 @@ pub fn write(image: &Image<'_>) -> Option<Vec<u8>>
               + (specs.link_after (specs.table_place s) (length (specs.file_fixups s imports foreign)) (length image.now.name.now)).address
               + (specs.link_after (specs.table_place s) (length (specs.file_fixups s imports foreign)) (length image.now.name.now)).size
             < 2 ^ 64)
+          -- and the headers hold __LINKEDIT's offset and the fixups' size in 32 bits.
+          × ((specs.link_after (specs.table_place s) (length (specs.file_fixups s imports foreign)) (length image.now.name.now)).offset
+            < 2 ^ 32)
+          × (length (specs.file_fixups s imports foreign) < 2 ^ 32)
     }
 {
     let all = image.imports.len().checked_add(image.foreign.len())?;
@@ -238,7 +242,7 @@ fn put_big(out: &mut Vec<u8>, numbers: &[u32])
 /// The same, of a number of 64 bits.
 #[total]
 fn narrow_wide(n: u64) -> Option<u32>
-    ensures { (m : ℕ) → result ≡ Some m → m ≡ n }
+    ensures { (m : ℕ) → result ≡ Some m → (m ≡ n) × (n < 2 ^ 32) }
 {
     u32::try_from(n).ok()
 }
@@ -246,7 +250,7 @@ fn narrow_wide(n: u64) -> Option<u32>
 /// A number that a header holds in 32 bits.
 #[total]
 fn narrow(n: usize) -> Option<u32>
-    ensures { (m : ℕ) → result ≡ Some m → m ≡ n }
+    ensures { (m : ℕ) → result ≡ Some m → (m ≡ n) × (n < 2 ^ 32) }
 {
     u32::try_from(n).ok()
 }
@@ -308,6 +312,7 @@ fn write_commands(
               ++ specs.headers_of constants code variables table link fixups signature
                 (specs.signature_bytes signature (length image.now.name.now)) image.now.entry
                 (specs.text_of image.now.library) id)
+          × (link.offset < 2 ^ 32) × (fixups < 2 ^ 32)
     }
 {
     let mut all = Vec::new();
