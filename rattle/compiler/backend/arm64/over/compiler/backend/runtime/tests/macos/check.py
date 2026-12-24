@@ -12,8 +12,11 @@ def const(name):
     body = re.search(rf"const {name}: &\[u32\] = &\[(.*?)\];", source, re.S)[1]
     return [int(w.replace("_", ""), 16) for w in re.findall(r"0x[0-9A-Fa-f_]+", re.sub(r"//[^\n]*", "", body))]
 W = {n: const(n) for n in "SAVE ARGUMENTS RESTORE IF_FAILED READ_ERROR SIGN_EXTEND NEGATE_STATUS ENTER AFTER_TWO AFTER_THREE ZERO_EXTEND LEAVE".split()}
-first = re.search(r"bytes_of\(&\[(0x[0-9A-F_]+), (0x[0-9A-F_]+), (0x[0-9A-F_]+) \+ slot \* 1024, (0x[0-9A-F_]+)\]\)", source)
-table_call = lambda slot: [int(first[1].replace("_", ""), 16), int(first[2].replace("_", ""), 16), int(first[3].replace("_", ""), 16) + slot * 1024, int(first[4].replace("_", ""), 16)]
+# `LoadAddress(R11)` of the table, as the assembler writes it, with its distance still 0, then the slot's load and the
+# call, whose words `call_slot` has.
+last = re.search(r"raw\(asm, &\[(0x[0-9A-F_]+) \+ slot \* 1024, (0x[0-9A-F_]+)\]\)", source)
+table_call = lambda slot: [0x1000_00B0, 0x9800_0071, 0x8B11_020B, 0x1400_0002, 0,
+                           int(last[1].replace("_", ""), 16) + slot * 1024, int(last[2].replace("_", ""), 16)]
 reads_error = lambda: W["IF_FAILED"] + table_call(0) + W["READ_ERROR"]
 text = " ".join(subprocess.run([antt, "nf", "--whole", "src/Calls.antt", "rows"], capture_output=True, text=True, check=True).stdout.split())
 rows = [(re.match(r'"(\w+)"', r)[1], re.search(r'symbol = "(\w+)"', r)[1], re.search(r"fixed = (?:none|some (\d+))", r)[1],
@@ -35,7 +38,7 @@ def ours_host(slot, kind):
     return W["SAVE"] + W["ARGUMENTS"] + table_call(slot) + answer + W["RESTORE"]
 
 # The same in assembly, as clang reads it.
-call = lambda n: f"adrp x16, table@PAGE\nadd x16, x16, table@PAGEOFF\nldr x16, [x16, #{8 * n}]\nblr x16\n"
+call = lambda n: f"adr x16, 3f\nldrsw x17, 2f\nadd x11, x16, x17\nb 3f\n2: .word 0\n3:\nldr x16, [x11, #{8 * n}]\nblr x16\n"
 error = "cmn x0, #1\nb.ne 1f\n" + call(0) + "ldrsw x0, [x0]\nneg x0, x0\n1:\n"
 def their_routine(slot, fixed, answer):
     text = "str x16, [sp, #-96]!\nstr x3, [sp, #32]\nstr x4, [sp, #40]\nstr x5, [sp, #48]\nstr x12, [sp, #56]\nstr x13, [sp, #64]\nstr x14, [sp, #72]\nstr x15, [sp, #80]\n"

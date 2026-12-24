@@ -7,7 +7,8 @@ from Prim.Native.String use String
 from RattleCallTable.Linux.External.Signature use Result, unsigned, wide
 from RattleLemmas.Text use codes
 from RattleMacos.Calls use Row, every_row
-from Rattle.assembler.specs.Assembler use Contains, Fragment, Nothing, ◌▹◌
+from Rattle.assembler.specs.Assembler use Contains, Fragment, Nothing, RefersToSymbol, ◌▹◌
+from Rattle.assembler.types use LoadAddress, R11
 from Rattle.assembler.specs.Encoding use code_bytes
 from Rattle.object.specs.Code use Code
 from Rattle.object.types use LocalsEnd, PageHigh, PageLow, symbol-Symbol as Symbols
@@ -28,17 +29,9 @@ abbrev pub Words : List ℕ → Fragment
 Words list = Contains (words list)
 
 -- `adrp x16, table; add x16, x16, table; ldr x16, [x16, #8 * slot]; blr x16`, where the table is at `LocalsEnd`.
-abbrev pub table_call : (slot : ℕ) → Code
-table_call slot = record {
-  bytes = code_bytes [ 0x9000_0010, 0x9100_0210, 0xF940_0210 + slot * 1024, 0xD63F_0200 ];
-  relocations = [
-    record { offset = 0; field = PageHigh 16; target = Symbols.Marker LocalsEnd },
-    record { offset = 4; field = PageLow 16; target = Symbols.Marker LocalsEnd }
-  ];
-}
-
+-- The table's address in R11, by the machine's `LoadAddress`; the slot's pointer in X16; and a call of it.
 abbrev pub CallsSlot : (slot : ℕ) → Fragment
-CallsSlot slot = Contains (table_call slot)
+CallsSlot slot = RefersToSymbol (LoadAddress R11) (Symbols.Marker LocalsEnd) ▹ Words [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
 
 abbrev pub save : List ℕ
 save = [
@@ -58,7 +51,7 @@ restore = [
 -- `cmn x0, #1` and `b.ne` past the rest; `__error`, in slot 0; `ldrsw x0, [x0]` and `neg x0, x0`.
 abbrev pub ReadsErrorIfFailed : Fragment
 ReadsErrorIfFailed =
-    Words [ 0xB100_041F, 0x5400_00E1 ] ▹ CallsSlot 0 ▹ Words [ 0xB980_0000, 0xCB00_03E0 ]
+    Words [ 0xB100_041F, 0x5400_0141 ] ▹ CallsSlot 0 ▹ Words [ 0xB980_0000, 0xCB00_03E0 ]
 
 abbrev pub Answers : Kind → Fragment
 Answers Wide = ReadsErrorIfFailed

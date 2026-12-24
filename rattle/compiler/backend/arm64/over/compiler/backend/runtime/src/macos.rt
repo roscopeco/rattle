@@ -22,6 +22,8 @@ ghost { use Rattle.runtime.specs.Macos as spec };
 mod calls;
 
 use assembler::Assembler;
+use assembler::Register::R11;
+use assembler::RelativeOp::LoadAddress;
 use object::{Code, Field, Marker, Relocation, Symbol};
 
 pub use calls::{CALLS, IMPORTS};
@@ -153,8 +155,8 @@ const RESTORE: &[u32] = &[
     0xF848_07E2, // ldr x2, [sp], #128
 ];
 
-/// `cmn x0, #1`, then `b.ne` past the six words that read `errno`.
-const IF_FAILED: &[u32] = &[0xB100_041F, 0x5400_00E1];
+/// `cmn x0, #1`, then `b.ne` past the nine words that read `errno`.
+const IF_FAILED: &[u32] = &[0xB100_041F, 0x5400_0141];
 
 /// `ldrsw x0, [x0]; neg x0, x0`
 const READ_ERROR: &[u32] = &[0xB980_0000, 0xCB00_03E0];
@@ -168,7 +170,7 @@ const NEGATE_STATUS: &[u32] = &[0x9340_7C00, 0xCB00_03E0];
 /// Calls one of the runtime's functions.
 pub fn call(asm: &mut Assembler, host: Host)
     ensures appends { Appends asm.old asm.new (spec.CallsHost host) }
-    ensures settles { SettlesWithin asm.old asm.new 256 }
+    ensures settles { SettlesWithin asm.old asm.new 320 }
 {
     let (slot, kind) = slot_of(host);
     raw(asm, SAVE);
@@ -180,7 +182,7 @@ pub fn call(asm: &mut Assembler, host: Host)
 
 fn answer(asm: &mut Assembler, kind: Kind)
     ensures appends { Appends asm.old asm.new (spec.Answers kind) }
-    ensures settles { SettlesWithin asm.old asm.new 64 }
+    ensures settles { SettlesWithin asm.old asm.new 88 }
 {
     match kind {
         Kind::Wide => read_error_if_failed(asm),
@@ -196,26 +198,22 @@ fn answer(asm: &mut Assembler, kind: Kind)
 /// Turns -1 into minus the error number.
 fn read_error_if_failed(asm: &mut Assembler)
     ensures appends { Appends asm.old asm.new spec.ReadsErrorIfFailed }
-    ensures settles { SettlesWithin asm.old asm.new 32 }
+    ensures settles { SettlesWithin asm.old asm.new 84 }
 {
     raw(asm, IF_FAILED);
     call_slot(asm, ERROR_SLOT);
     raw(asm, READ_ERROR);
 }
 
-/// `adrp x16, table; add x16, x16, table; ldr x16, [x16, #8 * slot]; blr x16`
+/// The table's address in R11 by the machine's own `LoadAddress`, then `ldr x16, [x11, #8 * slot]; blr x16`. R11 is
+/// one that a call may change, and `LoadAddress` is the machine's, which `adrp` isn't.
 fn call_slot(asm: &mut Assembler, slot: u32)
     requires { slot < 4096 }
     ensures appends { Appends asm.old asm.new (spec.CallsSlot slot) }
-    ensures settles { SettlesWithin asm.old asm.new 16 }
+    ensures settles { SettlesWithin asm.old asm.new 68 }
 {
-    let bytes = bytes_of(&[0x9000_0010, 0x9100_0210, 0xF940_0210 + slot * 1024, 0xD63F_0200]);
-    let table = Symbol::Marker(Marker::LocalsEnd);
-    let relocations = vec![
-        Relocation::new(0, Field::PageHigh(16), table),
-        Relocation::new(4, Field::PageLow(16), table),
-    ];
-    asm.append(&Code::new(bytes, relocations));
+    asm.refer(LoadAddress(R11), Symbol::Marker(Marker::LocalsEnd));
+    raw(asm, &[0xF940_0170 + slot * 1024, 0xD63F_0200]);
 }
 
 /// Appends words that the runtime's code can't say in its own instructions.
@@ -320,7 +318,7 @@ fn after_fixed(asm: &mut Assembler, fixed: u32)
 
 fn foreign_answer(asm: &mut Assembler, answer: Answer)
     ensures appends { Appends asm.old asm.new (spec.ForeignAnswer answer) }
-    ensures settles { SettlesWithin asm.old asm.new 64 }
+    ensures settles { SettlesWithin asm.old asm.new 88 }
 {
     match answer {
         Answer::Long => read_error_if_failed(asm),

@@ -56,23 +56,6 @@ macos-raw-returns-clause-settles known =
       at known.append.ensures.size in
     (known.append.ensures.labels, omega only (grows))
 
-pub macos-call_slot-new-requires : goal.macos-call_slot-new-requires-goal
-macos-call_slot-new-requires known =
-    rw (known.vec!from_array-relocations.ensures.value, known.bytes_of-bytes.ensures.value, length-words) (
-      let inside = λ (r : relocation-Relocation-Value symbol-Symbol-Value). r.offset + width r.field ≤ 16 in
-      All-cons inside known.vec!new.result [ known.vec!new-2.result ] (rw known.vec!new.ensures.value omega)
-        (All-cons inside known.vec!new-2.result [] (rw known.vec!new-2.ensures.value omega) (All-nil inside)))
-
-pub macos-call_slot-append-requires : goal.macos-call_slot-append-requires-goal
-macos-call_slot-append-requires known =
-    rw (known.new.ensures.value, known.bytes_of-bytes.ensures.value) (length-code_bytes _)
-
-pub macos-call_slot-returns-clause-settles : goal.macos-call_slot-returns-clause-settles-goal
-macos-call_slot-returns-clause-settles known =
-    let grows = rw (known.new.ensures.value, known.bytes_of-bytes.ensures.value, length-words)
-      at known.append.ensures.size in
-    (known.append.ensures.labels, omega only (grows))
-
 pub macos-routine-returns : goal.macos-routine-returns-goal
 macos-routine-returns known =
     known.finish_short.ensures.meets (ForeignCode known.args.slot known.args.fixed known.args.answer) (
