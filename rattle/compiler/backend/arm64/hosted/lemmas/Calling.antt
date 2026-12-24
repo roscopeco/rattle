@@ -13,7 +13,11 @@ from Arm64.Richer use Place, Richer, Transfer
 from Arm64.State use Registers
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from std.Bool use Bool, false, true
-from native.Bool use eqb
+from native.Bool use eqb, eqb-eq-false_iff
+from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
+from Rattle.assembler.specs.Machine use Core
+from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
+from Rattle.assembler.specs.Encoding use number
 from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, first_step, on, word_at
 from Rattle.assembler.specs.Follows use AllPass, Allows, Runs
@@ -378,3 +382,18 @@ save-outside now a deep high apart =
     ∙ byte-other (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 8) 3)) (left (Instr.str Size.bits64 Index.pre 2 31 384) now)) 16 4 a (omega (deep, high, apart))
     ∙ byte-other (left (Instr.str Size.bits64 Index.pre 2 31 384) now) 8 3 a (omega (deep, high, apart))
     ∙ first-other now a (omega (deep, high, apart))
+
+-- The save, in the machine's terms: the same core, but for memory, 64 bytes on.
+pub save-stands : {core : Core} {start : ℕ} (now : Cpu Registers) → Stands no_hole core start now → start + 64 < 2 ^ 47
+    → Stands no_hole (record core { bytes = (after_save now).bytes }) (start + 64) (after_save now)
+save-stands {core} {start} now stands low = record {
+  is_at = omega (stands.is_at, low);
+  register = λ r _.
+      let ours = number-lt r in
+      ap (λ v. v % 2 ^ 64) (save-x now (number r) ((eqb-eq-false_iff _ _).1 (omega ours)) ((eqb-eq-false_iff _ _).1 (omega ours)))
+      ∙ stands.register r ((eqb-eq-false_iff _ _).1 (omega ours));
+  xmm = stands.xmm;
+  wide = stands.wide;
+  flags = stands.flags;
+  bytes = refl;
+}
