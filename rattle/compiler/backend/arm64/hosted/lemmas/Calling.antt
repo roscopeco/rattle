@@ -3,7 +3,7 @@
 
 -- The runtime's calls of libSystem on the chip: the words before the call and after it.
 
-from Arm64.Decode use Index, Instr, Logic, Size, decode
+from Arm64.Decode use Index, Instr, Logic, Size, Sum, decode
 from Arm64.Execute use logic_result
 from native.Bits use zero-bit_or
 from Rattle.arm64_theory.specs.Lemmas.Registers use sets
@@ -12,10 +12,13 @@ from Rattle.assembler.specs.Loaded use displace
 from Rattle.assembler.specs.Encoding use words_of
 from Rattle.assembler.specs.Follows use HasImage, ReadsImage, Shows
 from Rattle.arm64_theory.specs.Lemmas.Registers use Site
-from Rattle.arm64_theory.specs.Lemmas.Control use does_load_address
+from Rattle.arm64_theory.specs.Lemmas.Control use does_load_address, may_read_word, reads_word
+from Rattle.assembler.specs.Loaded use sign_extend
+from std.Path use subst⁻¹
 from Rattle.arm64_theory.specs.Lemmas.Steps use on
-from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
-from Rattle.assembler.types use R10, R11, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rsi, Rsp
+from Rattle.assembler.specs.Instructions use Instruction, Register, RelativeOp
+from Rattle.assembler.types use R10, R11, R12, R13, R14, R15, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Rsi, Rsp
+from RattleLanguage.Bytes use range
 from Arm64.Execute use Access, access_of, execute, is_predictable, load, signed, wrap
 from Arm64.State use base, reg
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load-stored8, richer-load-outside, richer-load-stored8
@@ -415,13 +418,16 @@ save-stands {core} {start} now stands low = record {
 abbrev pub argument_words : List ℕ
 argument_words = [ 0xAA07_03E0, 0xAA06_03E1, 0xAA0A_03E3, 0xAA08_03E4, 0xAA09_03E5 ]
 
+abbrev pub after_arguments : Cpu Registers → Cpu Registers
+after_arguments now = (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now)))))
+
 -- Apple's arguments: `rdi`, `rsi`, `r10`, `r8` and `r9` to X0, X1, X3, X4 and X5.
 abbrev pub with_arguments : Core → Core
 with_arguments core = (set_register Rbp (core.register R9) (set_register Rsp (core.register R8) (set_register Rbx (core.register R10) (set_register Rcx (core.register Rsi) (set_register Rax (core.register Rdi) core)))))
 
 pub arguments-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core} (pc : ℕ)
     (now : Cpu Registers) → HasWords image pc argument_words → Stands no_hole core pc now → pc % 4 ≡ 0 → pc + 20 < 2 ^ 47
-    → ((after : Cpu Registers) → Stands no_hole (with_arguments core) (pc + 20) after → Then after)
+    → (Stands no_hole (with_arguments core) (pc + 20) (after_arguments now) → Then (after_arguments now))
     → Runs arm64_chip image (plain readable writable) Then now
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
 arguments-runs {image} {readable} {writable} {Then} {core} pc now words stands aligned low done =
@@ -451,7 +457,7 @@ arguments-runs {image} {readable} {writable} {Then} {core} pc now words stands a
       (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now)) (Instr.logic Logic.orr 3 31 10) (word_at s1.is_at w2.0) (omega (s1.is_at, aligned)) refl refl tt
       (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now))) (Instr.logic Logic.orr 4 31 8) (word_at s2.is_at w3.0) (omega (s2.is_at, aligned)) refl refl tt
       (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now)))) (Instr.logic Logic.orr 5 31 9) (word_at s3.is_at w4.0) (omega (s3.is_at, aligned)) refl refl tt
-      (Runs.arrives {now = (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now)))))} (done (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now))))) (subst (λ a. Stands no_hole (with_arguments core) a (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now)))))) twenty s4)))))))
+      (Runs.arrives {now = (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now)))))} (done (subst (λ a. Stands no_hole (with_arguments core) a (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 3 31 10) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) now)))))) twenty s4)))))))
 
 -- The chip's runs one after another: from where the first arrives, the second.
 pub chip-then : {image : Image} {rights : Rights} {P Q : Cpu Registers → Type 0} {now : Cpu Registers}
@@ -576,6 +582,86 @@ split_words {image} (word ∷ first) {address} {rest} (then it words) =
     let (some_words, others) = split_words first words in
     (then it some_words, subst (λ at. HasWords image at rest) (omega only) others)
 
+-- ## `LoadAddress`, step by step, so that what it leaves is known exactly: SP among it
+
+sign-same : (n : ℕ) → signed 32 n ≡ sign_extend 32 n
+unfolding sign_extend
+sign-same n = grind_qf only
+
+abbrev pub after_load_address : Cpu Registers → Cpu Registers
+after_load_address now = (left (Instr.branch 2) (left (Instr.sum Sum.add 11 16 17) (left (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now))))
+
+pub load-address-exact : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core}
+    (distance pc : ℕ) (now : Cpu Registers)
+    → HasWords image pc (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance))
+    → ReadsImage image (plain readable writable)
+    → Stands no_hole core pc now → pc % 4 ≡ 0 → pc + 20 < 2 ^ 47
+    → Then (after_load_address now)
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+load-address-exact {image} {readable} {writable} {Then} {core} distance pc now words reads stands aligned low done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let w2 = split w1.1 in
+    let w3 = split w2.1 in
+    let w4 = split w3.1 in
+    let at = stands.is_at in
+    let place : wrap (wrap (now.registers.pc + 4) + signed 21 (4 * 3)) ≡ pc + 16 = grind_qf only (at, low) in
+    let fine : Allows (plain readable writable) (wanted (access_of (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now).registers)) =
+        subst⁻¹ (λ a. Allows (plain readable writable) (some (RattleFunction.Processor.Access.reads (range a 4)))) place
+          (may_read_word readable writable reads (omega low) (word_at (omega (at, low)) w4.0)) in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.adr 16 20) (word_at at w0.0) (omega (at, aligned)) refl refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.adr 16 20) now) (Instr.ldrsw_literal 17 3) (word_at (omega (at, low)) w1.0) (omega (at, aligned, low)) refl refl fine
+        (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now)) (Instr.sum Sum.add 11 16 17) (word_at (omega (at, low)) w2.0) (omega (at, aligned, low)) refl refl tt
+          (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.sum Sum.add 11 16 17) (left (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now))) (Instr.branch 2) (word_at (omega (at, low)) w3.0) (omega (at, aligned, low)) refl refl tt
+            (Runs.arrives done))))
+
+-- Where it arrives: the core with R11 the address named, 20 bytes on; and SP, memory and all else as they were.
+pub load-address-stands : {image : Image} {core : Core} (distance pc : ℕ) (now : Cpu Registers)
+    → HasWords image pc (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance))
+    → HasImage image core.bytes
+    → Stands no_hole core pc now → pc + 20 < 2 ^ 47
+    → Stands no_hole (set_register R11 (displace (pc + 20) distance) core) (pc + 20) (after_load_address now)
+load-address-stands {image} {core} distance pc now words has stands low =
+    let at = stands.is_at in
+    let w4 = split (split (split (split (split words).1).1).1).1 in
+    let place : wrap (wrap (now.registers.pc + 4) + signed 21 (4 * 3)) ≡ pc + 16 = grind_qf only (at, low) in
+    let word : load 4 (wrap (wrap (now.registers.pc + 4) + signed 21 (4 * 3))) now.bytes ≡ distance =
+        rw (place, stands.bytes) (reads_word core.bytes has (word_at (omega (at, low)) w4.0)) in
+    let base : wrap (now.registers.pc + signed 21 20) % 2 ^ 64 ≡ pc + 20 = grind_qf only (at, low) in
+    let r11 : (after_load_address now).registers.x 11 % 2 ^ 64 ≡ displace (pc + 20) distance =
+        rw (base, word, sign-same distance) (omega only) in
+    let regs : (r : Register) → (after_load_address now).registers.x (number r) % 2 ^ 64
+        ≡ (set_register R11 (displace (pc + 20) distance) core).register r = elim [
+        | Rax ↦ stands.register Rax refl
+        | Rcx ↦ stands.register Rcx refl
+        | Rdx ↦ stands.register Rdx refl
+        | Rbx ↦ stands.register Rbx refl
+        | Rsp ↦ stands.register Rsp refl
+        | Rbp ↦ stands.register Rbp refl
+        | Rsi ↦ stands.register Rsi refl
+        | Rdi ↦ stands.register Rdi refl
+        | R8 ↦ stands.register R8 refl
+        | R9 ↦ stands.register R9 refl
+        | R10 ↦ stands.register R10 refl
+        | R11 ↦ r11
+        | R12 ↦ stands.register R12 refl
+        | R13 ↦ stands.register R13 refl
+        | R14 ↦ stands.register R14 refl
+        | R15 ↦ stands.register R15 refl
+      ] in
+    record {
+      is_at = omega (at, low);
+      register = λ r _. regs r;
+      xmm = stands.xmm;
+      wide = stands.wide;
+      flags = stands.flags;
+      bytes = stands.bytes;
+    }
+
+pub load-address-sp : (now : Cpu Registers) → (after_load_address now).registers.sp ≡ now.registers.sp
+load-address-sp now = refl
+
 -- ## A request: the save, the arguments, the table's address, and the call
 
 abbrev pub request_words : (distance slot : ℕ) → List ℕ
@@ -587,6 +673,10 @@ request_words distance slot =
 abbrev pub calling_core : (core : Core) (now : Cpu Registers) (table : ℕ) → Core
 calling_core core now table = set_register R11 table (with_arguments (record core { bytes = (after_save now).bytes }))
 
+-- Where the slot's load starts: after the save, the moves and `LoadAddress`.
+abbrev pub before_slot : Cpu Registers → Cpu Registers
+before_slot now = after_load_address (after_arguments (after_save now))
+
 pub request-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core}
     (distance slot start : ℕ) (now : Cpu Registers)
     → IsSlotLoad slot
@@ -597,8 +687,8 @@ pub request-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cp
     → HasImage image (after_save now).bytes → ReadsImage image (plain readable writable)
     → Allows (plain readable writable)
         (wanted (some (Access.reads ((displace (start + 104) distance + 8 * slot) % 2 ^ 64) 8)))
-    → ((mid : Cpu Registers) → Stands no_hole (calling_core core now (displace (start + 104) distance)) (start + 104) mid
-        → Then (after_slot_call slot mid))
+    → (Stands no_hole (calling_core core now (displace (start + 104) distance)) (start + 104) (before_slot now)
+        → Then (after_slot_call slot (before_slot now)))
     → Runs arm64_chip image (plain readable writable) Then now
 request-runs {image} {readable} {writable} {Then} {core} distance slot start now decodes words stands aligned low deep high
     room has reads allowed done =
@@ -607,25 +697,23 @@ request-runs {image} {readable} {writable} {Then} {core} distance slot start now
     let (loading, calling) = split_words (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance)) rest1 in
     let saved = save-stands now stands (omega low) in
     let R = Runs arm64_chip image (plain readable writable) Then in
-    let calls : (mid : Cpu Registers)
-        → Stands no_hole (calling_core core now (displace (start + 84 + 20) distance)) (start + 84 + 20) mid → R mid =
-      λ mid stands2.
-        let there : Stands no_hole (calling_core core now (displace (start + 104) distance)) (start + 104) mid =
-          subst (λ a. Stands no_hole (calling_core core now (displace a distance)) a mid) (omega only) stands2 in
-        slot-call-runs slot (start + 104) mid decodes
-          (subst (λ a. HasWords image a [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]) (omega only) calling) there
-          (omega aligned) (omega low) allowed (done mid there) in
-    let loads : (moved : Cpu Registers)
-        → Stands no_hole (with_arguments (record core { bytes = (after_save now).bytes })) (start + 64 + 20) moved
-        → R moved =
-      λ moved stands1. chip-then
-        (load-address-runs {Then = R} distance (start + 84) moved
-          (subst (λ a. HasWords image a (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance))) (omega only) loading)
-          has reads
-          (subst (λ a. Stands no_hole (with_arguments (record core { bytes = (after_save now).bytes })) a moved) (omega only) stands1)
-          (omega aligned) (omega low)
-          calls)
-        (λ _ inner. inner) in
+    let at_load : HasWords image (start + 84) (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance)) =
+        subst (λ a. HasWords image a (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance))) (omega only) loading in
+    let loads : Stands no_hole (with_arguments (record core { bytes = (after_save now).bytes })) (start + 64 + 20)
+        (after_arguments (after_save now)) → R (after_arguments (after_save now)) =
+      λ stands1.
+        let moved = subst (λ a. Stands no_hole (with_arguments (record core { bytes = (after_save now).bytes })) a
+          (after_arguments (after_save now))) (omega only) stands1 in
+        let there0 = load-address-stands distance (start + 84) (after_arguments (after_save now)) at_load has moved (omega low) in
+        let there : Stands no_hole (calling_core core now (displace (start + 104) distance)) (start + 104) (before_slot now) =
+            subst (λ a. Stands no_hole (calling_core core now (displace a distance)) a (before_slot now)) (omega only) there0 in
+        chip-then
+          (load-address-exact {Then = R} distance (start + 84) (after_arguments (after_save now)) at_load reads moved
+            (omega aligned) (omega low)
+            (slot-call-runs slot (start + 104) (before_slot now) decodes
+              (subst (λ a. HasWords image a [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]) (omega only) calling) there
+              (omega aligned) (omega low) allowed (done there)))
+          (λ _ inner. inner) in
     let moves : R (after_save now) = chip-then
         (arguments-runs {Then = R} (start + 64) (after_save now)
           (subst (λ a. HasWords image a argument_words) (omega only) moving) saved (omega aligned) (omega low) loads)
@@ -834,3 +922,12 @@ pub restored-flags : (now : Cpu Registers)
       × ((after_restore now).registers.c ≡ eqb (slot_word now 112 % 2 ^ 64 / 2 ^ 29 % 2) 1)
       × ((after_restore now).registers.v ≡ eqb (slot_word now 112 % 2 ^ 64 / 2 ^ 28 % 2) 1)
 restored-flags now = (refl, refl, refl, refl)
+
+-- Where the request arrives: SP where the save left it, and X30 the address after the call.
+pub request-sp : (slot : ℕ) (now : Cpu Registers)
+    → (after_slot_call slot (before_slot now)).registers.sp ≡ (after_save now).registers.sp
+request-sp slot now = refl
+
+pub request-x30 : (slot start : ℕ) (now : Cpu Registers) → now.registers.pc ≡ start → start + 112 < 2 ^ 47
+    → (after_slot_call slot (before_slot now)).registers.x 30 % 2 ^ 64 ≡ start + 112
+request-x30 slot start now at low = omega (at, low)
