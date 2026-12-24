@@ -161,19 +161,29 @@ abbrev pub is_error : Own → Bool
 is_error Own.error_address = true
 is_error _ = false
 
+-- The same, as `ReturnsFrom` says it.
+pub stored-error-outside : (errno_at : ℕ) (error : Option ℕ) (bytes : Bytes) (a : ℕ)
+    → (a < errno_at) ⊎ (errno_at + 4 ≤ a)
+    → (elim error as (λ _. Bytes) [ some e ↦ stored 4 errno_at e bytes | none ↦ bytes ]) a ≡ bytes a
+stored-error-outside errno_at (some e) bytes a apart = stored-outside 4 errno_at e bytes a apart
+stored-error-outside errno_at none bytes a _ = refl
+
 -- After a function of the runtime's own returns, with memory as it was but in its frame, the process agrees.
-pub returns-agrees : {image : Image} {rights : Rights} {p g : Process} {x0 : ℕ}
+pub returns-agrees : {image : Image} {rights : Rights} {p g : Process} {x0 : ℕ} {error : Option ℕ}
     → Agrees image rights p
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
-    → ReturnsFrom p p.bytes x0 none g
+    → ReturnsFrom p p.bytes x0 error g
     → g ≡ record p { registers = g.registers; bytes = g.bytes; activity = running }
     → Agrees image rights g
-returns-agrees {image} {rights} {p} {g} agrees room returned same =
+returns-agrees {image} {rights} {p} {g} {error = error} agrees room returned same =
     let (_, _, outside, _, bytes) = returned in
     let there : Agrees image rights (record p { registers = g.registers; bytes = g.bytes; activity = running }) = record {
       is_running = refl;
       holds_bytes = bytes;
-      code = λ a x holds. ap (λ b. b % 256) (outside a (image-outside-frame a x agrees room holds)) ∙ agrees.code a x holds;
+      code = λ a x holds.
+          ap (λ b. b % 256) (outside a (image-outside-frame a x agrees room holds)
+            ∙ stored-error-outside p.errno_at error p.bytes a (agrees.fixed a x holds).2)
+          ∙ agrees.code a x holds;
       fetch = agrees.fetch;
       reads = agrees.reads;
       writes = agrees.writes;
@@ -218,7 +228,7 @@ error-call {image} {rights} {P} e agrees bound room small rest =
     let returned0 : ReturnsFrom e e.bytes e.errno_at none after0 = (keeps, omega small, λ a _. refl, refl, agrees.holds_bytes) in
     own-call Own.error_address agrees.is_running bound room (λ is. false≢true (sym (ap is_error is)))
       (after0, OwnStep.gives_errno returned0 refl)
-      (λ g step. let (returned, same) = error-returns step in rest g (returns-agrees agrees room returned same) returned same)
+      (λ g step. let (returned, same) = error-returns step in rest g (returns-agrees {error = none} agrees room returned same) returned same)
 
 -- ## `Wide`'s answer: `cmn x0, #1; b.ne` past the nine words that read `errno`
 

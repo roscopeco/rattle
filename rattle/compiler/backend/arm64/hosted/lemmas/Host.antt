@@ -25,7 +25,9 @@ from Rattle.arm64_hosted.specs.Lemmas.Steps use errno-read
 from Rattle.assembler.specs.Encoding use words_of
 from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
 from Rattle.assembler.types use R11
-from Arm64Process.Process use Own
+from Arm64Process.Process use Own, OwnStep, ReturnsFrom
+from Rattle.arm64_hosted.specs.Lemmas.Answer use returns-agrees, stored-error-outside
+from Rattle.arm64_hosted.specs.Lemmas.Steps use own-call
 from Arm64.Richer use Place, Richer, Transfer
 from native.Bool use eqb
 from std.Bool use false≢true
@@ -55,7 +57,7 @@ from native.Bool use ltb, ltb-eq-false_iff
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use some
+from std.Option use Option, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- Where the request arrives, as a process.
@@ -416,3 +418,36 @@ row-callee {image} {readable} {writable} symbol r it start S q agrees active bou
         ProcRuns.arrives (inl (agrees_a, answers.keeps.returns_to ∙ x30, answers.keeps.stack ∙ sp, kept,
           (reply, registers, bytes, refl, may, answers))))
       (λ ignores. ProcRuns.arrives (inr (ignores, refl)))
+
+-- ## The callee: one of the runtime's own functions, that returns as `ReturnsFrom` says or ends
+
+abbrev pub OwnReturns : Process → Process → Type 0
+OwnReturns q a =
+    (x0 : ℕ) × (error : Option ℕ) × ReturnsFrom q q.bytes x0 error a
+    × (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+
+pub own-callee : {image : Image} {readable writable : ℕ → Bool} (Ends : Process → Type 0) (which : Own)
+    (start S : ℕ) (q : Process)
+    → Agrees image (plain readable writable) q
+    → q.bound q.registers.pc ≡ some (Callee.own which)
+    → Writable q.pages (record { start = q.registers.sp % 2 ^ 64 - q.frame_room; size = q.frame_room })
+    → (which ≡ Own.write → ⊥)
+    -- The model describes a step, and each step that it describes returns or ends.
+    → (after : Process) × OwnStep q which after
+    → ((a : Process) → OwnStep q which a → OwnReturns q a ⊎ Ends a)
+    → q.registers.x 30 % 2 ^ 64 ≡ start + 112 → q.registers.sp % 2 ^ 64 ≡ S
+    → ((c : ℕ) → S ≤ c → c < S + 128 → writable c ≡ true)
+    → ProcRuns (λ a. Returns image readable writable start S q (OwnReturns q) a ⊎ Ends a) q
+own-callee {image} {readable} {writable} Ends which start S q agrees bound frame not_write some_step classify x30 sp room =
+    own-call which agrees.is_running bound frame not_write some_step (λ a step. elim (classify a step) [
+      | inl back ↦
+          let (x0, error, returned, same) = back in
+          let (keeps, _, outside, _, _) = returned in
+          let kept : (c : ℕ) → S ≤ c → c < S + 128 → a.bytes c ≡ q.bytes c = λ c above below.
+              let out : in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false =
+                  rw ((ltb-eq-false_iff _ _).1 (omega (sp, above))) refl in
+              outside c out ∙ stored-error-outside q.errno_at error q.bytes c (agrees.errno_apart c (room c above below)) in
+          ProcRuns.arrives (inl (returns-agrees agrees frame returned same, keeps.returns_to ∙ x30, keeps.stack ∙ sp, kept,
+            (x0, error, returned, same)))
+      | inr ends ↦ ProcRuns.arrives (inr ends)
+    ])
