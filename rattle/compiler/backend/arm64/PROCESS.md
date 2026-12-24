@@ -158,17 +158,20 @@ modules are the assembler's `Machine`, `Follows`, `Loaded` and `Assembler`. 24 o
 x86 chip that follows the machine (`assembler_theory`'s `Chip`), Linux's `execve` and ELF loading, and Linux's
 settings, clock and call operands.
 
-So the plan is to share the routines' proofs and redo what faces the system, not to prove the runtime again:
+But the runtime for macOS (`over/compiler/backend/runtime`) isn't Linux's with other calls. Its routines are its
+own: each request is `macos::call`, a few raw A64 words (save, the arguments, `blr` through the table's slot, the
+answer, restore) that aren't the machine's instructions, and some of Linux's work, such as advice on huge pages, is
+gone. `runtime_theory`'s `IsLinux` is parametric in the chip and the kernel, but its routines' proofs are about
+Linux's routines. So:
 
-1. Split `runtime_theory` as `codegen` was split for `linked`: what is about the machine, in a crate that names no
-   system and no processor, and what is about Linux, which x86 keeps. The split is checked by x86's proofs staying
-   at 209 of 209.
-2. On arm64, the machine is followed by A64 (`arm64_theory`), not the x86 chip.
-3. A host call on macOS is `call`'s words: save, the arguments, `blr` through the table's slot, the answer, and
-   restore. Its meaning is `process/src/Calls.antt`'s call of the slot's row, which is trusted, as Linux's `syscall`
-   is upstream.
-4. The start: the routines that run before `main`, from what `Starts` gives, to `Started`, as Linux's start code
-   is shown to give it from `execve`'s state.
+1. **A request.** A lemma that `call`'s words, run by the A64 model in a process of `process/src`, are the call of
+   the slot's row (`Calls.antt`), with the arguments from the registers that the runtime's convention names, and
+   leave the answer and the registers as `call`'s contract says. Every routine's proof uses it at each request.
+2. **The routines.** Each of macOS's routines, from its words, over the machine where it is the machine's
+   instructions (the encoder's A64 is proved to follow them) and with 1 at each request, does what the theorem about
+   a process needs. `runtime_theory`'s lemmas about memory and the machine that name no system are shared, after
+   they are split out of it, which x86's 209 of 209 checks.
+3. **The start.** The routines that run before `main`, from what `Starts` gives, to `Started`.
 
 Then the join (3e) puts `mac-image`, `elf-entry` and these together into `IsCompiledFrom` for macOS.
 
