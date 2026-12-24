@@ -8,7 +8,14 @@ from Arm64.Execute use logic_result
 from native.Bits use zero-bit_or
 from Rattle.arm64_theory.specs.Lemmas.Registers use sets
 from Rattle.assembler.specs.Machine use set_register
-from Rattle.assembler.types use R10, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rsi, Rsp
+from Rattle.assembler.specs.Loaded use displace
+from Rattle.assembler.specs.Encoding use words_of
+from Rattle.assembler.specs.Follows use HasImage, ReadsImage, Shows
+from Rattle.arm64_theory.specs.Lemmas.Registers use Site
+from Rattle.arm64_theory.specs.Lemmas.Control use does_load_address
+from Rattle.arm64_theory.specs.Lemmas.Steps use on
+from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
+from Rattle.assembler.types use R10, R11, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rsi, Rsp
 from Arm64.Execute use access_of, execute, is_predictable, load, signed, wrap
 from Arm64.State use base, reg
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load-stored8, richer-load-outside, richer-load-stored8
@@ -451,3 +458,36 @@ pub chip-then : {image : Image} {rights : Rights} {P Q : Cpu Registers → Type 
     → Runs arm64_chip image rights Q now
 chip-then (Runs.arrives here) more = more _ here
 chip-then (Runs.advances may after) more = Runs.advances may (λ next step. chip-then (after next step) more)
+
+-- What an instruction leaves, as where the chip stands.
+pub shows-stands : {s : Core} {pc : ℕ} {after : Cpu Registers}
+    → Shows arm64_chip after.registers pc s → after.bytes ≡ s.bytes → Stands no_hole s pc after
+shows-stands shows same = record {
+  is_at = shows.is_at;
+  register = λ r _. ap (λ f. f r) shows.register;
+  xmm = λ x. ap (λ f. f x) shows.xmm;
+  wide = shows.wide;
+  flags = shows.flags;
+  bytes = same;
+}
+
+-- `LoadAddress`: R11 holds the address it names, 20 bytes on.
+pub load-address-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core}
+    (distance pc : ℕ) (now : Cpu Registers)
+    → HasWords image pc (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance))
+    → HasImage image core.bytes → ReadsImage image (plain readable writable)
+    → Stands no_hole core pc now → pc % 4 ≡ 0 → pc + 20 < 2 ^ 47
+    → ((after : Cpu Registers)
+        → Stands no_hole (set_register R11 (displace (pc + 20) distance) core) (pc + 20) after → Then after)
+    → Runs arm64_chip image (plain readable writable) Then now
+load-address-runs {image} {readable} {writable} {Then} {core} distance pc now words has reads stands aligned low done =
+    let site : Site image readable writable (Instruction.Relative (RelativeOp.LoadAddress R11) distance) pc (pc + 20) core now = record {
+      words = words;
+      ends = refl;
+      sizes = (aligned, low);
+      can_execute = tt;
+      allowed = tt;
+      stands = stands;
+    } in
+    chip-then (on (does_load_address R11 distance pc (pc + 20) core now (has, reads) site))
+      (λ after executed. let (_, _, shows, same) = executed in Runs.arrives (done after (shows-stands shows same)))
