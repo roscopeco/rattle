@@ -273,9 +273,9 @@ pub fn spawn(reserve: i32) -> Code
     asm.emit(Ret);
 
     asm.bind(child);
-    // ldp x9, x8, [x0]; ldp x2, x6, [x0, #16]: the entry in `r9`, the argument in `r8`, the region in
-    // `rdx` and the stack's end in `rsi`.
-    macos::raw(&mut asm, &[0xA940_2009, 0xA941_1802]);
+    // ldr x9, [x0]; ldr x8, [x0, #8]; ldr x2, [x0, #16]; ldr x6, [x0, #24]: the entry in `r9`, the argument in
+    // `r8`, the region in `rdx` and the stack's end in `rsi`.
+    macos::raw(&mut asm, &[0xF940_0009, 0xF940_0408, 0xF940_0802, 0xF940_0C06]);
     run_child(&mut asm, reserve);
 
     asm.finish_short()

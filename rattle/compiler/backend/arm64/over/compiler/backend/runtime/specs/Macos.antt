@@ -42,8 +42,8 @@ CallsSlot slot = Contains (table_call slot)
 
 abbrev pub save : List ℕ
 save = [
-  0xD102_03FF, 0xA900_0FE2, 0xA901_17E4, 0xA902_1FE6, 0xA903_27E8, 0xA904_33EA, 0xA905_3BED, 0xA906_7BEF,
-  0xD53B_4210, 0xF900_3BF0
+  0xF818_0FE2, 0xF900_07E3, 0xF900_0BE4, 0xF900_0FE5, 0xF900_13E6, 0xF900_17E7, 0xF900_1BE8, 0xF900_1FE9,
+  0xF900_23EA, 0xF900_27EC, 0xF900_2BED, 0xF900_2FEE, 0xF900_33EF, 0xF900_37FE, 0xD53B_4210, 0xF900_3BF0
 ]
 
 abbrev pub arguments : List ℕ
@@ -51,8 +51,8 @@ arguments = [ 0xAA07_03E0, 0xAA06_03E1, 0xAA0A_03E3, 0xAA08_03E4, 0xAA09_03E5 ]
 
 abbrev pub restore : List ℕ
 restore = [
-  0xF940_3BF0, 0xD51B_4210, 0xA940_0FE2, 0xA941_17E4, 0xA942_1FE6, 0xA943_27E8, 0xA944_33EA, 0xA945_3BED,
-  0xA946_7BEF, 0x9102_03FF
+  0xF940_3BF0, 0xD51B_4210, 0xF940_07E3, 0xF940_0BE4, 0xF940_0FE5, 0xF940_13E6, 0xF940_17E7, 0xF940_1BE8,
+  0xF940_1FE9, 0xF940_23EA, 0xF940_27EC, 0xF940_2BED, 0xF940_2FEE, 0xF940_33EF, 0xF940_37FE, 0xF848_07E2
 ]
 
 -- `cmn x0, #1` and `b.ne` past the rest; `__error`, in slot 0; `ldrsw x0, [x0]` and `neg x0, x0`.
@@ -108,16 +108,19 @@ CallsHost host =
 
 abbrev pub enter : List ℕ
 enter = [
-  0xD101_83FF, 0xA902_13E3, 0xA903_33E5, 0xA904_3BED, 0xF900_2BEF, 0xAA01_03E3, 0xAA07_03E0, 0xAA06_03E1,
-  0xAA08_03E4, 0xAA09_03E5
+  0xF81A_0FF0, 0xF900_13E3, 0xF900_17E4, 0xF900_1BE5, 0xF900_1FEC, 0xF900_23ED, 0xF900_27EE, 0xF900_2BEF,
+  0xAA01_03E3, 0xAA07_03E0, 0xAA06_03E1, 0xAA08_03E4, 0xAA09_03E5
 ]
 
 abbrev pub leave : List ℕ
-leave = [ 0xA942_13E3, 0xA943_33E5, 0xA944_3BED, 0xF940_2BEF, 0x9101_83FF, 0xF840_849E, 0xD65F_03C0 ]
+leave = [
+  0xF940_13E3, 0xF940_17E4, 0xF940_1BE5, 0xF940_1FEC, 0xF940_23ED, 0xF940_27EE, 0xF940_2BEF, 0xF846_07F0,
+  0xF840_849E, 0xD65F_03C0
+]
 
 abbrev pub AfterFixed : (fixed : ℕ) → Fragment
 AfterFixed fixed =
-    cond (eqb fixed 2) (Words [ 0xA900_0FE2 ]) (cond (eqb fixed 3) (Words [ 0xA900_13E3 ]) Nothing)
+    cond (eqb fixed 2) (Words [ 0xF900_03E2, 0xF900_07E3 ]) (cond (eqb fixed 3) (Words [ 0xF900_03E3, 0xF900_07E4 ]) Nothing)
 
 abbrev pub ForeignAnswer : Answer → Fragment
 ForeignAnswer Long = ReadsErrorIfFailed

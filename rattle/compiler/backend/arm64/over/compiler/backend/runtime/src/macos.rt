@@ -103,16 +103,23 @@ fn slot_of(host: Host) -> (u32, Kind)
 }
 
 /// Stores X2 to X10, X12 to X15, X30 and the flags below SP, which are those that the runtime keeps and a C function
-/// may not.
+/// may not. One register a word, since the model of A64 that the proofs read has no pairs and no `add` or `sub` of
+/// SP: the first store moves SP, and the last load moves it back.
 const SAVE: &[u32] = &[
-    0xD102_03FF, // sub sp, sp, #128
-    0xA900_0FE2, // stp x2, x3, [sp]
-    0xA901_17E4, // stp x4, x5, [sp, #16]
-    0xA902_1FE6, // stp x6, x7, [sp, #32]
-    0xA903_27E8, // stp x8, x9, [sp, #48]
-    0xA904_33EA, // stp x10, x12, [sp, #64]
-    0xA905_3BED, // stp x13, x14, [sp, #80]
-    0xA906_7BEF, // stp x15, x30, [sp, #96]
+    0xF818_0FE2, // str x2, [sp, #-128]!
+    0xF900_07E3, // str x3, [sp, #8]
+    0xF900_0BE4, // str x4, [sp, #16]
+    0xF900_0FE5, // str x5, [sp, #24]
+    0xF900_13E6, // str x6, [sp, #32]
+    0xF900_17E7, // str x7, [sp, #40]
+    0xF900_1BE8, // str x8, [sp, #48]
+    0xF900_1FE9, // str x9, [sp, #56]
+    0xF900_23EA, // str x10, [sp, #64]
+    0xF900_27EC, // str x12, [sp, #72]
+    0xF900_2BED, // str x13, [sp, #80]
+    0xF900_2FEE, // str x14, [sp, #88]
+    0xF900_33EF, // str x15, [sp, #96]
+    0xF900_37FE, // str x30, [sp, #104]
     0xD53B_4210, // mrs x16, nzcv
     0xF900_3BF0, // str x16, [sp, #112]
 ];
@@ -130,14 +137,20 @@ const ARGUMENTS: &[u32] = &[
 const RESTORE: &[u32] = &[
     0xF940_3BF0, // ldr x16, [sp, #112]
     0xD51B_4210, // msr nzcv, x16
-    0xA940_0FE2, // ldp x2, x3, [sp]
-    0xA941_17E4, // ldp x4, x5, [sp, #16]
-    0xA942_1FE6, // ldp x6, x7, [sp, #32]
-    0xA943_27E8, // ldp x8, x9, [sp, #48]
-    0xA944_33EA, // ldp x10, x12, [sp, #64]
-    0xA945_3BED, // ldp x13, x14, [sp, #80]
-    0xA946_7BEF, // ldp x15, x30, [sp, #96]
-    0x9102_03FF, // add sp, sp, #128
+    0xF940_07E3, // ldr x3, [sp, #8]
+    0xF940_0BE4, // ldr x4, [sp, #16]
+    0xF940_0FE5, // ldr x5, [sp, #24]
+    0xF940_13E6, // ldr x6, [sp, #32]
+    0xF940_17E7, // ldr x7, [sp, #40]
+    0xF940_1BE8, // ldr x8, [sp, #48]
+    0xF940_1FE9, // ldr x9, [sp, #56]
+    0xF940_23EA, // ldr x10, [sp, #64]
+    0xF940_27EC, // ldr x12, [sp, #72]
+    0xF940_2BED, // ldr x13, [sp, #80]
+    0xF940_2FEE, // ldr x14, [sp, #88]
+    0xF940_33EF, // ldr x15, [sp, #96]
+    0xF940_37FE, // ldr x30, [sp, #104]
+    0xF848_07E2, // ldr x2, [sp], #128
 ];
 
 /// `cmn x0, #1`, then `b.ne` past the six words that read `errno`.
@@ -242,10 +255,13 @@ pub enum Answer {
 
 /// Makes room, saves what the caller keeps, and moves the arguments.
 const ENTER: &[u32] = &[
-    0xD101_83FF, // sub sp, sp, #96
-    0xA902_13E3, // stp x3, x4, [sp, #32]
-    0xA903_33E5, // stp x5, x12, [sp, #48]
-    0xA904_3BED, // stp x13, x14, [sp, #64]
+    0xF81A_0FF0, // str x16, [sp, #-96]!, which makes the room
+    0xF900_13E3, // str x3, [sp, #32]
+    0xF900_17E4, // str x4, [sp, #40]
+    0xF900_1BE5, // str x5, [sp, #48]
+    0xF900_1FEC, // str x12, [sp, #56]
+    0xF900_23ED, // str x13, [sp, #64]
+    0xF900_27EE, // str x14, [sp, #72]
     0xF900_2BEF, // str x15, [sp, #80]
     0xAA01_03E3, // mov x3, x1
     0xAA07_03E0, // mov x0, x7
@@ -255,20 +271,23 @@ const ENTER: &[u32] = &[
 ];
 
 /// The arguments after C's `...` go to the stack. No function here has more than two of them.
-const AFTER_TWO: &[u32] = &[0xA900_0FE2]; // stp x2, x3, [sp]
+const AFTER_TWO: &[u32] = &[0xF900_03E2, 0xF900_07E3]; // str x2, [sp]; str x3, [sp, #8]
 
-const AFTER_THREE: &[u32] = &[0xA900_13E3]; // stp x3, x4, [sp]
+const AFTER_THREE: &[u32] = &[0xF900_03E3, 0xF900_07E4]; // str x3, [sp]; str x4, [sp, #8]
 
 /// `mov w0, w0`
 const ZERO_EXTEND: &[u32] = &[0x2A00_03E0];
 
 /// Restores, and returns to the address on the program's stack.
 const LEAVE: &[u32] = &[
-    0xA942_13E3, // ldp x3, x4, [sp, #32]
-    0xA943_33E5, // ldp x5, x12, [sp, #48]
-    0xA944_3BED, // ldp x13, x14, [sp, #64]
+    0xF940_13E3, // ldr x3, [sp, #32]
+    0xF940_17E4, // ldr x4, [sp, #40]
+    0xF940_1BE5, // ldr x5, [sp, #48]
+    0xF940_1FEC, // ldr x12, [sp, #56]
+    0xF940_23ED, // ldr x13, [sp, #64]
+    0xF940_27EE, // ldr x14, [sp, #72]
     0xF940_2BEF, // ldr x15, [sp, #80]
-    0x9101_83FF, // add sp, sp, #96
+    0xF846_07F0, // ldr x16, [sp], #96, which frees it
     0xF840_849E, // ldr x30, [x4], #8
     0xD65F_03C0, // ret
 ];
@@ -290,7 +309,7 @@ pub fn routine(slot: u32, fixed: u32, answer: Answer) -> Code
 
 fn after_fixed(asm: &mut Assembler, fixed: u32)
     ensures appends { Appends asm.old asm.new (spec.AfterFixed fixed) }
-    ensures settles { SettlesWithin asm.old asm.new 4 }
+    ensures settles { SettlesWithin asm.old asm.new 8 }
 {
     if fixed == 2 {
         raw(asm, AFTER_TWO);

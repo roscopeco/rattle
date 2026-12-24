@@ -38,17 +38,16 @@ def ours_host(slot, kind):
 call = lambda n: f"adrp x16, table@PAGE\nadd x16, x16, table@PAGEOFF\nldr x16, [x16, #{8 * n}]\nblr x16\n"
 error = "cmn x0, #1\nb.ne 1f\n" + call(0) + "ldrsw x0, [x0]\nneg x0, x0\n1:\n"
 def their_routine(slot, fixed, answer):
-    text = "sub sp, sp, #96\nstp x3, x4, [sp, #32]\nstp x5, x12, [sp, #48]\nstp x13, x14, [sp, #64]\nstr x15, [sp, #80]\n"
+    text = "str x16, [sp, #-96]!\nstr x3, [sp, #32]\nstr x4, [sp, #40]\nstr x5, [sp, #48]\nstr x12, [sp, #56]\nstr x13, [sp, #64]\nstr x14, [sp, #72]\nstr x15, [sp, #80]\n"
     text += "mov x3, x1\nmov x0, x7\nmov x1, x6\nmov x4, x8\nmov x5, x9\n"
-    text += {"2": "stp x2, x3, [sp]\n", "3": "stp x3, x4, [sp]\n"}.get(fixed, "") + call(slot)
+    text += {"2": "str x2, [sp]\nstr x3, [sp, #8]\n", "3": "str x3, [sp]\nstr x4, [sp, #8]\n"}.get(fixed, "") + call(slot)
     text += {"Long": error, "Int": "sxtw x0, w0\n" + error, "Unsigned": "mov w0, w0\n"}[answer]
-    return text + "ldp x3, x4, [sp, #32]\nldp x5, x12, [sp, #48]\nldp x13, x14, [sp, #64]\nldr x15, [sp, #80]\nadd sp, sp, #96\nldr x30, [x4], #8\nret\n"
+    return text + "ldr x3, [sp, #32]\nldr x4, [sp, #40]\nldr x5, [sp, #48]\nldr x12, [sp, #56]\nldr x13, [sp, #64]\nldr x14, [sp, #72]\nldr x15, [sp, #80]\nldr x16, [sp], #96\nldr x30, [x4], #8\nret\n"
 def their_host(slot, kind):
-    text = "sub sp, sp, #128\nstp x2, x3, [sp]\nstp x4, x5, [sp, #16]\nstp x6, x7, [sp, #32]\nstp x8, x9, [sp, #48]\n"
-    text += "stp x10, x12, [sp, #64]\nstp x13, x14, [sp, #80]\nstp x15, x30, [sp, #96]\nmrs x16, nzcv\nstr x16, [sp, #112]\n"
+    text = "str x2, [sp, #-128]!\nstr x3, [sp, #8]\nstr x4, [sp, #16]\nstr x5, [sp, #24]\nstr x6, [sp, #32]\nstr x7, [sp, #40]\nstr x8, [sp, #48]\nstr x9, [sp, #56]\nstr x10, [sp, #64]\nstr x12, [sp, #72]\nstr x13, [sp, #80]\nstr x14, [sp, #88]\nstr x15, [sp, #96]\nstr x30, [sp, #104]\nmrs x16, nzcv\nstr x16, [sp, #112]\n"
     text += "mov x0, x7\nmov x1, x6\nmov x3, x10\nmov x4, x8\nmov x5, x9\n" + call(slot)
     text += {"Wide": error, "Narrow": "sxtw x0, w0\n" + error, "Status": "sxtw x0, w0\nneg x0, x0\n", "Ignored": ""}[kind]
-    return text + "ldr x16, [sp, #112]\nmsr nzcv, x16\nldp x2, x3, [sp]\nldp x4, x5, [sp, #16]\nldp x6, x7, [sp, #32]\nldp x8, x9, [sp, #48]\nldp x10, x12, [sp, #64]\nldp x13, x14, [sp, #80]\nldp x15, x30, [sp, #96]\nadd sp, sp, #128\n"
+    return text + "ldr x16, [sp, #112]\nmsr nzcv, x16\nldr x3, [sp, #8]\nldr x4, [sp, #16]\nldr x5, [sp, #24]\nldr x6, [sp, #32]\nldr x7, [sp, #40]\nldr x8, [sp, #48]\nldr x9, [sp, #56]\nldr x10, [sp, #64]\nldr x12, [sp, #72]\nldr x13, [sp, #80]\nldr x14, [sp, #88]\nldr x15, [sp, #96]\nldr x30, [sp, #104]\nldr x2, [sp], #128\n"
 
 cases = [(f"{n}", ours_routine(slot_of[n], f, ANSWER[r]), their_routine(slot_of[n], f, ANSWER[r])) for n, _, f, r in rows]
 cases += [(f"Host::{h}", ours_host(s, k), their_host(s, k)) for h, (s, k) in HOSTS.items()]
