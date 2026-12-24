@@ -80,8 +80,21 @@ each uses, and that the loader's reading of our files is what dyld does with the
   `errno`, on a failure; a buffer written no further than what it received, and nothing around it. Seven cases
   pass, of `read`, `close`, `fstat` and `getsockname`.
 
-Next is step 3: a proof that `macho.rt` writes files that `executable_of` reads as the image that the linker
-laid out. Before the join, the runtime has to report a panic through a function that a program can't call.
+## Step 3: the file
+
+The linker is proved to write an ELF file of three segments. `cli/src/mac.rt` makes a Mach-O file of them with
+`mac/macho.rt`, and both are `unproved` in the CLI's crate. What they have to show: for an ELF laid out as the
+linker's contract says, `executable_of` reads the Mach-O file as the same three segments, each with its bytes at
+the same distance from the base, then the table's segment, one bind for each slot of the table, naming `_` and
+its import, and the entry a page past the base. With `Starts.places` that gives `loading/specs/Image`'s `Image`,
+whose `ram` is the process's memory, for the join.
+
+1. `macho_file image`, in AnTT: the file that `write` builds, as lists end to end.
+2. Contracts on `macho.rt`'s helpers, so that `write` ensures that it gives `macho_file image`, and `mac-macho`
+   leaves the CLI's `unproved` list. The signature's bytes need nothing proved: the model reads only its length.
+3. A lemma that `executable_of (macho_file image)` is that executable, from lemmas that read little-endian numbers
+   out of lists end to end.
+4. The same for `mac.rt`'s `executable`, from the ELF to the image.
 
 ## Threads
 
