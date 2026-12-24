@@ -10,7 +10,7 @@ from Rattle.arm64_theory.specs.Lemmas.Registers use sets
 from Rattle.assembler.specs.Machine use set_register
 from Rattle.assembler.specs.Loaded use displace
 from Rattle.assembler.specs.Encoding use words_of
-from Rattle.assembler.specs.Follows use HasImage, ReadsImage, Shows
+from Rattle.assembler.specs.Follows use HasImage, ReadsImage, Shows, core_of
 from Rattle.arm64_theory.specs.Lemmas.Registers use Site
 from Rattle.arm64_theory.specs.Lemmas.Control use does_load_address, may_read_word, reads_word
 from Rattle.assembler.specs.Loaded use sign_extend
@@ -21,13 +21,13 @@ from Rattle.assembler.types use R10, R11, R12, R13, R14, R15, R8, R9, Rax, Rbp, 
 from RattleLanguage.Bytes use range
 from Arm64.Execute use Access, access_of, execute, is_predictable, load, signed, wrap
 from Arm64.State use base, reg
-from Rattle.arm64_hosted.specs.Lemmas.Memory use load-stored8, richer-load-outside, richer-load-stored8
+from Rattle.arm64_hosted.specs.Lemmas.Memory use load-stored8, load8-same, richer-load-outside, richer-load-stored8, richer-load8
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use richer-stored-outside, stored-outside
 from std.Logic use inl, inr, ◌⊎◌
 from Arm64.Richer use Place, Richer, Transfer
 from Arm64.State use Registers
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, false≢true, true
 from native.Bool use eqb, eqb-eq-false_iff
 from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
 from Rattle.assembler.specs.Machine use Core
@@ -931,3 +931,58 @@ request-sp slot now = refl
 pub request-x30 : (slot start : ℕ) (now : Cpu Registers) → now.registers.pc ≡ start → start + 112 < 2 ^ 47
     → (after_slot_call slot (before_slot now)).registers.x 30 % 2 ^ 64 ≡ start + 112
 request-x30 slot start now at low = omega (at, low)
+
+-- ## After the restore
+
+-- What a request leaves, as the machine's own `resume` in `runtime_theory`: the result in `rax`; `rcx` and `r11`, the
+-- vectors, the flags and memory as they come out; and every other register the caller's.
+abbrev pub returned : (result : ℕ) (other before : Core) → Core
+returned result other before = record other {
+  register =
+      (set_register Rax result (
+        set_register Rcx (other.register Rcx)
+          (set_register R11 (other.register R11) before))).register;
+}
+
+-- From the save, to the restore: if the slots above SP are as the save left them, the restore leaves the caller's
+-- registers but `rax`, `rcx` and `r11`.
+pub restored-stands : {core : Core} {start : ℕ} (now back : Cpu Registers)
+    → Stands no_hole core start now
+    → 128 ≤ now.registers.sp % 2 ^ 64 → now.registers.sp % 2 ^ 64 < 2 ^ 47
+    → back.registers.sp % 2 ^ 64 ≡ now.registers.sp % 2 ^ 64 - 128
+    → ((b : ℕ) → now.registers.sp % 2 ^ 64 - 128 ≤ b → b < now.registers.sp % 2 ^ 64 → back.bytes b ≡ (after_save now).bytes b)
+    → (end : ℕ) → back.registers.pc + 64 ≡ end → end < 2 ^ 47
+    → Stands no_hole (returned ((after_restore back).registers.x 0 % 2 ^ 64) (core_of arm64_chip (after_restore back)) core)
+        end (after_restore back)
+restored-stands {core} {start} now back stands deep high lower kept end finish small =
+    let at : (o : ℕ) → o < 128 → (back.registers.sp % 2 ^ 64 + o) % 2 ^ 64 ≡ now.registers.sp % 2 ^ 64 - 128 + o =
+        λ o small_o. omega (lower, deep, high, small_o) in
+    let at2 : back.registers.sp % 2 ^ 64 ≡ now.registers.sp % 2 ^ 64 - 128 + 0 = omega (lower, deep, high) in
+    let regs : (r : Register) → (after_restore back).registers.x (number r) % 2 ^ 64
+        ≡ (returned ((after_restore back).registers.x 0 % 2 ^ 64) (core_of arm64_chip (after_restore back)) core).register r =
+      elim [
+        | Rax ↦ refl
+        | Rcx ↦ refl
+        | Rdx ↦ ap (λ v. v % 2 ^ 64) (restored-2 back ∙ ap (λ a. load 8 a back.bytes) at2 ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-2 now deep high) ∙ omega ∙ stands.register Rdx refl
+        | Rbx ↦ ap (λ v. v % 2 ^ 64) (restored-3 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 8 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-3 now deep high) ∙ omega ∙ stands.register Rbx refl
+        | Rsp ↦ ap (λ v. v % 2 ^ 64) (restored-4 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 16 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-4 now deep high) ∙ omega ∙ stands.register Rsp refl
+        | Rbp ↦ ap (λ v. v % 2 ^ 64) (restored-5 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 24 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-5 now deep high) ∙ omega ∙ stands.register Rbp refl
+        | Rsi ↦ ap (λ v. v % 2 ^ 64) (restored-6 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 32 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-6 now deep high) ∙ omega ∙ stands.register Rsi refl
+        | Rdi ↦ ap (λ v. v % 2 ^ 64) (restored-7 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 40 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-7 now deep high) ∙ omega ∙ stands.register Rdi refl
+        | R8 ↦ ap (λ v. v % 2 ^ 64) (restored-8 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 48 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-8 now deep high) ∙ omega ∙ stands.register R8 refl
+        | R9 ↦ ap (λ v. v % 2 ^ 64) (restored-9 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 56 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-9 now deep high) ∙ omega ∙ stands.register R9 refl
+        | R10 ↦ ap (λ v. v % 2 ^ 64) (restored-10 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 64 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-10 now deep high) ∙ omega ∙ stands.register R10 refl
+        | R11 ↦ refl
+        | R12 ↦ ap (λ v. v % 2 ^ 64) (restored-12 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 72 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-12 now deep high) ∙ omega ∙ stands.register R12 refl
+        | R13 ↦ ap (λ v. v % 2 ^ 64) (restored-13 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 80 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-13 now deep high) ∙ omega ∙ stands.register R13 refl
+        | R14 ↦ ap (λ v. v % 2 ^ 64) (restored-14 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 88 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-14 now deep high) ∙ omega ∙ stands.register R14 refl
+        | R15 ↦ ap (λ v. v % 2 ^ 64) (restored-15 back ∙ richer-load8 _ back.bytes ∙ ap (λ a. load 8 a back.bytes) (at 96 omega) ∙ load8-same _ back.bytes (after_save now).bytes (λ b above below. kept b (omega (lower, deep, high, above)) (omega (lower, deep, high, below))) ∙ saved-15 now deep high) ∙ omega ∙ stands.register R15 refl
+      ] in
+    record {
+      is_at = omega (finish, small);
+      register = λ r _. regs r;
+      xmm = λ x. refl;
+      wide = refl;
+      flags = λ c known. absurd (false≢true known);
+      bytes = refl;
+    }
