@@ -96,6 +96,17 @@ whose `ram` is the process's memory, for the join.
    out of lists end to end.
 4. The same for `mac.rt`'s `executable`, from the ELF to the image.
 
+Done of it: 1 and 2. `macho/` is the crate `arm64_macho`, which only allocates and never panics, and whose `write`
+is proved to return `specs.file_of`, byte for byte, but for the UUID's 16 bytes and what follows where the
+signature starts. A segment, the table's chain, the fixups and every command are each stated in `macho/specs`, and
+each helper is proved to write its own (`macho/proofs`).
+
+Next, 3: a crate that only arm64 builds, beside `arm64_loading`, since it reads the file with `Arm64Process`,
+which x86 doesn't have. Its lemma reads `file_of` as `executable_of` does: a number at the start of
+`little_endian`'s bytes, a read past a list that is before it, each command, the chain and the imports' names. It
+needs of `write` what it checks and doesn't yet promise: the headers fit their page, there are at most 2048 imports,
+and there is no other library.
+
 ## Threads
 
 `../refinement/threads` proves the program from its functions on a machine with store buffers, which is x86's
