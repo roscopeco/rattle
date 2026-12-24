@@ -3,7 +3,7 @@
 
 -- What one instruction of the model may change of memory: only the bytes of its own write.
 
-from Arm64.Decode use Instr, unscaled
+from Arm64.Decode use Instr, Size, unscaled
 from Arm64.Execute use Access, access_address, byte_count, access_of, load, set_bytes, stored
 from Arm64.RicherRuns use address_of, bytes_after
 from Arm64.Richer use Richer, Transfer
@@ -82,3 +82,43 @@ set_bytes-outside (Instr.casal size own t n) s bytes at far =
 set_bytes-outside (Instr.richer r) s bytes at far = richer-outside r s bytes at far
 set_bytes-outside _ s bytes at _ = refl
 
+
+-- Each access has a byte at least.
+abbrev pub has_bytes : Option Access → Type 0
+has_bytes (some (Access.reads _ size)) = 0 < size
+has_bytes (some (Access.writes _ size)) = 0 < size
+has_bytes (some (Access.updates _ size)) = 0 < size
+has_bytes none = Unit {0}
+
+pub byte_count-some : (size : Size) → 0 < byte_count size
+byte_count-some Size.bits8 = omega
+byte_count-some Size.bits16 = omega
+byte_count-some Size.bits32 = omega
+byte_count-some Size.bits64 = omega
+
+pub power-some : (log : ℕ) → 0 < 2 ^ log
+power-some zero = omega
+power-some (suc log) = let less = power-some log in omega less
+
+pub richer-has_bytes : (r : Richer) (s : Registers) → has_bytes (access_of (Instr.richer r) s)
+richer-has_bytes (Richer.moves Transfer.store log place t) s = power-some log
+richer-has_bytes (Richer.moves Transfer.load log place t) s = power-some log
+richer-has_bytes (Richer.moves Transfer.load_signed log place t) s = power-some log
+richer-has_bytes (Richer.moves Transfer.load_signed_32 log place t) s = power-some log
+richer-has_bytes (Richer.moves_vector true log place t) s = power-some log
+richer-has_bytes (Richer.moves_vector false log place t) s = power-some log
+richer-has_bytes (Richer.load_acquire log t n) s = power-some log
+richer-has_bytes (Richer.store_release log t n) s = power-some log
+richer-has_bytes _ s = tt
+
+pub access-has_bytes : (i : Instr) (s : Registers) → has_bytes (access_of i s)
+access-has_bytes (Instr.ldr size index t n imm9) s = byte_count-some size
+access-has_bytes (Instr.str size index t n imm9) s = byte_count-some size
+access-has_bytes (Instr.ldur_q t n imm9) s = omega
+access-has_bytes (Instr.stur_q t n imm9) s = omega
+access-has_bytes (Instr.swpal size own t n) s = byte_count-some size
+access-has_bytes (Instr.ldaddal size own t n) s = byte_count-some size
+access-has_bytes (Instr.casal size own t n) s = byte_count-some size
+access-has_bytes (Instr.ldrsw_literal t imm19) s = omega
+access-has_bytes (Instr.richer r) s = richer-has_bytes r s
+access-has_bytes _ s = tt

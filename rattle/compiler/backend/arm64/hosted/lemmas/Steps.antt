@@ -1,0 +1,129 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The chip's runs over an image are the process's steps, where the process holds the image's code and its pages let
+-- the thread do what the rights let it.
+
+from Arm64.Decode use Instr
+from Arm64.Execute use Access, access_of, load, wrap
+from Rattle.arm64_theory.specs.Chip use IsNext
+from Arm64.State use Registers
+from Arm64Process.Process use CanFetch, Process, can_execute, can_read, can_write, in_system, word_at
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use reaches
+from RattleFunction.Processor use Cpu, Image, Rights, atomic, plain
+from RattleLanguage.Bytes use in_range, range
+from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use Bool, and-eq-true_iff, false, false≢true, true, ◌&&◌
+from Rattle.assembler.specs.Follows use Allows
+from Rattle.arm64_theory.specs.Chip use wanted
+from Arm64Process.Process use may_access, touches_system
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use has_bytes
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.assembler.specs.Follows use range_of
+
+-- What the rights let the thread read and write.
+abbrev pub may_read : Rights → ℕ → Bool
+may_read (plain readable _) a = readable a
+may_read (atomic made) a = in_range (range_of made) a
+
+abbrev pub may_write : Rights → ℕ → Bool
+may_write (plain _ writable) a = writable a
+may_write (atomic made) a = in_range (range_of made) a
+
+-- The chip's view of the process.
+abbrev pub view : Process → Cpu Registers
+view p = record { registers = p.registers; bytes = p.bytes }
+
+-- The process holds the image's code and constants, its code may be run and isn't the system's or bound, and what
+-- the thread may read and write is its own.
+pub record Agrees (image : Image) (rights : Rights) (p : Process) : Type 0 where
+  pub code : (a x : ℕ) → image.bytes a ≡ some x → p.bytes a % 256 ≡ x
+  pub fetch : (a : ℕ) → in_range image.code a ≡ true
+      → (can_execute p.pages (wrap a) ≡ true) × (in_system p a ≡ false) × (in_system p (wrap a) ≡ false)
+        × (p.bound a ≡ none) × (a < 2 ^ 47)
+  pub reads : (a : ℕ) → may_read rights a ≡ true
+      → (can_read p.pages (wrap a) ≡ true) × (in_system p a ≡ false) × (in_system p (wrap a) ≡ false)
+  pub writes : (a : ℕ) → may_write rights a ≡ true
+      → (can_write p.pages (wrap a) ≡ true) × (in_system p a ≡ false) × (in_system p (wrap a) ≡ false)
+        × (image.bytes a ≡ none)
+
+mod _ {image : Image} {rights : Rights} {p : Process} (agrees : Agrees image rights p) where
+
+  -- The word at PC is the image's, and the thread can fetch it.
+  pub fetches : {i : Instr} (next : IsNext image p.registers i) → word_at p ≡ next.word
+  unfolding load
+  fetches next =
+      let pc = p.registers.pc in
+      let b : (k : ℕ) → k < 4 → p.bytes (pc + k) % 256 ≡ next.word / 256 ^ k % 256 =
+          λ k early. agrees.code (pc + k) _ (next.has_word.byte k early) in
+      let at : (k a : ℕ) → a ≡ pc + k → k < 4 → p.bytes a % 256 ≡ next.word / 256 ^ k % 256 =
+          λ k a same early. ap (λ x. p.bytes x % 256) same ∙ b k early in
+      let b0 = at 0 pc omega omega in let b1 = at 1 (pc + 1) refl omega in
+      let b2 = at 2 (pc + 1 + 1) omega omega in let b3 = at 3 (pc + 1 + 1 + 1) omega omega in
+      omega (b0, b1, b2, b3, next.has_word.is_word)
+
+  pub can_fetch : {i : Instr} (next : IsNext image p.registers i) → CanFetch p
+  can_fetch next =
+      (next.is_aligned, λ k early. (agrees.fetch (p.registers.pc + k) (next.has_word.is_code k early)).0)
+
+-- A byte inside a range.
+pub inside : (address size a : ℕ) → address ≤ a → a < address + size → in_range (range address size) a ≡ true
+inside address size a above below = rw ((leb-eq-true_iff _ _).1 above, (ltb-eq-true_iff _ _).1 below) refl
+
+-- What the chip allows of an access, the process's pages allow, it reaches none of the system's pages, and each
+-- byte that it writes is one that the rights let the thread write.
+pub allowed : {image : Image} {p : Process} (rights : Rights) → Agrees image rights p
+    → (made : Option Access) → has_bytes made → Allows rights (wanted made)
+    → (may_access p.pages made) × (touches_system p made ≡ false)
+      × ((a : ℕ) → reaches made a ≡ true → may_write rights a ≡ true)
+allowed {image} {p} rights agrees none _ _ = (tt, refl, λ a never. absurd (false≢true never))
+allowed {image} {p} (plain readable writable) agrees (some (Access.reads address size)) one fine =
+    let ok : (a : ℕ) → address ≤ a → a < address + size
+          → (can_read p.pages (wrap a) ≡ true) × (in_system p a ≡ false) × (in_system p (wrap a) ≡ false) =
+        λ a above below. agrees.reads a (fine.each a above below) in
+    (λ k early. (ok (address + k) omega (omega early)).0,
+     rw ((ok address omega (omega one)).1, (ok (address + size - 1) (omega one) (omega one)).2) refl,
+     λ a never. absurd (false≢true never))
+allowed {image} {p} (plain readable writable) agrees (some (Access.writes address size)) one fine =
+    let ok : (a : ℕ) → address ≤ a → a < address + size
+          → (can_write p.pages (wrap a) ≡ true) × (in_system p a ≡ false) × (in_system p (wrap a) ≡ false)
+            × (image.bytes a ≡ none) =
+        λ a above below. agrees.writes a (fine.each a above below) in
+    (λ k early. (ok (address + k) omega (omega early)).0,
+     rw ((ok address omega (omega one)).1, (ok (address + size - 1) (omega one) (omega one)).2) refl,
+     λ a reached.
+       let parts = (and-eq-true_iff _ _).0 reached in
+       fine.each a ((leb-eq-true_iff _ _).0 parts.0) ((ltb-eq-true_iff _ _).0 parts.1))
+allowed (plain readable writable) agrees (some (Access.updates address size)) one fine = absurd fine
+allowed {image} {p} (atomic only) agrees (some (Access.reads address size)) one fine =
+    let in_only : (x : ℕ) → address ≤ x → x < address + size → in_range (range_of only) x ≡ true =
+        λ x above below. subst (λ r. in_range r x ≡ true) (ap range_of fine.0) (inside address size x above below) in
+    let r_ok : (x : ℕ) → address ≤ x → x < address + size → (can_read p.pages (wrap x) ≡ true) × (in_system p x ≡ false) × (in_system p (wrap x) ≡ false) =
+        λ x above below. agrees.reads x (in_only x above below) in
+    (λ k early. (r_ok (address + k) omega (omega early)).0,
+     rw ((r_ok address omega (omega one)).1, (r_ok (address + size - 1) (omega one) (omega one)).2) refl,
+     λ x never. absurd (false≢true never))
+allowed {image} {p} (atomic only) agrees (some (Access.writes address size)) one fine =
+    let in_only : (x : ℕ) → address ≤ x → x < address + size → in_range (range_of only) x ≡ true =
+        λ x above below. subst (λ r. in_range r x ≡ true) (ap range_of fine.0) (inside address size x above below) in
+    let w_ok : (x : ℕ) → address ≤ x → x < address + size → (can_write p.pages (wrap x) ≡ true) × (in_system p x ≡ false) × (in_system p (wrap x) ≡ false) × (image.bytes x ≡ none) =
+        λ x above below. agrees.writes x (in_only x above below) in
+    (λ k early. (w_ok (address + k) omega (omega early)).0,
+     rw ((w_ok address omega (omega one)).1, (w_ok (address + size - 1) (omega one) (omega one)).2) refl,
+     λ x reached.
+       let parts = (and-eq-true_iff _ _).0 reached in
+       in_only x ((leb-eq-true_iff _ _).0 parts.0) ((ltb-eq-true_iff _ _).0 parts.1))
+allowed {image} {p} (atomic only) agrees (some (Access.updates address size)) one fine =
+    let in_only : (x : ℕ) → address ≤ x → x < address + size → in_range (range_of only) x ≡ true =
+        λ x above below. subst (λ r. in_range r x ≡ true) (ap range_of fine.0) (inside address size x above below) in
+    let r_ok : (x : ℕ) → address ≤ x → x < address + size → (can_read p.pages (wrap x) ≡ true) × (in_system p x ≡ false) × (in_system p (wrap x) ≡ false) =
+        λ x above below. agrees.reads x (in_only x above below) in
+    let w_ok : (x : ℕ) → address ≤ x → x < address + size → (can_write p.pages (wrap x) ≡ true) × (in_system p x ≡ false) × (in_system p (wrap x) ≡ false) × (image.bytes x ≡ none) =
+        λ x above below. agrees.writes x (in_only x above below) in
+    ((λ k early. (r_ok (address + k) omega (omega early)).0, λ k early. (w_ok (address + k) omega (omega early)).0),
+     rw ((r_ok address omega (omega one)).1, (r_ok (address + size - 1) (omega one) (omega one)).2) refl,
+     λ x reached.
+       let parts = (and-eq-true_iff _ _).0 reached in
+       in_only x ((leb-eq-true_iff _ _).0 parts.0) ((ltb-eq-true_iff _ _).0 parts.1))
