@@ -100,3 +100,19 @@ richer-load-stored8 address word bytes =
     let b6 = ap (λ v. v % 256) (richer-stored-at 8 address word 6 bytes omega) in
     let b7 = ap (λ v. v % 256) (richer-stored-at 8 address word 7 bytes omega) in
     load8 address _ ∙ omega (b0, b1, b2, b3, b4, b5, b6, b7)
+
+-- The richer model's load is the plain one.
+pub richer-load8 : (address : ℕ) (bytes : ℕ → ℕ) → Arm64.RicherRuns.load_bytes 8 address bytes ≡ load 8 address bytes
+unfolding load Arm64.RicherRuns.load_bytes
+richer-load8 address bytes = refl
+
+-- A load reads only its own bytes.
+pub load8-same : (address : ℕ) (f g : ℕ → ℕ)
+    → ((b : ℕ) → address ≤ b → b < address + 8 → f b ≡ g b)
+    → load 8 address f ≡ load 8 address g
+load8-same a f g same =
+    load8 a f
+    ∙ rw (same a (omega) (omega), same (a + 1) (omega) (omega), same (a + 2) (omega) (omega),
+          same (a + 3) (omega) (omega), same (a + 4) (omega) (omega), same (a + 5) (omega) (omega),
+          same (a + 6) (omega) (omega), same (a + 7) (omega) (omega))
+        (sym (load8 a g))
