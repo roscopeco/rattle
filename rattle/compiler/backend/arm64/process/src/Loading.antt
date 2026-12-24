@@ -442,6 +442,8 @@ pub record Starts (file : File) (launch : Launch) (frame_room : ℕ) (p : Proces
   pub slides_by_pages : slide % page_bytes ≡ 0
   pub fits : (end_of executable.segments + slide) < 2 ^ 47  -- **assumed** of dyld's choice
   pub places : PlacesAll file slide p executable.binds executable.base (drop_first executable.segments)
+  -- Memory holds bytes. **Assumed**, as of any machine.
+  pub holds_bytes : (address : ℕ) → p.bytes address < 256
   pub zero_page : (page : ℕ) → page < (executable.base + slide) / page_bytes → p.pages page ≡ none
   pub binds : BindsAll p executable.base slide executable.binds
   pub system_apart : (page : ℕ) → p.system page ≡ true → p.pages page ≡ none

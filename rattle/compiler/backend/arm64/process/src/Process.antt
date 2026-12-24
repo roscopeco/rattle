@@ -267,6 +267,7 @@ ReturnsFrom p expected x0 error after =
     × AgreesOutside (p.registers.sp % 2 ^ 64) p.frame_room after.bytes
         (elim error [ some e ↦ stored 4 p.errno_at e expected | none ↦ expected ])
     × (after.activity ≡ running)
+    × ((address : ℕ) → after.bytes address < 256)  -- memory holds bytes; **assumed**, as of any machine
 
 -- What the runtime's own calls do, with one thread. The arguments are as the runtime passes them; any others are
 -- undefined. A wait on a value that is still there never ends, as no other thread can change it, but any wait may

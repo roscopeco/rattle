@@ -15,7 +15,7 @@
 
 from Arm64.Execute use Bytes, load, stored, wrap
 from Arm64.State use Registers, reg
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 from RattleCallTable.Linux.External.Signature use Extent, Result
 from RattleDenotation.Platform use Exchange, SystemRequest
 from RattleIntegers.Integer use negsuc, pos, ℤ
@@ -203,3 +203,5 @@ pub record Answers (row : Row) (it : Reading) (reply : Exchange) (errno_at room 
   pub filled : Bytes
   pub fills : filled_in it.fills reply.received bytes ≡ some filled
   pub memory : AgreesOutside (before.sp % 2 ^ 64) room now (with_error errno_at (error_of reply.result) filled)
+  -- Memory holds bytes, whatever the function wrote and the world sent. **Assumed**, as of any machine.
+  pub are_bytes : (address : ℕ) → now address < 256

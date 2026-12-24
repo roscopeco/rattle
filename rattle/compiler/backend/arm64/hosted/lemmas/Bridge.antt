@@ -122,3 +122,43 @@ access-has_bytes (Instr.casal size own t n) s = byte_count-some size
 access-has_bytes (Instr.ldrsw_literal t imm19) s = omega
 access-has_bytes (Instr.richer r) s = richer-has_bytes r s
 access-has_bytes _ s = tt
+
+-- A store leaves bytes as bytes.
+pub stored-bytes : (count address word : ℕ) (bytes : ℕ → ℕ) (at : ℕ) → ((a : ℕ) → bytes a < 256)
+    → stored count address word bytes at < 256
+unfolding stored
+stored-bytes zero address word bytes at all = all at
+stored-bytes (suc count) address word bytes at all =
+    cond-split (eqb at address)
+      (λ here. rw here omega)
+      (λ other. rw other (stored-bytes count (address + 1) (word / 256) bytes at all))
+
+pub richer-stored-bytes : (count address word : ℕ) (bytes : ℕ → ℕ) (at : ℕ) → ((a : ℕ) → bytes a < 256)
+    → Arm64.RicherRuns.stored count address word bytes at < 256
+unfolding Arm64.RicherRuns.stored
+richer-stored-bytes zero address word bytes at all = all at
+richer-stored-bytes (suc count) address word bytes at all =
+    cond-split (eqb at address)
+      (λ here. rw here omega)
+      (λ other. rw other (richer-stored-bytes count (address + 1) (word / 256) bytes at all))
+
+-- So does each instruction.
+pub richer-keeps-bytes : (r : Richer) (s : Registers) (bytes : ℕ → ℕ) (at : ℕ) → ((a : ℕ) → bytes a < 256)
+    → bytes_after r s bytes at < 256
+richer-keeps-bytes (Richer.moves Transfer.store log place t) s bytes at all = richer-stored-bytes _ _ _ bytes at all
+richer-keeps-bytes (Richer.moves_vector false log place t) s bytes at all = richer-stored-bytes _ _ _ bytes at all
+richer-keeps-bytes (Richer.store_release log t n) s bytes at all = richer-stored-bytes _ _ _ bytes at all
+richer-keeps-bytes _ s bytes at all = all at
+
+pub keeps-bytes : (i : Instr) (s : Registers) (bytes : ℕ → ℕ) (at : ℕ) → ((a : ℕ) → bytes a < 256)
+    → set_bytes i s bytes at < 256
+keeps-bytes (Instr.str size index t n imm9) s bytes at all = stored-bytes _ _ _ bytes at all
+keeps-bytes (Instr.stur_q t n imm9) s bytes at all = stored-bytes _ _ _ bytes at all
+keeps-bytes (Instr.swpal size own t n) s bytes at all = stored-bytes _ _ _ bytes at all
+keeps-bytes (Instr.ldaddal size own t n) s bytes at all = stored-bytes _ _ _ bytes at all
+keeps-bytes (Instr.casal size own t n) s bytes at all =
+    cond-split (eqb (load (byte_count size) (base s n) bytes) (reg s own % 256 ^ byte_count size))
+      (λ same. rw same (stored-bytes _ _ _ bytes at all))
+      (λ other. rw other (all at))
+keeps-bytes (Instr.richer r) s bytes at all = richer-keeps-bytes r s bytes at all
+keeps-bytes _ s bytes at all = all at

@@ -18,7 +18,7 @@ from std.Bool use Bool, and-eq-true_iff, false, false≢true, true, ◌&&◌
 from Rattle.assembler.specs.Follows use Allows
 from Rattle.arm64_theory.specs.Chip use wanted
 from Arm64Process.Process use may_access, touches_system
-from Rattle.arm64_hosted.specs.Lemmas.Bridge use access-has_bytes, cond-split, has_bytes, set_bytes-outside
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use keeps-bytes, access-has_bytes, cond-split, has_bytes, set_bytes-outside
 from std.Option use Option, none, none-ne-some, some, some-injective, some-ne-none
 from Prim.Native.String use String
 from std.Logic use inl, inr, ◌⊎◌
@@ -42,6 +42,7 @@ view p = record { registers = p.registers; bytes = p.bytes }
 -- the thread may read and write is its own.
 pub record Agrees (image : Image) (rights : Rights) (p : Process) : Type 0 where
   pub is_running : p.activity ≡ running
+  pub holds_bytes : (a : ℕ) → p.bytes a < 256
   pub code : (a x : ℕ) → image.bytes a ≡ some x → p.bytes a % 256 ≡ x
   pub fetch : (a : ℕ) → in_range image.code a ≡ true
       → (can_execute p.pages (wrap a) ≡ true) × (in_system p a ≡ false) × (in_system p (wrap a) ≡ false)
@@ -147,6 +148,7 @@ stays {image} {p} rights agrees i fine =
     let checked = allowed rights agrees (access_of i p.registers) (access-has_bytes i p.registers) fine in
     record {
       is_running = refl;
+      holds_bytes = λ a. keeps-bytes i p.registers p.bytes a agrees.holds_bytes;
       code = λ a x holds.
           cond-split (reaches (access_of i p.registers) a)
             (λ hit. absurd (some-ne-none x (sym holds ∙ (agrees.writes a (checked.2 a hit)).3)))
