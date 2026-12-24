@@ -52,6 +52,19 @@ writes are run, and what they do is compared with what the model says that they 
 
 - `process/src/Calls.antt`: a call of a row's function. What it reads of the registers, the stack and memory, as
   MIR's request; what the reply leaves in X0, `errno`, memory and the registers that Apple's convention keeps.
+- `process/src/Process.antt`: one thread's steps, the runtime's own functions, and the `Snapshot` that it shows.
+- `process/src/Loading.antt`: dyld's start of the files that `macho.rt` writes, and nothing else.
+- `process/src/Runs.antt`: runs, fair ones, what a process reaches, and what is defined.
+- `process/src/Theorem.antt`: `IsCompiledFrom` for macOS, as Linux's is stated.
+
+So step 1 is done. Each of these is trusted, and assumes:
+
+- A function of libSystem uses at most 16 KiB of the stack below SP (`frame_room_bound`).
+- macOS accepts the file's signature, dyld keeps the image below 2^47, and the first stack has 64 KiB below SP.
+- MIR's layouts are x86-64's (`../MULTI-TARGET.md`).
+
+Step 2 tests what can be tested of these on this Mac: the registers that each function keeps, how much stack
+each uses, and that the loader's reading of our files is what dyld does with them.
 
 ## Threads
 
