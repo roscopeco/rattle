@@ -13,7 +13,7 @@
 -- thread, a function that dyld bound but that isn't here, a buffer that the thread can't read or write, and an
 -- instruction that `../model` doesn't have.
 
-from Arm64Process.Calls use AgreesOutside, Answers, Keeps, Range, Reading, reading_of, request_of
+from Arm64Process.Calls use AgreesOutside, Answers, Keeps, Range, Reading, argument, reading_of, request_of
 from Arm64.Decode use Instr, decode
 from Arm64.Execute use Access, Bytes, Machine, access_of, execute, is_predictable, load, stored, wrap
 from Arm64.State use Registers, reg
@@ -23,8 +23,8 @@ from RattleBehavior.Behavior use Ledger, Snapshot, Status
 from RattleBehavior.Budget use Resource
 from RattleDenotation.Platform use Event, Exchange, SystemCall
 from RattleIntegers.Integer use negsuc, pos, ℤ
-from RattleMacos.Calls use Row
-from RattleMacos.SystemCalls use macos_calls
+from RattleMacos.Calls use Row, Test, rows
+from RattleMacos.SystemCalls use macos_calls, same_name
 from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -105,9 +105,33 @@ pub data Own : Type 0 where
   write : Own  -- `write`, for a panic's message
   stack_limit : Own  -- `getrlimit`
 
+-- A function of libSystem: one that rows of `logic/macos/calls` name as their symbol, or one of the runtime's own.
 pub data Callee : Type 0 where
-  row : Row → Callee
+  system : (symbol : String) → Callee
   own : Own → Callee
+
+-- Several rows may share a function, such as `fcntl`'s, and its command tells them apart.
+abbrev pub command_of : Test → Option (ℕ × List ℕ)
+command_of (Test.has_command index codes) = some (index, codes)
+command_of (Test.both one other) = elim (command_of one) [ some it ↦ some it | none ↦ command_of other ]
+command_of _ = none
+
+unfoldable pub starts_with : List ℕ → (argument : ℕ → ℕ) → (index : ℕ) → Bool
+starts_with [] _ _ = true
+starts_with (code ∷ codes) argument index = eqb (argument index % 2 ^ 32) code && starts_with codes argument (index + 1)
+
+abbrev pub selects : Row → (symbol : String) → (argument : ℕ → ℕ) → Bool
+selects r symbol argument =
+    same_name r.symbol symbol
+    && elim (command_of r.test) [ some (index, codes) ↦ starts_with codes argument index | none ↦ true ]
+
+-- The first row of `rows` that the call is.
+unfoldable pub row_in : List Row → (symbol : String) → Registers → Bytes → Option Row
+row_in [] _ _ _ = none
+row_in (r ∷ rest) symbol s bytes = cond (selects r symbol (argument r.fixed s bytes)) (some r) (row_in rest symbol s bytes)
+
+abbrev pub row_for : (symbol : String) → Registers → Bytes → Option Row
+row_for symbol s bytes = row_in rows symbol s bytes
 
 -- ## The process
 
@@ -126,6 +150,9 @@ pub record Process : Type 0 where
   pub registers : Registers
   pub bytes : Bytes
   pub pages : Pages
+  -- The pages of libSystem and of dyld, which the process doesn't own. What its code does with them isn't
+  -- described, but for a call of a function that dyld bound.
+  pub system : (page : ℕ) → Bool
   pub bound : (address : ℕ) → Option Callee
   pub errno_at : ℕ  -- what `__error` gives, which none of the process's own pages holds
   -- How much of the stack below SP a function of libSystem may use for its frame. **This is assumed**: Apple
@@ -178,6 +205,22 @@ abbrev pub CanFetch : Process → Type 0
 CanFetch p =
     (p.registers.pc % 4 ≡ 0)
     × ((i : ℕ) → i < 4 → can_execute p.pages (wrap (p.registers.pc + i)) ≡ true)
+
+-- The next instruction would reach one of the system's pages, by its fetch or by its access.
+abbrev pub in_system : Process → (address : ℕ) → Bool
+in_system p address = p.system (address / page_bytes)
+
+abbrev pub touches_system : Process → Option Access → Bool
+touches_system p none = false
+touches_system p (some (Access.reads address size)) = in_system p address || in_system p (wrap (address + size - 1))
+touches_system p (some (Access.writes address size)) = in_system p address || in_system p (wrap (address + size - 1))
+touches_system p (some (Access.updates address size)) = in_system p address || in_system p (wrap (address + size - 1))
+
+-- An access is at most 16 bytes, and the system's pages are 16 KiB, so its first and last bytes tell.
+abbrev pub Strays : Process → Type 0
+Strays p =
+    (in_system p p.registers.pc || in_system p (wrap (p.registers.pc + 3)) ≡ true)
+    ⊎ ((i : Instr) × (decode (word_at p) ≡ some i) × (touches_system p (access_of i p.registers) ≡ true))
 
 -- ## libSystem's own functions
 
@@ -240,6 +283,7 @@ pub data OwnStep (p : Process) : Own → Process → Type 0 where
       → (reg p.registers 5 ≡ 0)
       → (0 < reg p.registers 1)
       → AreFree p.pages first (pages_for (reg p.registers 1))
+      → ((page : ℕ) → in_pages first (pages_for (reg p.registers 1)) page ≡ true → p.system page ≡ false)
       → (first + pages_for (reg p.registers 1)) * page_bytes < 2 ^ 47
       → ReturnsFrom p (zeroed p.bytes (first * page_bytes) (pages_for (reg p.registers 1) * page_bytes))
           (first * page_bytes) none after
@@ -344,8 +388,10 @@ pub data Step (p : Process) : Process → Type 0 where
       → Step p (with_activity p (signalled SIGILL))
   overflows : p.activity ≡ running → p.bound p.registers.pc ≡ none → CanFetch p → word_at p ≡ overflow_word
       → Step p (with_activity p (signalled SIGTRAP))
+  -- It reaches into the system's pages, other than by a call.
+  strays : p.activity ≡ running → p.bound p.registers.pc ≡ none → Strays p → Step p (with_activity p undefined)
   -- It can't fetch, or the instruction's access isn't allowed. macOS kills the process.
-  faults : p.activity ≡ running → p.bound p.registers.pc ≡ none
+  faults : p.activity ≡ running → p.bound p.registers.pc ≡ none → (Strays p → ⊥)
       → ((i : Instr) → CanFetch p → decode (word_at p) ≡ some i → may_access p.pages (access_of i p.registers) → ⊥)
       → ((CanFetch p → ⊥) ⊎ ((i : Instr) × (decode (word_at p) ≡ some i)))
       → Step p (with_activity p (signalled SIGSEGV))
@@ -355,9 +401,10 @@ pub data Step (p : Process) : Process → Type 0 where
         ⊎ ((i : Instr) × (decode (word_at p) ≡ some i) × (is_predictable i ≡ false))
       → Step p (with_activity p undefined)
   -- A call of a row's function: it reads its arguments and buffers, and asks.
-  calls : (r : Row) (it : Reading)
+  calls : (symbol : String) (r : Row) (it : Reading)
       → p.activity ≡ running
-      → p.bound p.registers.pc ≡ some (row r)
+      → p.bound p.registers.pc ≡ some (system symbol)
+      → row_for symbol p.registers p.bytes ≡ some r
       → reading_of r p.registers p.bytes ≡ some it
       → AllReadable p.pages it.reads
       → AllWritable p.pages it.fills
@@ -366,9 +413,10 @@ pub data Step (p : Process) : Process → Type 0 where
             trace = p.trace ++ [ Event.requested 0 (request_of r it) ];
           })
   -- One whose buffers it can't reach. macOS may fail the call or kill the process.
-  calls_badly : (r : Row)
+  calls_badly : (symbol : String) (r : Row)
       → p.activity ≡ running
-      → p.bound p.registers.pc ≡ some (row r)
+      → p.bound p.registers.pc ≡ some (system symbol)
+      → row_for symbol p.registers p.bytes ≡ some r
       → ((it : Reading) → reading_of r p.registers p.bytes ≡ some it
           → AllReadable p.pages it.reads → AllWritable p.pages it.fills → ⊥)
       → Step p (with_activity p undefined)
@@ -377,6 +425,12 @@ pub data Step (p : Process) : Process → Type 0 where
       → MayReply r p.trace reply
       → Answers r it reply p.errno_at p.frame_room p.registers p.bytes registers bytes
       → Step p (record (running_with p registers bytes) { trace = p.trace ++ [ Event.replied 0 reply ] })
+  -- A call that no row of `rows` is, such as one with a list of buffers.
+  calls_unlisted : (symbol : String)
+      → p.activity ≡ running
+      → p.bound p.registers.pc ≡ some (system symbol)
+      → row_for symbol p.registers p.bytes ≡ none
+      → Step p (with_activity p undefined)
   -- One of the runtime's own functions.
   calls_own : (which : Own) (after : Process)
       → p.activity ≡ running
