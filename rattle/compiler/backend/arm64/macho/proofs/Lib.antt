@@ -5,12 +5,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Imports
 pub mod Fixups
+pub mod Commands
 from Prim.Native.Nat use ℕ
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌
 from Rattle.arm64_macho.specs use big_words, chain_word, chain_words, import_names, import_words, named, texts, wides, words, zeros
 from RattleOwnership.References use RefValue
 from Prim.Native.Nat use bit_or, ◌%◌, ◌*◌, ◌^◌
-from native.List use drop-length, length, length-append, take, take-add, take-append, take-length, take-nil
+from native.List use drop-length, length, length-append, take, take-add, take-append, take-length, take-nil, take_of_length-le
+from Prim.Native.Nat use ◌≤◌
 from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
 from Rattle.goal_lemmas.specs.Bridge use usual
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
@@ -83,5 +85,12 @@ texts-snoc (first ∷ rest) it = ap (λ later. first.now ∷ later) (texts-snoc 
 pub texts-length : (list : List (RefValue (List ℕ))) → length (texts list) ≡ length list
 texts-length [] = refl
 texts-length (_ ∷ rest) = ap suc (texts-length rest)
+
+-- Padding to `n` bytes past the end adds `n` zeros.
+pub padded : (bytes : List ℕ) (n : ℕ) → take (length bytes + n) bytes ++ zeros (length bytes + n - length bytes) ≡ bytes ++ zeros n
+padded bytes n =
+    let fits : length bytes ≤ length bytes + n = omega in
+    let more : length bytes + n - length bytes ≡ n = omega in
+    rw (take_of_length-le bytes fits, more) refl
 
 pub ruleset default_tactic = (usual, texts-snoc, named-after, chain_words-snoc, import_names-snoc, import_words-snoc, words-snoc, wides-snoc, big_words-snoc, append-nil, append_assoc)

@@ -10,6 +10,8 @@ from Prim.Native.Nat use bit_or, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, �
 from native.Bool use eqb
 from std.Bool use cond
 from RattleOwnership.References use RefValue
+from Rattle.arm64_macho.types use Placed
+from std.Option use Option, none, some
 from std.List use List, [], ◌++◌, ◌∷◌
 
 pub mod Allows
@@ -100,3 +102,99 @@ abbrev pub fixups_of : (imports foreign : List (List ℕ)) (table : ℕ) → Lis
 fixups_of imports foreign table =
     fixups_body imports foreign table
     ++ zeros (rounded (length (fixups_body imports foreign table)) 8 - length (fixups_body imports foreign table))
+
+-- ## The headers
+
+abbrev pub page_zero_name : List ℕ
+page_zero_name = [ 95, 95, 80, 65, 71, 69, 90, 69, 82, 79 ]
+
+abbrev pub text_name : List ℕ
+text_name = [ 95, 95, 84, 69, 88, 84 ]
+
+abbrev pub constants_name : List ℕ
+constants_name = [ 95, 95, 82, 65, 84, 84, 76, 69, 95, 67, 79, 78, 83, 84 ]
+
+abbrev pub code_name : List ℕ
+code_name = [ 95, 95, 82, 65, 84, 84, 76, 69, 95, 84, 69, 88, 84 ]
+
+abbrev pub variables_name : List ℕ
+variables_name = [ 95, 95, 82, 65, 84, 84, 76, 69, 95, 68, 65, 84, 65 ]
+
+abbrev pub table_name : List ℕ
+table_name = [ 95, 95, 68, 65, 84, 65, 95, 67, 79, 78, 83, 84 ]
+
+abbrev pub link_name : List ℕ
+link_name = [ 95, 95, 76, 73, 78, 75, 69, 68, 73, 84 ]
+
+-- "/usr/lib/dyld" and "/usr/lib/libSystem.B.dylib"
+abbrev pub dyld_path : List ℕ
+dyld_path = [ 47, 117, 115, 114, 47, 108, 105, 98, 47, 100, 121, 108, 100 ]
+
+abbrev pub lib_system_path : List ℕ
+lib_system_path =
+    [ 47, 117, 115, 114, 47, 108, 105, 98, 47, 108, 105, 98, 83, 121, 115, 116, 101, 109, 46, 66, 46, 100, 121, 108, 105, 98 ]
+
+-- The bytes of a text that may be absent.
+abbrev pub text_of : Option (RefValue (List ℕ)) → Option (List ℕ)
+text_of none = none
+text_of (some it) = some it.now
+
+-- The signature's size: its headers, the name, and a hash of 32 bytes for each piece of 4 KiB of what it signs.
+abbrev pub signature_bytes : (signed name : ℕ) → ℕ
+signature_bytes signed name = 20 + 88 + 1 + name + (signed + 4095) / 4096 * 32
+
+-- A segment, from where `write` placed it.
+abbrev pub placed_command : (name : List ℕ) → Placed → (rights flags : ℕ) → List ℕ
+placed_command name at rights flags = segment_command name (2 ^ 32 + at.address) at.size at.offset at.stored rights flags
+
+abbrev pub segments_of : (constants code variables table link : Placed) → List ℕ
+segments_of constants code variables table link =
+    words [ 0x19, 72 ] ++ named 16 page_zero_name ++ wides [ 0, 2 ^ 32, 0, 0 ] ++ words [ 0, 0, 0, 0 ]
+    ++ segment_command text_name (2 ^ 32 + 0) 16384 0 16384 5 0
+    ++ placed_command constants_name constants 1 0
+    ++ placed_command code_name code 5 0
+    ++ placed_command variables_name variables 3 0
+    ++ placed_command table_name table 3 16
+    ++ placed_command link_name link 1 0
+
+-- Another library's command, if there is one.
+abbrev pub library_command : Option (List ℕ) → List ℕ
+library_command none = []
+library_command (some path) =
+    words [ 0xc, rounded (length path + 1) 8 + 24, 24, 2, 0, 0 ] ++ named (rounded (length path + 1) 8) path
+
+abbrev pub command_count : Option (List ℕ) → ℕ
+command_count none = 16
+command_count (some _) = 17
+
+-- Up to libSystem: the fixups, the symbols and their table, the loader, the version and the entry.
+abbrev pub others_head : (link : Placed) (fixups entry : ℕ) → List ℕ
+others_head link fixups entry =
+    words [ 0x8000_0034, 16, link.offset, fixups ] ++ words [ 2, 24, link.offset, 0, link.offset, 0 ]
+    ++ words [ 0xb, 80 ] ++ zeros 72
+    ++ words [ 0xe, 32, 12 ] ++ named 20 dyld_path
+    ++ words [ 0x32, 24, 1, 918528, 918528, 0 ]
+    ++ words [ 0x8000_0028, 24 ] ++ wides [ 16384 + entry, 0 ]
+    ++ words [ 0xc, 56, 24, 2, 88539136, 65536 ] ++ named 32 lib_system_path
+
+-- The other commands: the fixups, the symbols and their table, the loader, the version, the entry, libSystem,
+-- another library, the UUID and the signature.
+abbrev pub others_of : (link : Placed) (fixups signature size entry : ℕ) (library : Option (List ℕ)) (id : List ℕ)
+    → List ℕ
+others_of link fixups signature size entry library id =
+    others_head link fixups entry ++ library_command library ++ words [ 0x1b, 24 ] ++ id ++ words [ 0x1d, 16, signature, size ]
+
+abbrev pub commands_of : (constants code variables table link : Placed) (fixups signature size entry : ℕ)
+    (library : Option (List ℕ)) (id : List ℕ) → List ℕ
+commands_of constants code variables table link fixups signature size entry library id =
+    segments_of constants code variables table link ++ others_of link fixups signature size entry library id
+
+-- `mach_header_64`, then the commands.
+abbrev pub headers_of : (constants code variables table link : Placed) (fixups signature size entry : ℕ)
+    (library : Option (List ℕ)) (id : List ℕ) → List ℕ
+headers_of constants code variables table link fixups signature size entry library id =
+    words [
+      0xfeed_facf, 0x0100_000c, 0, 2, command_count library,
+      length (commands_of constants code variables table link fixups signature size entry library id), 0x20_0085, 0
+    ]
+    ++ commands_of constants code variables table link fixups signature size entry library id

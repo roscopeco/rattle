@@ -98,7 +98,7 @@ pub fn write(image: &Image<'_>) -> Option<Vec<u8>> {
     let link = Placed { address: memory, size: in_pages(last)?, offset: stored as u64, stored: last };
 
     let mut file = Vec::new();
-    write_commands(&mut file, image, placed, table, link, fixups.len(), signature)?;
+    write_commands(&mut file, image, placed[0], placed[1], placed[2], table, link, fixups.len(), signature)?;
     if file.len() as u64 > PAGE {
         return None;
     }
@@ -185,6 +185,14 @@ fn put_big(out: &mut Vec<u8>, numbers: &[u32])
     }
 }
 
+/// The same, of a number of 64 bits.
+#[total]
+fn narrow_wide(n: u64) -> Option<u32>
+    ensures { (m : ℕ) → result ≡ Some m → m ≡ n }
+{
+    u32::try_from(n).ok()
+}
+
 /// A number that a header holds in 32 bits.
 #[total]
 fn narrow(n: usize) -> Option<u32>
@@ -234,12 +242,24 @@ const COMMANDS: u32 = 16;
 fn write_commands(
     out: &mut Vec<u8>,
     image: &Image<'_>,
-    parts: [Placed; 3],
+    constants: Placed,
+    code: Placed,
+    variables: Placed,
     table: Placed,
     link: Placed,
     fixups: usize,
     signature: usize,
-) -> Option<()> {
+) -> Option<()>
+    ensures {
+        result ≡ Some tt
+        → (id : List ℕ) × (length id ≡ 16)
+          × (out.new
+            ≡ out.old
+              ++ specs.headers_of constants code variables table link fixups signature
+                (specs.signature_bytes signature (length image.now.name.now)) image.now.entry
+                (specs.text_of image.now.library) id)
+    }
+{
     let mut all = Vec::new();
     let headers = Placed { address: 0, size: PAGE, offset: 0, stored: PAGE };
     put(&mut all, &[SEGMENT, 72]);
@@ -247,13 +267,13 @@ fn write_commands(
     put_wide(&mut all, &[0, BASE, 0, 0]);
     put(&mut all, &[0, 0, 0, 0]);
     put_segment(&mut all, b"__TEXT", headers, READ | RUN, 0)?;
-    put_segment(&mut all, b"__RATTLE_CONST", parts[0], READ, 0)?;
-    put_segment(&mut all, b"__RATTLE_TEXT", parts[1], READ | RUN, 0)?;
-    put_segment(&mut all, b"__RATTLE_DATA", parts[2], READ | WRITE, 0)?;
+    put_segment(&mut all, b"__RATTLE_CONST", constants, READ, 0)?;
+    put_segment(&mut all, b"__RATTLE_TEXT", code, READ | RUN, 0)?;
+    put_segment(&mut all, b"__RATTLE_DATA", variables, READ | WRITE, 0)?;
     put_segment(&mut all, b"__DATA_CONST", table, READ | WRITE, FIXED_LATER)?;
     put_segment(&mut all, b"__LINKEDIT", link, READ, 0)?;
 
-    let link_offset = u32::try_from(link.offset).ok()?;
+    let link_offset = narrow_wide(link.offset)?;
     put(&mut all, &[0x8000_0034, 16, link_offset, narrow(fixups)?]);
     // macOS's loader wants these two, though there are no symbols.
     put(&mut all, &[2, 24, link_offset, 0, link_offset, 0]);
@@ -380,7 +400,9 @@ fn uuid(image: &Image<'_>) -> [u8; 16] {
 // ## The signature
 
 #[total]
-fn signature_size(signed: usize, name: &str) -> Option<usize> {
+fn signature_size(signed: usize, name: &str) -> Option<usize>
+    ensures { (m : ℕ) → result ≡ Some m → m ≡ specs.signature_bytes signed (length name.now) }
+{
     let hashes = signed.div_ceil(HASHED).checked_mul(HASH_BYTES)?;
     (20 + DIRECTORY_BYTES + 1).checked_add(name.len())?.checked_add(hashes)
 }
