@@ -38,6 +38,21 @@ writes are run, and what they do is compared with what the model says that they 
 5. The join (3e): `IsCompiledFrom` for macOS, `MeetsClaim` from it, and `IsBuiltFrom.meets` on arm64. Then
    `beside` and `inlined` say on each target what they build.
 
+## Found on the way
+
+- **A panic's report looks like a `write`.** The runtime sends a panic's message with `write(2, text, size)`,
+  through the same function of libSystem as a program's own `write`. MIR's trace tells a `report` from a `write`,
+  and nothing in a process can. Linux's runtime uses a form that no program can make (`pwritev2` with reserved
+  flags). macOS's has to report through a function that a program can't call, such as `dprintf` or `fwrite` to
+  `stderr`.
+- **Only a result's size is checked against Apple's headers.** `logic/macos/calls/tests/headers.py` checks that
+  a result has 8 bytes if its row says `wide`, and 4 otherwise. That a `uid_t` is unsigned isn't checked.
+
+## Done
+
+- `process/src/Calls.antt`: a call of a row's function. What it reads of the registers, the stack and memory, as
+  MIR's request; what the reply leaves in X0, `errno`, memory and the registers that Apple's convention keeps.
+
 ## Threads
 
 `../refinement/threads` proves the program from its functions on a machine with store buffers, which is x86's
