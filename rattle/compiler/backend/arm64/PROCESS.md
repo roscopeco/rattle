@@ -183,17 +183,34 @@ Done of it, in `hosted/` (the crate `arm64_hosted`):
   to libSystem used them, so each would have been undefined in the model. They are now single loads and stores
   (`over/compiler/backend/runtime/src/macos.rt`), checked against clang and on a program, and the suite and the
   native compiler's fixed point are as before.
-- Of a request (1), in `lemmas/Calling.antt`: the save runs on the chip (`save-runs`) and leaves SP 128 lower, the
-  registers but X16 as they were (`save-stands`, in the machine's terms), each in its slot (`saved-2` to `saved-30`),
-  and no other byte changed (`save-outside`); the moves of the arguments run (`arguments-runs`). `chip-then` and
-  `then-runs` join runs, and `own-call` (`lemmas/Steps.antt`) is the call itself.
-- Also found: `call_slot` found the table with `adrp`, whose page is known only at link time, so its decoding would
-  have been a proof of its own. It now uses the machine's `LoadAddress`, which arm64's theory proves
-  (`does_load_address`), into R11, which a call may change.
+- Of a request (1), for a host whose answer has no words (`Kind::Ignored`): done, as `ignored-call`
+  (`lemmas/Host.antt`). From a process where the chip stands for the caller's core at the call's first word, the
+  call's words run, as the process's steps, to the call of the slot's row, and then to a process that agrees again,
+  where the chip stands for `returned`, the shape of `runtime_theory`'s `resume`: the result in `rax`; `rcx`, `r11`,
+  the vectors, the flags and memory as they come out; every other register the caller's; SP as it was. Or the pipe
+  breaks, or the world kills the process. Its pieces:
+  - on the chip (`lemmas/Calling.antt`): the save (`save-runs`), the moves of the arguments (`arguments-runs`),
+    `LoadAddress` step by step (`load-address-exact`, `load-address-stands`), the slot's load and `blr`
+    (`slot-call-runs`), joined in `request-runs`; the restore (`restore-runs`, `restored-stands`). Each names its state,
+    so SP and X30 are known by computation (`request-sp`, `request-x30`).
+  - in the process (`lemmas/Request.antt`, `lemmas/Steps.antt`): the request arrives where PC is the function that the
+    table's slot holds (`request-arrives`), by the bridge, which keeps all but registers and memory (`bridge-keeps`);
+    then libSystem's two steps (`system-call`), all 17 of the model's other steps ruled out.
+  - after the answer (`lemmas/Answer.antt`): the process agrees again (`answered-agrees`): the image's bytes are on
+    pages the thread can't write and apart from `errno` (`Agrees.fixed`), so outside the frame and every buffer
+    (`filled-outside`); and the save's slots are as they were, apart from `errno` (`Agrees.errno_apart`) and missed by
+    every buffer (`filled-misses`).
+- Found on the way: `call_slot` found the table with `adrp`, whose page is known only at link time, so its decoding
+  would have been a proof of its own. It now uses the machine's `LoadAddress` into R11, which a call may change.
+- **Assumed**, in the model: memory holds bytes where it comes from outside, at the start and after a call
+  (`Starts.holds_bytes`, `ReturnsFrom`, `Answers.are_bytes`).
+- The slot's word decodes by `refl` where the slot is a number, as at each call site; over a variable slot `grind_qf`
+  runs out of steps, so the lemmas take it as `IsSlotLoad`.
 
-Next of 1: `LoadAddress` by `does_load_address`, from what the image and the pages give (`Site`, `HasImage`,
-`ReadsImage`); the slot's `ldr`, which reads the pointer that `Starts`' `BindsAll` says dyld put there; `blr`, to the
-bound function; `own-call`; then the answer and the restore, which read back the saved slots, by the bridge again.
+Next of 1: the answers with words, `Status` (`NEGATE_STATUS`) and `Wide` and `Narrow`, whose failure calls `__error`
+(slot 0, one of the runtime's own functions in the model, by `own-call`); and the call's row from the arguments that
+the runtime's convention names (`with_arguments`). For the join: `Agrees` at the start, from `Starts`, with
+`fixed` and `errno_apart` from the image's segments being mapped without write and `errno`'s page being the system's.
 
 Then the join (3e) puts `mac-image`, `elf-entry` and these together into `IsCompiledFrom` for macOS.
 
