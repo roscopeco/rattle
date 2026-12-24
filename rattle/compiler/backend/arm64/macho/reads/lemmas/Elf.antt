@@ -7,7 +7,14 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌
 from Rattle.arm64_macho.specs use loads_of, read_le
 from Rattle.link.specs.Internal.Bytes use HasAt
 from std.List use [], ◌∷◌
-from Rattle.link.specs.Internal.Elf use Bounds, headers
+from Rattle.link.specs.Internal.Elf use Bounds, bounds_of, headers
+from Rattle.link.specs.Internal.Layout use address_in
+from Rattle.link.specs.Lemmas.Program use can_write
+from Rattle.link.specs.Lemmas.Sections use size_is_small
+from Rattle.link.specs.Shape use LaidOut
+from Rattle.link.types use Bss, Data, Pointers, Rodata, Tables, Text, ThreadLocals
+from Rattle.object.specs.Object use Object
+from Rattle.object.types use Runtime, Start
 from native.List use length
 from std.List use List
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -57,3 +64,26 @@ linker-loads file bounds entry table has a b c d small =
     let r264 : read_le file 264 8 ≡ bounds.zeros - bounds.variables = read-in file H 0 has 8 264 (omega sized) ∙ omega (a, b, c, d, small) in
     let r272 : read_le file 272 8 ≡ bounds.end - bounds.variables = read-in file H 0 has 8 272 (omega sized) ∙ omega (a, b, c, d, small) in
     (r24, rw (r32, r56, r64, r120, r176, r232, r288, r344, r400, r128, r136, r152, r160, r184, r192, r208, r216, r240, r248, r264, r272) refl)
+
+-- What `link` promises of its file, read as `arm64_macho` reads it.
+pub laid-loads : (objects : List Object) (file : List ℕ) (laid : LaidOut objects file)
+    → let sizes = laid.layout.sizes in
+      let bounds = bounds_of sizes in
+      (read_le file 24 8 ≡ address_in laid.layout (Runtime Start))
+      × (loads_of file (read_le file 32 8) 0 (read_le file 56 4 % 65536)
+        ≡ [ record { address = 0; size = bounds.text; offset = 0; stored = bounds.text },
+            record { address = bounds.text; size = bounds.variables - bounds.text; offset = bounds.text; stored = bounds.variables - bounds.text },
+            record { address = bounds.variables; size = bounds.end - bounds.variables; offset = bounds.variables;
+              stored = bounds.zeros - bounds.variables } ])
+laid-loads objects file laid =
+    let sizes = laid.layout.sizes in
+    let s0 = size_is_small sizes Pointers in
+    let s1 = size_is_small sizes Rodata in
+    let s2 = size_is_small sizes Text in
+    let s3 = size_is_small sizes Data in
+    let s4 = size_is_small sizes Bss in
+    let s5 = size_is_small sizes Tables in
+    let s6 = size_is_small sizes ThreadLocals in
+    let writes = can_write objects laid.is_layout laid.is_pointers laid.is_rodata laid.is_text laid.is_variables in
+    linker-loads file (bounds_of sizes) (address_in laid.layout (Runtime Start)) laid.table laid.has_headers
+      omega omega omega (omega (s0, s1, s2, s3, s4, s5, s6)) (omega (s0, s1, s2, s3, s4, s5, s6, writes.has_entry))
