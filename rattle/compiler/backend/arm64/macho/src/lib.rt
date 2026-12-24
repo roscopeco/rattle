@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![targets("x86_64-linux", "aarch64-macos")]
+
 //! Writes an executable for macOS, which macOS's own loader starts. `cli`'s `mac` makes one of the linker's file.
 //!
 //! Each function is total, and the crate only allocates (`specs/Allows.antt`). That the file is what
@@ -103,10 +105,9 @@ pub fn write(image: &Image<'_>) -> Option<Vec<u8>> {
         return None;
     }
     fill(&mut file, PAGE as usize);
-    for k in 0..3 {
-        file.extend_from_slice(parts[k].bytes);
-        fill(&mut file, usize::try_from(placed[k].offset.checked_add(placed[k].stored)?).ok()?);
-    }
+    put_part(&mut file, parts[0].bytes, placed[0])?;
+    put_part(&mut file, parts[1].bytes, placed[1])?;
+    put_part(&mut file, parts[2].bytes, placed[2])?;
     file.extend_from_slice(&chain(all));
     fill(&mut file, stored);
     file.extend_from_slice(&fixups);
@@ -114,6 +115,20 @@ pub fn write(image: &Image<'_>) -> Option<Vec<u8>> {
     sign(&mut file, image.name)?;
     fill(&mut file, end);
     Some(file)
+}
+
+/// A segment's bytes, then zeros up to its pages in the file.
+#[total]
+fn put_part(file: &mut Vec<u8>, bytes: &[u8], at: Placed) -> Option<()>
+    ensures {
+        result ≡ Some tt → length file.old ≡ at.offset → length bytes.now ≤ at.stored
+        → file.new ≡ file.old ++ bytes.now ++ specs.zeros (at.stored - length bytes.now)
+    }
+{
+    file.extend_from_slice(bytes);
+    // A `usize` has 64 bits on every target of this crate's.
+    fill(file, at.offset.checked_add(at.stored)? as usize);
+    Some(())
 }
 
 /// Where a segment goes, after what the file and memory have so far, and how far each then reaches.
@@ -418,7 +433,9 @@ fn signature_size(signed: usize, name: &str) -> Option<usize>
 
 /// A list of one item: a directory with a hash of each piece of the file so far.
 #[total]
-fn sign(file: &mut Vec<u8>, name: &str) -> Option<()> {
+fn sign(file: &mut Vec<u8>, name: &str) -> Option<()>
+    ensures { result ≡ Some tt → (signature : List ℕ) × (file.new ≡ file.old ++ signature) }
+{
     let signed = file.len();
     let whole = narrow(signature_size(signed, name)?)?;
     let hashes = narrow((DIRECTORY_BYTES + 1).checked_add(name.len())?)?;
