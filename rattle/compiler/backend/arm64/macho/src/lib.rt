@@ -44,7 +44,6 @@ const OLDEST: u32 = 14 << 16 | 4 << 8;
 const POINTER_FORMAT: u16 = 6;
 
 const SEGMENTS: usize = 7;
-const TABLE_SEGMENT: usize = 5;
 
 /// A signature has a hash for each piece of this size.
 const HASHED: usize = 4096;
@@ -146,6 +145,7 @@ fn in_pages(size: u64) -> Option<u64> {
 #[total]
 fn round_up(size: usize, unit: usize) -> Option<usize>
     requires { 0 < unit }
+    ensures { (m : ℕ) → result ≡ Some m → m ≡ (size + unit - 1) / unit * unit }
 {
     size.div_ceil(unit).checked_mul(unit)
 }
@@ -324,18 +324,19 @@ fn add_imports(names: &mut Vec<u8>, functions: &mut Vec<u8>, library: u32, list:
 
 /// A header, where each segment's pointers start, the functions, and their names.
 #[total]
-fn fixups(imports: &[&str], foreign: &[&str], table: u64) -> Option<Vec<u8>> {
+fn fixups(imports: &[&str], foreign: &[&str], table: u64) -> Option<Vec<u8>>
+    ensures {
+        (out : List ℕ) → result ≡ Some out → out ≡ specs.fixups_of (specs.texts imports.now) (specs.texts foreign.now) table
+    }
+{
     let mut names = vec![0];
     let mut functions = Vec::new();
     add_imports(&mut names, &mut functions, 1, imports)?;
     add_imports(&mut names, &mut functions, 2, foreign)?;
-    let start = (4 + 4 * SEGMENTS).div_ceil(8) * 8;
+    // How many segments there are, and where each one's starts are, from here. Only the table's, the sixth, has
+    // pointers, and its starts follow these 32 bytes.
     let mut starts = Vec::new();
-    put(&mut starts, &[SEGMENTS as u32]);
-    for segment in 0..SEGMENTS {
-        put(&mut starts, &[if segment == TABLE_SEGMENT { start as u32 } else { 0 }]);
-    }
-    fill(&mut starts, start);
+    put(&mut starts, &[SEGMENTS as u32, 0, 0, 0, 0, 0, 32, 0]);
     put(&mut starts, &[24, PAGE as u32 | (POINTER_FORMAT as u32) << 16]);
     put_wide(&mut starts, &[table]);
     put(&mut starts, &[0, 1]); // One page, whose first pointer is at its start.

@@ -6,7 +6,7 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.specs.Numbers.Bits use big_endian, little_endian
 from native.List use length, replicate, take
-from Prim.Native.Nat use bit_or, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Prim.Native.Nat use bit_or, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from native.Bool use eqb
 from std.Bool use cond
 from RattleOwnership.References use RefValue
@@ -70,3 +70,33 @@ abbrev pub import_words : (library at : ℕ) → List (List ℕ) → List ℕ
 import_words _ _ [] = []
 import_words library at (name ∷ rest) =
     bit_or library (at * 2 ^ 9 % 2 ^ 32) ∷ import_words library (at + length name + 2) rest
+
+-- Where the table's pointers start: `dyld_chained_starts_in_image` for the seven segments, then the table's
+-- `dyld_chained_starts_in_segment`, of one page of 16 KiB whose pointers are `DYLD_CHAINED_PTR_64_OFFSET`.
+abbrev pub starts_of : (table : ℕ) → List ℕ
+starts_of table =
+    words [ 7, 0, 0, 0, 0, 0, 32, 0 ] ++ words [ 24, bit_or 16384 (6 * 2 ^ 16 % 2 ^ 32) ] ++ wides [ table ]
+    ++ words [ 0, 1 ]
+
+-- The functions' words, and their names, after the zero that the names start with.
+abbrev pub functions_of : (imports foreign : List (List ℕ)) → List ℕ
+functions_of imports foreign =
+    words (import_words 1 1 imports) ++ words (import_words 2 (1 + length (import_names imports)) foreign)
+
+abbrev pub names_of : (imports foreign : List (List ℕ)) → List ℕ
+names_of imports foreign = 0 ∷ import_names imports ++ import_names foreign
+
+-- `dyld_chained_fixups_header`, then the starts, the functions and their names.
+abbrev pub fixups_body : (imports foreign : List (List ℕ)) (table : ℕ) → List ℕ
+fixups_body imports foreign table =
+    words [ 0, 32, 88, 88 + length (functions_of imports foreign), length imports + length foreign, 1, 0, 0 ]
+    ++ starts_of table ++ functions_of imports foreign ++ names_of imports foreign
+
+-- So many bytes, rounded up to whole units.
+abbrev pub rounded : (size unit : ℕ) → ℕ
+rounded size unit = (size + unit - 1) / unit * unit
+
+abbrev pub fixups_of : (imports foreign : List (List ℕ)) (table : ℕ) → List ℕ
+fixups_of imports foreign table =
+    fixups_body imports foreign table
+    ++ zeros (rounded (length (fixups_body imports foreign table)) 8 - length (fixups_body imports foreign table))
