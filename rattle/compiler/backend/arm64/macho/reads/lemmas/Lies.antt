@@ -4,13 +4,13 @@
 -- Bytes that lie in a file from a place, and what the loader reads of them there.
 
 from Arm64Process.Loading use byte_at, little, name_at, u16_at, u32_at, u64_at
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.arm64_macho_reads.specs.Lemmas.Reading use read-past, read4, read8
-from native.List use length, length-append
+from native.List use get_or, length, length-append
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
-from Rattle.arm64_macho.specs use name_bytes
+from Rattle.arm64_macho.specs use name_bytes, words
 from native.Bool use eqb, ltb, ltb-eq-true_iff
 from std.Bool use Bool, false, not, true, ◌&&◌, and-eq-true_iff
 from std.Option use some
@@ -78,3 +78,39 @@ lies-name file at (suc room) (b ∷ rest) more lies bytes short =
     let next : at + 1 ≡ at + length [ b ] = refl in
     let later = lies-name file (at + 1) room rest more (rw next (lies-right file at [ b ] (rest ++ (0 ∷ more)) lies)) parts.2 (omega short) in
     rw (here, some_byte, later) refl
+
+-- The `k`th of the numbers, and the halves of it.
+pub lies-words : (file : List ℕ) (at : ℕ) (numbers : List ℕ) → Lies file at (words numbers)
+    → (k : ℕ) → k < length numbers → u32_at file (at + 4 * k) ≡ get_or numbers k 0 % 2 ^ 32
+lies-words file at [] _ k early = absurd (omega early)
+lies-words file at (x ∷ rest) lies zero _ =
+    let same : at + 4 * 0 ≡ at = omega in
+    ap (u32_at file) same ∙ lies-read4 file at x (lies-left file at (little_endian 4 x) (words rest) lies)
+lies-words file at (x ∷ rest) lies (suc k) early =
+    let moved : at + 4 + 4 * k ≡ at + 4 * suc k = omega in
+    let later = lies-words file (at + length (little_endian 4 x)) rest (lies-right file at (little_endian 4 x) (words rest) lies) k (omega early) in
+    let four : length (little_endian 4 x) ≡ 4 = refl in
+    ap (u32_at file) (sym (rw four moved)) ∙ later
+
+pub halves : (x : ℕ) (rest : List ℕ) → (u16_at (little_endian 4 x ++ rest) 0 ≡ x % 2 ^ 16) × (u16_at (little_endian 4 x ++ rest) 2 ≡ x / 2 ^ 16 % 2 ^ 16)
+unfolding u16_at little byte_at
+halves x rest = (omega, omega)
+
+pub lies-halves : (file : List ℕ) (at : ℕ) (numbers : List ℕ) → Lies file at (words numbers)
+    → (k : ℕ) → k < length numbers
+    → (u16_at file (at + 4 * k) ≡ get_or numbers k 0 % 2 ^ 16) × (u16_at file (at + 4 * k + 2) ≡ get_or numbers k 0 / 2 ^ 16 % 2 ^ 16)
+lies-halves file at [] _ k early = absurd (omega early)
+lies-halves file at (x ∷ rest) (pre, more, place, whole) zero _ =
+    let same : at + 4 * 0 ≡ length pre + 0 = omega in
+    let same2 : at + 4 * 0 + 2 ≡ length pre + 2 = omega in
+    let file_is : file ≡ pre ++ (little_endian 4 x ++ (words rest ++ more)) = whole ∙ ap (λ l. pre ++ l) (append_assoc (little_endian 4 x) (words rest) more) in
+    let h = halves x (words rest ++ more) in
+    (ap (λ f. u16_at f (at + 4 * 0)) file_is ∙ ap (u16_at (pre ++ (little_endian 4 x ++ (words rest ++ more)))) same
+       ∙ read-past pre (little_endian 4 x ++ (words rest ++ more)) 2 0 ∙ h.0,
+     ap (λ f. u16_at f (at + 4 * 0 + 2)) file_is ∙ ap (u16_at (pre ++ (little_endian 4 x ++ (words rest ++ more)))) same2
+       ∙ read-past pre (little_endian 4 x ++ (words rest ++ more)) 2 2 ∙ h.1)
+lies-halves file at (x ∷ rest) lies (suc k) early =
+    let four : length (little_endian 4 x) ≡ 4 = refl in
+    let moved : at + length (little_endian 4 x) + 4 * k ≡ at + 4 * suc k = rw four omega in
+    let later = lies-halves file (at + length (little_endian 4 x)) rest (lies-right file at (little_endian 4 x) (words rest) lies) k (omega early) in
+    (ap (u16_at file) (sym moved) ∙ later.0, ap (λ n. u16_at file (n + 2)) (sym moved) ∙ later.1)
