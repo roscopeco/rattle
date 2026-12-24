@@ -33,7 +33,7 @@ Arrived core now table slot start a =
 
 pub request-arrives : {image : RattleFunction.Processor.Image} {readable writable : ℕ → Bool}
     {P : Process → Type 0} {core : Core}
-    (distance slot start function : ℕ) (symbol : String) (p : Process)
+    (distance slot start function : ℕ) (callee : Callee) (p : Process)
     → Agrees image (plain readable writable) p
     → IsSlotLoad slot
     → HasWords image start (request_words distance slot)
@@ -47,14 +47,14 @@ pub request-arrives : {image : RattleFunction.Processor.Image} {readable writabl
     → load 8 ((displace (start + 104) distance + 8 * slot) % 2 ^ 64) p.bytes ≡ function → function < 2 ^ 64
     → ((displace (start + 104) distance + 8 * slot) % 2 ^ 64 + 8 ≤ p.registers.sp % 2 ^ 64 - 128)
       ⊎ (p.registers.sp % 2 ^ 64 ≤ (displace (start + 104) distance + 8 * slot) % 2 ^ 64)
-    → p.bound function ≡ some (Callee.system symbol)
+    → p.bound function ≡ some (callee)
     → ((q : Process) → Agrees image (plain readable writable) q
         → Arrived core (view p) (displace (start + 104) distance) slot start (view q)
         → q ≡ running_with p q.registers q.bytes
-        → q.bound q.registers.pc ≡ some (Callee.system symbol)
+        → q.bound q.registers.pc ≡ some (callee)
         → ProcRuns P q)
     → ProcRuns P p
-request-arrives {image} {readable} {writable} {P} {core} distance slot start function symbol p agrees decodes words
+request-arrives {image} {readable} {writable} {P} {core} distance slot start function callee p agrees decodes words
     stands aligned low deep high room has reads allowed holds small apart bound done =
     let table = displace (start + 104) distance in
     let slot_at = (table + 8 * slot) % 2 ^ 64 in
