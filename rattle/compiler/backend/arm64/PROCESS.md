@@ -76,6 +76,12 @@ each uses, and that the loader's reading of our files is what dyld does with the
   nothing of the process's below the image, each slot's function, X0 to X2, SP, the 64 KiB below it, and X30. All
   248 checks pass for a program that returns 0. The reading of the file is a copy in Python of the AnTT, checked
   against it only by reading: AnTT can't evaluate the parser over a file of 200 KB.
+- `process/tests/answers/run.sh` checks what a reply leaves: -1 in X0 as wide as C's result, with the error in
+  `errno`, on a failure; a buffer written no further than what it received, and nothing around it. Seven cases
+  pass, of `read`, `close`, `fstat` and `getsockname`.
+
+Next is step 3: a proof that `macho.rt` writes files that `executable_of` reads as the image that the linker
+laid out. Before the join, the runtime has to report a panic through a function that a program can't call.
 
 ## Threads
 
