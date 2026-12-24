@@ -30,7 +30,7 @@ if ARM:
     C['arm64_witness']=['compiler/backend/arm64/witness/src/lib.rt',*C['arm64_linking'][1:-3],'arm64_linking','base','mir','std']
     C['arm64_loading']=['compiler/backend/arm64/loading/src/lib.rt',*C['arm64_linking'][1:-3],'link','arm64_linking','base','mir','std']
     C['codegen'].insert(C['codegen'].index('base'),'arm64_loading')
-    C['arm64_macho_reads']=['compiler/backend/arm64/macho/reads/src/lib.rt','core','goal_lemmas','std_lemmas','std','arm64_macho']
+    C['arm64_macho_reads']=['compiler/backend/arm64/macho/reads/src/lib.rt','core','object','base','goal_lemmas','std_lemmas','limits','pool','link','std','arm64_macho']
     C['arm64_performs']=['compiler/backend/arm64/performs/src/lib.rt','core','x64','machine','x64_theory','assembler','arm64_theory','object','std']
 libs=logic.libraries()  # those that the compiler is built with come first
 b='compiler/backend/'

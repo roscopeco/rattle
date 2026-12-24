@@ -11,6 +11,7 @@ rattle_library(
     logic = "//compiler:backend_logic",
     deps = [
         "//compiler/backend/arm64/macho:arm64_macho",
+        "//compiler/backend/link",
         "//compiler/lemmas/goals:goal_lemmas",
         "//compiler/lemmas/std:std_lemmas",
         "//library/std",
