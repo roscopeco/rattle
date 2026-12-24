@@ -251,3 +251,15 @@ bridge {image} {rights} {Then} now (Runs.advances may after) p same agrees =
         | inl dead ↦ ProcRuns.killed dead
         | inr is ↦ subst (ProcRuns (λ q'. Agrees image rights q' × Then (view q'))) (sym is) rest
       ])
+
+-- Runs one after another: from where the first arrives, the second.
+pub then-runs : {P Q : Process → Type 0} {p : Process} → ProcRuns P p → ((q : Process) → P q → ProcRuns Q q) → ProcRuns Q p
+then-runs (ProcRuns.arrives here) more = more _ here
+then-runs (ProcRuns.killed dead) more = ProcRuns.killed dead
+then-runs (ProcRuns.advances may after) more = ProcRuns.advances may (λ q step. then-runs (after q step) more)
+
+-- What holds where it arrives can be weakened.
+pub weaken-runs : {P Q : Process → Type 0} {p : Process} → ((q : Process) → P q → Q q) → ProcRuns P p → ProcRuns Q p
+weaken-runs less (ProcRuns.arrives here) = ProcRuns.arrives (less _ here)
+weaken-runs less (ProcRuns.killed dead) = ProcRuns.killed dead
+weaken-runs less (ProcRuns.advances may after) = ProcRuns.advances may (λ q step. weaken-runs less (after q step))
