@@ -109,6 +109,8 @@ pub fn write(image: &Image<'_>) -> Option<Vec<u8>>
           -- and that there are imports, at most 2048 of them, and other libraries' only with a library.
           × (0 < length imports) × (length imports + length foreign ≤ 2048)
           × (image.now.library ≡ None → length foreign ≡ 0)
+          -- and that the loader reads each import's name back.
+          × (specs.names_fit 1 imports ≡ true)
     }
 {
     let all = image.imports.len().checked_add(image.foreign.len())?;
@@ -378,6 +380,19 @@ fn chain(count: usize) -> Vec<u8>
     out
 }
 
+/// Whether the bytes have a zero.
+#[total]
+fn has_zero(bytes: &[u8]) -> bool
+    ensures { result ≡ false → specs.no_zero bytes.now ≡ true }
+{
+    for b in bytes {
+        if *b == 0 {
+            return true;
+        }
+    }
+    false
+}
+
 /// Each import's word, with its library and where its name is, and its name, with C's `_` before it and a zero after.
 #[total]
 fn add_imports(names: &mut Vec<u8>, functions: &mut Vec<u8>, library: u32, list: &[&str]) -> Option<()>
@@ -385,11 +400,14 @@ fn add_imports(names: &mut Vec<u8>, functions: &mut Vec<u8>, library: u32, list:
         result ≡ Some tt
         → (names.new ≡ names.old ++ specs.import_names (specs.texts list.now))
           × (functions.new ≡ functions.old ++ specs.words (specs.import_words library (length names.old) (specs.texts list.now)))
+          × (specs.names_fit (length names.old) (specs.texts list.now) ≡ true)
     }
 {
     for import in list {
         let at = narrow(names.len())?;
-        if at >= 1 << 23 {
+        let bytes = import.as_bytes();
+        // macOS's loader reads a name to its first zero, and no further than 4096 bytes from its `_`.
+        if at >= 1 << 23 || bytes.len() >= 4094 || has_zero(bytes) {
             return None;
         }
         put(functions, &[library | at << 9]);
@@ -404,7 +422,9 @@ fn add_imports(names: &mut Vec<u8>, functions: &mut Vec<u8>, library: u32, list:
 #[total]
 fn fixups(imports: &[&str], foreign: &[&str], table: u64) -> Option<Vec<u8>>
     ensures {
-        (out : List ℕ) → result ≡ Some out → out ≡ specs.fixups_of (specs.texts imports.now) (specs.texts foreign.now) table
+        (out : List ℕ) → result ≡ Some out
+        → (out ≡ specs.fixups_of (specs.texts imports.now) (specs.texts foreign.now) table)
+          × (specs.names_fit 1 (specs.texts imports.now) ≡ true)
     }
 {
     let mut names = vec![0];

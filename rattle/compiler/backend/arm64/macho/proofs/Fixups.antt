@@ -62,4 +62,4 @@ fixups-returns known out found =
         omega in
     let filled : known.borrow-fill.new ≡ fixups_of imports foreign known.args.table =
         rw (known.fill.ensures.value, room, body, take_of_length-le (fixups_body imports foreign known.args.table) whole) refl in
-    sym (cc only found) ∙ filled
+    (sym (cc only found) ∙ filled, rw names0 at one.2)

@@ -3,11 +3,12 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.arm64_macho.crate.given use add_imports-given, chain-given, put-given, put_big-given, put_wide-given
-from Rattle.arm64_macho.specs use big_words, chain_words, import_names, import_words, texts, wides, words
+from Rattle.arm64_macho.crate.given use add_imports-given, chain-given, has_zero-given, put-given, put_big-given, put_wide-given
+from Rattle.arm64_macho.specs use big_words, chain_words, names_fit, no_zero, import_names, import_words, texts, wides, words
 from native.List use length
 from std.List use ◌++◌
 from std.Path use ◌≡◌
+from std.Bool use true
 use Rattle.goal_lemmas.specs.Loops as loops
 
 -- The vector is what it was, then the bytes of the numbers done so far.
@@ -35,5 +36,12 @@ abbrev pub add_imports {𝓁} : add_imports-given {𝓁, _}
 add_imports = record {
   loop-import = λ now. loops.Yielded now.import-iterator-initial now.import-iterator λ done.
       (now.names.old ≡ now.args.names.old ++ import_names (texts done))
-      × (now.functions.old ≡ now.args.functions.old ++ words (import_words now.library (length now.args.names.old) (texts done)));
+      × (now.functions.old ≡ now.args.functions.old ++ words (import_words now.library (length now.args.names.old) (texts done)))
+      × (names_fit (length now.args.names.old) (texts done) ≡ true);
+}
+
+-- The bytes so far have no zero.
+abbrev pub has_zero {𝓁} : has_zero-given {𝓁, _}
+has_zero = record {
+  loop-b = λ now. loops.Yielded now.b-iterator-initial now.b-iterator λ done. no_zero done ≡ true;
 }

@@ -54,7 +54,7 @@ write-returns known file found =
     let table_offset : known.in_ok-variables.field-0.2 ≡ (table_place s).offset =
         v.6 ∙ ap (λ m. m + known.in_ok-variables.field-0.0.stored) (sym v.2) ∙ ap (λ it. it.offset + it.stored) variables in
     let fixups : known.in_ok-fixups.field-0 ≡ file_fixups s imports foreign =
-        known.fixups-fixups.ensures.value known.in_ok-fixups.field-0 known.in_ok-fixups.is
+        (known.fixups-fixups.ensures.value known.in_ok-fixups.field-0 known.in_ok-fixups.is).0
         ∙ ap (λ a. fixups_of imports foreign a) table_address in
     let fixups_size : known.len-3.result ≡ length (file_fixups s imports foreign) =
         known.len-3.ensures.value ∙ ap length fixups in
@@ -234,4 +234,5 @@ write-returns known file found =
          let none_is : known.is_none.result ≡ true = rw absent at known.is_none.ensures.value in
          let empty : known.is_empty-else-all.result ≡ true = beq-true _ (rw none_is at known.if-is_empty-is_none.is) in
          rw (texts-length known.args.image.now.foreign.now)
-           ((eqb-eq-true_iff _ _).0 (sym known.is_empty-else-all.ensures.value ∙ empty)))
+           ((eqb-eq-true_iff _ _).0 (sym known.is_empty-else-all.ensures.value ∙ empty)),
+     (known.fixups-fixups.ensures.value known.in_ok-fixups.field-0 known.in_ok-fixups.is).1)
