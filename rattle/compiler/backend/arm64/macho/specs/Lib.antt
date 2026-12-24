@@ -67,16 +67,16 @@ abbrev pub import_names : List (List ℕ) → List ℕ
 import_names [] = []
 import_names (name ∷ rest) = (95 ∷ name ++ [ 0 ]) ++ import_names rest
 
--- A name with no zero byte, which would end it early.
-abbrev pub no_zero : List ℕ → Bool
-no_zero [] = true
-no_zero (b ∷ rest) = not (eqb b 0) && no_zero rest
+-- A name's bytes: each is a byte, and none is zero, which would end the name early.
+abbrev pub name_bytes : List ℕ → Bool
+name_bytes [] = true
+name_bytes (b ∷ rest) = not (eqb b 0) && ltb b 256 && name_bytes rest
 
 -- macOS's loader reads each name back from `at`: it starts in 23 bits, and has no zero byte and fewer than 4094.
 abbrev pub names_fit : (at : ℕ) → List (List ℕ) → Bool
 names_fit _ [] = true
 names_fit at (name ∷ rest) =
-    ltb at (2 ^ 23) && ltb (length name) 4094 && no_zero name && names_fit (at + length name + 2) rest
+    ltb at (2 ^ 23) && ltb (length name) 4094 && name_bytes name && names_fit (at + length name + 2) rest
 
 -- Each import's word: its library, and where its name starts in the names, from `at`.
 abbrev pub import_words : (library at : ℕ) → List (List ℕ) → List ℕ

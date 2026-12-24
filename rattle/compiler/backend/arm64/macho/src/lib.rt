@@ -383,7 +383,7 @@ fn chain(count: usize) -> Vec<u8>
 /// Whether the bytes have a zero.
 #[total]
 fn has_zero(bytes: &[u8]) -> bool
-    ensures { result ≡ false → specs.no_zero bytes.now ≡ true }
+    ensures { result ≡ false → specs.name_bytes bytes.now ≡ true }
 {
     for b in bytes {
         if *b == 0 {

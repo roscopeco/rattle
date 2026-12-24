@@ -4,7 +4,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Imports {𝓁} ⦃this_target : ThisTarget⦄ where
 from Rattle.arm64_macho.crate.proofs use import_names-snoc, names_fit-snoc, import_words-snoc, texts-snoc, words-snoc
-from Rattle.arm64_macho.specs use import_names, import_words, names_fit, no_zero, texts, words
+from Rattle.arm64_macho.specs use import_names, import_words, names_fit, name_bytes, texts, words
 from native.Bool use ltb, ltb-eq-true_iff
 from std.Bool use true
 from Prim.Native.Nat use ◌<◌, ◌^◌
@@ -49,7 +49,7 @@ add_imports-loop-import-preserved known =
         (ltb-eq-true_iff _ _).1 (subst (λ n. n < 2 ^ 23) at known.if-at.is) in
     let short : ltb (length item.now) 4094 ≡ true =
         (ltb-eq-true_iff _ _).1 (subst (λ n. n < 4094) (known.len-else-at.ensures.value ∙ ap length same) known.if-len-ge4094.is) in
-    let clean : no_zero item.now ≡ true = subst (λ l. no_zero l ≡ true) same (known.has_zero.ensures.value known.if-has_zero.is) in
+    let clean : name_bytes item.now ≡ true = subst (λ l. name_bytes l ≡ true) same (known.has_zero.ensures.value known.if-has_zero.is) in
     let fits : names_fit (length known.args.names.old) (texts (it.yielded ++ [ item ])) ≡ true =
         rw (texts-snoc it.yielded item)
           (names_fit-snoc _ (texts it.yielded) item.now it.holds.2 (rw (starts, short, clean) refl)) in
