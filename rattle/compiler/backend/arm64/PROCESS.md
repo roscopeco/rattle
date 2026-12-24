@@ -1,0 +1,47 @@
+# A macOS process, and what it does
+
+On x86-64 Linux, upstream proves `IsCompiledFrom`: every fair run of an executable looks like a fair run of its
+MIR. It rests on a trusted model of an x86 user process under Linux (`X86User`, in `x86-model/`), and on about
+70,000 lines of proof that the runtime, start code and linked program follow it (`../refinement/linux`,
+`../runtime/theory`). arm64 has the level below that: each function's code does what its MIR says
+(`HasCodeOf`). This is the plan for the rest, on arm64 macOS.
+
+## What can be shared
+
+`X86User.Machine` separates what a system supplies from the processor. `Interface` (the types of requests,
+replies, notices and acts) and `World` (the outside world as an automaton) name nothing of x86, and the model of
+macOS uses them as they are. The user machine, its steps, the kernel's view of a thread's registers, and the
+properties of runs (`Run`, fairness, `Defined`) are x86's, so macOS has its own of each, over `model/`'s state.
+
+## What is trusted
+
+- `model/`, the A64 instructions, as now.
+- **New:** the process. One thread to start with (see below). Memory is a map from addresses to bytes, with
+  the pages that are mapped and their rights.
+- **New:** dyld, as far as our executables need it. It maps the Mach-O file's segments, fills the table of
+  pointers that `link/macho.rt` asks for with the addresses of libSystem's functions, and starts the thread at
+  `LC_MAIN` with Apple's arguments.
+- **New:** libSystem, as a kernel in `Interface`'s sense: a call is a branch to one of those addresses, with
+  arguments in the registers of Apple's convention. What each call does is its row in `logic/macos/calls`,
+  which is already trusted, and the world answers it as `World` says.
+
+Each of these is tested on this Mac, as `model/tests/compare.py` tests `model/`: programs that the compiler
+writes are run, and what they do is compared with what the model says that they may do.
+
+## The order
+
+1. The model's statement: the user machine, its steps, libSystem's calls and dyld's loading, for one thread.
+2. Its tests on this Mac.
+3. `link/macho.rt` writes what that dyld loads (step 3b of the plan).
+4. The runtime's routines do what their contracts name, on the model (step 3c), and the start code gives
+   `Started` (3d).
+5. The join (3e): `IsCompiledFrom` for macOS, `MeetsClaim` from it, and `IsBuiltFrom.meets` on arm64. Then
+   `beside` and `inlined` say on each target what they build.
+
+## Threads
+
+`../refinement/threads` proves the program from its functions on a machine with store buffers, which is x86's
+order. arm64's is weaker. So the first theorem is for programs with one thread: the model has one, and a
+program that spawns isn't covered. Threads need either a proof that the code that the compiler writes keeps
+x86's order where it matters, or a theorem for arm64's own order. That is step 5, and it needs a choice that
+costs speed or proof; it comes with a comparison of the two.
