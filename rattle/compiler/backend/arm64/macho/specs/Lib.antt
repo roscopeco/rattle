@@ -198,3 +198,9 @@ headers_of constants code variables table link fixups signature size entry libra
       length (commands_of constants code variables table link fixups signature size entry library id), 0x20_0085, 0
     ]
     ++ commands_of constants code variables table link fixups signature size entry library id
+
+-- ## The file
+
+-- So many bytes in whole pages of 16 KiB.
+abbrev pub pages : ℕ → ℕ
+pages n = rounded n 16384
