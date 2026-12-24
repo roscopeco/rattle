@@ -50,6 +50,14 @@ Each phase leaves both targets building and proved, as far as each was before it
   lays out, not for `x86_64` itself. That goes with the process theorem, where pages matter.
 - **So a system is apart from a target.** `ThisTarget` gets a system, Linux or macOS, beside its target, and the
   prelude takes a call's signature from that system's table. A processor and a system are two things anyway.
+- **arm64's forms of an instruction go in an `Inst::A64` of their own.** The overlay had added codings to x86's
+  `Coding` (`Quiet`, `Signs` and `Full`, for the flags that are read), a release store to `SyncOp` and `Inst::Far`.
+  Given to x86 as they were, x86 would have had to prove each of them about its own bytes, at every place in its
+  theory that splits on a coding. That is work for instructions that x86 never writes. Now `Inst::A64` holds them:
+  `A64::Coded`, `A64::Store` and `A64::Far`. Its meaning is what arm64's proofs use. x86's encoder has no bytes for
+  it (`missing`, which no proof can spell), so x86's theory rules it out in one clause where it splits on `Inst`, and
+  its emitter's checks refuse it as they refuse `Push` and `Pop`. No `A64` exists when those checks run on arm64
+  either: its encoder makes them from x86's instructions after planning.
 - **Specs and proofs can't use `cfg`.** A spec names the functions that it covers, and a target's build leaves some
   out. So a crate's `specs/` and `proofs/` have a folder for each target beside what all share, `targets/NAME/`,
   and a build for a target reads only its own.
@@ -67,5 +75,5 @@ Each phase leaves both targets building and proved, as far as each was before it
   its own of (`logic/linux/system`, `logic/macos/system`). The compiler keeps both targets' stated logic, and checks a
   step's against its target's.
 - **A tree for each target.** `layer.py` and `prove.py` take `TARGET`: arm64 macOS is `rattle/` with `over/`, and
-  x86-64 Linux is `rattle/` as it is. With one compiler, all 207 crates of x86-64 Linux prove, and arm64's 162 do.
+  x86-64 Linux is `rattle/` as it is. With one compiler, all 207 crates of x86-64 Linux prove, from nothing. arm64's 156 do, now that a crate keeps each x86 crate that its logic imports (`prove.py`'s `uses`): before, arm64's `codegen` passed on results kept from earlier.
 

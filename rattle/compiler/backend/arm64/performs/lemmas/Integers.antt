@@ -12,7 +12,7 @@ from Rattle.machine.types use Reg, Size, Width
 from Rattle.x64.specs.Exec use exec, meaning
 from Rattle.x64.specs.State use State
 from Rattle.x64.specs.Values use alu_val
-from Rattle.x64.types use AluOp, Coding, Inst, Op-Type as Op, Rm
+from Rattle.x64.types use A64-Type as A64, AluOp, Inst, Keeps, Op-Type as Op, Rm
 from Rattle.x64_theory.specs.Lemmas.Alu use add_is
 from RattleFunction.Processor use Image, plain
 from RattleLemmas.Instructions use perform
@@ -29,7 +29,7 @@ mod _ (image : Image) (pc : ℕ) where
       → n < 16
       → Lies image pc (logic orr d 31 n)
       → From image pc
-          (exec (Inst.Op Coding.Quiet (Op.Mov Size.S64 (r d) (Rm.Reg (r n)))) (pc + 4))
+          (exec (Inst.A64 (A64.Coded Keeps.Quiet (Op.Mov Size.S64 (r d) (Rm.Reg (r n))))) (pc + 4))
   unfolding exec perform meaning
   move_word d n is_ours it readable writable core cpu after well stands ran =
       goes it stands.is_at refl (arrives (
@@ -46,7 +46,7 @@ mod _ (image : Image) (pc : ℕ) where
       → (d < 16) × (n < 16)
       → Lies image pc (sum add d d n)
       → From image pc
-          (exec (Inst.Op Coding.Quiet (Op.Alu AluOp.Add Width.W64 (r d) (Rm.Reg (r n)))) (pc + 4))
+          (exec (Inst.A64 (A64.Coded Keeps.Quiet (Op.Alu AluOp.Add Width.W64 (r d) (Rm.Reg (r n))))) (pc + 4))
   unfolding exec perform meaning
   add_word d n are_ours it readable writable core cpu after _ stands ran =
       goes it stands.is_at refl (arrives (

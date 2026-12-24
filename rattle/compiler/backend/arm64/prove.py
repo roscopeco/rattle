@@ -16,10 +16,13 @@ if ARM:
     # These say what x86's bytes are, and what its processor and a process of its Linux do, so only the x86
     # compiler's proofs have them. The proofs about the runtime will come back once they have an arm64 process.
     X86S={'parts','x64_performs','x86_processor','x64_encode','linux','runtime_theory'}
-    # A crate whose code uses one of them, as `flat` uses `x64_encode`, keeps it.
+    # A crate whose code uses one of them, as `flat` uses `x64_encode`, or whose logic does, keeps it.
     def uses(n,d):
-        base=os.path.dirname(C[n][0]) if C[n][0].endswith('lib.rt') else os.path.dirname(C[n][0])
-        return any(re.search(rf'\b{d}::',open(os.path.join(q,f)).read()) for q,_,ff in os.walk(f'{S}/rattle/{base}') for f in ff if f.endswith('.rt'))
+        # The crate's own folders, in the target's tree: the overlay replaces some of upstream's files, and other
+        # crates can sit inside a crate's folder.
+        base=os.path.dirname(os.path.dirname(C[n][0])).removeprefix('build/')
+        said={'.rt':rf'(?<!::)\b{d}::','.antt':rf'\bRattle\.{d}\.'}
+        return any(re.search(said[e],open(os.path.join(q,f)).read()) for k in('src','specs','lemmas','proofs') for q,_,ff in os.walk(f'{tree}/{base}/{k}',followlinks=True) for f in ff for e in said if f.endswith(e))
     import re
     for n in C: C[n]=[C[n][0]]+[d for d in C[n][1:] if d not in X86S or uses(n,d)]
     C['o3_interface'].insert(C['o3_interface'].index('assembler')+1,'arm64_theory')

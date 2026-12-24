@@ -17,7 +17,7 @@ mod memory;
 mod words;
 
 use words::Words;
-use x64::{Coding, Inst};
+use x64::{A64, Inst, Keeps};
 
 /// No instruction takes more bytes.
 pub const MAX_LENGTH: usize = 252;
@@ -25,9 +25,8 @@ pub const MAX_LENGTH: usize = 252;
 /// Whether it has words where nothing reads its flags. Which are read is known only later.
 pub fn can_encode(inst: &Inst) -> bool {
     match *inst {
-        Inst::Op { op, .. } => try_len(&Inst::Op {
-            coding: Coding::Quiet,
-            op,
+        Inst::Op { op, .. } => try_len(&Inst::A64 {
+            form: A64::Coded { keeps: Keeps::Quiet, op },
         })
         .is_some(),
         _ => try_len(inst).is_some(),

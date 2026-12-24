@@ -8,7 +8,7 @@ ghost { from Rattle.o3_emit.specs.Internal use line_of };
 
 use machine::Reg;
 use object::Symbol;
-use x64::{Cond, Inst, Rel};
+use x64::{A64, Cond, Inst, Rel};
 use x64_asm::Item;
 
 /// What a line's last four bytes are the distance to.
@@ -37,7 +37,7 @@ impl Line {
             Line::CallTo(_) => Inst::Call { by: 0 },
             Line::JumpTo(_) => Inst::Jmp { to: near },
             Line::BranchTo(cond, _) => Inst::Jcc { cond, to: near },
-            Line::AddressOf(dst, Referent::Symbol(_)) => Inst::Far { dst },
+            Line::AddressOf(dst, Referent::Symbol(_)) => Inst::A64 { form: A64::Far { dst } },
             Line::AddressOf(dst, Referent::Pool) => Inst::LeaRip { dst, disp: 0 },
         };
         Item::Inst { inst }

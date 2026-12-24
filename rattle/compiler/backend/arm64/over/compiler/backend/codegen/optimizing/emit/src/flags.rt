@@ -3,7 +3,7 @@
 //! Which flags something may read after each line. Setting them costs arm64 more words.
 
 use crate::line::Line;
-use x64::{AluOp, Coding, Cond, Inst, Op, ShiftOp, SyncOp, ThreeOp, UnaryOp};
+use x64::{A64, AluOp, Coding, Cond, Inst, Keeps, Op, ShiftOp, SyncOp, ThreeOp, UnaryOp};
 use x64_asm::Item;
 
 const ZERO: u8 = 1;
@@ -162,14 +162,14 @@ pub fn coded(item: Item, need: u8) -> Option<Item> {
     if need & lost(op) != 0 {
         return None;
     }
-    let coding = if need & CARRY != 0 {
-        Coding::Full
+    let keeps = if need & CARRY != 0 {
+        Keeps::Full
     } else if need != 0 {
-        Coding::Signs
+        Keeps::Signs
     } else {
-        Coding::Quiet
+        Keeps::Quiet
     };
     Some(Item::Inst {
-        inst: Inst::Op { coding, op },
+        inst: Inst::A64 { form: A64::Coded { keeps, op } },
     })
 }

@@ -8,8 +8,7 @@ use crate::{bitmask, words};
 use crate::words::{ADDRESS, LEFT, RIGHT, SPARE, VALUE, Words, ZERO, bits, sf};
 use machine::{Float, FloatUn, Reg, Size, Vreg, Width};
 use x64::{
-    AluOp, BitOp, BitsOp, Coding, Cond, FloatOp, Imm, Inst, Mem, Narrow, Op, Rm, ShiftOp, SyncOp,
-    ThreeOp, UnaryOp, WideOp, Xm,
+    A64, AluOp, BitOp, BitsOp, Coding, Cond, FloatOp, Imm, Inst, Keeps, Mem, Narrow, Op, Rm, ShiftOp, SyncOp, ThreeOp, UnaryOp, WideOp, Xm,
 };
 
 /// Which of the flags that an operation leaves something may read.
@@ -46,14 +45,25 @@ pub fn condition(cond: Cond) -> u32 {
 
 pub fn instruction(w: &mut Words, inst: &Inst) {
     match *inst {
-        Inst::Op { coding, op } => {
-            match coding {
-                Coding::Plain | Coding::Vex => w.is_bad = true,
-                Coding::Full => operation(w, Need::All, op),
-                Coding::Signs => operation(w, Need::Signs, op),
-                Coding::Quiet => operation(w, Need::None, op),
+        // The emitter makes each operation an `A64::Coded`, which says which flags are read.
+        Inst::Op { .. } => w.is_bad = true,
+        Inst::A64 { form } => match form {
+            A64::Coded { keeps, op } => match keeps {
+                Keeps::Full => operation(w, Need::All, op),
+                Keeps::Signs => operation(w, Need::Signs, op),
+                Keeps::Quiet => operation(w, Need::None, op),
+            },
+            A64::Store { w: width, mem, reg } => {
+                let at = w.whole_address(mem);
+                let (size, r) = (log_of(width) << 30, w.g(reg));
+                w.two(0x089F_FC00 | size, r, at);
             }
-        }
+            A64::Far { dst } => {
+                let d = w.g(dst);
+                w.put(0x9000_0000 | d);
+                w.put(0x9100_0000 | d << 5 | d);
+            }
+        },
         // The distances are filled in later.
         Inst::Jmp { .. } => w.put(0x1400_0000),
         Inst::Jcc { cond, .. } => {
@@ -80,11 +90,6 @@ pub fn instruction(w: &mut Words, inst: &Inst) {
         Inst::LeaRip { dst, disp } => {
             let d = w.g(dst);
             near_address(w, d, disp as i64 + 4);
-        }
-        Inst::Far { dst } => {
-            let d = w.g(dst);
-            w.put(0x9000_0000 | d);
-            w.put(0x9100_0000 | d << 5 | d);
         }
         Inst::Ud2 => w.put(0),
         Inst::Vzeroupper => {}
@@ -812,7 +817,6 @@ fn sync(w: &mut Words, op: SyncOp, width: Width, mem: Mem, reg: Reg) {
     let count = 8 << log;
     match op {
         SyncOp::Load => w.two(0x08DF_FC00 | size, r, at),
-        SyncOp::Store => w.two(0x089F_FC00 | size, r, at),
         SyncOp::Swap | SyncOp::Add => {
             let opcode = if op == SyncOp::Swap { 0x38E0_8000 } else { 0x38E0_0000 };
             if log >= 2 {
