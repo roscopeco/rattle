@@ -11,6 +11,7 @@ use arm64_macho::{bytes_of, loads_of, u32_at, u64_at, Image, Placed, Segment};
 
 ghost { use Rattle.arm64_macho.specs as macho };
 ghost { from Rattle.arm64_macho.types use Placed };
+ghost { from Prim.Native.Nat use max };
 use object::{Code, Field, Marker, Relocation, Symbol};
 
 pub fn is_program(file: &[u8]) -> bool {
@@ -60,6 +61,9 @@ pub fn made_of(
               (macho.between program.now v.offset (v.offset + v.stored)) v.size
               (macho.read_le program.now 24 8 - c.address) (macho.texts imports.now) (macho.texts foreign.now)
               (macho.text_of library) (length name.now) file
+          -- and each segment starts where the last one's memory ends, in whole pages, and the entry is in the image.
+          × (k.address ≡ c.address + macho.pages (max c.size 1)) × (v.address ≡ k.address + macho.pages (max k.size 1))
+          × (c.address ≤ macho.read_le program.now 24 8)
     }
 {
     let parts = loads_of(program)?;
@@ -140,6 +144,8 @@ fn is_whole(part: Placed) -> bool {
     part.offset % arm64_macho::PAGE == 0 && part.address % arm64_macho::PAGE == 0 && part.stored <= part.size
 }
 
-fn in_pages(n: u64) -> Option<u64> {
+fn in_pages(n: u64) -> Option<u64>
+    ensures { (x : ℕ) → result ≡ Some x → x ≡ macho.pages n }
+{
     Some(n.checked_add(arm64_macho::PAGE - 1)? / arm64_macho::PAGE * arm64_macho::PAGE)
 }

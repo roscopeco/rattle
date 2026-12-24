@@ -83,7 +83,7 @@ each uses, and that the loader's reading of our files is what dyld does with the
 ## Step 3: the file
 
 The linker is proved to write an ELF file of three segments. `cli/src/mac.rt` makes a Mach-O file of them with
-`mac/macho.rt`, and both are `unproved` in the CLI's crate. What they have to show: for an ELF laid out as the
+`mac/macho.rt`, and both were `unproved` in the CLI's crate; neither is now. What they have to show: for an ELF laid out as the
 linker's contract says, `executable_of` reads the Mach-O file as the same three segments, each with its bytes at
 the same distance from the base, then the table's segment, one bind for each slot of the table, naming `_` and
 its import, and the entry a page past the base. With `Starts.places` that gives `loading/specs/Image`'s `Image`,
@@ -110,8 +110,8 @@ bits, the headers' 32-bit fields hold their numbers, there is at least one impor
 library there is no other library's import, and each import's name `names_fit`.
 
 Proving it found two things that `write` didn't check, which it now does. `__LINKEDIT`'s memory could end past
-2^64 from the base, and a name could have a zero byte or be longer than dyld's model reads, so that dyld would
-bind the wrong name. A name with a zero, or of 4094 bytes or more, now makes `write` fail.
+2^64 from the base, and a name could have a zero byte, so that dyld would bind the wrong name. A name with a zero
+now makes `write` fail, and so does one of 4095 bytes or more, which is a limit of the model of dyld, not of dyld.
 
 4 is done as far as `mac.rt` goes. `write`'s promise is now `specs.Writes`, over plain lists and numbers, and
 `writes-loads` takes it to what dyld reads. `mac.rt`'s `executable` calls `made_of`, which reads the ELF with
@@ -136,6 +136,16 @@ What the join still needs of this step:
 - A `HasProgram` for macOS, from `elf-memory`, the pages' rights from `Places.pages`, and the entry. `link`'s proof
   of Linux's goes through `IsInBody` and the body's bytes, which name no Linux, so the macOS one can share that and
   swap only how memory is read.
+
+From the review of this step (roscopeco/rattle#1):
+
+- Programs with foreign code are outside the end-to-end theorem. `writes-loads` covers no other library, and the
+  model takes one `LC_LOAD_DYLIB` and binds only libSystem's ordinal. Covering them changes the trusted model.
+- The model accepts some files that dyld refuses: it doesn't check `32 + sizeofcmds` against the file or
+  `__TEXT`, a library's path may end past its command, the fixups aren't bounded by `datasize` or `__LINKEDIT`,
+  and segments' names aren't read. None of this touches the files that `write` makes, but closing it makes the
+  model say more. It changes every crate's logic hash, so it goes with a full run, and with a lemma that the new
+  definitions read our files as the old ones did.
 
 ## Threads
 

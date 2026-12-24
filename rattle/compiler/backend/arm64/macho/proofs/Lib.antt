@@ -105,15 +105,15 @@ name_bytes-snoc (first ∷ rest) b all some byte =
 
 -- A name more, that the loader reads back from where it starts.
 pub names_fit-snoc : (at : ℕ) (names : List (List ℕ)) (name : List ℕ) → names_fit at names ≡ true
-    → (ltb (at + length (import_names names)) (2 ^ 23) && ltb (length name) 4094 && name_bytes name) ≡ true
+    → (ltb (at + length (import_names names)) (2 ^ 23) && ltb (length name) 4095 && name_bytes name) ≡ true
     → names_fit at (names ++ [ name ]) ≡ true
 names_fit-snoc at [] name _ fits =
     let same : at + 0 ≡ at = omega in
-    let parts = passes-3 (ltb at (2 ^ 23)) (ltb (length name) 4094) (name_bytes name) (rw same at fits) in
+    let parts = passes-3 (ltb at (2 ^ 23)) (ltb (length name) 4095) (name_bytes name) (rw same at fits) in
     rw (parts.0, parts.1, parts.2) refl
 names_fit-snoc at (first ∷ rest) name all fits =
     let head = (and-eq-true_iff _ _).0 all in
-    let parts = passes-3 (ltb at (2 ^ 23)) (ltb (length first) 4094) (name_bytes first) head.0 in
+    let parts = passes-3 (ltb at (2 ^ 23)) (ltb (length first) 4095) (name_bytes first) head.0 in
     let moved : at + length (import_names (first ∷ rest)) ≡ at + length first + 2 + length (import_names rest) =
         rw (length-append (95 ∷ first ++ [ 0 ]) (import_names rest), length-append first [ 0 ]) omega in
     rw (parts.0, parts.1, parts.2, names_fit-snoc (at + length first + 2) rest name head.1 (rw moved at fits)) refl

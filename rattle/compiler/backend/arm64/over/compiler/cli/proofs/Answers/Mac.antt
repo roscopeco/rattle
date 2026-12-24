@@ -5,8 +5,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Mac {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.cli.crate.needs {𝓁} as goal
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
-from Rattle.arm64_macho.specs use Writes, between, read_le
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.arm64_macho.specs use Writes, between, pages, read_le
 from Rattle.arm64_macho.types use Placed
 from native.List use get_elem?, length
 from std.List use List, [], ◌∷◌
@@ -59,4 +59,14 @@ mac-made_of-returns known file found =
        (known.bytes_of.ensures.value known.in_ok-bytes_of.field-0 known.in_ok-bytes_of.is)
        (known.bytes_of-2.ensures.value known.in_ok-bytes_of-2.field-0 known.in_ok-bytes_of-2.is)
        (known.bytes_of-3.ensures.value known.in_ok-bytes_of-3.field-0 known.in_ok-bytes_of-3.is)
-       entry (known.write.ensures.value file found))
+       entry (known.write.ensures.value file found),
+     known.if-address-checked_add.is
+       ∙ (rw known.in_ok-checked_add.is at known.checked_add.ensures.value).1
+       ∙ ap (λ n. c.address + n) (known.in_pages.ensures.value known.in_ok-in_pages.field-0 known.in_ok-in_pages.is
+           ∙ ap pages known.max.ensures.value),
+     known.if-address-checked_add-else-address-checked_add.is
+       ∙ (rw known.in_ok-checked_add-2.is at known.checked_add-else-address-checked_add.ensures.value).1
+       ∙ ap (λ n. k.address + n) (known.in_pages-else-address-checked_add.ensures.value known.in_ok-in_pages-2.field-0 known.in_ok-in_pages-2.is
+           ∙ ap pages known.max-else-address-checked_add.ensures.value),
+     subst (λ n. c.address ≤ n) (known.u64_at.ensures.value known.in_ok-u64_at.field-0 known.in_ok-u64_at.is)
+       (rw known.in_ok-entry.is at known.checked_sub-entry.ensures.value).0)

@@ -379,8 +379,9 @@ fn add_imports(names: &mut Vec<u8>, functions: &mut Vec<u8>, library: u32, list:
     for import in list {
         let at = narrow(names.len())?;
         let bytes = import.as_bytes();
-        // macOS's loader reads a name to its first zero, and no further than 4096 bytes from its `_`.
-        if at >= 1 << 23 || bytes.len() >= 4094 || has_zero(bytes) {
+        // dyld reads a name to its first zero, so a zero inside one would bind the wrong function. The model of dyld
+        // reads no further than 4096 bytes from its `_`, which dyld itself doesn't limit.
+        if at >= 1 << 23 || bytes.len() >= 4095 || has_zero(bytes) {
             return None;
         }
         put(functions, &[library | at << 9]);

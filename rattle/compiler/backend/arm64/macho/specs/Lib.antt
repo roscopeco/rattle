@@ -75,11 +75,13 @@ abbrev pub name_bytes : List ℕ → Bool
 name_bytes [] = true
 name_bytes (b ∷ rest) = not (eqb b 0) && ltb b 256 && name_bytes rest
 
--- macOS's loader reads each name back from `at`: it starts in 23 bits, and has no zero byte and fewer than 4094.
+-- The loader reads each name back from `at`: it starts in the 23 bits that its word holds, and has no zero byte,
+-- which would end it early. The model of dyld reads at most 4096 bytes of a name, `_` and the zero with it, so a name
+-- has fewer than 4095; dyld itself has no such limit.
 abbrev pub names_fit : (at : ℕ) → List (List ℕ) → Bool
 names_fit _ [] = true
 names_fit at (name ∷ rest) =
-    ltb at (2 ^ 23) && ltb (length name) 4094 && name_bytes name && names_fit (at + length name + 2) rest
+    ltb at (2 ^ 23) && ltb (length name) 4095 && name_bytes name && names_fit (at + length name + 2) rest
 
 -- Each import's word: its library, and where its name starts in the names, from `at`.
 abbrev pub import_words : (library at : ℕ) → List (List ℕ) → List ℕ

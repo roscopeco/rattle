@@ -47,8 +47,8 @@ add_imports-loop-import-preserved known =
     let same : known.as_bytes-bytes.result.now ≡ item.now = known.as_bytes-bytes.ensures.same in
     let starts : ltb (length known.args.names.old + length (import_names (texts it.yielded))) (2 ^ 23) ≡ true =
         (ltb-eq-true_iff _ _).1 (subst (λ n. n < 2 ^ 23) at known.if-at.is) in
-    let short : ltb (length item.now) 4094 ≡ true =
-        (ltb-eq-true_iff _ _).1 (subst (λ n. n < 4094) (known.len-else-at.ensures.value ∙ ap length same) known.if-len-ge4094.is) in
+    let short : ltb (length item.now) 4095 ≡ true =
+        (ltb-eq-true_iff _ _).1 (subst (λ n. n < 4095) (known.len-else-at.ensures.value ∙ ap length same) known.if-len-ge4095.is) in
     let clean : name_bytes item.now ≡ true = subst (λ l. name_bytes l ≡ true) same (known.has_zero.ensures.value known.if-has_zero.is) in
     let fits : names_fit (length known.args.names.old) (texts (it.yielded ++ [ item ])) ≡ true =
         rw (texts-snoc it.yielded item)

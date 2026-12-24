@@ -38,7 +38,7 @@ mod _ (file : List ℕ) (base fixups imports names count table stored : ℕ) (se
       let parts = (and-eq-true_iff _ _).0 fits in
       let mine = passes-3 _ _ _ parts.0 in
       let starts : at < 2 ^ 23 = (ltb-eq-true_iff _ _).0 mine.0 in
-      let short : length name < 4094 = (ltb-eq-true_iff _ _).0 mine.1 in
+      let short : length name < 4095 = (ltb-eq-true_iff _ _).0 mine.1 in
       let step = step-small (eqb (j + 1) count) in
       let pointer : u64_at file (stored + 8 * j) ≡ chain_word count j % 2 ^ 64 =
           lies-read8 file _ (chain_word count j)
