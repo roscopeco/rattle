@@ -3,7 +3,8 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Write {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use usize_bits
 from Rattle.arm64_macho.crate.proofs use
     length-chain_words, length-wides, length-zeros, padded-length, padded-to, part-length, placed-eq, rounded-ge,
     texts-length
@@ -197,5 +198,19 @@ write-returns known file found =
             length-take (E - sg) signed.0, length-zeros (E - (sg + length signed.0)), signature)
           omega in
     let whole : file ≡ known.borrow-fill-4.new = sym (cc only found) in
+    let bits : 2 ^ usize_bits ≡ 2 ^ 64 = sym known.target-width ∙ known.wide_words.address_space in
+    let end_fits : E < 2 ^ 64 =
+        subst (λ n. n < 2 ^ 64) end
+          (subst (λ m. known.in_ok-end.field-0 < m) bits
+            (subst (λ n. n < 2 ^ usize_bits) (sym (rw known.in_ok-end.is at known.checked_add-end.ensures.value).1)
+              (rw known.in_ok-end.is at known.checked_add-end.ensures.value).0)) in
+    let memory_fits : (link_after T (length F) name).address + (link_after T (length F) name).size < 2 ^ 64 =
+        let it = rw known.in_ok-checked_add-3.is at known.checked_add-3.ensures.value in
+        subst (λ n. n < 2 ^ 64) (ap (λ m. m + known.in_ok-in_pages.field-0) memory ∙ ap (λ m. (T.address + 16384) + m) link_pages)
+          it.0 in
     (id, tail, wc.1, tail_length,
-     whole ∙ rw (p11, p9, p8, p7, p6, p5, p4, p3, f2, signature) (simp (append_assoc) refl))
+     whole ∙ rw (p11, p9, p8, p7, p6, p5, p4, p3, f2, signature) (simp (append_assoc) refl),
+     subst (λ it. it.stored ≤ it.size) constants c.4,
+     subst (λ it. it.stored ≤ it.size) code k.4,
+     subst (λ it. it.stored ≤ it.size) variables v.4,
+     end_fits, memory_fits)
