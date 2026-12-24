@@ -149,6 +149,29 @@ From the review of this step (roscopeco/rattle#1):
   that a library's path ends inside its command, and that the fixups lie in the file with what they point to inside
   their size. It still doesn't read segments' names, which needs a field that `Segment` hasn't.
 
+## Step 3c: the runtime
+
+The runtime is written in the baseline generator's assembler, whose instructions are the abstract machine of
+`../x86/assembler/specs/Machine.antt`; on arm64 each is a few words of A64 that an arm64 processor is proved to
+follow. `../runtime/theory`'s proofs (51 lemma files, 16,000 lines) are mostly about that machine: its most used
+modules are the assembler's `Machine`, `Follows`, `Loaded` and `Assembler`. 24 of its files name x86 or Linux: the
+x86 chip that follows the machine (`assembler_theory`'s `Chip`), Linux's `execve` and ELF loading, and Linux's
+settings, clock and call operands.
+
+So the plan is to share the routines' proofs and redo what faces the system, not to prove the runtime again:
+
+1. Split `runtime_theory` as `codegen` was split for `linked`: what is about the machine, in a crate that names no
+   system and no processor, and what is about Linux, which x86 keeps. The split is checked by x86's proofs staying
+   at 209 of 209.
+2. On arm64, the machine is followed by A64 (`arm64_theory`), not the x86 chip.
+3. A host call on macOS is `call`'s words: save, the arguments, `blr` through the table's slot, the answer, and
+   restore. Its meaning is `process/src/Calls.antt`'s call of the slot's row, which is trusted, as Linux's `syscall`
+   is upstream.
+4. The start: the routines that run before `main`, from what `Starts` gives, to `Started`, as Linux's start code
+   is shown to give it from `execve`'s state.
+
+Then the join (3e) puts `mac-image`, `elf-entry` and these together into `IsCompiledFrom` for macOS.
+
 ## Threads
 
 `../refinement/threads` proves the program from its functions on a machine with store buffers, which is x86's
