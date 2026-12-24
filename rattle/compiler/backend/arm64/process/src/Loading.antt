@@ -75,7 +75,7 @@ pub data Command : Type 0 where
   quiet : Command
 
 -- The command at the start of these bytes.
-abbrev pub command_here : File → Option Command
+unfoldable pub command_here : File → Option Command
 command_here bytes =
     let kind = u32_at bytes 0 in
     let size = u32_at bytes 4 in
