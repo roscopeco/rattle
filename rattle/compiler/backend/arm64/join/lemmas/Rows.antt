@@ -26,7 +26,7 @@ from std.Bool use Bool, false, true, ◌&&◌, and-eq-true_iff
 from std.List use List, [], all, map, ◌++◌, ◌∷◌
 from Arm64Process.Calls use bytes_at, string_at, with_argument, with_filled, with_sent
 from RattleLinux.Translation use may_be_null
-from std.Bool use cond, false≢true
+from std.Bool use cond, false≢true, ◌||◌
 from native.List use length
 from std.Option use Option, none, some, some-injective, none-ne-some
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
@@ -324,3 +324,15 @@ call-of-row symbol s b r picked =
       | some call ↦ λ _. (call, refl)
       | none ↦ λ never. absurd (false≢true never)
     ] named
+
+-- ## A row reads of the stack only the words that the routine stores there
+
+-- The arguments a row may read: those in registers, and those that the variadic stores put at SP (two, after a
+-- `fixed` of 2 or 3).
+abbrev pub stored_end : Option ℕ → ℕ
+stored_end none = 8
+stored_end (some count) = cond (eqb count 2 || eqb count 3) (count + 2) count
+
+pub rows-stored : all rows (λ r. leb (row_end r) (stored_end r.fixed)) ≡ true
+unfolding all kinds_end
+rows-stored = refl

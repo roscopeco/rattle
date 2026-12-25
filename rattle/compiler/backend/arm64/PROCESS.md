@@ -450,6 +450,19 @@ Next, in this order:
      `ForeignLayout.lands`, `is_next`) and `row-keeps` (`keeps_others`). Still to do: the piece's whole run as
      `Catches`, joining `routine-arrives`, `request-steps`, `reply-steps` and the resume, with `Matches` again at its
      end (memory apart from the frame and `errno`).
+     The shape (after the review of a428abbde..66e4c3371): three lemmas, each a tree whose leaves come right after a
+     visible step, so no state between a visible step and threads' catching up is left unrelated. (1) From the
+     routine's start, `routine-arrives` to the arrival, then the model's `calls` (hosted's `asks-cases`), whose leaf is
+     `asked` with threads after `enters`, `gathers` and `sends` (`request-steps`). (2) From `asked`, the model's
+     `replies` (`answers-cases`, `row-replied`), whose leaf is the answered process with threads after `reply-steps`;
+     a kill; a broken pipe, which ends as threads' does. (3) From there, `foreign-*-call-returns`, whose leaf is LEAVE's
+     eighth word with threads after `resumes` (`Resume.antt`), in `Matches`.
+     At `enters`, threads' kernel resolves the row's transfer from its own memory (`found_in`, through `arrival_of`),
+     so the transfer is the model's where the two memories agree on what the reading reads: the bytes it sends (a
+     lemma over `read_all`, `string_at` included, like threads' `IsFound`), and the argument words at SP. Those are the
+     variadic stores' (`rows-stored`, by computation: every row reads only the arguments in registers and the two
+     words stored after a `fixed` of 2 or 3; a bound of none stored fails), which `arrival_of` and the model both
+     compute from the same registers.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
