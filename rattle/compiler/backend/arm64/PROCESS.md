@@ -477,6 +477,14 @@ Next, in this order:
      process with a `ServedDone` that resumes threads' thread (`Resumes`, from `Resume.antt`) and gives `Matches` at
      LEAVE's eighth word: memory on the program's is `replied-ram`'s `filled_with`, which is the model's `filled_in`
      (`filled-is`), apart from libSystem's frame and `errno`, which the answer's words and LEAVE leave as they were.
+     Done: `resumed-matches` (the end's `Matches`, from what `f` and threads' state kept). Found on the way: a
+     `ServedDone` callback is typed for any `a` with `RowDid`, so it can't know that `a` is the answered process that
+     threads matched; hosted's `foreign-*-call-returns` now take `Extra`, and their `Did` is `RowDid × Extra`. The
+     answer phase sets `Extra a` to `a ≡ t` (the RowReplied leaf's process), and its callback: `Resumes` from
+     `pc_f` with `ForeignLayout.lands` and `stores-length` (`is_next`), `long-gives`/`int-gives`/`unsigned-gives`
+     with `errno-answer-of` and `errno-answer-same` over `Answers.memory` (`gives`), `row-keeps` with `Stands`'
+     registers (`keeps_others`), `sp_f`; memory: `post`, `Answers.memory`, `with-errno-outside`, `filled-is`, and
+     `filled_with` pointwise in its old memory, back to `pre` and `Matches.bytes`; then `resumed-matches`.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
