@@ -12,17 +12,18 @@ from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_save, before
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use HostLayout, ReadsErrorLayout, table-of
 from Rattle.arm64_hosted.specs.Lemmas.Host use
     KeepsPages, NarrowSays, Never, OwnReturns, Same, above-frame, arrival, call-runs, of-window, window, kept-write, mapped-write, narrow-answer, own-callee,
-    yield-step, yield-steps
+    sign_extended, yield-keeps, yield-step, yield-steps
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use are-words, host-layout, reads-error-layout, words-words
-from Rattle.arm64_hosted.specs.Lemmas.Calling use after_slot_call, request-sp, request-x30, restore_words, returned, save-sp
+from Rattle.arm64_hosted.specs.Lemmas.Calling use after_slot_call, restored-other, request-sp, request-x30, restore_words, returned, save-sp
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
 from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords
 from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
 from Rattle.assembler.specs.Follows use Allows, core_of
 from Rattle.runtime.specs.Macos use CallsHost, ReadsErrorIfFailed
 from Rattle.runtime.types use Yield
-from Arm64Process.Process use Callee, Own, OwnStep
+from Arm64Process.Process use Activity, Callee, Own, OwnStep, running_with
+from native.Bool use eqb
 from Arm64Process.Calls use in_frame
 from Arm64.Execute use Access
 from std.List use [], ◌∷◌
@@ -175,6 +176,9 @@ pub yield-call : {image : Image} {readable writable : ℕ → Bool} {P : Process
     → ((f : Process) → Agrees image (plain readable writable) f
         → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 224) (view f)
         → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        -- `sched_yield`'s answer, 0, and the process kept but for registers and memory: its trace, bindings and all.
+        → f.registers.x 0 % 2 ^ 64 ≡ 0
+        → f ≡ running_with p f.registers f.bytes
         → ProcRuns P f)
     → ProcRuns P p
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
@@ -225,6 +229,16 @@ yield-call {image} {readable} {writable} {P} {core} at start to function efun p 
     (subst (λ x. HasWords image x restore_words) len_is lay.restore) stands aligned (omega only) (omega low) deep high
     room back loads allowed7 (slot-holds agrees holds7 small7) small7
     (slot-apart-save _ _ agrees holds7 room) bound7 calls (λ a never. absurd never) answering
-    (λ a b f did says trace agrees_f kept_f is_f st_f sp_f.
+    (λ a b f did says kin agrees_f kept_f is_f st_f sp_f.
+      let (same_a, x0_a) = yield-keeps did.0 in
+      let sx_x0 : (sign_extended a).registers.x 0 % 2 ^ 64 ≡ 0 = rw x0_a refl in
+      let passes : eqb ((sign_extended a).registers.x 0 % 2 ^ 64) (2 ^ 64 - 1) ≡ false = rw sx_x0 refl in
+      let x0_b : b.registers.x 0 ≡ (sign_extended a).registers.x 0 = says.0 passes in
+      let x0_f : f.registers.x 0 % 2 ^ 64 ≡ 0 =
+          ap (λ d. d.registers.x 0 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (restored-other (view b)).0
+          ∙ ap (λ v. v % 2 ^ 64) x0_b ∙ sx_x0 in
+      let kin_f : f ≡ running_with p f.registers f.bytes =
+          kept_f ∙ ap (λ x. running_with x f.registers f.bytes)
+            (kin ∙ ap (λ x. running_with x b.registers b.bytes) same_a) in
       done f agrees_f (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f))
-        (omega only) st_f) sp_f)
+        (omega only) st_f) sp_f x0_f kin_f)

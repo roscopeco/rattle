@@ -739,3 +739,12 @@ write-callee {image} {readable} {writable} it back S K q agrees bound two readin
         ProcRuns.arrives (inl (agrees_a, answers.keeps.returns_to ∙ x30, answers.keeps.stack ∙ sp, kept,
           (refl, refl, refl, refl, refl, λ n _. refl), (reply, registers, bytes, refl, may, answers))))
       (λ ignores. ProcRuns.arrives (inr (ignores, refl)))
+
+-- What `sched_yield` does, from its step: it returns 0 and keeps the process but for registers and memory.
+pub yield-keeps : {q a : Process} → OwnStep q Own.yield a
+    → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+      × (a.registers.x 0 % 2 ^ 64 ≡ 0)
+yield-keeps (OwnStep.yields returned same) = let (_, x0, _, _, _) = returned in (same, x0)
+yield-keeps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+yield-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+yield-keeps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
