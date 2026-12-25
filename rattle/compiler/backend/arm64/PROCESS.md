@@ -255,6 +255,13 @@ Found and fixed in the runtime's spec for macOS, on the way to applying these to
   meet it, and `table-of` (`lemmas/Fragments.antt`) picks by the spec's fragment.
 - `foreign-layout`, `host-layout` and `reads-error-layout` read where each piece's words are from the spec's fragments.
 
+A whole host call from the runtime's code: `yield-call` (`lemmas/Code.antt`). From a process where the chip stands for
+the caller's core at code that meets `CallsHost Yield`, the call runs to where the chip stands for `returned` at its
+end, with SP as it was, through every piece above: the layout from the spec, the table's load near or far, the own
+function's steps, `Narrow`'s answer with its own call of `__error`, and the restore. Left to the caller, for the join:
+the table's slots in the image, what they are bound to, room for the frame, and `errno` outside it. The other hosts
+follow it, each with its own function's steps.
+
 For the join: the table of pointers is in `__DATA_CONST`, which macOS fills and then makes read-only (`SG_READ_ONLY`,
 checked by `tests/start/check.py`). So the chip's image there can hold the table's bound bytes too, and every process
 that agrees holds them (`slot-holds`, `lemmas/Code.antt`): each call's "the slot holds its function" follows, with no
