@@ -437,6 +437,53 @@ call-returns {image} {readable} {writable} {P} {core} Did Ends Says callee loadi
           done a b f did says trace_b agrees_f kept_f is_f st_f sp_f pre post sp_a)) in
     returned_to
 
+-- `call-runs`, with the rest of the block from where the function returns given as one argument.
+pub call-serves : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (Did Ends : Process → Type 0) (Says : Process → Process → Type 0) (callee : Callee)
+    (loading : Cpu Registers → Cpu Registers) (len table slot start function : ℕ) (p : Process)
+    → Agrees image (plain readable writable) p
+    → IsSlotLoad slot
+    → HasWords image start save_words → HasWords image (start + 64) argument_words
+    → HasWords image (start + 104) [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
+    → HasWords image (start + 112 + len) restore_words
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → len % 4 ≡ 0 → start + 176 + len < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → LoadsTable image (plain readable writable) table (start + 104) (before_table (view p)) (before_slot loading (view p))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((table + 8 * slot) % 2 ^ 64) 8)))
+    → load 8 ((table + 8 * slot) % 2 ^ 64) p.bytes ≡ function → function < 2 ^ 64
+    → ((table + 8 * slot) % 2 ^ 64 + 8 ≤ p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ (table + 8 * slot) % 2 ^ 64)
+    → p.bound function ≡ some callee
+    -- The callee.
+    → (Agrees image (plain readable writable) (arrival loading slot p)
+        → (arrival loading slot p).bound (arrival loading slot p).registers.pc ≡ some callee
+        → ProcRuns (λ a. Returns image readable writable (start + 112) (p.registers.sp % 2 ^ 64 - 128) (window (p.registers.sp % 2 ^ 64 - 128) 128) (arrival loading slot p) Did a ⊎ Ends a)
+            (arrival loading slot p))
+    → ((a : Process) → Ends a → ProcRuns P a)
+    -- The rest, from where the function returns.
+    → ((a : Process) → Returns image readable writable (start + 112) (p.registers.sp % 2 ^ 64 - 128)
+        (window (p.registers.sp % 2 ^ 64 - 128) 128) (arrival loading slot p) Did a → ProcRuns P a)
+    → ProcRuns P p
+call-serves {image} {readable} {writable} {P} {core} Did Ends Says callee loading len table slot start function p agrees decodes
+    saving moving calling restoring stands aligned four low deep high room back loads allowed holds small apart bound calls
+    ended returned =
+    let q0 = arrival loading slot p in
+    let S = p.registers.sp % 2 ^ 64 - 128 in
+    let returned_to : (a : Process) → Returns image readable writable (start + 112) S (window S 128) q0 Did a → ProcRuns P a = returned in
+    let at_q0 : Agrees image (plain readable writable) q0 → q0.bound q0.registers.pc ≡ some callee → ProcRuns P q0 =
+      λ agrees_q bound_q. then-runs (calls agrees_q bound_q) (λ a out. elim out [
+        | inl back_a ↦ returned_to a back_a
+        | inr end_a ↦ ended a end_a
+      ]) in
+    request-arrives loading table slot start function callee p agrees decodes saving moving calling stands aligned (omega low)
+      deep high room loads allowed holds small apart bound
+      (λ q agrees_q is kept_q bound_q.
+        let same : q ≡ q0 = kept_q ∙ ap (λ c. running_with p c.registers c.bytes) is in
+        subst (λ x. ProcRuns P x) (sym same)
+          (at_q0 (subst (λ x. Agrees image (plain readable writable) x) same agrees_q)
+            (subst (λ x. x.bound x.registers.pc ≡ some callee) same bound_q)))
+
 pub call-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (Did Ends : Process → Type 0) (Says : Process → Process → Type 0) (callee : Callee)
     (loading : Cpu Registers → Cpu Registers) (len table slot start function : ℕ) (p : Process)
@@ -484,23 +531,11 @@ pub call-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process 
 call-runs {image} {readable} {writable} {P} {core} Did Ends Says callee loading len table slot start function p agrees decodes
     saving moving calling restoring stands aligned four low deep high room back loads allowed holds small apart bound calls
     ended answering done =
-    let q0 = arrival loading slot p in
-    let S = p.registers.sp % 2 ^ 64 - 128 in
-    let returned_to : (a : Process) → Returns image readable writable (start + 112) S (window S 128) q0 Did a → ProcRuns P a =
-        call-returns {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Ends Says callee loading len table slot start function p agrees decodes
-    saving moving calling restoring stands aligned four low deep high room back loads allowed holds small apart bound answering done in
-    let at_q0 : Agrees image (plain readable writable) q0 → q0.bound q0.registers.pc ≡ some callee → ProcRuns P q0 =
-      λ agrees_q bound_q. then-runs (calls agrees_q bound_q) (λ a out. elim out [
-        | inl back_a ↦ returned_to a back_a
-        | inr end_a ↦ ended a end_a
-      ]) in
-    request-arrives loading table slot start function callee p agrees decodes saving moving calling stands aligned (omega low)
-      deep high room loads allowed holds small apart bound
-      (λ q agrees_q is kept_q bound_q.
-        let same : q ≡ q0 = kept_q ∙ ap (λ c. running_with p c.registers c.bytes) is in
-        subst (λ x. ProcRuns P x) (sym same)
-          (at_q0 (subst (λ x. Agrees image (plain readable writable) x) same agrees_q)
-            (subst (λ x. x.bound x.registers.pc ≡ some callee) same bound_q)))
+    call-serves {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Ends Says callee loading len table slot start function p agrees decodes
+    saving moving calling restoring stands aligned four low deep high room back loads allowed holds small apart bound calls
+    ended
+      (call-returns {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Ends Says callee loading len table slot start function p agrees decodes
+    saving moving calling restoring stands aligned four low deep high room back loads allowed holds small apart bound answering done)
 
 -- ## The callee: one of libSystem's functions, by its row
 
