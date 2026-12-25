@@ -186,10 +186,11 @@ pub resumed-matches : {abi : Abi arm64_chip} {host : Executable (processor_of ar
     → f.pages ≡ p.pages → f.system ≡ p.system → f.bound ≡ p.bound → ledger_of f ≡ ledger_of p → f.killed ≡ p.killed
     → f.activity ≡ Activity.running → ((c : ℕ) → f.bytes c < 256)
     → C.trace ≡ f.trace
+    → f.ignores_broken_pipes ≡ p.ignores_broken_pipes → C.is_set_up ≡ A.is_set_up
     → ProcessStep host C 0 Label.other_step (with_task C 0 (Task.ready f.registers))
       × Matches host f (with_task C 0 (Task.ready f.registers))
 resumed-matches {abi} {host} {p} {f} {A} {C} service result matches at others drained mapped ledger leaving ended resumes
-    memory code pages system bound ledger_f killed running bytes trace =
+    memory code pages system bound ledger_f killed running bytes trace pipes_f set_up =
   let B = with_task C 0 (Task.ready f.registers) in
   (ProcessStep.by_user at (UserStep.resumes resumes),
    record {
@@ -223,6 +224,7 @@ resumed-matches {abi} {host} {p} {f} {A} {C} service result matches at others dr
      };
      quiet = λ c. ap (λ l. l c) leaving ∙ matches.quiet c;
      alive = killed ∙ matches.alive;
+     pipes = λ set. pipes_f ∙ matches.pipes (rw set_up at set);
    })
 
 -- ## The answer, in both: from the world's reply to LEAVE's eighth word, then threads' resume
@@ -239,7 +241,7 @@ pub row-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chi
     → ((n : ℕ) → C.tasks (suc n) ≡ A.tasks (suc n))
     → C.memory.buffers 0 ≡ [] → C.mapped ≡ A.mapped → C.ledger ≡ A.ledger → C.leaving ≡ A.leaving → C.ended ≡ A.ended
     → ((c : ℕ) → C.memory.ram c ≡ filled_with (map ranged it.fills) reply.received A.memory.ram c)
-    → C.trace ≡ t.trace
+    → C.trace ≡ t.trace → C.is_set_up ≡ A.is_set_up
     -- the process, answered
     → q0 ≡ running_with p q0.registers q0.bytes
     → Answers r it reply q0.errno_at q0.frame_room q0.registers q0.bytes t.registers t.bytes
@@ -263,7 +265,7 @@ pub row-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chi
     → ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host C} {core = core}
         (λ a. RowDid q0 r it a × (a ≡ t)) Says Pre land len p
 row-done {abi} {host} {image} {readable} {writable} {core} A C p q0 t symbol fixed answer r it reply service Says Pre land len
-    matches at others drained mapped ledger leaving ended ram trace q0_kin answers t_is q0_sp low apart unfilled gives
+    matches at others drained mapped ledger leaving ended ram trace set_up q0_kin answers t_is q0_sp low apart unfilled gives
     resumes_here next c3 c4 c5 c12 c13 c14 c15
     w al lo a b f did says kin_b agrees_f kin_f is_f pc_f rsp_f ret_f k3 k5 k12 k13 k14 k15 x0_f pre post sp_f =
   let a_t : a ≡ t = did.1 in
@@ -294,7 +296,8 @@ row-done {abi} {host} {image} {readable} {writable} {core} A C p q0 t symbol fix
       drained mapped ledger leaving ended (resumes_here f.registers resumed) memory code
       (ap (λ x. x.pages) kin_f ∙ ap (λ x. x.pages) kin_b ∙ ap (λ x. x.pages) a_t ∙ ap (λ x. x.pages) t_is ∙ ap (λ x. x.pages) q0_kin) (ap (λ x. x.system) kin_f ∙ ap (λ x. x.system) kin_b ∙ ap (λ x. x.system) a_t ∙ ap (λ x. x.system) t_is ∙ ap (λ x. x.system) q0_kin) (ap (λ x. x.bound) kin_f ∙ ap (λ x. x.bound) kin_b ∙ ap (λ x. x.bound) a_t ∙ ap (λ x. x.bound) t_is ∙ ap (λ x. x.bound) q0_kin) (ap ledger_of kin_f ∙ ap ledger_of kin_b ∙ ap ledger_of a_t ∙ ap ledger_of t_is ∙ ap ledger_of q0_kin) (ap (λ x. x.killed) kin_f ∙ ap (λ x. x.killed) kin_b ∙ ap (λ x. x.killed) a_t ∙ ap (λ x. x.killed) t_is ∙ ap (λ x. x.killed) q0_kin)
       agrees_f.is_running agrees_f.holds_bytes
-      (trace ∙ sym (ap (λ x. x.trace) kin_f ∙ ap (λ x. x.trace) kin_b ∙ ap (λ x. x.trace) a_t)) in
+      (trace ∙ sym (ap (λ x. x.trace) kin_f ∙ ap (λ x. x.trace) kin_b ∙ ap (λ x. x.trace) a_t))
+      (ap (λ x. x.ignores_broken_pipes) kin_f ∙ ap (λ x. x.ignores_broken_pipes) kin_b ∙ ap (λ x. x.ignores_broken_pipes) a_t ∙ ap (λ x. x.ignores_broken_pipes) t_is ∙ ap (λ x. x.ignores_broken_pipes) q0_kin) set_up in
   ProcRuns.arrives (Label.other_step ∷ [], with_task C 0 (Task.ready f.registers),
     ProcessSteps.then_steps 0 (ended ∙ matches.running.0) step ProcessSteps.stays, inl matched)
 
@@ -355,7 +358,7 @@ pub report-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     → ((n : ℕ) → C.tasks (suc n) ≡ A.tasks (suc n))
     → C.memory.buffers 0 ≡ [] → C.mapped ≡ A.mapped → C.ledger ≡ A.ledger → C.leaving ≡ A.leaving → C.ended ≡ A.ended
     → ((c : ℕ) → C.memory.ram c ≡ filled_with (map ranged it.fills) reply.received A.memory.ram c)
-    → C.trace ≡ t.trace
+    → C.trace ≡ t.trace → C.is_set_up ≡ A.is_set_up
     → q0 ≡ running_with p q0.registers q0.bytes
     → (answers : Answers report_row it reply q0.errno_at q0.frame_room q0.registers q0.bytes t.registers t.bytes)
     → t ≡ answered q0 report_row it reply t.registers t.bytes
@@ -384,7 +387,7 @@ pub report-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
         → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
         → ProcRuns (Catches host C) f
 report-done {abi} {host} {image} {readable} {writable} A C p q0 t it reply service start
-    matches at others drained mapped ledger leaving ended ram trace q0_kin answers t_is q0_sp low apart unfilled
+    matches at others drained mapped ledger leaving ended ram trace set_up q0_kin answers t_is q0_sp low apart unfilled
     errno_small errno_out resumes_here start_is
     a b f did says kin_b agrees_f kin_f is_f st_f sp_f pre post sp_a =
   let a_t : a ≡ t = did.1 in
@@ -418,6 +421,7 @@ report-done {abi} {host} {image} {readable} {writable} A C p q0 t it reply servi
       (ap ledger_of kin_f ∙ ap ledger_of kin_b ∙ ap ledger_of a_t ∙ ap ledger_of t_is ∙ ap ledger_of q0_kin)
       (ap (λ x. x.killed) kin_f ∙ ap (λ x. x.killed) kin_b ∙ ap (λ x. x.killed) a_t ∙ ap (λ x. x.killed) t_is ∙ ap (λ x. x.killed) q0_kin)
       agrees_f.is_running agrees_f.holds_bytes
-      (trace ∙ sym (ap (λ x. x.trace) kin_f ∙ ap (λ x. x.trace) kin_b ∙ ap (λ x. x.trace) a_t)) in
+      (trace ∙ sym (ap (λ x. x.trace) kin_f ∙ ap (λ x. x.trace) kin_b ∙ ap (λ x. x.trace) a_t))
+      (ap (λ x. x.ignores_broken_pipes) kin_f ∙ ap (λ x. x.ignores_broken_pipes) kin_b ∙ ap (λ x. x.ignores_broken_pipes) a_t ∙ ap (λ x. x.ignores_broken_pipes) t_is ∙ ap (λ x. x.ignores_broken_pipes) q0_kin) set_up in
   ProcRuns.arrives (Label.other_step ∷ [], with_task C 0 (Task.ready f.registers),
     ProcessSteps.then_steps 0 (ended ∙ matches.running.0) step ProcessSteps.stays, inl matched)

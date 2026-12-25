@@ -110,6 +110,8 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   pub quiet : (a : ℕ) → A.leaving a ≡ false
   -- Nor has the world killed the process.
   pub alive : p.killed ≡ false
+  -- The second invariant (3b), kept by every step: once threads' machine is set up, the process ignores SIGPIPE.
+  pub pipes : A.is_set_up ≡ true → p.ignores_broken_pipes ≡ true
 
 -- ## Where threads' machine runs an instruction, the process can fetch it
 

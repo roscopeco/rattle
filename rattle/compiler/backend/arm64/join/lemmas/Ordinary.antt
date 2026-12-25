@@ -136,6 +136,7 @@ pub record Settled {abi : Abi arm64_chip} (X Y : Middle (processor_of arm64_chip
   pub ledger : Y.ledger ≡ X.ledger
   pub stable : Y.stable ≡ X.stable
   pub leaving : Y.leaving ≡ X.leaving
+  pub set_up : Y.is_set_up ≡ X.is_set_up
 
 pub settles : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     (X : Middle (processor_of arm64_chip abi)) (act : Action) (task : Task (processor_of arm64_chip abi))
@@ -144,10 +145,10 @@ pub settles : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip
       × ProcessSteps host (with_task (with_action X 0 act) 0 task) labels Y × Settled X Y task act
 settles {abi} {host} X (Action.loads old) task drained _ =
     ([], with_task X 0 task, ProcessSteps.stays,
-      record { tasks = refl; buffers = refl; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl })
+      record { tasks = refl; buffers = refl; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl; set_up = refl })
 settles {abi} {host} X (Action.locks old new) task drained _ =
     ([], with_task (with_action X 0 (Action.locks old new)) 0 task, ProcessSteps.stays,
-      record { tasks = refl; buffers = refl; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl })
+      record { tasks = refl; buffers = refl; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl; set_up = refl })
 settles {abi} {host} X (Action.stores it) task drained running =
     let W = with_task (with_action X 0 (Action.stores it)) 0 task in
     let queued : W.memory.buffers 0 ≡ it ∷ [] = rw drained refl in
@@ -156,7 +157,7 @@ settles {abi} {host} X (Action.stores it) task drained running =
         (λ other. rw other refl)) in
     ([ Label.landing 0 ], record W { memory = record { ram = patched it.patch W.memory.ram; buffers = assigned W.memory.buffers 0 [] } },
       ProcessSteps.then_steps 0 running (ProcessStep.flushes it [] queued) ProcessSteps.stays,
-      record { tasks = refl; buffers = back; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl })
+      record { tasks = refl; buffers = back; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl; set_up = refl })
 
 -- ## The whole step
 
@@ -221,6 +222,7 @@ ordinary-follows {abi} {host} {p} {q} {A} matches quiet sound step =
               };
               quiet = λ a. ap (λ l. l a) settled.leaving ∙ matches.quiet a;
               alive = matches.alive;
+              pipes = λ set. matches.pipes (rw settled.set_up at set);
             } in
           inr (Label.other_step ∷ Label.advancing 0 ∷ labels, Y, steps, subst (λ x. Matches host x Y) (sym is_q) matched)
     ]
