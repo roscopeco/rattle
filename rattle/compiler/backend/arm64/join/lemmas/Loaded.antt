@@ -8,7 +8,7 @@ from Arm64Process.Loading use Places, PlacesAll, Segment, are_laid_out, rights_o
 from Arm64Process.Process use Process, can_read, can_write, can_execute, page_bytes
 from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
-from std.Option use Option, none, some
+from std.Option use Option, none, none-ne-some, some
 from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
 from std.Bool use Bool, and-eq-true_iff, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
@@ -67,3 +67,59 @@ loaded-readable {slide = slide} (it ∷ rest) after size a (PlacesAll.one_more p
         let page = segment-page it a places (omega (addr, slid)) sz inside in
         rw page readable)
       (λ not_here. loaded-readable rest (it.address + it.size) size a others more slid (rw not_here at loaded))
+
+-- The bytes that dyld loaded writable: those of a segment that may be read and that it leaves writable.
+abbrev pub loaded_writable_by : (slide : ℕ) → List Segment → (a : ℕ) → Bool
+loaded_writable_by slide [] a = false
+loaded_writable_by slide (it ∷ rest) a =
+    (in_segment slide it a && may_read it && (rights_of it).write) || loaded_writable_by slide rest a
+
+pub loaded-writable : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process} {binds : List Arm64Process.Loading.Bind} {base : ℕ}
+    (segments : List Segment) (after size : ℕ) (a : ℕ)
+    → PlacesAll file slide p binds base segments → are_laid_out after size segments ≡ true → slide % page_bytes ≡ 0
+    → loaded_writable_by slide segments a ≡ true → can_write p.pages a ≡ true
+loaded-writable [] after size a _ _ _ never = absurd (false≢true never)
+loaded-writable {slide = slide} (it ∷ rest) after size a (PlacesAll.one_more places others) laid slid loaded =
+    let (addr, sz, more) = laid-head after size it rest laid in
+    cond-split (in_segment slide it a && may_read it && (rights_of it).write)
+      (λ here.
+        let (front, writable) = (and-eq-true_iff _ _).0 here in
+        let (inside, _) = (and-eq-true_iff _ _).0 front in
+        rw (segment-page it a places (omega (addr, slid)) sz inside) writable)
+      (λ not_here. loaded-writable rest (it.address + it.size) size a others more slid (rw not_here at loaded))
+
+-- A loaded byte's page is one of the process's own.
+pub loaded-page : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process} {binds : List Arm64Process.Loading.Bind} {base : ℕ}
+    (segments : List Segment) (after size : ℕ) (a : ℕ)
+    → PlacesAll file slide p binds base segments → are_laid_out after size segments ≡ true → slide % page_bytes ≡ 0
+    → loaded_by slide segments a ≡ true → (it : Segment) × (p.pages (a / page_bytes) ≡ some (rights_of it))
+loaded-page [] after size a _ _ _ never = absurd (false≢true never)
+loaded-page {slide = slide} (it ∷ rest) after size a (PlacesAll.one_more places others) laid slid loaded =
+    let (addr, sz, more) = laid-head after size it rest laid in
+    cond-split (in_segment slide it a && may_read it)
+      (λ here. (it, segment-page it a places (omega (addr, slid)) sz ((and-eq-true_iff _ _).0 here).0))
+      (λ not_here. loaded-page rest (it.address + it.size) size a others more slid (rw not_here at loaded))
+
+-- So off the system's pages, which the process doesn't have.
+pub loaded-apart : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process} {binds : List Arm64Process.Loading.Bind} {base : ℕ}
+    (segments : List Segment) (after size : ℕ) (a : ℕ)
+    → PlacesAll file slide p binds base segments → are_laid_out after size segments ≡ true → slide % page_bytes ≡ 0
+    → ((page : ℕ) → p.system page ≡ true → p.pages page ≡ none)
+    → loaded_by slide segments a ≡ true → p.system (a / page_bytes) ≡ false
+loaded-apart {p = p} segments after size a places laid slid system_apart loaded =
+    let (it, page) = loaded-page segments after size a places laid slid loaded in
+    cond-split (p.system (a / page_bytes))
+      (λ yes. absurd (none-ne-some _ (sym (system_apart (a / page_bytes) yes) ∙ page)))
+      (λ no. no)
+
+-- What dyld loaded writable it loaded.
+pub writable-loaded : (slide : ℕ) (segments : List Segment) (a : ℕ)
+    → loaded_writable_by slide segments a ≡ true → loaded_by slide segments a ≡ true
+writable-loaded slide [] a never = never
+writable-loaded slide (it ∷ rest) a loaded = cond-split (in_segment slide it a && may_read it && (rights_of it).write)
+    (λ here.
+      let front : (in_segment slide it a && may_read it) ≡ true = ((and-eq-true_iff _ _).0 here).0 in
+      rw front refl)
+    (λ not_here. cond-split (in_segment slide it a && may_read it)
+      (λ yes. rw yes refl)
+      (λ no. rw no (writable-loaded slide rest a (rw not_here at loaded))))
