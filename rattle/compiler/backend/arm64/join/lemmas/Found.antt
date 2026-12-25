@@ -13,16 +13,17 @@ from native.Bool use eqb, leb, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-tr
 from Rattle.arm64_hosted.specs.Lemmas.Memory use richer-stored-at
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use richer-stored-outside
 from std.Logic use inl, inr
-from Prim.Native.Nat use ◌-◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use ◌*◌, ◌-◌, ◌<◌, ◌^◌
 from Arm64.State use Registers
 from Rattle.arm64_join.specs.Kernel use arrival_of
-from Rattle.arm64_hosted.specs.Lemmas.Routine use after_two, after_three
+from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter_saves, after_three, after_two
+from Rattle.arm64_hosted.specs.Lemmas.Memory use load8-same
 from RattleFunction.Processor use Cpu
 from RattleMacos.Calls use Row
-from Rattle.arm64_join.specs.Lemmas.Rows use ArgsBelow, kinds_end, read_all-same, row-kinds, row-kinds-end, row_end
+from Rattle.arm64_join.specs.Lemmas.Rows use ArgsBelow, stored_end, kinds_end, read_all-same, row-kinds, row-kinds-end, row_end
 from Prim.Native.Nat use ◌≤◌
 from native.List use length
-from std.Bool use cond, true, ◌&&◌
+from std.Bool use cond, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
@@ -274,3 +275,44 @@ three-stored Y Z k sp_z lo_z hi_z small fits =
         let at : S + k ≡ (S + 8) % 2 ^ 64 + (k - 8) = omega (high, small, fits) in
         let side = λ (m : Bytes). ap (outer m) at ∙ richer-stored-at 8 ((S + 8) % 2 ^ 64) wh (k - 8) (inner m) (omega small) in
         side Y.bytes ∙ sym (side Z.bytes)))
+
+-- ## The argument words, in two arrivals
+
+abbrev pub entered_with : Registers → Bytes → Cpu Registers
+entered_with s m = after_enter_moves (after_enter_saves (record { registers = s; bytes = m }))
+
+-- Below the row's bound, which the variadic stores cover (`rows-stored`), the arguments that a row reads at two
+-- arrivals agree: those in registers are the same, and those at SP are the words that the stores put there.
+pub arrival-args : (fx : Option ℕ) (n fixed : ℕ) (s s' : Registers) (b c : Bytes)
+    → ((count : ℕ) → fx ≡ some count → count ≡ fixed) → leb n (stored_end fx) ≡ true
+    → s'.sp % 2 ^ 64 ≡ (entered_with s b).registers.sp % 2 ^ 64
+    → (entered_with s b).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
+    → ArgsBelow n (argument fx s' (arrival_of fixed s b).bytes) (argument fx s' (arrival_of fixed s c).bytes)
+arrival-args none n fixed s s' b c _ _ _ _ i _ = refl
+arrival-args (some count) n fixed s s' b c fixed_is low sp fits i below =
+    let is_fixed : count ≡ fixed = fixed_is count refl in
+    let bound : n ≤ stored_end (some count) = (leb-eq-true_iff _ _).0 low in
+    let S = (entered_with s b).registers.sp % 2 ^ 64 in
+    cond-split (ltb i count) (λ lt. rw lt refl) (λ ge_b.
+      let ge : count ≤ i = (ltb-eq-false_iff _ _).0 ge_b in
+      cond-split (eqb count 2 || eqb count 3)
+        (λ varies.
+          let wide : stored_end (some count) ≡ count + 2 = rw varies refl in
+          let j_small : i - count < 2 = omega (bound, wide, below, ge) in
+          let at : wrap (s'.sp + 8 * (i - count)) ≡ S + 8 * (i - count) = omega (sp, fits, j_small) in
+          let stack : ((k : ℕ) → k < 16 → (arrival_of fixed s b).bytes (S + k) ≡ (arrival_of fixed s c).bytes (S + k))
+              → argument (some count) s' (arrival_of fixed s b).bytes i ≡ argument (some count) s' (arrival_of fixed s c).bytes i =
+            λ stored_ok. rw (ge_b, at) (load8-same (S + 8 * (i - count)) _ _ (λ a above under.
+                let k = a - S in
+                let a_is : a ≡ S + k = omega above in
+                ap (arrival_of fixed s b).bytes a_is ∙ stored_ok k (omega (under, j_small)) ∙ ap (arrival_of fixed s c).bytes (sym a_is))) in
+          cond-split (eqb count 2)
+            (λ two. stack (λ k small.
+              rw (sym is_fixed, two) (two-stored (entered_with s b) (entered_with s c) k refl refl refl small fits)))
+            (λ not_two.
+              let three : eqb count 3 ≡ true = rw not_two at varies in
+              stack (λ k small.
+                rw (sym is_fixed, not_two, three) (three-stored (entered_with s b) (entered_with s c) k refl refl refl small fits))))
+        (λ fixed_only.
+          let narrow : stored_end (some count) ≡ count = rw fixed_only refl in
+          absurd (omega (bound, narrow, below, ge))))
