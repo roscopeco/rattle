@@ -1,0 +1,88 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The runtime's spec of its code, as fragments of the loaded image, made the chip's: where each piece's words are,
+-- and where it ends. So the lemmas about a routine's words run apply to the code that the runtime's contracts name.
+
+from Arm64.Execute use wrap
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Far use far-table, far_loaded
+from Rattle.arm64_hosted.specs.Lemmas.Routine use LoadsTable, near-table
+from Rattle.arm64_hosted.specs.Lemmas.Calling use after_load_address
+from Rattle.arm64_theory.specs.Lemmas.Follows use are_words
+from Rattle.arm64_theory.specs.Lemmas.Steps use AreWords, HasWords, has_words
+from Rattle.assembler.specs.Assembler use Is, LoadsByStub, LoadsFar, Placement, RefersTo, RefersToAddress, RefersToSymbol, ◌▹◌
+from Rattle.assembler.specs.Encoding use code_bytes, encode, words_of
+from Rattle.assembler.specs.Follows use HasCode, HasImage, ReadsImage
+from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
+from Rattle.assembler.specs.Loaded use displace
+from Rattle.assembler.types use R11
+from Rattle.object.types use symbol-Symbol as Symbol
+from RattleFunction.Processor use Cpu, Image, plain
+from Arm64.State use Registers
+from native.List use length
+from std.Bool use Bool
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- An instruction of the machine's: its words, and where it ends.
+pub is-words : {image : Image} {i : Instruction} {at : Placement} {from to : ℕ}
+    → HasCode image at.image → Is i at from to
+    → HasWords image from (words_of i) × (to ≡ from + length (encode i)) × (from % 4 ≡ 0)
+      × (from + length (encode i) < 2 ^ 47)
+unfolding code_bytes encode
+is-words {image} {i} {at} {from} code is =
+    (has_words image at.image (words_of i) from code is.has_text (are_words i is.in_range), is.ends, is.is_aligned,
+     is.has_text.in_user_space)
+
+-- `LoadAddress` of the table, near or through a stub: the table's address in R11, at the fragment's end.
+pub table-of : {image : Image} {readable writable : ℕ → Bool} {at : Placement} {from to : ℕ} {symbol : Symbol}
+    (m : Cpu Registers)
+    → HasCode image at.image
+    → RefersToSymbol (RelativeOp.LoadAddress R11) symbol at from to
+    → HasImage image m.bytes → ReadsImage image (plain readable writable)
+    → m.registers.pc ≡ from
+    → (loading : Cpu Registers → Cpu Registers)
+      × LoadsTable image (plain readable writable) (at.image.address symbol) to m (loading m)
+unfolding encode code_bytes Rattle.object.specs.Code.little_endian
+table-of {image} {readable} {writable} {at} {from} {to} {symbol} m code (RefersToAddress.from_near near) has reads pc =
+    let (distance, is, lands) = near in
+    let (words, ends, aligned, low) = is-words code is in
+    let five : to ≡ from + 20 = ends ∙ omega in
+    let table : displace (from + 20) distance ≡ at.image.address symbol = ap (λ x. displace x distance) (sym five) ∙ lands in
+    (after_load_address,
+     subst (λ x. LoadsTable image (plain readable writable) x to m (after_load_address m)) table
+       (subst (λ x. LoadsTable image (plain readable writable) (displace (from + 20) distance) x m (after_load_address m)) (sym five)
+         (near-table distance from m words has reads pc aligned (omega (low, five)))))
+table-of {image} {readable} {writable} {at} {from} {to} {symbol} m code (RefersToAddress.from_far far) has reads pc =
+    let (d1, is_jump, to_stub) = far.leaves in
+    let back_and = far.comes_back in
+    let loads = back_and.first in
+    let (d2, is_back, back) = back_and.rest in
+    let la = loads.code.first in
+    let r31 = loads.code.rest.first in
+    let lea = loads.code.rest.rest.first in
+    let r33 = loads.code.rest.rest.rest in
+    let (w_jump, e_jump, a_jump, l_jump) = is-words code is_jump in
+    let (w_la, e_la, a_la, l_la) = is-words code la in
+    let (w_r31, e_r31, _, _) = is-words code r31 in
+    let (w_lea, e_lea, _, _) = is-words code lea in
+    let (w_r33, e_r33, _, _) = is-words code r33 in
+    let (w_back, e_back, _, l_back) = is-words code is_back in
+    let stub = far.stub in
+    let m1 : loads.code.middle ≡ stub + 20 = e_la ∙ omega in
+    let m2 : loads.code.rest.middle ≡ stub + 28 = e_r31 ∙ omega m1 in
+    let m3 : loads.code.rest.rest.middle ≡ stub + 48 = e_lea ∙ omega m2 in
+    let m4 : back_and.middle ≡ stub + 56 = e_r33 ∙ omega m3 in
+    let m5 : far.stub_end ≡ stub + 76 = e_back ∙ omega m4 in
+    let j5 : far.jump_end ≡ from + 20 = e_jump ∙ omega in
+    (far_loaded loads.high,
+     far-table d1 d2 loads.low loads.high stub (at.image.address symbol) to from m
+       w_jump (ap (λ x. displace x d1) (sym j5) ∙ to_stub)
+       w_la
+       (subst (λ x. HasWords image x (words_of (Instruction.Rorx R11 31))) m1 w_r31)
+       (subst (λ x. HasWords image x (words_of (Instruction.LeaWide R11 loads.high))) m2 w_lea) lea.in_range.0
+       (subst (λ x. HasWords image x (words_of (Instruction.Rorx R11 33))) m3 w_r33)
+       (subst (λ x. HasWords image x (words_of (Instruction.Relative RelativeOp.Jump d2))) m4 w_back)
+       (ap (λ x. displace x d2) (sym m5) ∙ back)
+       (subst (λ x. Rattle.assembler.specs.Loaded.rotate_right (displace (Rattle.assembler.specs.Loaded.rotate_right (displace x loads.low) 31) loads.high) 33 ≡ at.image.address symbol) m1 loads.lands)
+       has reads pc a_jump a_la (omega l_jump) (omega (l_back, m4)))
