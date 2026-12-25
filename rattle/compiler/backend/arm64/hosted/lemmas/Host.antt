@@ -623,6 +623,35 @@ handle-steps {K} {q} {a} (OwnStep.ignores old _ _ returned same) =
 handle-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 handle-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
+-- A wake returns with the process kept but for registers, and memory but for its frame and `errno`.
+pub wake-one-keeps : {q a : Process} → OwnStep q Own.wake_one a
+    → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+      × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+      × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → (c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c)
+          → a.bytes c ≡ q.bytes c)
+wake-one-keeps {q} (OwnStep.wakes x0 error _ returned same) =
+    let (keeps, _, outside, _, _) = returned in
+    (same, keeps.stack, λ c out apart. outside c out ∙ elim error as
+      (λ e. (elim e as (λ _. Bytes) [ none ↦ q.bytes | some x ↦ stored 4 q.errno_at x q.bytes ]) c ≡ q.bytes c) [
+        | none ↦ refl
+        | some e ↦ stored-outside 4 q.errno_at e q.bytes c apart
+      ])
+wake-one-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub wake-all-keeps : {q a : Process} → OwnStep q Own.wake_all a
+    → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+      × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+      × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → (c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c)
+          → a.bytes c ≡ q.bytes c)
+wake-all-keeps {q} (OwnStep.wakes x0 error _ returned same) =
+    let (keeps, _, outside, _, _) = returned in
+    (same, keeps.stack, λ c out apart. outside c out ∙ elim error as
+      (λ e. (elim e as (λ _. Bytes) [ none ↦ q.bytes | some x ↦ stored 4 q.errno_at x q.bytes ]) c ≡ q.bytes c) [
+        | none ↦ refl
+        | some e ↦ stored-outside 4 q.errno_at e q.bytes c apart
+      ])
+wake-all-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
 pub handle-keeps : {q a : Process} → OwnStep q Own.handle a
     → (a ≡ record q { registers = a.registers; bytes = a.bytes; ignores_broken_pipes = true; activity = Activity.running })
       × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)

@@ -1190,3 +1190,65 @@ signal-call {image} {readable} {writable} {P} {core} at start to function p code
           ∙ pre c apart in
       done f agrees_f (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f)) (omega only) st_f)
         sp_f kin_f mem_f)
+
+-- ## A block for an own function that returns plainly, with a `Narrow` answer: the wakes
+
+pub plain-narrow-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (which : Own) (host : Host) (at : Placement) (start to function efun : ℕ) (p : Process)
+    → host_kind host ≡ Narrow → host_slot host < 4096 → (which ≡ Own.write → ⊥)
+    -- The function's step from any process that holds bytes, and what each keeps.
+    → ((q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q which after)
+    → ((K : ℕ → Bool) (q a : Process) → OwnStep q which a → OwnReturns K q a ⊎ Never a)
+    → ((q a : Process) → OwnStep q which a
+        → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+          × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+          × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → (c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c)
+              → a.bytes c ≡ q.bytes c))
+    → HasCode image at.image → CallsHost host at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 224 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot host) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own which)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot host) % 2 ^ 64) 8)))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → p.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
+    → ((f : Process) → Agrees image (plain readable writable) f
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 224) (view f)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        -- The process kept but for registers and memory, and memory but for the save, the callee's frame and `errno`.
+        → f ≡ running_with p f.registers f.bytes
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false
+            → (c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c) → f.bytes c ≡ p.bytes c)
+        → ProcRuns P f)
+    → ProcRuns P p
+plain-narrow-call {image} {readable} {writable} {P} {core} which host at start to function efun p kind slot_small not_write
+    step classify keeping code fragment agrees reads stands aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0
+    allowed7 allowed0 frame errno_small errno_out done =
+  let lay = host-layout {host = host} code slot_small fragment in
+  let (loading, loads) = host-table p code lay agrees stands (omega low) deep high room reads in
+  let q0 = arrival loading (host_slot host) p in
+  narrow-own-call Never which host loading at start to function efun p kind slot_small not_write
+    code fragment agrees reads stands aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
+    allowed0 frame errno_small errno_out loads (λ agrees_q. step q0 agrees_q.holds_bytes) (λ a stepped. classify (window (p.registers.sp % 2 ^ 64 - 128) 128) q0 a stepped)
+    (λ a never. absurd never)
+    (λ a b f step _ says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
+      let (same_a, sp_q, outside_a) = keeping q0 a step in
+      let kin_f : f ≡ running_with p f.registers f.bytes =
+          kept_f ∙ ap (λ x. running_with x f.registers f.bytes)
+            (kin ∙ ap (λ x. running_with x b.registers b.bytes) same_a) in
+      let frame_a : a.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) same_a in
+      let mem_f : (c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+          → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false
+          → (c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c) → f.bytes c ≡ p.bytes c = λ c apart out errno.
+          post c (subst (λ r. in_frame (p.registers.sp % 2 ^ 64 - 128) r c ≡ false) (sym frame_a) out)
+          ∙ outside_a c (subst (λ v. in_frame v p.frame_room c ≡ false) (sym (sym sp_q ∙ sp_a)) out) errno
+          ∙ pre c apart in
+      done f agrees_f st_f sp_f kin_f mem_f)
