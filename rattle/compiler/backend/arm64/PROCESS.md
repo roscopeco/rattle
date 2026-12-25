@@ -463,6 +463,13 @@ Next, in this order:
      variadic stores' (`rows-stored`, by computation: every row reads only the arguments in registers and the two
      words stored after a `fixed` of 2 or 3; a bound of none stored fails), which `arrival_of` and the model both
      compute from the same registers.
+     Done, in `lemmas/Found.antt` and `Rows.antt`: `reading-agrees` (a reading over two memories that agree on its
+     argument words below `row_end` and on its ranges), `arrival-bytes` (`arrival_of`'s memory depends on the start's
+     only pointwise), `two-stored`/`three-stored` and `arrival-args` (the argument words agree at two arrivals from
+     the same registers), `row_in-bytes` (the same row is chosen), `rows-fixed` (rows with one name share `fixed`).
+     Left for the transfer at `enters`: that the reading's ranges are in the program's memory, where threads' memory
+     is the model's (from threads' soundness of the thread's request, or `IsFound`), and that the piece's `fixed` is
+     its rows' (the layout's, with `MACOS_IMPORTS`, task 5).
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
