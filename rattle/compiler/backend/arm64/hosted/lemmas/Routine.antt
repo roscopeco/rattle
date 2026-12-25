@@ -478,9 +478,14 @@ pub routine-runs : {image : Image} {readable writable : ℕ → Bool} {P : Proce
     → p.bound function ≡ some callee
     -- The bytes the callee keeps: at least the room's.
     → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ c → c < p.registers.sp % 2 ^ 64 → K c ≡ true)
-    -- The return address, on the program's stack.
+    -- The return address, on the program's stack: readable, and kept through the call, as it is apart from the room,
+    -- kept by the words between, kept by the callee, and outside `__error`'s frame.
     → core.register Rsp + 8 < 2 ^ 47
     → ((a : ℕ) → core.register Rsp ≤ a → a < core.register Rsp + 8 → readable a ≡ true)
+    → (core.register Rsp + 8 ≤ p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ core.register Rsp)
+    → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → (mid (after_enter_moves (after_enter_saves (view p)))).bytes c ≡ (after_enter_saves (view p)).bytes c)
+    → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → K c ≡ true)
+    → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
     -- The callee, from where the request arrives.
     → (Agrees image (plain readable writable) (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) → (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).bound (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).registers.pc ≡ some callee
         → ProcRuns (λ a. Returns image readable writable (land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) Did a ⊎ Ends a) (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p))
@@ -497,7 +502,7 @@ pub routine-runs : {image : Image} {readable writable : ℕ → Bool} {P : Proce
         → Agrees image (plain readable writable) f
         → f ≡ running_with b f.registers f.bytes
         → view f ≡ after_leave (view b)
-        → f.registers.pc ≡ load 8 (core.register Rsp) b.bytes % 2 ^ 64
+        → f.registers.pc ≡ load 8 (core.register Rsp) p.bytes % 2 ^ 64
         → f.registers.x 4 ≡ wrap (core.register Rsp + 8)
         → f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx
         → f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp
@@ -511,7 +516,7 @@ pub routine-runs : {image : Image} {readable writable : ℕ → Bool} {P : Proce
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
 routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid loading K midlen len table land slot start function p
     agrees decodes w_saves w_moves w_slot w_leave stands aligned four four2 low0 low deep high room back mid_runs mid_sp
-    mid_bytes loads allowed holds small bound in_K stack_top stack calls ended answering done =
+    mid_bytes loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended answering done =
   let R = plain readable writable in
   let c0 = after_enter_moves (after_enter_saves (view p)) in
   let m = mid c0 in
@@ -562,8 +567,14 @@ routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid l
           (λ c above below. stack c (omega (rsp_b, above)) (omega (rsp_b, below))) refl in
       then-runs (bridge-keeps (view b) runs b refl agrees_b) (λ f arrived.
         let (agrees_f, is_f, kept_f) = arrived in
-        let pc_f : f.registers.pc ≡ load 8 (core.register Rsp) b.bytes % 2 ^ 64 =
-            ap (λ d. d.registers.pc) is_f ∙ left-pc (view b) ∙ ap (λ v. load 8 v b.bytes % 2 ^ 64) rsp_b in
+        let (_, _, _, _, frame_a, _) = same_a in
+        let ret_word : (c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → b.bytes c ≡ p.bytes c = λ c above below.
+            bytes_b c (subst (λ r. in_frame S r c ≡ false) (sym frame_a) (ret_frame c above below))
+            ∙ kept_a c (ret_K c above below) ∙ ap (λ f. f c) loads.bytes ∙ ret_mid c above below
+            ∙ enter-bytes-outside (view p) c deep high (omega (ret_apart, above, below)) in
+        let pc_f : f.registers.pc ≡ load 8 (core.register Rsp) p.bytes % 2 ^ 64 =
+            ap (λ d. d.registers.pc) is_f ∙ left-pc (view b) ∙ ap (λ v. load 8 v b.bytes % 2 ^ 64) rsp_b
+            ∙ ap (λ v. v % 2 ^ 64) (load8-same _ b.bytes p.bytes (λ c above below. ret_word c above below)) in
         let rsp_f : f.registers.x 4 ≡ wrap (core.register Rsp + 8) =
             ap (λ d. d.registers.x 4) is_f ∙ left-rsp (view b) ∙ ap (λ v. wrap (v + 8)) rsp_b in
             let k3 : f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx =
