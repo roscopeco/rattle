@@ -7,8 +7,13 @@
 from Arm64.Decode use Instr
 from Arm64.Execute use Access, access_of
 from Arm64.State use Registers
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
-from Arm64Process.Process use Activity, CanFetch, Process, can_execute, can_read, can_write, in_system, page_bytes, word_at
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Arm64Process.Process use
+    Activity, CanFetch, Process, Readable, Writable, can_execute, can_read, can_write, in_system, may_access, page_bytes,
+    touches_system, word_at
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split, has_bytes
+from Rattle.arm64_hosted.specs.Lemmas.Steps use and-false
+from Rattle.arm64_join.specs.Lemmas.Frame use of-reads
 from Arm64.Execute use load, wrap
 from Rattle.arm64_theory.specs.Chip use IsNext
 from std.List use []
@@ -74,6 +79,7 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
       → (can_execute p.pages a ≡ true) × (p.bytes a ≡ n) × (p.system (a / page_bytes) ≡ false)
   pub unbound : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → p.bound a ≡ none
   pub code_low : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → a < 2 ^ 47
+  pub writable_loaded : (a : ℕ) → host.is_loaded_writable a ≡ true → host.is_loaded a ≡ true
   pub trace : A.trace ≡ p.trace
   pub running : (A.ended ≡ none) × (p.activity ≡ Activity.running)
 
@@ -105,3 +111,84 @@ fetches {abi} {host} {p} {A} {i} matches next =
     let s0 : in_system p pc ≡ false = ap (λ a. p.system (a / page_bytes)) (omega) ∙ (facts 0 omega).2 in
     let s3 : in_system p (wrap (pc + 3)) ≡ false = ap (λ a. p.system (a / page_bytes)) (omega low) ∙ (facts 3 omega).2 in
     (fetch, word, bound, rw (s0, s3) refl)
+
+-- ## Its access is the program's
+
+-- An access that rights allow ends below 2^47.
+abbrev pub access_end : Access → ℕ
+access_end (Access.reads start size) = start + size
+access_end (Access.writes start size) = start + size
+access_end (Access.updates start size) = start + size
+
+pub allows-low : (rights : Rights) (made : Access) → Allows rights (wanted (some made)) → access_end made < 2 ^ 47
+allows-low (plain readable writable) (Access.reads start size) pass = pass.is_low
+allows-low (plain readable writable) (Access.writes start size) pass = pass.is_low
+allows-low (plain readable writable) (Access.updates start size) never = absurd never
+allows-low (atomic only) (Access.reads start size) allowed = allowed.2
+allows-low (atomic only) (Access.writes start size) allowed = allowed.2
+allows-low (atomic only) (Access.updates start size) allowed = allowed.2
+
+pub or-within : (one other wider : ℕ → Bool) (a : ℕ) → ((x : ℕ) → other x ≡ true → wider x ≡ true)
+    → one a || other a ≡ true → one a || wider a ≡ true
+or-within one other wider a within holds = cond-split (one a)
+    (λ yes_one. rw yes_one refl)
+    (λ no_one. rw (no_one, within a (rw no_one at holds)) refl)
+
+pub reaches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+    {A : Middle (processor_of arm64_chip abi)} {rights : Rights} {stable : ℕ → Bool} (made : Option Access)
+    → Matches host p A
+    → ((a : ℕ) → stable a ≡ true → A.mapped a ≡ true)
+    → ((a : ℕ) → lets_read rights a ≡ true → host.is_loaded a || stable a ≡ true)
+    → ((a : ℕ) → lets_write rights a ≡ true → host.is_loaded_writable a || stable a ≡ true)
+    → Allows rights (wanted made) → has_bytes made
+    → may_access p.pages made × (touches_system p made ≡ false)
+reaches {abi} {host} {p} {A} {rights} {stable} made matches within reading writing allows some_bytes =
+    let mem_r : (c : ℕ) → reads_at made c ≡ true → host.is_loaded c || A.mapped c ≡ true = λ c inside.
+        or-within host.is_loaded stable A.mapped c within (reading c (reads-allowed rights made c allows inside)) in
+    let mem_w : (c : ℕ) → writes_at made c ≡ true → host.is_loaded_writable c || A.mapped c ≡ true = λ c inside.
+        or-within host.is_loaded_writable stable A.mapped c within (writing c (writes-allowed rights made c allows inside)) in
+    let loaded_w : (c : ℕ) → host.is_loaded_writable c || A.mapped c ≡ true → host.is_loaded c || A.mapped c ≡ true =
+        λ c holds. or-within' c holds in
+    by_access made allows some_bytes mem_r mem_w
+  where
+    or-within' : (c : ℕ) → host.is_loaded_writable c || A.mapped c ≡ true → host.is_loaded c || A.mapped c ≡ true
+    or-within' c holds = cond-split (host.is_loaded_writable c)
+        (λ yes_w. rw (matches.writable_loaded c yes_w) refl)
+        (λ no_w. cond-split (host.is_loaded c) (λ yes_l. rw yes_l refl) (λ no_l. rw (no_l, rw no_w at holds) refl))
+    by_access : (made : Option Access) → Allows rights (wanted made) → has_bytes made
+        → ((c : ℕ) → reads_at made c ≡ true → host.is_loaded c || A.mapped c ≡ true)
+        → ((c : ℕ) → writes_at made c ≡ true → host.is_loaded_writable c || A.mapped c ≡ true)
+        → may_access p.pages made × (touches_system p made ≡ false)
+    by_access none _ _ _ _ = (tt, refl)
+    by_access (some (Access.reads start size)) allows some_bytes mem_r _ =
+        let low = allows-low rights (Access.reads start size) allows in
+        let at = λ (k : ℕ) (small : k < size). mem_r (start + k) (of-reads start size (start + k) omega omega) in
+        let read : Readable p.pages (record { start = start; size = size }) = λ k small.
+            subst (λ a. can_read p.pages a ≡ true) (omega (low, small)) (matches.readable (start + k) (at k small)) in
+        let first : in_system p start ≡ false = ap (λ a. p.system (a / page_bytes)) (omega) ∙ matches.apart (start + 0) (at 0 omega) in
+        let last : in_system p (wrap (start + size - 1)) ≡ false =
+            ap (λ a. p.system (a / page_bytes)) (omega (low, some_bytes)) ∙ matches.apart (start + (size - 1)) (at (size - 1) omega) in
+        (read, rw (first, last) (and-false _))
+    by_access (some (Access.writes start size)) allows some_bytes _ mem_w =
+        let low = allows-low rights (Access.writes start size) allows in
+        let at = λ (k : ℕ) (small : k < size). mem_w (start + k) (of-reads start size (start + k) omega omega) in
+        let write : Writable p.pages (record { start = start; size = size }) = λ k small.
+            subst (λ a. can_write p.pages a ≡ true) (omega (low, small)) (matches.writable (start + k) (at k small)) in
+        let first : in_system p start ≡ false =
+            ap (λ a. p.system (a / page_bytes)) (omega) ∙ matches.apart (start + 0) (or-within' _ (at 0 omega)) in
+        let last : in_system p (wrap (start + size - 1)) ≡ false =
+            ap (λ a. p.system (a / page_bytes)) (omega (low, some_bytes))
+            ∙ matches.apart (start + (size - 1)) (or-within' _ (at (size - 1) omega)) in
+        (write, rw (first, last) refl)
+    by_access (some (Access.updates start size)) allows some_bytes mem_r mem_w =
+        let low = allows-low rights (Access.updates start size) allows in
+        let at_r = λ (k : ℕ) (small : k < size). mem_r (start + k) (of-reads start size (start + k) omega omega) in
+        let at_w = λ (k : ℕ) (small : k < size). mem_w (start + k) (of-reads start size (start + k) omega omega) in
+        let read : Readable p.pages (record { start = start; size = size }) = λ k small.
+            subst (λ a. can_read p.pages a ≡ true) (omega (low, small)) (matches.readable (start + k) (at_r k small)) in
+        let write : Writable p.pages (record { start = start; size = size }) = λ k small.
+            subst (λ a. can_write p.pages a ≡ true) (omega (low, small)) (matches.writable (start + k) (at_w k small)) in
+        let first : in_system p start ≡ false = ap (λ a. p.system (a / page_bytes)) (omega) ∙ matches.apart (start + 0) (at_r 0 omega) in
+        let last : in_system p (wrap (start + size - 1)) ≡ false =
+            ap (λ a. p.system (a / page_bytes)) (omega (low, some_bytes)) ∙ matches.apart (start + (size - 1)) (at_r (size - 1) omega) in
+        ((read, write), rw (first, last) refl)
