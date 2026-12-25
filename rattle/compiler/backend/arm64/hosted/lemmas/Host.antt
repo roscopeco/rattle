@@ -40,7 +40,7 @@ from Arm64Process.Process use report_reading, report_row
 from Arm64.Richer use Place, Richer, Transfer
 from native.Bool use eqb, leb, leb-eq-true_iff
 from std.Bool use and-eq-true_iff, ◌&&◌
-from std.Bool use false≢true
+from std.Bool use false≢true, true≢false
 from Rattle.arm64_hosted.specs.Lemmas.Calling use
     IsSlotLoad, after_restore, after_save, after_slot_call, argument_words, before_slot, before_table, request-sp, request-x30,
     save_words,
@@ -597,6 +597,37 @@ pub wait-steps : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.wait a →
 wait-steps (OwnStep.waits_on _ stuck) = inr stuck
 wait-steps {K} {q} {a} (OwnStep.stops_waiting x0 error _ returned same) = inl (plain-returns {K = K} {x0 = x0} {error = error} {q = q} {a = a} returned same)
 wait-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+-- A wait returns, or the word holds the value, and it never will.
+pub wait-cases : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.wait a
+    → OwnReturns K q a
+      ⊎ ((a ≡ with_activity q Activity.stuck)
+        × (load (Arm64.State.reg q.registers 2) (Arm64.State.reg q.registers 0) q.bytes
+            ≡ Arm64.State.reg q.registers 1 % 2 ^ (8 * Arm64.State.reg q.registers 2)))
+wait-cases (OwnStep.waits_on word stuck) = inr (stuck, word)
+wait-cases {K} {q} {a} (OwnStep.stops_waiting x0 error _ returned same) = inl (plain-returns {K = K} {x0 = x0} {error = error} {q = q} {a = a} returned same)
+wait-cases (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+abbrev pub is_stuck_now : Activity → Bool
+is_stuck_now Activity.stuck = true
+is_stuck_now _ = false
+
+-- A wait that leaves the thread running returned, as a wake does.
+pub wait-keeps : {q a : Process} → OwnStep q Own.wait a → a.activity ≡ Activity.running
+    → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+      × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+      × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → (c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c)
+          → a.bytes c ≡ q.bytes c)
+wait-keeps (OwnStep.waits_on _ stuck) ran =
+    absurd (true≢false (sym (ap (λ x. is_stuck_now x.activity) stuck) ∙ ap is_stuck_now ran))
+wait-keeps {q} (OwnStep.stops_waiting x0 error _ returned same) _ =
+    let (keeps, _, outside, _, _) = returned in
+    (same, keeps.stack, λ c out apart. outside c out ∙ elim error as
+      (λ e. (elim e as (λ _. Bytes) [ none ↦ q.bytes | some x ↦ stored 4 q.errno_at x q.bytes ]) c ≡ q.bytes c) [
+        | none ↦ refl
+        | some e ↦ stored-outside 4 q.errno_at e q.bytes c apart
+      ])
+wait-keeps (OwnStep.wakes _ _ which _ _) _ = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
 pub wait-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.wait after
 wait-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.stops_waiting 0 none (inl refl) returned same)
