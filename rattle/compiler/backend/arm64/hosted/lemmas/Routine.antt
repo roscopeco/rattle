@@ -17,7 +17,16 @@ from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, word_at
 from Rattle.assembler.specs.Follows use AllPass, Allows, Runs
 from RattleFunction.Processor use Cpu, Image, plain
 from std.Bool use Bool, false, true
-from native.Bool use eqb
+from native.Bool use eqb, eqb-eq-false_iff
+from native.Bits use zero-bit_or
+from Arm64.Execute use logic_result
+from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
+from Rattle.arm64_theory.specs.Lemmas.Registers use sets
+from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
+from Rattle.assembler.specs.Encoding use number
+from Rattle.assembler.specs.Machine use Core, set_register
+from Rattle.assembler.types use R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rsi, Rsp
+from std.Path use subst
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
@@ -176,3 +185,63 @@ entered-15 now deep high =
     ap (λ x. load 8 x (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 32) 3)) (left (Instr.str Size.bits64 Index.pre 16 31 416) now)))))))).bytes) at
     ∙ store-same (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 32) 3)) (left (Instr.str Size.bits64 Index.pre 16 31 416) now))))))) 80 15
     ∙ value
+
+-- The stores leave the chip standing for the same core, but for memory.
+pub enter-saves-stands : {core : Core} {start : ℕ} (now : Cpu Registers) → Stands no_hole core start now → start + 32 < 2 ^ 47
+    → Stands no_hole (record core { bytes = (after_enter_saves now).bytes }) (start + 32) (after_enter_saves now)
+enter-saves-stands {core} {start} now stands low = record {
+  is_at = omega (stands.is_at, low);
+  register = λ r _.
+      let ours = number-lt r in
+      ap (λ v. v % 2 ^ 64) (enter-x now (number r) ((eqb-eq-false_iff _ _).1 (omega ours)))
+      ∙ stands.register r ((eqb-eq-false_iff _ _).1 (omega ours));
+  xmm = stands.xmm;
+  wide = stands.wide;
+  flags = stands.flags;
+  bytes = refl;
+}
+
+-- ## `ENTER`'s moves: C's arguments, `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, to X0 to X5
+
+abbrev pub enter_move_words : List ℕ
+enter_move_words = [ 0xAA01_03E3, 0xAA07_03E0, 0xAA06_03E1, 0xAA08_03E4, 0xAA09_03E5 ]
+
+abbrev pub after_enter_moves : Cpu Registers → Cpu Registers
+after_enter_moves now = (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))))
+
+abbrev pub c_arguments : Core → Core
+c_arguments core = (set_register Rbp (core.register R9) (set_register Rsp (core.register R8) (set_register Rcx (core.register Rsi) (set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core)))))
+
+pub enter-moves-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core} (pc : ℕ)
+    (now : Cpu Registers) → HasWords image pc enter_move_words → Stands no_hole core pc now → pc % 4 ≡ 0 → pc + 20 < 2 ^ 47
+    → (Stands no_hole (c_arguments core) (pc + 20) (after_enter_moves now) → Then (after_enter_moves now))
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+enter-moves-runs {image} {readable} {writable} {Then} {core} pc now words stands aligned low done =
+    let twenty : pc + 4 + 4 + 4 + 4 + 4 ≡ pc + 20 = omega in
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let w2 = split w1.1 in
+    let w3 = split w2.1 in
+    let w4 = split w3.1 in
+    let v0 : logic_result Logic.orr 0 (now.registers.x 1 % 2 ^ 64) % 2 ^ 64 ≡ core.register Rcx =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ stands.register Rcx refl in
+    let s0 = sets Rbx (core.register Rcx) _ refl (omega low) v0 stands in
+    let v1 : logic_result Logic.orr 0 ((left (Instr.logic Logic.orr 3 31 1) now).registers.x 7 % 2 ^ 64) % 2 ^ 64 ≡ (set_register Rbx (core.register Rcx) core).register Rdi =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ s0.register Rdi refl in
+    let s1 = sets Rax ((set_register Rbx (core.register Rcx) core).register Rdi) _ refl (omega low) v1 s0 in
+    let v2 : logic_result Logic.orr 0 ((left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)).registers.x 6 % 2 ^ 64) % 2 ^ 64 ≡ (set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core)).register Rsi =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ s1.register Rsi refl in
+    let s2 = sets Rcx ((set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core)).register Rsi) _ refl (omega low) v2 s1 in
+    let v3 : logic_result Logic.orr 0 ((left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now))).registers.x 8 % 2 ^ 64) % 2 ^ 64 ≡ (set_register Rcx (core.register Rsi) (set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core))).register R8 =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ s2.register R8 refl in
+    let s3 = sets Rsp ((set_register Rcx (core.register Rsi) (set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core))).register R8) _ refl (omega low) v3 s2 in
+    let v4 : logic_result Logic.orr 0 ((left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))).registers.x 9 % 2 ^ 64) % 2 ^ 64 ≡ (set_register Rsp (core.register R8) (set_register Rcx (core.register Rsi) (set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core)))).register R9 =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ s3.register R9 refl in
+    let s4 = sets Rbp ((set_register Rsp (core.register R8) (set_register Rcx (core.register Rsi) (set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core)))).register R9) _ refl (omega low) v4 s3 in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.logic Logic.orr 3 31 1) (word_at stands.is_at w0.0) (omega (stands.is_at, aligned)) refl refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 3 31 1) now) (Instr.logic Logic.orr 0 31 7) (word_at s0.is_at w1.0) (omega (s0.is_at, aligned)) refl refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)) (Instr.logic Logic.orr 1 31 6) (word_at s1.is_at w2.0) (omega (s1.is_at, aligned)) refl refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now))) (Instr.logic Logic.orr 4 31 8) (word_at s2.is_at w3.0) (omega (s2.is_at, aligned)) refl refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))) (Instr.logic Logic.orr 5 31 9) (word_at s3.is_at w4.0) (omega (s3.is_at, aligned)) refl refl tt
+      (Runs.arrives {now = (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))))} (done (subst (λ a. Stands no_hole (c_arguments core) a (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))))) twenty s4)))))))
