@@ -338,6 +338,28 @@ The pieces:
 - **The end**: `FollowsSource` of the abstract machine gives `RunsAs` for the process, as `linux/lemmas/Executable.antt`
   does.
 
+## The start's stack (3d), as planned
+
+threads' `Prepares` (`threads/src/Start.antt`) lets the start code claim its stack only by `claims_stack`, from the
+host's `stack_room`, from the top down, as Linux's runtime claims the stack that the kernel gave. It has no `maps`.
+The macOS runtime maps a new region for the stack instead (`claim_stack`, `pages::map_stack`). To let `Prepares` map
+one, threads would have to change in its booting proofs, and the main stack would count in the ledger of memory asked
+for, which is what the theorem's bounds are about. So the macOS start takes the program's stack from dyld's, as Linux's
+does from its kernel's:
+
+- **What macOS does, measured on this Mac** (`port-macos/build/logs/stack/probe2.py`, at LC_MAIN's entry):
+  dyld's stack is one region, readable and writable, of exactly the soft `RLIMIT_STACK` (8176, 1024 and 65520 KiB
+  were tried; `unlimited` is the hard limit). It ends a little above SP: 2,416 bytes with few arguments, 607,808 with
+  600 KB of them. `pthread_get_stackaddr_np(pthread_self())` is that end, and `pthread_get_stacksize_np` that size, in
+  every case. Below the region nothing is mapped.
+- **The model**: `Starts` names the region, and two own functions give its end and its size. `check.py` tests both.
+- **The runtime**: the start asks for the end and the size, keeps a reserve at the top for the routines' rooms, the
+  saves and libSystem's frames (`frame_room_bound` and 224 bytes), and puts `rsp` below it. That piece is the
+  `claims_stack` service; its probe is the region's start, which the host knows, and it leaves the probe in `rsi`
+  and `rsp` at the claim's end. No `mmap`, so the start is also shorter.
+- **The join**: `stack_room` is the region without the reserve, and the routines' rooms stay outside the program's
+  memory, as they are now.
+
 ## Threads
 
 `../refinement/threads` proves the program from its functions on a machine with store buffers, which is x86's
