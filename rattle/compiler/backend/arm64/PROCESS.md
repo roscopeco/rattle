@@ -572,10 +572,22 @@ Next, in this order:
      process: `step-activity` (every step starts running or calling, but the kill of a stuck one), so an ended one
      takes no step and a stuck one only the kill, and `FromDone` is `from-matched` of the matched case.
      `resumes-at` and `service-at`: at a piece, `macos_kernel`'s `Resumes` and service are the piece's.
+     Done since, from threads' soundness (`Entered.antt`, `Sound` = `FollowsSource.is_sound`), at the state right
+     after `enters`: `entered-set-up` (the transfer is the process's, so `is_set_up`), `entered-found` (by `IsFound`,
+     threads' kernel finds in its memory what it finds in the model's, since the bytes it sends are pinned, so loaded
+     or mapped, where `Matches.bytes` agrees), and `entered-fills-*` (threads lets its kernel fill only what the
+     thread may write: so the fills hold bytes, miss the image, and with `reading-starts` don't wrap). The model's
+     side of the transfer: `row-transfer` (hosted's arrival keeps X0 to X7, `slot-arrival-regs`, and memory, so
+     `enters-transfer` applies). MIR's call is the row's (`call-of-row`, `named-call`). So a row's case takes, beyond
+     its layout facts, only that the rows of its name fix its count of fixed arguments, and acceptance.
+     Acceptance (decided): MIR's call is undefined unless it accepts what is sent, and threads proves this of a sound
+     source (`Proofs/Steps/Calling.antt`, `was_accepted`) but `IsSound` doesn't export it. It is to be a new
+     `IsSound` field at `asking sent` (`accepted`: the host's call for the transfer's name accepts `sent`), proven in
+     `Proofs/Steps/Sound.antt` as `gathered` is, from `makes_request` and `was_accepted`; the cases then take it from
+     `Sound` at the asking state.
      Left: the dispatch over `Pieces.at` with a record per piece of its layout facts (code, slots, bindings, the
-     words' bounds), the obligations each case still takes (acceptance, `is_set_up`, threads' transfer at
-     `enters`, the row and reading at the arrival, the bytes where calls fill, the fills' bounds, the x86 return
-     word's place), Unmap, the claim, and `QuietRuns` for the trees.
+     words' bounds), acceptance (above), the report's transfer in the model's memory (its reads miss the save),
+     the x86 return word's place, Unmap, the claim, and `QuietRuns` for the trees.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
