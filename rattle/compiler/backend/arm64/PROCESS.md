@@ -554,7 +554,14 @@ Next, in this order:
      root. The model's `maps` and `unmaps` change the ledger inside their blocks' trees, so those blocks are to be
      cut at their own step, as the rows are at theirs, with the leaf right after it and threads' kernel caught up;
      `Exit`'s own step ends the process, where its tree arrives. The trees then carry that their steps keep the
-     snapshot (a quiet variant of `ProcRuns`, or a lemma per piece).
+     snapshot (a quiet variant of `ProcRuns`, or a lemma per piece). `QuietRuns` is defined, with `quiet-step` and
+     `runs-quiet`; the pieces' trees are still `ProcRuns`.
+     `FromDone`'s cases so far: `ordinary-from` (no service at the registers: `ordinary-follows`), `block-from`
+     (threads' `enters`, then the block's tree, `piece-from`; every block's tree now carries `Past`, so no leaf is its
+     root, `not-at-root`), and `row-from` with `row-later` (the request, reply and answer trees into `Stage`'s three
+     levels, `phased-from`; `asked-not-root`). Left: the dispatch itself, by the piece at the registers
+     (`Pieces.at`), with each piece's layout facts from the image (a record of them per piece, from the runtime's
+     code), the claim and the traps; and `QuietRuns` for the trees.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
