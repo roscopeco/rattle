@@ -7,6 +7,8 @@
 
 from Arm64Process.Calls use Reading, argument, read_all, read_one, reading_of, size_in
 from Arm64Process.Process use command_of, row_for, row_in, selects, starts_with
+from RattleMacos.SystemCalls use same_name
+from Prim.Native.String use String
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, max
 from Arm64.Execute use Bytes
 from Arm64.State use Registers, reg
@@ -35,8 +37,12 @@ unfoldable pub kinds_end : List Kind → ℕ
 kinds_end [] = 0
 kinds_end (kind ∷ kinds) = max (kind_end kind) (kinds_end kinds)
 
+abbrev pub test_end_of : Option (ℕ × List ℕ) → ℕ
+test_end_of (some (index, codes)) = index + length codes
+test_end_of none = 0
+
 abbrev pub test_end : Test → ℕ
-test_end test = elim (command_of test) [ some (index, codes) ↦ index + length codes | none ↦ 0 ]
+test_end test = test_end_of (command_of test)
 
 abbrev pub row_end : Row → ℕ
 row_end r = max (length r.kinds) (max (kinds_end r.kinds) (test_end r.test))
@@ -84,3 +90,44 @@ read_all-same index (kind ∷ kinds) f g bytes it agree fits low =
       | some next ↦ read_all-same (suc index) kinds f g bytes next agree (omega fits) (omega low)
       | none ↦ refl
     ])
+
+pub reading-same : (r : Row) (s s' : Registers) (b : Bytes)
+    → ((i : ℕ) → i < 8 → reg s i ≡ reg s' i) → s.sp ≡ s'.sp → leb (row_end r) 8 ≡ true
+    → reading_of r s b ≡ reading_of r s' b
+reading-same r s s' b regs sp low =
+    let bound : row_end r ≤ 8 = (leb-eq-true_iff _ _).0 low in
+    read_all-same 0 r.kinds (argument r.fixed s b) (argument r.fixed s' b) b _ (argument-same r.fixed s s' b regs sp)
+      (omega bound) (omega bound)
+
+-- ## The row chosen agrees too
+
+pub starts_with-same : (codes : List ℕ) (f g : ℕ → ℕ) (index : ℕ) → ArgsAgree f g → index + length codes ≤ 8
+    → starts_with codes f index ≡ starts_with codes g index
+unfolding starts_with
+starts_with-same [] f g index agree fits = refl
+starts_with-same (code ∷ codes) f g index agree fits =
+    rw (agree index omega, starts_with-same codes f g (index + 1) agree (omega fits)) refl
+
+pub selects-same : (r : Row) (symbol : String) (f g : ℕ → ℕ) → ArgsAgree f g → test_end r.test ≤ 8
+    → selects r symbol f ≡ selects r symbol g
+selects-same r symbol f g agree low = elim (command_of r.test) as
+    (λ o. (test_end_of o ≤ 8) → (same_name r.symbol symbol && elim o [ some (index, codes) ↦ starts_with codes f index | none ↦ true ])
+      ≡ (same_name r.symbol symbol && elim o [ some (index, codes) ↦ starts_with codes g index | none ↦ true ])) [
+  | some (index, codes) ↦ λ fits. rw (starts_with-same codes f g index agree fits) refl
+  | none ↦ λ _. refl
+] low
+
+pub row_in-same : (list : List Row) (symbol : String) (s s' : Registers) (b : Bytes)
+    → ((i : ℕ) → i < 8 → reg s i ≡ reg s' i) → s.sp ≡ s'.sp → all list (λ r. leb (row_end r) 8) ≡ true
+    → row_in list symbol s b ≡ row_in list symbol s' b
+unfolding row_in all
+row_in-same [] symbol s s' b regs sp low = refl
+row_in-same (r ∷ rest) symbol s s' b regs sp low =
+    let (here, others) = (and-eq-true_iff _ _).0 low in
+    let bound : row_end r ≤ 8 = (leb-eq-true_iff _ _).0 here in
+    rw (selects-same r symbol (argument r.fixed s b) (argument r.fixed s' b) (argument-same r.fixed s s' b regs sp) (omega bound),
+        row_in-same rest symbol s s' b regs sp others) refl
+
+pub row_for-same : (symbol : String) (s s' : Registers) (b : Bytes)
+    → ((i : ℕ) → i < 8 → reg s i ≡ reg s' i) → s.sp ≡ s'.sp → row_for symbol s b ≡ row_for symbol s' b
+row_for-same symbol s s' b regs sp = row_in-same rows symbol s s' b regs sp rows-low
