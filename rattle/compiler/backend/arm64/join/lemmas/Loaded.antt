@@ -11,7 +11,7 @@ from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleThreads.Machine use Host as Executable, code_bytes
 from RattleLanguage.Options use is_some
-from Arm64Process.Process use Process, can_read, can_write, can_execute, page_bytes
+from Arm64Process.Process use Process, Rights, can_read, can_write, can_execute, page_bytes
 from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from std.Option use Option, none, none-ne-some, some
@@ -230,4 +230,65 @@ loader-agrees {abi} {host} p starts page_zero first rest after size segments lai
       code_loaded = image.code_loaded;
       stack = λ a is. loaded-stack starts.slide size after first rest p a laid (rw loaded at is)
         (rw (sym base, ap end_of segments) at starts.stack_apart) below_top top (start-deep p starts small);
+    }
+
+-- What code pages have: read and run, not write.
+abbrev pub code_rights : Rights
+code_rights = record { read = true; write = false; execute = true }
+
+-- ## The abstract image's code is what dyld loaded
+
+-- From what the Mach-O's pages and bytes are, at `B`, where dyld put the ELF's body (`elf-pages`, `elf-memory`), and
+-- the abstract image being the ELF's code there, `[B + T, B + D)`, with threads' host loading it.
+pub image-loaded : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ}
+    (p : Process) (starts : Starts file launch room p) (B T D : ℕ)
+    → ((t : ℕ) → T ≤ t → t < D → p.pages ((B + t) / page_bytes) ≡ some code_rights)
+    → ((a n : ℕ) → code_bytes host.image a ≡ some n
+        → (t : ℕ) × (a ≡ B + t) × (T ≤ t) × (t < D) × (p.bytes a % 256 ≡ n))
+    → B + D ≤ 2 ^ 47
+    → ((a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true)
+    → ((a : ℕ) → host.is_loaded_writable a ≡ true → can_write p.pages a ≡ true)
+    → ImageLoaded host p
+image-loaded {abi} {host} p starts B T D pages image low loaded writable =
+    let at : (a n : ℕ) → code_bytes host.image a ≡ some n
+        → (t : ℕ) × (a ≡ B + t) × (T ≤ t) × (t < D) × (p.bytes a % 256 ≡ n) × (p.pages (a / page_bytes) ≡ some code_rights) =
+      λ a n has.
+        let (t, a_is, lo, hi, byte) = image a n has in
+        let page : p.pages (a / page_bytes) ≡ some code_rights = ap (λ x. p.pages (x / page_bytes)) a_is ∙ pages t lo hi in
+        (t, a_is, lo, hi, byte, page) in
+    let some_of : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → (n : ℕ) × (code_bytes host.image a ≡ some n) =
+      λ a is_code.
+        elim (code_bytes host.image a) as (λ o. code_bytes host.image a ≡ o → is_some o ≡ true → (n : ℕ) × (code_bytes host.image a ≡ some n)) [
+          | some n ↦ λ is _. (n, is)
+          | none ↦ λ _ never. absurd (false≢true never)
+        ] refl is_code in
+    let off : (a : ℕ) → p.pages (a / page_bytes) ≡ some code_rights → p.system (a / page_bytes) ≡ false =
+      λ a page. cond-split (p.system (a / page_bytes))
+        (λ yes. absurd (none-ne-some _ (sym (starts.system_apart (a / page_bytes) yes) ∙ page)))
+        (λ no. no) in
+    record {
+      code = λ a n has.
+        let (t, a_is, lo, hi, byte, page) = at a n has in
+        let small : p.bytes a ≡ p.bytes a % 256 = omega (starts.holds_bytes a) in
+        (rw page refl, small ∙ byte, off a page);
+      unbound = λ a is_code.
+        let (n, has) = some_of a is_code in
+        let (_, _, _, _, _, page) = at a n has in
+        elim (p.bound a) as (λ o. p.bound a ≡ o → o ≡ none) [
+          | some callee ↦ λ bound.
+              absurd (none-ne-some _ (sym (starts.system_apart (a / page_bytes) (starts.bound_system a callee bound)) ∙ page))
+          | none ↦ λ _. refl
+        ] refl;
+      code_low = λ a is_code.
+        let (n, has) = some_of a is_code in
+        let (t, a_is, _, hi, _, _) = at a n has in
+        omega (a_is, hi, low);
+      code_fixed = λ a is_code.
+        let (n, has) = some_of a is_code in
+        let (_, _, _, _, _, page) = at a n has in
+        cond-split (host.is_loaded_writable a)
+          (λ yes. absurd (false≢true (rw page at (writable a yes))))
+          (λ no. no);
+      code_loaded = loaded;
     }
