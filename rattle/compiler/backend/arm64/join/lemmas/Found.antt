@@ -15,12 +15,17 @@ from Rattle.arm64_hosted.specs.Lemmas.Bridge use richer-stored-outside
 from std.Logic use inl, inr
 from Prim.Native.Nat use ◌*◌, ◌-◌, ◌<◌, ◌^◌
 from Arm64.State use Registers
-from Rattle.arm64_join.specs.Kernel use arrival_of
+from Rattle.arm64_join.specs.Kernel use arrival_of, transfer_of, transfer_with
+from Arm64Process.Process use row_for
+from RattleMacos.Calls use rows
+from RattleMacos.SystemCalls use same_name
+from Prim.Native.String use String
+from Arm64.State use reg
 from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter_saves, after_three, after_two
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load8-same
 from RattleFunction.Processor use Cpu
 from RattleMacos.Calls use Row
-from Rattle.arm64_join.specs.Lemmas.Rows use ArgsBelow, stored_end, kinds_end, read_all-same, row-kinds, row-kinds-end, row_end
+from Rattle.arm64_join.specs.Lemmas.Rows use ArgsBelow, reading-same, row-named-symbol, row_for-same, row_in-bytes, row_in-low, row_in-stored, rows-low, rows-stored, stored_end, kinds_end, read_all-same, row-kinds, row-kinds-end, row_end
 from Prim.Native.Nat use ◌≤◌
 from native.List use length
 from std.Bool use cond, true, ◌&&◌, ◌||◌
@@ -316,3 +321,58 @@ arrival-args (some count) n fixed s s' b c fixed_is low sp fits i below =
         (λ fixed_only.
           let narrow : stored_end (some count) ≡ count = rw fixed_only refl in
           absurd (omega (bound, narrow, below, ge))))
+
+-- ## The transfer that threads' kernel finds, at the routine's start
+
+pub agrees-at-map : (n address : ℕ) (b c f g : Bytes) → ((a : ℕ) → b a ≡ c a → f a ≡ g a)
+    → AgreesAt n address b c → AgreesAt n address f g
+agrees-at-map zero address b c f g step _ = tt
+agrees-at-map (suc n) address b c f g step (here, rest) =
+    (step address here, agrees-at-map n (wrap (address + 1)) b c f g step rest)
+
+pub agrees-on-map : (ranges : List Range) (b c f g : Bytes) → ((a : ℕ) → b a ≡ c a → f a ≡ g a)
+    → AgreesOn ranges b c → AgreesOn ranges f g
+agrees-on-map [] b c f g step _ = tt
+agrees-on-map (r ∷ rs) b c f g step (here, rest) =
+    (agrees-at-map r.size r.start b c f g step here, agrees-on-map rs b c f g step rest)
+
+-- The variadic stores keep SP.
+pub arrival-sp : (fixed : ℕ) (s : Registers) (m : Bytes)
+    → (arrival_of fixed s m).registers.sp ≡ (entered_with s m).registers.sp
+arrival-sp fixed s m = cond-split (eqb fixed 2) (λ two. rw two refl)
+    (λ not_two. cond-split (eqb fixed 3) (λ three. rw (not_two, three) refl) (λ not_three. rw (not_two, not_three) refl))
+
+-- The arrival's registers don't depend on memory.
+pub arrival-registers : (fixed : ℕ) (s : Registers) (b c : Bytes)
+    → (arrival_of fixed s b).registers ≡ (arrival_of fixed s c).registers
+arrival-registers fixed s b c = cond-split (eqb fixed 2) (λ two. rw two refl)
+    (λ not_two. cond-split (eqb fixed 3) (λ three. rw (not_two, three) refl) (λ not_three. rw (not_two, not_three) refl))
+
+-- Where the model's request arrives with memory `pb`, and threads' memory `seen` agrees with it on what the
+-- request reads, threads' kernel finds the model's transfer from the routine's start.
+pub enters-transfer : (symbol : String) (fixed : ℕ) (s : Registers) (pb seen : Bytes) (q : Registers) (r : Row) (it : Reading)
+    → ((i : ℕ) → i < 8 → reg q i ≡ reg (arrival_of fixed s pb).registers i) → q.sp ≡ (arrival_of fixed s pb).registers.sp
+    → row_for symbol q (arrival_of fixed s pb).bytes ≡ some r → reading_of r q (arrival_of fixed s pb).bytes ≡ some it
+    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → (entered_with s pb).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
+    → AgreesOn it.reads pb seen
+    → transfer_of symbol fixed s seen ≡ some (transfer_with r it)
+enters-transfer symbol fixed s pb seen q r it regs sp row reading fixed_is fits agree =
+    let P = arrival_of fixed s pb in
+    let T = arrival_of fixed s seen in
+    let sp_P : P.registers.sp % 2 ^ 64 ≡ (entered_with s pb).registers.sp % 2 ^ 64 = ap (λ v. v % 2 ^ 64) (arrival-sp fixed s pb) in
+    let args = λ (r' : Row) (named : same_name r'.symbol symbol ≡ true) (low : leb (row_end r') (stored_end r'.fixed) ≡ true).
+        arrival-args r'.fixed (row_end r') fixed s P.registers pb seen (fixed_is r' named) low sp_P fits in
+    let chosen : row_for symbol P.registers T.bytes ≡ some r =
+        sym (row_in-bytes rows symbol P.registers P.bytes T.bytes rows-stored args)
+        ∙ sym (row_for-same symbol q P.registers P.bytes regs sp) ∙ row in
+    let read_P : reading_of r P.registers P.bytes ≡ some it = sym (reading-same r q P.registers P.bytes regs sp (row_in-low rows symbol q P.bytes r rows-low row)) ∙ reading in
+    let low_r : leb (row_end r) (stored_end r.fixed) ≡ true = row_in-stored rows symbol P.registers T.bytes r rows-stored chosen in
+    let read_T : reading_of r P.registers T.bytes ≡ some it =
+        reading-agrees r P.registers P.bytes T.bytes it
+          (arrival-args r.fixed (row_end r) fixed s P.registers pb seen (fixed_is r (row-named-symbol rows symbol P.registers T.bytes r chosen)) low_r sp_P fits)
+          read_P (agrees-on-map it.reads pb seen P.bytes T.bytes (arrival-bytes fixed s pb seen) agree) in
+    let same_regs : P.registers ≡ T.registers = arrival-registers fixed s pb seen in
+    let chosen_T : row_for symbol T.registers T.bytes ≡ some r = subst (λ x. row_for symbol x T.bytes ≡ some r) same_regs chosen in
+    let read_TT : reading_of r T.registers T.bytes ≡ some it = subst (λ x. reading_of r x T.bytes ≡ some it) same_regs read_T in
+    rw (chosen_T, read_TT) refl

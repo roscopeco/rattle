@@ -354,15 +354,18 @@ row-test r = omega
 
 -- Over two memories, `row_in` picks the same row where the arguments of each row with the symbol's name agree.
 pub row_in-bytes : (list : List Row) (symbol : String) (s : Registers) (b c : Bytes)
-    → ((r : Row) → same_name r.symbol symbol ≡ true → ArgsBelow (row_end r) (argument r.fixed s b) (argument r.fixed s c))
+    → all list (λ r. leb (row_end r) (stored_end r.fixed)) ≡ true
+    → ((r : Row) → same_name r.symbol symbol ≡ true → leb (row_end r) (stored_end r.fixed) ≡ true
+        → ArgsBelow (row_end r) (argument r.fixed s b) (argument r.fixed s c))
     → row_in list symbol s b ≡ row_in list symbol s c
-unfolding row_in
-row_in-bytes [] symbol s b c agree = refl
-row_in-bytes (r ∷ rest) symbol s b c agree =
+unfolding row_in all
+row_in-bytes [] symbol s b c _ agree = refl
+row_in-bytes (r ∷ rest) symbol s b c stored agree =
+    let (here, others) = (and-eq-true_iff _ _).0 stored in
     let picks : selects r symbol (argument r.fixed s b) ≡ selects r symbol (argument r.fixed s c) = cond-split (same_name r.symbol symbol)
-        (λ named. selects-same r symbol (argument r.fixed s b) (argument r.fixed s c) (agree r named) (row-test r))
+        (λ named. selects-same r symbol (argument r.fixed s b) (argument r.fixed s c) (agree r named here) (row-test r))
         (λ other. rw other refl) in
-    rw (picks, row_in-bytes rest symbol s b c agree) refl
+    rw (picks, row_in-bytes rest symbol s b c others agree) refl
 
 -- ## Rows with the same name have the same fixed arguments
 
@@ -375,3 +378,27 @@ same_fixed (some _) none = false
 pub rows-fixed : all rows (λ r1. all rows (λ r2. not (same_name r1.symbol r2.symbol) || same_fixed r1.fixed r2.fixed)) ≡ true
 unfolding all
 rows-fixed = refl
+
+-- The row that `row_in` picks has the table's bound for the stack, and the symbol's name.
+pub row_in-stored : (list : List Row) (symbol : String) (s : Registers) (b : Bytes) (r : Row)
+    → all list (λ r. leb (row_end r) (stored_end r.fixed)) ≡ true → row_in list symbol s b ≡ some r
+    → leb (row_end r) (stored_end r.fixed) ≡ true
+unfolding row_in all
+row_in-stored [] symbol s b r low never = absurd (none-ne-some _ never)
+row_in-stored (first ∷ rest) symbol s b r low picked =
+    let (here, others) = (and-eq-true_iff _ _).0 low in
+    cond-split (selects first symbol (argument first.fixed s b))
+      (λ yes. let same : first ≡ r = some-injective _ _ (rw yes at picked) in rw (sym same) here)
+      (λ no. row_in-stored rest symbol s b r others (rw no at picked))
+
+pub row-named-symbol : (list : List Row) (symbol : String) (s : Registers) (b : Bytes) (r : Row)
+    → row_in list symbol s b ≡ some r → same_name r.symbol symbol ≡ true
+unfolding row_in
+row-named-symbol [] symbol s b r never = absurd (none-ne-some _ never)
+row-named-symbol (first ∷ rest) symbol s b r picked =
+    cond-split (selects first symbol (argument first.fixed s b))
+      (λ yes.
+        let same : first ≡ r = some-injective _ _ (rw yes at picked) in
+        let named : same_name first.symbol symbol ≡ true = ((and-eq-true_iff _ _).0 yes).0 in
+        rw (sym same) named)
+      (λ no. row-named-symbol rest symbol s b r (rw no at picked))
