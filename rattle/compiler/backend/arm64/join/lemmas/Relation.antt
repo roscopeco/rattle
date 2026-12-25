@@ -7,7 +7,15 @@
 from Arm64.Decode use Instr
 from Arm64.Execute use Access, access_of
 from Arm64.State use Registers
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Arm64Process.Process use Activity, CanFetch, Process, can_execute, can_read, can_write, in_system, page_bytes, word_at
+from Arm64.Execute use load, wrap
+from Rattle.arm64_theory.specs.Chip use IsNext
+from std.List use []
+from Rattle.assembler.specs.Running use Abi, processor_of
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from RattleThreads.Machine use Host as Executable, Process as Middle, Task, code_bytes
+from RattleLanguage.Options use is_some
 from Rattle.arm64_join.specs.Lemmas.Frame use in-reads, reads_at, writes_at
 from Rattle.arm64_theory.specs.Chip use wanted
 from Rattle.assembler.specs.Follows use AllPass, Allows
@@ -15,9 +23,9 @@ from RattleFunction.Processor use Rights, atomic, plain
 from RattleLanguage.Bytes use in_range, range
 from RattleThreads.Buffers use lets_read, lets_write
 from native.Bool use leb, ltb
-from std.Bool use Bool, false, true, ◌&&◌, false≢true
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌, false≢true
 from std.Option use Option, none, some
-from std.Path use refl, subst, sym, ◌≡◌, ◌∙◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
 -- What an access reads, its rights let it read; and what it writes, write.
 pub reads-allowed : (rights : Rights) (made : Option Access) (c : ℕ)
@@ -47,3 +55,53 @@ writes-allowed (atomic only) (some (Access.writes start size)) c allowed inside 
 writes-allowed (atomic only) (some (Access.updates start size)) c allowed inside =
     subst (λ o. lets_write (atomic o) c ≡ true) allowed.0 inside
 writes-allowed (atomic only) (some (Access.reads start size)) c _ never = absurd (false≢true never)
+
+-- ## The relation
+
+-- A process of the model and one of threads' machine, between instructions: one thread, ready at the same registers,
+-- with nothing in its buffer; the same bytes, trace and ending where the program's memory is; and that memory is the
+-- process's to read, to write where it may be written, and to run where it is code, apart from the system's pages.
+pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (p : Process)
+    (A : Middle (processor_of arm64_chip abi)) : Type 0 where
+  pub alone : (n : ℕ) → A.tasks (suc n) ≡ Task.absent
+  pub ready : A.tasks 0 ≡ Task.ready p.registers
+  pub drained : A.memory.buffers 0 ≡ []
+  pub bytes : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → A.memory.ram a ≡ p.bytes a
+  pub readable : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → can_read p.pages a ≡ true
+  pub writable : (a : ℕ) → (host.is_loaded_writable a || A.mapped a) ≡ true → can_write p.pages a ≡ true
+  pub apart : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → p.system (a / page_bytes) ≡ false
+  pub code : (a : ℕ) (n : ℕ) → code_bytes host.image a ≡ some n
+      → (can_execute p.pages a ≡ true) × (p.bytes a ≡ n) × (p.system (a / page_bytes) ≡ false)
+  pub unbound : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → p.bound a ≡ none
+  pub code_low : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → a < 2 ^ 47
+  pub trace : A.trace ≡ p.trace
+  pub running : (A.ended ≡ none) × (p.activity ≡ Activity.running)
+
+-- ## Where threads' machine runs an instruction, the process can fetch it
+
+pub fetches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+    {A : Middle (processor_of arm64_chip abi)} {i : Instr}
+    → Matches host p A → (next : IsNext host.image p.registers i)
+    → CanFetch p × (word_at p ≡ next.word) × (p.bound p.registers.pc ≡ none)
+      × ((in_system p p.registers.pc || in_system p (wrap (p.registers.pc + 3))) ≡ false)
+unfolding load
+fetches {abi} {host} {p} {A} {i} matches next =
+    let pc = p.registers.pc in
+    let w = next.word in
+    let hw = next.has_word in
+    let code_at : (k : ℕ) → k < 4 → code_bytes host.image (pc + k) ≡ some (w / 256 ^ k % 256) = λ k small.
+        rw (hw.is_code k small) (hw.byte k small) in
+    let some_at : (k : ℕ) → k < 4 → is_some (code_bytes host.image (pc + k)) ≡ true = λ k small. rw (code_at k small) refl in
+    let facts = λ (k : ℕ) (small : k < 4). matches.code (pc + k) _ (code_at k small) in
+    let low : pc + 3 < 2 ^ 47 = matches.code_low (pc + 3) (some_at 3 omega) in
+    let fetch : CanFetch p = (next.is_aligned, λ k small.
+        subst (λ a. can_execute p.pages a ≡ true) (omega (low, small)) (facts k small).0) in
+    let b0 : p.bytes pc ≡ w / 256 ^ 0 % 256 = ap p.bytes (omega) ∙ (facts 0 omega).1 in
+    let b1 : p.bytes (pc + 1) ≡ w / 256 ^ 1 % 256 = (facts 1 omega).1 in
+    let b2 : p.bytes (pc + 1 + 1) ≡ w / 256 ^ 2 % 256 = ap p.bytes (omega) ∙ (facts 2 omega).1 in
+    let b3 : p.bytes (pc + 1 + 1 + 1) ≡ w / 256 ^ 3 % 256 = ap p.bytes (omega) ∙ (facts 3 omega).1 in
+    let word : word_at p ≡ w = omega (b0, b1, b2, b3, hw.is_word) in
+    let bound : p.bound pc ≡ none = ap p.bound (omega) ∙ matches.unbound (pc + 0) (some_at 0 omega) in
+    let s0 : in_system p pc ≡ false = ap (λ a. p.system (a / page_bytes)) (omega) ∙ (facts 0 omega).2 in
+    let s3 : in_system p (wrap (pc + 3)) ≡ false = ap (λ a. p.system (a / page_bytes)) (omega low) ∙ (facts 3 omega).2 in
+    (fetch, word, bound, rw (s0, s3) refl)
