@@ -213,7 +213,8 @@ Done of it, in `hosted/` (the crate `arm64_hosted`):
 - **Assumed**, in the model: memory holds bytes where it comes from outside, at the start and after a call
   (`Starts.holds_bytes`, `ReturnsFrom`, `Answers.are_bytes`); and the world's reply is one a machine gives, a result
   of the function's C type (`long`, `int` or `unsigned int`, `fits_answer`; an `int` row's answer sign-extends the low
-  32 bits, so threads' `Gives` needs it) and received lists of bytes that fit the buffers (`Answers.result_fits`,
+  32 bits, so threads' `Gives` needs it), and a failure's `errno` a positive `int` (the answer loads it sign-extended
+  and negates it) and received lists of bytes that fit the buffers (`Answers.result_fits`,
   `Answers.received_fit`), as threads' `replies` asks and MIR's events can hold. `fills` already assumed each list's
   length.
 - The slot's word decodes by `refl` where the slot is a number, as at each call site; over a variable slot `grind_qf`

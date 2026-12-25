@@ -25,7 +25,7 @@ from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], all, ◌++◌, ◌∷◌
-from RattleLanguage.Syntax use i32, i64, u32
+from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use fits
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -159,11 +159,15 @@ Returns int (negsuc _) x0 = x0 % 2 ^ 32 ≡ 2 ^ 32 - 1
 Returns unsigned (pos n) x0 = x0 % 2 ^ 32 ≡ n % 2 ^ 32
 Returns unsigned (negsuc _) _ = ⊥
 
--- A C function's result is of its type: `long`, `int` or `unsigned int`.
+-- A C function's result is of its type, `long`, `int` or `unsigned int`; and a failure's, `negsuc error`, is the
+-- `errno` it set, `suc error`, which is a positive `int`.
 abbrev pub fits_answer : Answer → ℤ → Bool
-fits_answer long result = fits i64 result
-fits_answer int result = fits i32 result
-fits_answer unsigned result = fits u32 result
+fits_answer long (pos n) = ltb n (2 ^ 63)
+fits_answer int (pos n) = ltb n (2 ^ 31)
+fits_answer unsigned (pos n) = ltb n (2 ^ 32)
+fits_answer long (negsuc error) = ltb (suc error) (2 ^ 31)
+fits_answer int (negsuc error) = ltb (suc error) (2 ^ 31)
+fits_answer unsigned (negsuc _) = false
 
 -- The error's number, in `errno`, if the call failed.
 abbrev pub error_of : ℤ → Option ℕ
