@@ -294,22 +294,39 @@ the abstract image, and `Stubs.do_routines` that each of the runtime's routines 
 returns as MIR's call does (`threads/src/Stubs.antt`). `../refinement/linux` then shows that a Linux process follows
 that machine (`Follows/`), and `IsLinkedAt` is what is left for the linker.
 
-On macOS, each routine's entry is its service, as Linux already does for `overflow` and `panic` (`do_overflow`,
-`do_panic`), and as its vDSO clock is a service that is foreign code run over many steps (`linux/specs/Lemmas/Clock.antt`,
-`linux/lemmas/Follows/Vdso`):
+On macOS, a service is the middle of a routine: from the slot's load to the end of the answer's words. That is the
+call of libSystem's function, and for an error, of `__error` and the read of `errno`. The words around it are the
+routine's own: ENTER, the moves to C's registers, the variadic stores, and LEAVE. The abstract machine runs them, on
+the routine's scratch, which is the stack below its frame's top (`Stubs.scratch_of`). This is the shape of Linux's
+routines around `syscall`, and of its vDSO clock, foreign code that runs over many steps on the caller's stack
+(`linux/specs/Lemmas/Clock.antt`, `linux/lemmas/Follows/Vdso`).
 
-- **The abstract image** holds the program's code and none of the routines', so `are_not_run` holds at their entries.
-- **`service_at`**: at a routine's entry, the service that its row or own function names, read from C's arguments in
-  the registers that the chip keeps for x86's (`rdi` in X7, and so on: `arrival-arguments`). A call of one of
-  libSystem's functions is `finds_transfer` (`DoesTransfer`), `exit` is `ends_process`, `yield` `yields`, the futex
-  pair `waits` and `wakes`, `map` `maps`, and so on.
-- **`Resumes`**: what `routine-runs` gives at the end: PC the return address, the stack 8 higher, rbx, rbp and r12 to
-  r15 kept, X0 the answer by its kind (`foreign-unsigned-call`, `foreign-long-call`, `foreign-int-call`, and the own
-  calls). So `do_routines` is `Requests` with no words before the service, and `ReturnsValue` from `Resumes`.
+Why the middle, and not the whole routine or the libSystem function alone:
+
+- Only `transfers` may write the caller's stack (`Transfer.lent`; `KernelStep.uses_stack`). ENTER writes the room, so
+  a whole routine as a service would need every service to lend stack. libSystem's functions for rows write their
+  frame below the room (`in_frame`), which is a `transfers`' lent stack. The own functions, `__error` and the answer's
+  words write nothing there (`OwnReturns`, `errno-writes-nothing`).
+- The answer, with `errno`, is known only after `__error`, so the libSystem function alone can't name the result
+  that `Resumes` gives.
+
+The pieces:
+
+- **The abstract image** holds the program's and the routines' own words, and none of a service's, so
+  `are_not_run` holds at each slot's load.
+- **`service_at`**: at a routine's slot's load, the service that its row or own function names, from C's arguments in
+  X0 to X5 (`arrival-arguments`): a row is `finds_transfer` (`DoesTransfer`) with the frame below the room as its lent
+  stack, `exit` is `ends_process`, `yield` `yields`, the futex pair `waits` and `wakes`, `map` `maps`, and so on.
+- **`Resumes`**: what the middle leaves: PC the start of LEAVE, SP as it was, X0 the answer by its kind
+  (`foreign-unsigned-call`, `foreign-long-call`, `foreign-int-call` and the own calls give it). The room's bytes are
+  outside what the service writes, so LEAVE restores the program's registers from them.
+- **`do_routines`**: `Requests` through ENTER, the moves and the stores (`enter-saves-runs`, `enter-moves-runs`,
+  `after-fixed`, all runs of the chip), then `ReturnsValue` through LEAVE (`leave-runs`).
 - **The simulation**, a counterpart of `linux/lemmas/Follows` for one thread and no store buffers: an ordinary step is
-  the chip's step (the bridge, `lemmas/Steps.antt`); while a routine runs, the abstract thread is `in_kernel`, and the
-  relation carries the rest of the routine's `ProcRuns`, so each step of the process consumes one `advances`, the
-  request and the answer move the phase to `asking` and `answered`, and `arrives` resumes the thread.
+  the chip's step (the bridge, `lemmas/Steps.antt`); inside a middle the abstract thread is `in_kernel`, and the
+  relation carries the rest of the middle's `ProcRuns`, so each step of the process consumes one `advances`; the
+  request and the answer move the phase to `asking` and `copying`, and `arrives` answers. Memory agrees where the
+  program has rights; `errno` and libSystem's own pages are outside them.
 - **The start**: `IsStart` from `Starts`, with `start-agrees`; the start code (3d) is `prepares`.
 - **The end**: `FollowsSource` of the abstract machine gives `RunsAs` for the process, as `linux/lemmas/Executable.antt`
   does.
