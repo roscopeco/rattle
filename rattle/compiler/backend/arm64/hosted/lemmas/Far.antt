@@ -6,7 +6,7 @@
 -- known exactly, so SP and memory are seen to be kept.
 
 from Arm64.Decode use Instr, Sum, decode
-from Arm64.Execute use Access, access_of, execute, load, signed, wrap
+from Arm64.Execute use Access, access_of, execute, keep_rest, load, signed, total, wrap
 from Arm64.State use Registers, reg
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Calling use left, runs-word, split
@@ -17,7 +17,9 @@ from Rattle.assembler.specs.Encoding use words_of
 from Rattle.assembler.specs.Follows use Allows, HasImage, ReadsImage, Runs
 from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
 from Rattle.assembler.specs.Loaded use displace, rotate_right, sign_extend
-from Rattle.arm64_theory.specs.Lemmas.Decoding use is_movz, is_rorv
+from Rattle.arm64_theory.specs.Lemmas.Decoding use is_add, is_movk, is_movz, is_rorv
+from native.Bool use ltb
+from RattleLemmas.Tests use if◌then◌else◌
 from Rattle.arm64_theory.specs.Lemmas.More use displaces, rotates
 from RattleFunction.Processor use Cpu, Image, plain
 from RattleLanguage.Bytes use range
@@ -113,3 +115,55 @@ pub rotated-keeps : (count : ℕ) (now : Cpu Registers)
       × ((rotated count now).registers.q ≡ now.registers.q)
       × ((rotated count now).registers.pc ≡ wrap (wrap (now.registers.pc + 4) + 4))
 rotated-keeps count now = (refl, refl, refl, refl)
+
+-- ## `LeaWide r n`: the constant in X16 by `movz` and three `movk`s, then `add r, r, x16`, here of R11
+
+abbrev pub wide_of : ℕ → ℕ
+wide_of n = if ltb n (2 ^ 31) then n else n + (2 ^ 64 - 2 ^ 32)
+
+abbrev pub lea_widened : ℕ → Cpu Registers → Cpu Registers
+lea_widened n now =
+    left (Instr.sum Sum.add 11 11 16)
+      (left (Instr.movk 16 (wide_of n / 2 ^ (16 * 3) % 2 ^ 16) 3)
+        (left (Instr.movk 16 (wide_of n / 2 ^ (16 * 2) % 2 ^ 16) 2)
+          (left (Instr.movk 16 (wide_of n / 2 ^ (16 * 1) % 2 ^ 16) 1)
+            (left (Instr.movz 16 (wide_of n % 2 ^ 16) 0) now))))
+
+pub lea-wide-exact : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0}
+    (n pc : ℕ) (now : Cpu Registers)
+    → HasWords image pc (words_of (Instruction.LeaWide Rattle.assembler.types.R11 n))
+    → now.registers.pc ≡ pc → pc % 4 ≡ 0 → pc + 20 < 2 ^ 47
+    → Then (lea_widened n now)
+    → Runs arm64_chip image (plain readable writable) Then now
+lea-wide-exact {image} {readable} {writable} {Then} n pc now words at aligned low done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let w2 = split w1.1 in
+    let w3 = split w2.1 in
+    let w4 = split w3.1 in
+    let s1 = left (Instr.movz 16 (wide_of n % 2 ^ 16) 0) now in
+    let s2 = left (Instr.movk 16 (wide_of n / 2 ^ (16 * 1) % 2 ^ 16) 1) s1 in
+    let s3 = left (Instr.movk 16 (wide_of n / 2 ^ (16 * 2) % 2 ^ 16) 2) s2 in
+    let s4 = left (Instr.movk 16 (wide_of n / 2 ^ (16 * 3) % 2 ^ 16) 3) s3 in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.movz 16 (wide_of n % 2 ^ 16) 0)
+      (word_at at w0.0) (omega (at, aligned)) (is_movz 16 (wide_of n) (omega only)) refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} s1 (Instr.movk 16 (wide_of n / 2 ^ (16 * 1) % 2 ^ 16) 1)
+        (word_at (omega (at, low)) w1.0) (omega (at, aligned, low)) (is_movk 16 (wide_of n) 1 (omega only) (omega only)) refl tt
+        (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} s2 (Instr.movk 16 (wide_of n / 2 ^ (16 * 2) % 2 ^ 16) 2)
+          (word_at (omega (at, low)) w2.0) (omega (at, aligned, low)) (is_movk 16 (wide_of n) 2 (omega only) (omega only)) refl tt
+          (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} s3 (Instr.movk 16 (wide_of n / 2 ^ (16 * 3) % 2 ^ 16) 3)
+            (word_at (omega (at, low)) w3.0) (omega (at, aligned, low)) (is_movk 16 (wide_of n) 3 (omega only) (omega only)) refl tt
+            (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} s4 (Instr.sum Sum.add 11 11 16)
+              (word_at (omega (at, low)) w4.0) (omega (at, aligned, low)) (is_add 11 11 16 (omega only)) refl tt (Runs.arrives done)))))
+
+-- `movz` and three `movk`s put a number's four parts of 16 bits back together.
+pub assembled : (w : ℕ)
+    → keep_rest (keep_rest (keep_rest (w % 65536 * 1 % 2 ^ 64) (w / 65536 % 65536) 1 % 2 ^ 64)
+        (w / 4294967296 % 65536) 2 % 2 ^ 64) (w / 281474976710656 % 65536) 3 % 2 ^ 64
+      ≡ w % 2 ^ 64
+assembled w = omega
+
+pub lea-widened-x11 : (n : ℕ) (now : Cpu Registers) → n < 2 ^ 32
+    → (lea_widened n now).registers.x 11 % 2 ^ 64 ≡ displace (now.registers.x 11 % 2 ^ 64) n
+lea-widened-x11 n now small =
+    rw (assembled (wide_of n)) (displaces (now.registers.x 11 % 2 ^ 64) n small)
