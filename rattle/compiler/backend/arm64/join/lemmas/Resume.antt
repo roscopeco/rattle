@@ -16,6 +16,15 @@ from std.Path use ap, refl, ◌≡◌, ◌∙◌
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from native.Bits use zero-bit_or
 from Arm64.Execute use signed
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use AfterWords
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_join.specs.Kernel use Piece, keeps, stores_length
+from Rattle.runtime.types use macos-Answer as Answer
+from RattleFunction.Processor use Image
+from Prim.Native.String use String
+from std.Bool use and-eq-true_iff, ◌&&◌, ◌||◌
+from std.Logic use ◌≢◌
+from std.Path use subst, sym
 from Arm64Process.Calls use Returns, fits_answer
 from Arm64Process.Calls use Answer as ModelAnswer
 from RattleIntegers.Integer use negsuc, pos, ℤ
@@ -105,3 +114,37 @@ unsigned-gives (pos n) x0_a x0_g low fit is =
     let g : x0_g % 2 ^ 64 ≡ n = ap (λ v. v % 2 ^ 64) is ∙ omega (low, small) in
     rw (g, pos-fits n (omega small)) refl
 unsigned-gives (negsuc e) x0_a x0_g never fit is = absurd never
+
+-- ## Where the piece ends, and what it keeps
+
+-- The variadic stores are `stores_length` long.
+pub stores-length : (image : Image) (fixed at midlen : ℕ) → AfterWords image fixed at midlen → midlen ≡ stores_length fixed
+stores-length image fixed at midlen after = cond-split (eqb fixed 2)
+    (λ two. rw two ((rw two at after).1))
+    (λ not_two. cond-split (eqb fixed 3)
+      (λ three. rw (not_two, three) ((rw (not_two, three) at after).1))
+      (λ not_three. rw (not_two, not_three) (rw (not_two, not_three) at after)))
+
+-- A row's routine keeps rbx, rsp, rbp and r12 to r15, by their numbers.
+pub row-keeps : (symbol : String) (fixed : ℕ) (answer : Answer) (s g : Registers)
+    → g.x 3 % 2 ^ 64 ≡ s.x 3 % 2 ^ 64 → g.x 4 % 2 ^ 64 ≡ s.x 4 % 2 ^ 64 → g.x 5 % 2 ^ 64 ≡ s.x 5 % 2 ^ 64
+    → g.x 12 % 2 ^ 64 ≡ s.x 12 % 2 ^ 64 → g.x 13 % 2 ^ 64 ≡ s.x 13 % 2 ^ 64 → g.x 14 % 2 ^ 64 ≡ s.x 14 % 2 ^ 64
+    → g.x 15 % 2 ^ 64 ≡ s.x 15 % 2 ^ 64
+    → (n : ℕ) → n < 16 → keeps (Piece.row symbol fixed answer) n ≡ true → g.x n % 2 ^ 64 ≡ s.x n % 2 ^ 64
+row-keeps symbol fixed answer s g k3 k4 k5 k12 k13 k14 k15 n small kept =
+    let at = λ (m : ℕ) (is : eqb n m ≡ true) (h : g.x m % 2 ^ 64 ≡ s.x m % 2 ^ 64).
+        subst (λ v. g.x v % 2 ^ 64 ≡ s.x v % 2 ^ 64) (sym ((eqb-eq-true_iff _ _).0 is)) h in
+    cond-split (eqb n 3) (λ y. at 3 y k3) (λ n3.
+    cond-split (eqb n 4) (λ y. at 4 y k4) (λ n4.
+    cond-split (eqb n 5) (λ y. at 5 y k5) (λ n5.
+    let range : (leb 12 n && leb n 15) ≡ true = rw (n3, n4, n5) at kept in
+    let (lo, hi) = (and-eq-true_iff _ _).0 range in
+    let lo_n : 12 ≤ n = (leb-eq-true_iff _ _).0 lo in
+    let hi_n : n ≤ 15 = (leb-eq-true_iff _ _).0 hi in
+    cond-split (eqb n 12) (λ y. at 12 y k12) (λ n12.
+    cond-split (eqb n 13) (λ y. at 13 y k13) (λ n13.
+    cond-split (eqb n 14) (λ y. at 14 y k14) (λ n14.
+    let not12 : n ≢ 12 = (eqb-eq-false_iff _ _).0 n12 in
+    let not13 : n ≢ 13 = (eqb-eq-false_iff _ _).0 n13 in
+    let not14 : n ≢ 14 = (eqb-eq-false_iff _ _).0 n14 in
+    at 15 ((eqb-eq-true_iff _ _).1 (omega (lo_n, hi_n, not12, not13, not14))) k15))))))
