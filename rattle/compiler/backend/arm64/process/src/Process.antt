@@ -373,7 +373,7 @@ pub data OwnStep (p : Process) : Own → Process → Type 0 where
       → ReturnsFrom p
           (stored 8 (wrap (reg p.registers 1 + 8)) p.stack_limit.1 (stored 8 (reg p.registers 1) p.stack_limit.0 p.bytes))
           0 none after
-      → (after.pages ≡ p.pages)
+      → (after ≡ record p { registers = after.registers; bytes = after.bytes; activity = running })
       → OwnStep p stack_limit after
 
 -- ## A panic's message
