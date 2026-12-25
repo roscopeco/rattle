@@ -19,14 +19,17 @@ from Rattle.runtime.types use
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
+from native.List use length
+from std.Path use ◌≡◌
 from std.Option use Option, none, some
 
 -- Words that refer to nothing.
 abbrev pub words : List ℕ → Code
 words list = record { bytes = code_bytes list; relocations = [] }
 
+-- The words, loaded where the fragment starts, and it ends after them.
 abbrev pub Words : List ℕ → Fragment
-Words list = Contains (words list)
+Words list at from to = Contains (words list) at from to × (to ≡ from + length (code_bytes list))
 
 -- `adrp x16, table; add x16, x16, table; ldr x16, [x16, #8 * slot]; blr x16`, where the table is at `LocalsEnd`.
 -- The table's address in R11, by the machine's `LoadAddress`; the slot's pointer in X16; and a call of it.
