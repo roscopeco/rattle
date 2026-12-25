@@ -1,0 +1,45 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a row asks depends on the registers only through its arguments, and every row's arguments are among the first 8,
+-- in X0 to X7 or on the stack at SP. So where a routine's request arrives, it is what threads' kernel found at the
+-- routine's start, though the two register files differ in X11, X16, X30 and PC.
+
+from Arm64Process.Calls use Reading, argument, read_all, read_one, reading_of, size_in
+from Arm64Process.Process use command_of, row_for, row_in, selects, starts_with
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, max
+from RattleCallTable.Linux.External.Signature use Extent
+from RattleLinux.Translation use Kind
+from RattleMacos.Calls use Row, Test, rows
+from native.Bool use leb, leb-eq-true_iff
+from std.Bool use Bool, false, true, ◌&&◌, and-eq-true_iff
+from std.List use List, [], all, ◌∷◌
+from native.List use length
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
+
+-- One past the highest argument that each part of a row reads.
+abbrev pub extent_end : Extent → ℕ
+extent_end (Extent.items index _) = index + 1
+extent_end _ = 0
+
+abbrev pub kind_end : Kind → ℕ
+kind_end (Kind.input extent _) = extent_end extent
+kind_end (Kind.output extent _) = extent_end extent
+kind_end (Kind.updated extent _) = extent_end extent
+kind_end _ = 0
+
+unfoldable pub kinds_end : List Kind → ℕ
+kinds_end [] = 0
+kinds_end (kind ∷ kinds) = max (kind_end kind) (kinds_end kinds)
+
+abbrev pub test_end : Test → ℕ
+test_end test = elim (command_of test) [ some (index, codes) ↦ index + length codes | none ↦ 0 ]
+
+abbrev pub row_end : Row → ℕ
+row_end r = max (length r.kinds) (max (kinds_end r.kinds) (test_end r.test))
+
+-- Every row of macOS's table reads among the first 8 arguments.
+pub rows-low : all rows (λ r. leb (row_end r) 8) ≡ true
+unfolding all kinds_end
+rows-low = refl
