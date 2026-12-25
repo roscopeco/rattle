@@ -3,18 +3,21 @@
 
 -- A row's reply in threads' machine: what its `replies` asks, from the model's `replies` step.
 
-from Arm64Process.Calls use Range as ModelRange, received_fit
+from Arm64Process.Calls use Answer, Range as ModelRange, fits_answer, received_fit
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Syntax use i64
+from RattleLanguage.Value use fits
 from Arm64Process.Process use MayReply
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌≤◌
 from Rattle.arm64_join.specs.Kernel use ranged
 from RattleDenotation.Platform use Event, Exchange, SystemCall
 from RattleMacos.Calls use Row
 from RattleMacos.SystemCalls use macos_calls
 from RattleThreads.Kernel use fits_buffers
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, and-eq-true_iff, cond, false, true, ◌&&◌
 from std.List use List, [], all, map, ◌∷◌
 from RattleLanguage.Options use all as all_of
-from native.Bool use leb, ltb
+from native.Bool use leb, leb-eq-true_iff, ltb
 from native.List use length
 from std.Option use Option, none, some
 from std.Path use ap, refl, ◌≡◌
@@ -38,3 +41,30 @@ pub may-reply-allows : (r : Row) (trace : List Event) (reply : Exchange) (call :
     → macos_calls r.name ≡ some call → call.accepts reply.request.sent ≡ true → MayReply r trace reply
     → call.allows trace reply ≡ true
 may-reply-allows r trace reply call named accepted may = rw (named, accepted) at may
+
+-- ## A result of its C type fits in 64 bits, as threads' `replies` asks
+
+pub answer-fits : (a : Answer) (r : ℤ) → fits_answer a r ≡ true → fits i64 r ≡ true
+answer-fits Answer.long r h = h
+answer-fits Answer.int (pos n) h =
+    let (_, hi) = (and-eq-true_iff _ _).0 h in
+    let small : n + 0 ≤ 2147483647 = (leb-eq-true_iff _ _).0 hi in
+    let a : leb 0 (n + 9223372036854775808) ≡ true = (leb-eq-true_iff _ _).1 omega in
+    let b : leb (n + 0) 9223372036854775807 ≡ true = (leb-eq-true_iff _ _).1 (omega small) in
+    rw (a, b) refl
+answer-fits Answer.int (negsuc n) h =
+    let (lo, _) = (and-eq-true_iff _ _).0 h in
+    let small : 0 + suc n ≤ 2147483648 = (leb-eq-true_iff _ _).0 lo in
+    let a : leb (0 + suc n) 9223372036854775808 ≡ true = (leb-eq-true_iff _ _).1 (omega small) in
+    let b : leb 0 (9223372036854775807 + suc n) ≡ true = (leb-eq-true_iff _ _).1 omega in
+    rw (a, b) refl
+answer-fits Answer.unsigned (pos n) h =
+    let (_, hi) = (and-eq-true_iff _ _).0 h in
+    let small : n + 0 ≤ 4294967295 = (leb-eq-true_iff _ _).0 hi in
+    let a : leb 0 (n + 9223372036854775808) ≡ true = (leb-eq-true_iff _ _).1 omega in
+    let b : leb (n + 0) 9223372036854775807 ≡ true = (leb-eq-true_iff _ _).1 (omega small) in
+    rw (a, b) refl
+answer-fits Answer.unsigned (negsuc n) h =
+    let (lo, _) = (and-eq-true_iff _ _).0 h in
+    let never : 0 + suc n ≤ 0 = (leb-eq-true_iff _ _).0 lo in
+    absurd (omega never)

@@ -25,7 +25,7 @@ from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], all, ◌++◌, ◌∷◌
-from RattleLanguage.Syntax use i64
+from RattleLanguage.Syntax use i32, i64, u32
 from RattleLanguage.Value use fits
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -159,6 +159,12 @@ Returns int (negsuc _) x0 = x0 % 2 ^ 32 ≡ 2 ^ 32 - 1
 Returns unsigned (pos n) x0 = x0 % 2 ^ 32 ≡ n % 2 ^ 32
 Returns unsigned (negsuc _) _ = ⊥
 
+-- A C function's result is of its type: `long`, `int` or `unsigned int`.
+abbrev pub fits_answer : Answer → ℤ → Bool
+fits_answer long result = fits i64 result
+fits_answer int result = fits i32 result
+fits_answer unsigned result = fits u32 result
+
 -- The error's number, in `errno`, if the call failed.
 abbrev pub error_of : ℤ → Option ℕ
 error_of (negsuc error) = some (suc error)
@@ -212,9 +218,9 @@ pub record Answers (row : Row) (it : Reading) (reply : Exchange) (errno_at room 
   pub result : Returns (answer_of row.result) reply.result (after.x 0)
   pub filled : Bytes
   pub fills : filled_in it.fills reply.received bytes ≡ some filled
-  -- The reply is one that a machine gives: a result that fits in 64 bits, as C's are and as MIR's events hold, and
-  -- bytes that fit the buffers. **Assumed**, of the world, as `fills` assumes each list fits its buffer.
-  pub result_fits : fits i64 reply.result ≡ true
+  -- The reply is one that a machine gives: a result of the function's C type, which MIR's events hold, and bytes that
+  -- fit the buffers. **Assumed**, of the world, as `fills` assumes each list fits its buffer.
+  pub result_fits : fits_answer (answer_of row.result) reply.result ≡ true
   pub received_fit : received_fit it.fills reply.received ≡ true
   pub memory : AgreesOutside (before.sp % 2 ^ 64) room now (with_error errno_at (error_of reply.result) filled)
   -- Memory holds bytes, whatever the function wrote and the world sent. **Assumed**, as of any machine.
