@@ -8,6 +8,8 @@
 from Arm64Process.Calls use Reading, argument, read_all, read_one, reading_of, size_in
 from Arm64Process.Process use command_of, row_for, row_in, selects, starts_with
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, max
+from Arm64.Execute use Bytes
+from Arm64.State use Registers, reg
 from RattleCallTable.Linux.External.Signature use Extent
 from RattleLinux.Translation use Kind
 from RattleMacos.Calls use Row, Test, rows
@@ -43,3 +45,42 @@ row_end r = max (length r.kinds) (max (kinds_end r.kinds) (test_end r.test))
 pub rows-low : all rows (λ r. leb (row_end r) 8) ≡ true
 unfolding all kinds_end
 rows-low = refl
+
+-- ## A reading agrees where the arguments do
+
+abbrev pub ArgsAgree : (f g : ℕ → ℕ) → Type 0
+ArgsAgree f g = (i : ℕ) → i < 8 → f i ≡ g i
+
+pub argument-same : (fixed : Option ℕ) (s s' : Registers) (b : Bytes)
+    → ((i : ℕ) → i < 8 → reg s i ≡ reg s' i) → s.sp ≡ s'.sp
+    → ArgsAgree (argument fixed s b) (argument fixed s' b)
+argument-same (some count) s s' b regs sp i small = rw (regs i small, sp) refl
+argument-same none s s' b regs sp i small = regs i small
+
+pub size_in-same : (e : Extent) (f g : ℕ → ℕ) → ArgsAgree f g → extent_end e ≤ 8 → size_in e f ≡ size_in e g
+size_in-same (Extent.items index item) f g agree low = rw (agree index omega) refl
+size_in-same (Extent.fixed size) f g agree low = refl
+size_in-same (Extent.nodes arg) f g agree low = refl
+
+pub read_one-same : (kind : Kind) (word : ℕ) (f g : ℕ → ℕ) (bytes : Bytes) (it : Reading)
+    → ArgsAgree f g → kind_end kind ≤ 8
+    → read_one kind word f bytes it ≡ read_one kind word g bytes it
+read_one-same (Kind.input extent counted) word f g bytes it agree low = rw (size_in-same extent f g agree low) refl
+read_one-same (Kind.output extent counted) word f g bytes it agree low = rw (size_in-same extent f g agree low) refl
+read_one-same (Kind.updated extent form) word f g bytes it agree low = rw (size_in-same extent f g agree low) refl
+read_one-same _ word f g bytes it agree low = refl
+
+pub read_all-same : (index : ℕ) (kinds : List Kind) (f g : ℕ → ℕ) (bytes : Bytes) (it : Reading)
+    → ArgsAgree f g → index + length kinds ≤ 8 → kinds_end kinds ≤ 8
+    → read_all index kinds f bytes it ≡ read_all index kinds g bytes it
+unfolding read_all kinds_end
+read_all-same index [] f g bytes it agree fits low = refl
+read_all-same index (kind ∷ kinds) f g bytes it agree fits low =
+    let word : f index ≡ g index = agree index omega in
+    let one = read_one-same kind (g index) f g bytes it agree (omega low) in
+    rw (word, one) (elim (read_one kind (g index) g bytes it) as
+      (λ o. elim o [ some next ↦ read_all (suc index) kinds f bytes next | none ↦ none ]
+        ≡ elim o [ some next ↦ read_all (suc index) kinds g bytes next | none ↦ none ]) [
+      | some next ↦ read_all-same (suc index) kinds f g bytes next agree (omega fits) (omega low)
+      | none ↦ refl
+    ])
