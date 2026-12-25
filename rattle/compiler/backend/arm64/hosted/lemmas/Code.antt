@@ -6,10 +6,13 @@
 
 from Arm64.Execute use wrap
 from Arm64Process.Process use Process
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_save, before_table, save-outside
-from Rattle.arm64_hosted.specs.Lemmas.Fragments use HostLayout, table-of
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use HostLayout, ReadsErrorLayout, table-of
+from Rattle.arm64_hosted.specs.Lemmas.Host use KeepsPages, kept-write, mapped-write
+from Arm64Process.Process use Pages, Writable
+from Arm64Process.Calls use Range
 from Rattle.arm64_hosted.specs.Lemmas.Answer use agrees-has-image
 from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, view
 from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
@@ -23,7 +26,10 @@ from Arm64.State use Registers
 from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from std.Bool use Bool, false, false≢true, true
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use none-ne-some
+from std.Option use none-ne-some, some
+from Arm64.Execute use load
+from Rattle.arm64_hosted.specs.Lemmas.Memory use load8
+from std.Path use subst
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- The save writes only the 128 bytes below SP, which the thread may write, so none of the image's.
@@ -57,3 +63,34 @@ pub host-table : {image : Image} {readable writable : ℕ → Bool} {at : Placem
 host-table {image} {readable} {writable} {at} {host} {start} {to} {core} p code lay agrees stands low deep high room reads =
     table-of {readable = readable} {writable = writable} (before_table (view p)) code lay.table
       (save-keeps-image agrees deep high room) reads (omega (stands.is_at, low))
+
+-- A writable range is so after a call that keeps the mapped pages' rights.
+pub writable-kept : {old new : Pages} {range : Range} → KeepsPages old new → Writable old range → Writable new range
+writable-kept {old} {new} {range} keep room i small =
+    kept-write keep _ (mapped-write old _ (room i small)) ∙ room i small
+
+-- `ReadsErrorIfFailed`'s call of `__error`: the table's load for whatever state reaches it, from the spec's fragment.
+pub error-tables : {image : Image} {readable writable : ℕ → Bool} {at : Placement} {from to : ℕ}
+    → HasCode image at.image → ReadsErrorLayout image at from to → ReadsImage image (plain readable writable)
+    → (c : Cpu Registers) → c.registers.pc ≡ from + 8 → HasImage image c.bytes
+    → (loading : Cpu Registers → Cpu Registers)
+      × LoadsTable image (plain readable writable) (at.image.address (Symbol.Marker LocalsEnd)) (from + 28) c (loading c)
+error-tables {image} {readable} {writable} code lay reads c pc has = table-of {readable = readable} {writable = writable} c code lay.table has reads pc
+
+-- ## The table's slots, as part of the image
+
+-- The image holds a word of eight bytes at an address.
+abbrev pub ImageHolds : Image → (address word : ℕ) → Type 0
+ImageHolds image address word = (i : ℕ) → i < 8 → image.bytes (address + i) ≡ some (word / 256 ^ i % 256)
+
+-- Where the image holds the table's slots, which macOS fills and then makes read-only, every process that agrees
+-- holds them too: a slot holds its function's address for the whole run.
+pub slot-holds : {image : Image} {rights : RattleFunction.Processor.Rights} {p : Process} {address word : ℕ}
+    → Agrees image rights p → ImageHolds image address word → word < 2 ^ 64
+    → load 8 address p.bytes ≡ word
+slot-holds {image} {rights} {p} {address} {word} agrees holds small =
+    let has = agrees-has-image agrees in
+    let b0 : p.bytes address ≡ word / 256 ^ 0 % 256 = has address _ (subst (λ x. image.bytes x ≡ some (word / 256 ^ 0 % 256)) (omega only) (holds 0 omega)) in
+    let b : (i : ℕ) → i < 8 → p.bytes (address + i) ≡ word / 256 ^ i % 256 = λ i small_i. has (address + i) _ (holds i small_i) in
+    load8 address p.bytes
+    ∙ rw (b0, b 1 omega, b 2 omega, b 3 omega, b 4 omega, b 5 omega, b 6 omega, b 7 omega) (omega small)

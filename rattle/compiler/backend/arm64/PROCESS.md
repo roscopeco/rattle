@@ -255,6 +255,11 @@ Found and fixed in the runtime's spec for macOS, on the way to applying these to
   meet it, and `table-of` (`lemmas/Fragments.antt`) picks by the spec's fragment.
 - `foreign-layout`, `host-layout` and `reads-error-layout` read where each piece's words are from the spec's fragments.
 
+For the join: the table of pointers is in `__DATA_CONST`, which macOS fills and then makes read-only (`SG_READ_ONLY`,
+checked by `tests/start/check.py`). So the chip's image there can hold the table's bound bytes too, and every process
+that agrees holds them (`slot-holds`, `lemmas/Code.antt`): each call's "the slot holds its function" follows, with no
+invariant of its own.
+
 Next of 1: `munmap`. It removes pages, so `Agrees` after it holds only where the range misses the code, the image and
 what the chip's rights reach; as those rights are fixed for a run, this waits on how the routines' proofs let rights
 follow the heap. Then each row's reading from the argument registers; and, for the join, `Agrees` at the start from
