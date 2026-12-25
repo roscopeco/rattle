@@ -7,7 +7,12 @@
 from Arm64.Execute use Bytes
 from Arm64.State use Registers
 from Arm64Process.Calls use Answers, Reading, answer_of, reading_of, request_of
-from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayReply, Process, Step, Writable, row_for
+from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayReply, Process, Step, Writable, can_execute, can_read, can_write, ledger_of, page_bytes, row_for
+from Rattle.arm64_join.specs.Lemmas.Relation use Matches
+from RattleThreads.Machine use code_bytes
+from RattleIntegers.Integer use ℤ
+from native.Bool use eqb, eqb-eq-false_iff
+from Prim.Native.Nat use suc, ◌/◌, ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, answered, answers-cases, asked, asks-cases, then-runs
 from Rattle.arm64_join.specs.Lemmas.RowReply use replied-trace, replied_in, reply-steps
 from Rattle.arm64_join.specs.Lemmas.Replies use may-reply-allows, received-fit
@@ -17,7 +22,7 @@ from RattleDenotation.Platform use Exchange, SystemCall
 from RattleMacos.SystemCalls use macos_calls
 from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use fits
-from std.Bool use false≢true, true
+from std.Bool use false, false≢true, true, ◌||◌
 from std.Logic use inl, inr
 from std.List use map
 from Prim.Native.String use String
@@ -135,3 +140,59 @@ reply-phase {abi} {host} B s sent q0 r it call at running drained named calls ac
         replied-trace B s (transfer_with r it) reply ∙ ap (λ x. x ++ [ Event.replied 0 reply ]) trace) in
     ProcRuns.advances (record q { activity = Activity.signalled 9; killed = true }, Step.is_killed (inr (inl (r, it, refl))))
       (λ t step. answers-cases r it refl answer (λ never. absurd (false≢true (sym never ∙ ignores))) step)
+
+-- ## The piece's end: threads' thread resumes, and the two match again
+
+-- Where the process ends a piece as `f`, which kept what `p` had but its registers, memory and trace, and threads'
+-- machine has answered `C`, which kept what `A` had but its task, memory and trace: once threads' thread resumes at
+-- `f`'s registers, the two match, where memory agrees on the program's.
+pub resumed-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p f : Process} {A C : Middle (processor_of arm64_chip abi)} (service : Service) (result : ℤ)
+    → Matches host p A
+    → C.tasks 0 ≡ Task.in_kernel p.registers service (Phase.answered result)
+    → ((n : ℕ) → C.tasks (suc n) ≡ A.tasks (suc n))
+    → C.memory.buffers 0 ≡ [] → C.mapped ≡ A.mapped → C.ledger ≡ A.ledger → C.leaving ≡ A.leaving → C.ended ≡ A.ended
+    → host.kernel.Resumes p.registers result f.registers
+    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → C.memory.ram c ≡ f.bytes c)
+    → ((c : ℕ) (n : ℕ) → code_bytes host.image c ≡ some n → f.bytes c ≡ p.bytes c)
+    → f.pages ≡ p.pages → f.system ≡ p.system → f.bound ≡ p.bound → ledger_of f ≡ ledger_of p → f.killed ≡ p.killed
+    → f.activity ≡ Activity.running → ((c : ℕ) → f.bytes c < 256)
+    → C.trace ≡ f.trace
+    → ProcessStep host C 0 Label.other_step (with_task C 0 (Task.ready f.registers))
+      × Matches host f (with_task C 0 (Task.ready f.registers))
+resumed-matches {abi} {host} {p} {f} {A} {C} service result matches at others drained mapped ledger leaving ended resumes
+    memory code pages system bound ledger_f killed running bytes trace =
+  let B = with_task C 0 (Task.ready f.registers) in
+  (ProcessStep.by_user at (UserStep.resumes resumes),
+   record {
+     alone = λ n.
+       let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in
+       rw other (others n ∙ matches.alone n);
+     ready = refl;
+     drained = drained;
+     bytes = λ c mem. memory c (rw mapped at mem);
+     readable = λ c mem. subst (λ pg. can_read pg c ≡ true) (sym pages) (matches.readable c (rw mapped at mem));
+     writable = λ c mem. subst (λ pg. can_write pg c ≡ true) (sym pages) (matches.writable c (rw mapped at mem));
+     apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c (rw mapped at mem);
+     code = λ c n has.
+       let (exec, byte, sys) = matches.code c n has in
+       (subst (λ pg. can_execute pg c ≡ true) (sym pages) exec, code c n has ∙ byte, ap (λ s. s (c / page_bytes)) system ∙ sys);
+     unbound = λ c is_code. ap (λ b. b c) bound ∙ matches.unbound c is_code;
+     code_low = matches.code_low;
+     writable_loaded = matches.writable_loaded;
+     code_fixed = λ c is_code. rw mapped (matches.code_fixed c is_code);
+     holds_bytes = bytes;
+     code_loaded = matches.code_loaded;
+     trace = trace;
+     running = (ended ∙ matches.running.0, running);
+     ledger = record {
+       asked = λ res. subst (λ L. L.asked res ≤ C.ledger.asked res) (sym ledger_f)
+         (subst (λ M. (ledger_of p).asked res ≤ M.asked res) (sym ledger) (matches.ledger.asked res));
+       refused_maps = λ h. subst (λ L. C.ledger.refused_maps h ≤ L.refused_maps h) (sym ledger_f)
+         (subst (λ M. M.refused_maps h ≤ (ledger_of p).refused_maps h) (sym ledger) (matches.ledger.refused_maps h));
+       refused_threads = subst (λ L. C.ledger.refused_threads ≤ L.refused_threads) (sym ledger_f)
+         (subst (λ M. M.refused_threads ≤ (ledger_of p).refused_threads) (sym ledger) matches.ledger.refused_threads);
+     };
+     quiet = λ c. ap (λ l. l c) leaving ∙ matches.quiet c;
+     alive = killed ∙ matches.alive;
+   })
