@@ -12,6 +12,7 @@ from std.Option use Option, none, none-ne-some, some
 from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
 from std.Bool use Bool, and-eq-true_iff, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
 abbrev pub in_segment : (slide : ℕ) → Segment → (a : ℕ) → Bool
@@ -157,3 +158,18 @@ loaded-span slide size after it (next ∷ rest) a laid loaded =
         let (lo, hi) = loaded-span slide size (it.address + it.size) next rest a more (rw not_here at loaded) in
         let (_, _, _, ordered2, _) = laid-head (it.address + it.size) size next rest more in
         (omega (lo, ordered2), hi))
+
+-- So apart from dyld's stack, and from the part below SP where the pieces work, where that is on dyld's stack.
+pub loaded-stack : (slide size after : ℕ) (it : Segment) (rest : List Segment) (p : Process) (a : ℕ)
+    → are_laid_out after size (it ∷ rest) ≡ true → loaded_by slide (it ∷ rest) a ≡ true
+    → (end_of (it ∷ rest) + slide ≤ p.stack_top - p.stack_bytes) ⊎ (p.stack_top ≤ it.address + slide)
+    → p.registers.sp < p.stack_top → p.stack_top ≤ 2 ^ 47
+    → p.stack_top - p.stack_bytes ≤ p.registers.sp - 128 - p.frame_room
+    → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
+loaded-stack slide size after it rest p a laid loaded apart below_top top deep =
+    let (lo, hi) = loaded-span slide size after it rest a laid loaded in
+    let sp_small : p.registers.sp % 2 ^ 64 ≡ p.registers.sp = omega (below_top, top) in
+    elim apart [
+      | inl image_below ↦ inl (omega (hi, image_below, deep, sp_small))
+      | inr image_above ↦ inr (omega (lo, image_above, below_top, sp_small))
+    ]
