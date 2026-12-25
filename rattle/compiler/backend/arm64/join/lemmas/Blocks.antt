@@ -217,7 +217,7 @@ exit-follows {abi} {host} {A} {image} {readable} {writable} at start to function
           refused_maps = λ h. rw refused (matches.ledger.refused_maps h);
           refused_threads = matches.ledger.refused_threads;
         } in
-        ProcRuns.arrives (Label.other_step ∷ [], B, steps, inr (rw is_exited refl, ap some (sym shown), matches.trace ∙ sym trace, within)))
+        ProcRuns.arrives (Label.other_step ∷ [], B, steps, inr (inl (rw is_exited refl, ap some (sym shown), matches.trace ∙ sym trace, within))))
 
 -- ## `Signal`'s block
 

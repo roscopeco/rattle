@@ -12,7 +12,9 @@ from Rattle.arm64_join.specs.Lemmas.Relation use LedgerWithin, Matches
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleThreads.Machine use Host as Executable, Label, Process as Middle
-from RattleThreads.Runs use ProcessSteps
+from RattleThreads.Runs use ProcessSteps, is_stuck
+from std.Option use none
+from Prim.Native.Nat use ℕ
 from std.Bool use true
 from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
@@ -29,12 +31,19 @@ has_ended _ = false
 abbrev pub EndsAs : {abi : Abi arm64_chip} → Process → Middle (processor_of arm64_chip abi) → Type 0
 EndsAs f B = (has_ended f.activity ≡ true) × (B.ended ≡ some (status_of f)) × (B.trace ≡ f.trace) × LedgerWithin f B
 
--- threads' machine can go from `A` to a process that matches `f`, or that has ended as `f` has.
+-- threads' machine is stuck as the process is, which shows as deadlocked: its every task asleep for good (or absent),
+-- not ended, with the same trace and the ledger within.
+abbrev pub StuckAs : {abi : Abi arm64_chip} → Process → Middle (processor_of arm64_chip abi) → Type 0
+StuckAs f B =
+    (f.activity ≡ Activity.stuck) × (B.ended ≡ none) × ((id : ℕ) → is_stuck (B.tasks id) ≡ true) × (B.trace ≡ f.trace)
+    × LedgerWithin f B
+
+-- threads' machine can go from `A` to a process that matches `f`, that has ended as `f` has, or that is stuck as `f`.
 abbrev pub Catches : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
     → Middle (processor_of arm64_chip abi) → Process → Type 0
 Catches {abi} host A f =
     (labels : List Label) × (B : Middle (processor_of arm64_chip abi)) × ProcessSteps host A labels B
-    × (Matches host f B ⊎ EndsAs f B)
+    × (Matches host f B ⊎ EndsAs f B ⊎ StuckAs f B)
 
 -- Where a piece's run is, after a step of the process: at its end, which threads' machine catches up with; killed;
 -- or still on its way.
