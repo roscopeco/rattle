@@ -1,0 +1,29 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Where a row's service ends: threads' `Resumes` for its piece, from the model's reply and the routine's run.
+
+from Arm64.Execute use stored
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.arm64_hosted.specs.Lemmas.Answer use errno_answer
+from Rattle.arm64_hosted.specs.Lemmas.Memory use stored-at
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
+from native.Bool use leb, leb-eq-false_iff
+from std.Bool use false
+
+-- A failure's answer: minus the `errno` that the world set, a positive `int`.
+pub errno-answer-of : (e v : ℕ) (b : ℕ → ℕ) → e < 2 ^ 64 → 0 < v → v < 2 ^ 31
+    → errno_answer e (stored 4 e v b) ≡ 2 ^ 64 - v
+unfolding Arm64.RicherRuns.load_bytes
+errno-answer-of e v b small pos_v low_v =
+    let at : (e % 2 ^ 64 + 0) % 2 ^ 64 ≡ e = omega small in
+    let s0 : stored 4 e v b e ≡ v % 256 = ap (stored 4 e v b) omega ∙ stored-at 4 e v 0 b omega ∙ omega in
+    let s1 : stored 4 e v b (e + 1) ≡ v / 256 % 256 = stored-at 4 e v 1 b omega ∙ omega in
+    let s2 : stored 4 e v b (e + 1 + 1) ≡ v / 65536 % 256 = ap (stored 4 e v b) omega ∙ stored-at 4 e v 2 b omega ∙ omega in
+    let s3 : stored 4 e v b (e + 1 + 1 + 1) ≡ v / 16777216 % 256 = ap (stored 4 e v b) omega ∙ stored-at 4 e v 3 b omega ∙ omega in
+    let whole : v % 256 % 256 + 256 * (v / 256 % 256 % 256 + 256 * (v / 65536 % 256 % 256 + 256 * (v / 16777216 % 256 % 256 + 0))) ≡ v =
+        omega low_v in
+    let sign : leb 2147483648 v ≡ false = (leb-eq-false_iff _ _).1 (omega low_v) in
+    let last : (0 + (18446744073709551615 - v % 18446744073709551616) + 1) % 18446744073709551616 ≡ 18446744073709551616 - v =
+        omega (pos_v, low_v) in
+    rw (at, s0, s1, s2, s3, whole, sign) last
