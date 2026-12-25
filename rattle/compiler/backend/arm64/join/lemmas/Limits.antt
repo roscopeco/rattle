@@ -7,7 +7,7 @@ from Arm64.Execute use load, stored, wrap
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use stored-bytes, stored-outside
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load-stored8, load8-same
-from RattleThreads.Machine use long_at
+from RattleThreads.Machine use long_at, word_at
 from std.Logic use inl, inr
 from std.Path use ap, refl, ◌≡◌, ◌∙◌
 
@@ -49,3 +49,13 @@ long-same f g a same =
     let s6 : f (a + 4 + 2) ≡ g (a + 4 + 2) = same (a + 4 + 2) omega omega in
     let s7 : f (a + 4 + 3) ≡ g (a + 4 + 3) = same (a + 4 + 3) omega omega in
     rw (s0, s1, s2, s3, s4, s5, s6, s7) refl
+
+-- Where memory holds bytes, threads' `word_at` is the model's `load` of 4.
+pub word-load : (b : ℕ → ℕ) (a : ℕ) → ((c : ℕ) → a ≤ c → c < a + 4 → b c < 256) → word_at b a ≡ load 4 a b
+unfolding load
+word-load b a all =
+    let k0 = all a omega omega in let k1 = all (a + 1) omega omega in let k2 = all (a + 2) omega omega in
+    let k3 = all (a + 3) omega omega in
+    let e2 : b (a + 1 + 1) ≡ b (a + 2) = ap b omega in
+    let e3 : b (a + 1 + 1 + 1) ≡ b (a + 3) = ap b omega in
+    omega (k0, k1, k2, k3, e2, e3)
