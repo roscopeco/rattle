@@ -502,7 +502,7 @@ Next, in this order:
      facts and `Extra a = (a ≡ t)`) with `row-done` and `row-replied`'s `Returns`. So a row has all three phases as
      lemmas (`request-phase`, `reply-phase`, `answer-phase`); joining them, and discharging their hypotheses
      (acceptance, `is_set_up`, the transfer at `enters`, memory's bounds and apartness), is the composition's (5).
-   - The report (`Host::Write`, `write$NOCANCEL` to fd 2): `service_of_host Write` is still `none`. It is a row in
+   - The report (`Host::Write`, `write$NOCANCEL` to fd 2): `service_of_host Write` was `none`. It is a row in
      the model (`report_row`, `Step.reports`), with a visible request and reply, so it is done as the rows are: its
      service `finds_transfer` of `report_reading` (from X0 to X2 at the block's arrival), and three phases. A block
      ends at its restore, which leaves nothing to the program, so no tail is cut; `call-runs` needs the same two cuts
@@ -513,7 +513,15 @@ Next, in this order:
      `report-request-phase`, `reply-phase` with `report_row` (`report-named`), and `report-done`, which
      `write-call-returns` takes at the answered process with `Extra a = (a ≡ t)`. Left for the composition, as for
      rows: the transfer at `enters` (`report_transfer` at `c_registers` against the model's reading at the arrival)
-     and the phases' hypotheses.
+     and the phases' hypotheses. From the review of d45e355ee..1bf96013b: a wrong fd, where the model may take
+     `reports_badly` and threads' `none` lets the thread `begins`, is excluded at a reachable Write start by
+     `IsSound.instruction` on `executing start []` against `MayBeAlone` (the abstract image has no instruction at a
+     piece's start). The program's memory must be apart from `[S−d−frame_room, S)` for entry SP `S` (`d` 96 or 128),
+     not only from the callee's frame, for `q0.bytes = p.bytes` on it; `errno_apart` and the writable non-system
+     stack give the rest. `IsSound.fills` is taken before the answer (`is_being_filled` ends with it), and with
+     `Matches.code_fixed` keeps code out of the fills; non-wrap from the last byte and the address bound, or the
+     pointer word's for an empty fill. `row-done` and `report-done` close into `Catches`, whose success branch
+     carries only `Matches`: the second invariant (3b) has to ride there too.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
