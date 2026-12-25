@@ -231,10 +231,13 @@ that calls them is undefined; the first theorem is for one thread (see Threads).
 From the second review of PR #1, fixed: errno is a 4-aligned word below 2^47 (`Starts.errno_word`), every bound
 address is on a system page (`bound_system`), the first stack is readable (`stack_readable`), all three checked by
 `tests/start/check.py` on a real process; and `call-runs` passes the answer's words where the callee returned, with
-`Same` and `Did`, and ties the result to the answer's (`view f ≡ after_restore (view b)`). Still to do from it: a
-normal reply exists for each row (`row-callee` covers every reply the model allows, but its progress is the kill);
-`Host::Write` by `Step.reports`, not `own-callee`; the join needs the save's slots readable and room for 128 bytes and
-the callee's frame; the trace through the answer; and the link-time reach of `LoadAddress`'s 32-bit distance.
+`Same` and `Did`, and ties the result to the answer's (`view f ≡ after_restore (view b)`). Since done: the answer's words keep the trace,
+and `call-runs` passes it on; `Host::Write` is the model's report, not an own step (`report-call`, `write-callee`). The
+reach of `LoadAddress`'s 32-bit distance is `IsLoaded.reaches` (`x86/assembler/specs/Loaded.antt`), which every near
+relocation of loaded code meets, so `call_slot`'s with the rest. Still to do from it: that a normal reply exists for
+each row, where the routines name their rows (`row-callee` covers every reply the model allows, but the progress it
+shows while waiting is the kill); and, for the join, the save's slots readable and room for 128 bytes and the
+callee's frame below SP.
 
 Next of 1: `munmap`. It removes pages, so `Agrees` after it holds only where the range misses the code, the image and
 what the chip's rights reach; as those rights are fixed for a run, this waits on how the routines' proofs let rights
