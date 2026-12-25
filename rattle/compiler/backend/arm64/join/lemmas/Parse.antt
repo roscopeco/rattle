@@ -3,11 +3,19 @@
 
 -- What the model's parse of the executable gives, where it succeeds: the segments' shape that the start needs.
 
-from Arm64Process.Loading use Executable, File, Segment, are_laid_out, are_segments, binds_of, commands_here, entries_in, executable_of, fixups_in, libraries_in, second, segments_in, the_one, u32_at
+from Arm64Process.Loading use Starts, drop_first
+from Arm64Process.Process use Process
+from Arm64Process.Theorem use frame_room_bound
+from Rattle.arm64_join.specs.Lemmas.Begin use LoaderAgrees
+from Rattle.arm64_join.specs.Lemmas.Loaded use ImageLoaded, loaded_by, loaded_writable_by, loader-agrees
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleThreads.Machine use Host as Executable
+from Arm64Process.Loading use Executable as MachO, File, Segment, are_laid_out, are_segments, binds_of, commands_here, entries_in, executable_of, fixups_in, libraries_in, second, segments_in, the_one, u32_at
 from native.List use drop
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌≤◌
 from native.List use length
-from std.Bool use Bool, cond, false, false≢true, not, true, ◌||◌
+from std.Bool use Bool, and-eq-true_iff, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use refl, subst, sym, ◌≡◌, ◌∙◌
@@ -32,7 +40,7 @@ or3-false false true _ never = absurd (false≢true (sym never))
 or3-false false false true never = absurd (false≢true (sym never))
 
 -- Where the parse succeeds, its segments pass `are_segments`, its base is the second segment's address.
-pub parse-segments : (file : File) (exe : Executable) → executable_of file ≡ some exe
+pub parse-segments : (file : File) (exe : MachO) → executable_of file ≡ some exe
     → (are_segments file exe.segments ≡ true) × ((first : Segment) × (second exe.segments ≡ some first) × (exe.base ≡ first.address))
 parse-segments file exe parsed =
     let (_, after_header) = cond-none _ _ exe parsed in
@@ -50,3 +58,43 @@ parse-segments file exe parsed =
         some-injective _ _ made in
     (subst (λ e. are_segments file e.segments ≡ true) exe_is segments_ok,
       (first, subst (λ e. second e.segments ≡ some first) exe_is second_is, subst (λ e. e.base ≡ first.address) exe_is refl))
+
+-- So the segments are `__PAGEZERO`, then the first, which the base is, then the rest, laid out after it.
+pub parse-shape : (file : File) (exe : MachO) → executable_of file ≡ some exe
+    → (page_zero first : Segment) × (rest : List Segment) × (exe.segments ≡ page_zero ∷ first ∷ rest)
+      × (first.address ≡ exe.base) × (are_laid_out page_zero.size (length file) (first ∷ rest) ≡ true)
+parse-shape file exe parsed =
+    let (segments_ok, (first, second_is, base_is)) = parse-segments file exe parsed in
+    elim exe.segments as (λ l. exe.segments ≡ l → (page_zero first' : Segment) × (rest : List Segment) × (exe.segments ≡ page_zero ∷ first' ∷ rest)
+        × (first'.address ≡ exe.base) × (are_laid_out page_zero.size (length file) (first' ∷ rest) ≡ true)) [
+      | page_zero ∷ more ↦ λ is. elim more as (λ m. exe.segments ≡ page_zero ∷ m → (page_zero first' : Segment) × (rest : List Segment)
+            × (exe.segments ≡ page_zero ∷ first' ∷ rest) × (first'.address ≡ exe.base)
+            × (are_laid_out page_zero.size (length file) (first' ∷ rest) ≡ true)) [
+          | next ∷ rest ↦ λ is2.
+              let same : next ≡ first = some-injective _ _ (rw is2 at second_is) in
+              let checked : are_segments file (page_zero ∷ next ∷ rest) ≡ true = rw is2 at segments_ok in
+              let (front, _) = (and-eq-true_iff _ _).0 checked in
+              let (_, laid) = (and-eq-true_iff _ _).0 front in
+              (page_zero, next, rest, is2, rw same (sym base_is), laid)
+          | [] ↦ λ is2.
+              let checked : are_segments file (page_zero ∷ []) ≡ true = rw is2 at segments_ok in
+              let (_, nothing_after) = (and-eq-true_iff _ _).0 checked in
+              absurd (false≢true nothing_after)
+        ] is
+      | [] ↦ λ is. absurd (false≢true (rw is at segments_ok))
+    ] refl
+
+-- ## The start's loader facts, from `Starts` alone
+
+pub start-loader : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {file : File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
+    (starts : Starts file launch room p)
+    → host.is_loaded ≡ loaded_by starts.slide (drop_first starts.executable.segments)
+    → host.is_loaded_writable ≡ loaded_writable_by starts.slide (drop_first starts.executable.segments)
+    → room ≤ frame_room_bound
+    → ImageLoaded host p
+    → LoaderAgrees host p
+start-loader {abi} {host} p starts loaded writable small image =
+    let (page_zero, first, rest, segments, base, laid) = parse-shape _ starts.executable starts.parses in
+    loader-agrees p starts page_zero first rest page_zero.size _ segments laid
+      (rw segments at loaded) (rw segments at writable) base small image
