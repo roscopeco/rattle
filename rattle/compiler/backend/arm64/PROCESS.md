@@ -288,23 +288,31 @@ follow the heap. Then each row's reading from the argument registers; and, for t
 ## The join's shape (3e), as planned
 
 `../refinement/threads` proves a program from its functions on an abstract machine whose system is a `Kernel`
-(`threads/src/Kernel.antt`): `service_at` names the service that the next instruction asks for, and `Resumes before
-result after` what it leaves. On Linux the service is a `syscall` instruction, and `../refinement/x86` and `linux` show
-the abstract machine's runs are the model's. On macOS the plan is the same with these as the pieces:
+(`threads/src/Kernel.antt`): `service_at` names the service that a thread asks for at its registers, `Resumes before
+result after` what it leaves. `Stubs.are_not_run` asks that no service is where the processor may run an instruction of
+the abstract image, and `Stubs.do_routines` that each of the runtime's routines `Requests` its service and, resumed,
+returns as MIR's call does (`threads/src/Stubs.antt`). `../refinement/linux` then shows that a Linux process follows
+that machine (`Follows/`), and `IsLinkedAt` is what is left for the linker.
 
-- `service_at`: PC at the start of a `macos::call` block (`CallsHost`), or of a routine (`ForeignCode`), with the
-  service the block's host or row names.
-- `Resumes`: the chip standing for `returned`, which is `resume`'s shape; `call-runs`, `narrow-own-call` and its kin,
-  and `routine-runs` and its instances prove the block's words reach it, as the process's steps.
-- A transfer is a routine's row: MIR's `requested` and `replied` are the row's `Exchange` (`RowDid`).
-- An instruction outside these blocks: the bridge (`lemmas/Steps.antt`), over the chip's rights.
-- `Agrees` at the start (`start-agrees`) with an image that holds the table's bound slots (`slot-holds`), and kept by
-  every step above, so it holds along the whole run.
+On macOS, each routine's entry is its service, as Linux already does for `overflow` and `panic` (`do_overflow`,
+`do_panic`), and as its vDSO clock is a service that is foreign code run over many steps (`linux/specs/Lemmas/Clock.antt`,
+`linux/lemmas/Follows/Vdso`):
 
-So what is left is an arm64 macOS counterpart of `refinement/x86` and `linux`: that the abstract machine, with this
-`Kernel`, follows the process model, by the lemmas above at each step.
-
-Then the join (3e) puts `mac-image`, `elf-entry` and these together into `IsCompiledFrom` for macOS.
+- **The abstract image** holds the program's code and none of the routines', so `are_not_run` holds at their entries.
+- **`service_at`**: at a routine's entry, the service that its row or own function names, read from C's arguments in
+  the registers that the chip keeps for x86's (`rdi` in X7, and so on: `arrival-arguments`). A call of one of
+  libSystem's functions is `finds_transfer` (`DoesTransfer`), `exit` is `ends_process`, `yield` `yields`, the futex
+  pair `waits` and `wakes`, `map` `maps`, and so on.
+- **`Resumes`**: what `routine-runs` gives at the end: PC the return address, the stack 8 higher, rbx, rbp and r12 to
+  r15 kept, X0 the answer by its kind (`foreign-unsigned-call`, `foreign-long-call`, `foreign-int-call`, and the own
+  calls). So `do_routines` is `Requests` with no words before the service, and `ReturnsValue` from `Resumes`.
+- **The simulation**, a counterpart of `linux/lemmas/Follows` for one thread and no store buffers: an ordinary step is
+  the chip's step (the bridge, `lemmas/Steps.antt`); while a routine runs, the abstract thread is `in_kernel`, and the
+  relation carries the rest of the routine's `ProcRuns`, so each step of the process consumes one `advances`, the
+  request and the answer move the phase to `asking` and `answered`, and `arrives` resumes the thread.
+- **The start**: `IsStart` from `Starts`, with `start-agrees`; the start code (3d) is `prepares`.
+- **The end**: `FollowsSource` of the abstract machine gives `RunsAs` for the process, as `linux/lemmas/Executable.antt`
+  does.
 
 ## Threads
 
