@@ -39,9 +39,9 @@ from Rattle.assembler.specs.Follows use AllPass, Allows
 from RattleFunction.Processor use Rights, atomic, plain
 from RattleLanguage.Bytes use in_range, range
 from RattleThreads.Buffers use lets_read, lets_write
-from native.Bool use leb, ltb
+from native.Bool use leb, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from std.Bool use Bool, false, true, ◌&&◌, ◌||◌, false≢true, true≢false
-from Arm64Process.Calls use Reading
+from Arm64Process.Calls use Reading, in_frame
 from RattleMacos.Calls use Row
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
@@ -117,6 +117,8 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   -- And the program's memory is apart from dyld's stack below SP, where the pieces save, call and keep their frames.
   pub stack : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true
       → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
+  -- And from `errno`'s four bytes, which libSystem keeps.
+  pub errno : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → (a < p.errno_at) ⊎ (p.errno_at + 4 ≤ a)
 
 -- What the code generator is to give of the abstract image: no instruction of it writes SP, which only the pieces,
 -- whose words the abstract image doesn't have, move. **An obligation**, like the linker's.
@@ -353,3 +355,24 @@ number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)
 number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) _ = refl
 number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) _ = refl
 number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))))))))) small = absurd (omega small)
+
+-- ## What the pieces ask of the program's memory, from the second invariant
+
+-- Apart from a save of `d` bytes below SP, `d` at most 128, from libSystem's frame below it, and from `errno`.
+pub pieces-apart : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+    {A : Middle (processor_of arm64_chip abi)} (d : ℕ) → d ≤ 128 → Matches host p A
+    → (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
+    → ((c < p.registers.sp % 2 ^ 64 - d) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
+      × (in_frame (p.registers.sp % 2 ^ 64 - d) p.frame_room c ≡ false)
+      × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
+pieces-apart {abi} {host} {p} {A} d small matches c mem =
+    let S = p.registers.sp % 2 ^ 64 in
+    elim (matches.stack c mem) as (λ _. ((c < S - d) ⊎ (S ≤ c)) × (in_frame (S - d) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))) [
+      | inl below ↦
+          let low : ltb c (S - d - p.frame_room) ≡ true = (ltb-eq-true_iff _ _).1 (omega (below, small)) in
+          (inl (omega (below, small)), rw low (and-false _), matches.errno c mem)
+      | inr above ↦
+          let high : ltb c (S - d) ≡ false = (ltb-eq-false_iff _ _).1 (omega above) in
+          (inr above, rw high refl, matches.errno c mem)
+    ]

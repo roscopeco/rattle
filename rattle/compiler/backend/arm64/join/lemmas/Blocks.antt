@@ -192,6 +192,7 @@ yield-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
 
@@ -312,6 +313,7 @@ signal-follows {abi} {host} {A} {image} {readable} {writable} at start to functi
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ _. ap (λ x. x.ignores_broken_pipes) kin_f;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
 
@@ -415,6 +417,7 @@ wake-follows {abi} {host} {A} {image} {readable} {writable} which h address coun
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
 
@@ -517,6 +520,7 @@ timed-wait-follows {abi} {host} {A} {image} {readable} {writable} which h at sta
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
 
@@ -658,6 +662,7 @@ limit-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ Label.landing 0 ∷ Label.other_step ∷ Label.other_step ∷ [],
           B, steps, inl matched))
@@ -753,6 +758,7 @@ wait-follows {abi} {host} {A} {image} {readable} {writable} at start to function
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
       (λ a stuck_a trace killed counts read.

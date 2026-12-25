@@ -227,6 +227,7 @@ ordinary-follows {abi} {host} {p} {q} {A} matches quiet sound keeps_sp step =
               alive = matches.alive;
               pipes = λ set. matches.pipes (rw settled.set_up at set);
               stack = λ c mem. rw sp_kept (matches.stack c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem));
+              errno = λ c mem. matches.errno c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem);
             } in
           inr (Label.other_step ∷ Label.advancing 0 ∷ labels, Y, steps, subst (λ x. Matches host x Y) (sym is_q) matched)
     ]

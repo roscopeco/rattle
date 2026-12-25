@@ -67,10 +67,11 @@ pub map-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
         → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
           × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false)
           × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c)))
-    -- A page that no one has mapped is apart from the save and libSystem's frame, which are mapped.
+    -- A page that no one has mapped is apart from the save, libSystem's frame and `errno`, which are mapped.
     → ((c : ℕ) → p.pages (c / page_bytes) ≡ none
         → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
-          × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false))
+          × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false)
+          × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c)))
     → HasCode image at.image → CallsHost Map at start to
     → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
     → start % 4 ≡ 0 → start + 220 < 2 ^ 47
@@ -153,8 +154,8 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
           bytes = λ c mem. cond-split (in_range W c)
             (λ inside.
               let (lo, hi) = span c inside in
-              let fa = free_apart c (new-free free inside) in
-              rw inside refl ∙ sym (mem_f c fa.0 fa.1 ∙ zeroed-inside p.bytes s0 (np * page_bytes) c lo hi))
+              let (fa0, fa1, _) = free_apart c (new-free free inside) in
+              rw inside refl ∙ sym (mem_f c fa0 fa1 ∙ zeroed-inside p.bytes s0 (np * page_bytes) c lo hi))
             (λ outside.
               let held = old c outside mem in
               rw outside refl ∙ matches.bytes c held
@@ -201,8 +202,11 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (cond-split (in_range W c)
-            (λ inside. let fa = free_apart c (new-free free inside) in stack-of (p.registers.sp % 2 ^ 64) p.frame_room c fa.0 fa.1)
+            (λ inside. let (fa0, fa1, _) = free_apart c (new-free free inside) in stack-of (p.registers.sp % 2 ^ 64) p.frame_room c fa0 fa1)
             (λ outside. matches.stack c (old c outside mem)));
+          errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (cond-split (in_range W c)
+            (λ inside. let (_, _, fa2) = free_apart c (new-free free inside) in fa2)
+            (λ outside. matches.errno c (old c outside mem)));
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
       (λ f agrees_f st_f sp_f x0_f kin_f mem_f.
@@ -270,5 +274,6 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
