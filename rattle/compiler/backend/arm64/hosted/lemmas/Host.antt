@@ -11,7 +11,7 @@ from Arm64Process.Calls use Answers, Reading, in_frame, reading_of
 from Arm64Process.Process use Writable
 from Arm64Process.Process use
     Activity, AllReadable, AllWritable, Callee, MayReply, Process, Writable, row_for, running_with, with_activity
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Prim.Native.String use String
 from Rattle.arm64_hosted.specs.Lemmas.Answer use
     Misses, agrees-has-image, answered-agrees, checked, checked-fails, checked-passes, error-call, errno_answer,
@@ -25,7 +25,8 @@ from Rattle.arm64_hosted.specs.Lemmas.Steps use errno-read
 from Rattle.assembler.specs.Encoding use words_of
 from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
 from Rattle.assembler.types use R11
-from Arm64Process.Process use Own, OwnStep, ReturnsFrom, can_write, with_activity
+from Arm64Process.Process use
+    Own, OwnStep, Pages, ReturnsFrom, can_execute, can_read, can_write, in_system, page_bytes, with_activity
 from Rattle.arm64_hosted.specs.Lemmas.Answer use image-outside-frame, return-keeps, returning
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use stored-bytes, stored-outside
 from Arm64.Execute use stored, wrap
@@ -425,13 +426,45 @@ row-callee {image} {readable} {writable} symbol r it start S q agrees active bou
 
 -- ## The callee: one of the runtime's own functions, that returns as `ReturnsFrom` says or ends
 
+-- Every page that was mapped keeps its rights.
+abbrev pub KeepsPages : Pages → Pages → Type 0
+KeepsPages old new = (n : ℕ) → (old n ≡ none → ⊥) → new n ≡ old n
+
+-- What a call of the runtime's own keeps of the process, beyond its registers and memory.
+abbrev pub Same : Process → Process → Type 0
+Same q a =
+    (a.activity ≡ Activity.running) × (a.system ≡ q.system) × (a.bound ≡ q.bound) × (a.errno_at ≡ q.errno_at)
+    × (a.frame_room ≡ q.frame_room) × KeepsPages q.pages a.pages
+
+pub same-of : {q a : Process} {v : Bool}
+    → a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running; ignores_broken_pipes = v }
+    → Same q a
+same-of is = (ap (λ x. x.activity) is, ap (λ x. x.system) is, ap (λ x. x.bound) is, ap (λ x. x.errno_at) is,
+    ap (λ x. x.frame_room) is, λ n _. ap (λ x. x.pages n) is)
+
+pub mapped-read : (pages : Pages) (address : ℕ) → can_read pages address ≡ true → pages (address / page_bytes) ≡ none → ⊥
+mapped-read pages address can none_there =
+    false≢true (subst (λ o. elim o as (λ _. Bool) [ some it ↦ it.read | none ↦ false ] ≡ true) none_there can)
+pub mapped-write : (pages : Pages) (address : ℕ) → can_write pages address ≡ true → pages (address / page_bytes) ≡ none → ⊥
+mapped-write pages address can none_there =
+    false≢true (subst (λ o. elim o as (λ _. Bool) [ some it ↦ it.write | none ↦ false ] ≡ true) none_there can)
+pub mapped-execute : (pages : Pages) (address : ℕ) → can_execute pages address ≡ true → pages (address / page_bytes) ≡ none → ⊥
+mapped-execute pages address can none_there =
+    false≢true (subst (λ o. elim o as (λ _. Bool) [ some it ↦ it.execute | none ↦ false ] ≡ true) none_there can)
+
+pub kept-read : {old new : Pages} → KeepsPages old new → (address : ℕ) → (old (address / page_bytes) ≡ none → ⊥)
+    → can_read new address ≡ can_read old address
+kept-read keep address mapped = ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.read | none ↦ false ]) (keep _ mapped)
+pub kept-write : {old new : Pages} → KeepsPages old new → (address : ℕ) → (old (address / page_bytes) ≡ none → ⊥)
+    → can_write new address ≡ can_write old address
+kept-write keep address mapped = ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.write | none ↦ false ]) (keep _ mapped)
+pub kept-execute : {old new : Pages} → KeepsPages old new → (address : ℕ) → (old (address / page_bytes) ≡ none → ⊥)
+    → can_execute new address ≡ can_execute old address
+kept-execute keep address mapped = ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.execute | none ↦ false ]) (keep _ mapped)
+
 abbrev pub OwnReturns : (S : ℕ) → Process → Process → Type 0
 OwnReturns S q a =
-    (expected : Bytes) × (x0 : ℕ) × (error : Option ℕ) × ReturnsFrom q expected x0 error a
-    × (a ≡ record q {
-        registers = a.registers; bytes = a.bytes; activity = Activity.running;
-        ignores_broken_pipes = a.ignores_broken_pipes;
-      })
+    (expected : Bytes) × (x0 : ℕ) × (error : Option ℕ) × ReturnsFrom q expected x0 error a × Same q a
     -- What it writes, the thread could write, and it leaves the save's bytes.
     × ((c : ℕ) → c < 2 ^ 64 → can_write q.pages c ≡ false → expected c ≡ q.bytes c)
     × ((c : ℕ) → S ≤ c → c < S + 128 → expected c ≡ q.bytes c)
@@ -441,11 +474,7 @@ pub plain-returns : {S x0 : ℕ} {error : Option ℕ} {q a : Process} → Return
     → a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running }
     → OwnReturns S q a
 plain-returns {S} {x0} {error} {q} {a} returned same =
-    let pipes : a.ignores_broken_pipes ≡ q.ignores_broken_pipes = ap (λ x. x.ignores_broken_pipes) same in
-    (q.bytes, x0, error, returned,
-     same ∙ ap (λ v. record q { registers = a.registers; bytes = a.bytes; activity = Activity.running; ignores_broken_pipes = v })
-       (sym pipes),
-     λ c _ _. refl, λ c _ _. refl)
+    (q.bytes, x0, error, returned, same-of {q = q} {a = a} {v = q.ignores_broken_pipes} same, λ c _ _. refl, λ c _ _. refl)
 
 -- After one of the runtime's own functions returns so, the process agrees.
 pub own-returns-agrees : {image : Image} {rights : RattleFunction.Processor.Rights} {S : ℕ} {q a : Process}
@@ -454,25 +483,35 @@ pub own-returns-agrees : {image : Image} {rights : RattleFunction.Processor.Righ
     → OwnReturns S q a → Agrees image rights a
 own-returns-agrees {image} {rights} {S} {q} {a} agrees room back =
     let (expected, x0, error, returned, same, unwritten, _) = back in
+    let (running_a, system_a, bound_a, errno_a, _, keep) = same in
     let (_, _, outside, _, bytes) = returned in
-    let there : Agrees image rights (record q {
-        registers = a.registers; bytes = a.bytes; activity = Activity.running;
-        ignores_broken_pipes = a.ignores_broken_pipes;
-      }) = record {
-      is_running = refl;
+    let system_at : (b : ℕ) → in_system a b ≡ in_system q b = λ b. ap (λ f. f (b / page_bytes)) system_a in
+    record {
+      is_running = running_a;
       holds_bytes = bytes;
       code = λ c x holds.
-          let (unwritable, small, apart) = agrees.fixed c x holds in
+          let (unwritable, small, apart, _) = agrees.fixed c x holds in
           ap (λ b. b % 256) (outside c (image-outside-frame c x agrees room holds)
             ∙ stored-error-outside q.errno_at error expected c apart ∙ unwritten c small unwritable)
           ∙ agrees.code c x holds;
-      fetch = agrees.fetch;
-      reads = agrees.reads;
-      writes = agrees.writes;
-      fixed = agrees.fixed;
-      errno_apart = agrees.errno_apart;
-    } in
-    subst (Agrees image rights) (sym same) there
+      fetch = λ b inside.
+          let (ex, s0, s1, unbound, small) = agrees.fetch b inside in
+          (kept-execute keep (wrap b) (mapped-execute q.pages (wrap b) ex) ∙ ex, system_at b ∙ s0, system_at (wrap b) ∙ s1,
+           ap (λ f. f b) bound_a ∙ unbound, small);
+      reads = λ b may.
+          let (rd, s0, s1) = agrees.reads b may in
+          (kept-read keep (wrap b) (mapped-read q.pages (wrap b) rd) ∙ rd, system_at b ∙ s0, system_at (wrap b) ∙ s1);
+      writes = λ b may.
+          let (wr, s0, s1, none_image) = agrees.writes b may in
+          (kept-write keep (wrap b) (mapped-write q.pages (wrap b) wr) ∙ wr, system_at b ∙ s0, system_at (wrap b) ∙ s1,
+           none_image);
+      fixed = λ c x holds.
+          let (unwritable, small, apart, readable) = agrees.fixed c x holds in
+          let mapped = mapped-read q.pages c readable in
+          (kept-write keep c mapped ∙ unwritable, small, subst (λ e. (c < e) ⊎ (e + 4 ≤ c)) (sym errno_a) apart,
+           kept-read keep c mapped ∙ readable);
+      errno_apart = λ b may. subst (λ e. (b < e) ⊎ (e + 4 ≤ b)) (sym errno_a) (agrees.errno_apart b may);
+    }
 
 pub own-callee : {image : Image} {readable writable : ℕ → Bool} (Ends : Process → Type 0) (which : Own)
     (start S : ℕ) (q : Process)
@@ -558,10 +597,7 @@ exit-step q = (_, OwnStep.exits)
 -- `signal(SIGPIPE, SIG_IGN)`: it returns, and the process ignores broken pipes from then on.
 pub handle-steps : {S : ℕ} {q a : Process} → OwnStep q Own.handle a → OwnReturns S q a ⊎ Never a
 handle-steps {S} {q} {a} (OwnStep.ignores old _ _ returned same) =
-    inl (q.bytes, old, none, returned,
-      same ∙ ap (λ v. record q { registers = a.registers; bytes = a.bytes; activity = Activity.running; ignores_broken_pipes = v })
-        (sym (ap (λ x. x.ignores_broken_pipes) same)),
-      λ c _ _. refl, λ c _ _. refl)
+    inl (q.bytes, old, none, returned, same-of {q = q} {a = a} {v = true} same, λ c _ _. refl, λ c _ _. refl)
 handle-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 handle-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 handle-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
@@ -583,10 +619,7 @@ stack-limit-steps {S} {q} {a} fits apart (OwnStep.sizes_stack _ room returned sa
     let outside : (c : ℕ) → (c < x1) ⊎ (x1 + 16 ≤ c)
         → stored 8 (wrap (x1 + 8)) q.stack_limit.1 (stored 8 x1 q.stack_limit.0 q.bytes) c ≡ q.bytes c = λ c far.
         stored-outside 8 (wrap (x1 + 8)) _ _ c (omega (far, fits)) ∙ stored-outside 8 x1 _ _ c (omega far) in
-    let pipes : a.ignores_broken_pipes ≡ q.ignores_broken_pipes = ap (λ x. x.ignores_broken_pipes) same in
-    inl (_, 0, none, returned,
-      same ∙ ap (λ v. record q { registers = a.registers; bytes = a.bytes; activity = Activity.running; ignores_broken_pipes = v })
-        (sym pipes),
+    inl (_, 0, none, returned, same-of {q = q} {a = a} {v = q.ignores_broken_pipes} same,
       (λ c small unwritable. cond-split (ltb c x1) (λ below. outside c (inl ((ltb-eq-true_iff _ _).0 below)))
         (λ above. cond-split (ltb c (x1 + 16)) (λ inside.
             let hits : wrap (x1 + (c - x1)) ≡ c = omega ((ltb-eq-false_iff _ _).0 above, small) in

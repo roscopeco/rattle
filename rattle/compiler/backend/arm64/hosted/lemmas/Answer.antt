@@ -103,7 +103,7 @@ pub image-outside-frame : {image : Image} {rights : Rights} {p : Process} (a x :
     → image.bytes a ≡ some x
     → in_frame (p.registers.sp % 2 ^ 64) p.frame_room a ≡ false
 image-outside-frame {image} {rights} {p} a x agrees room holds =
-    let (unwritable, small, _) = agrees.fixed a x holds in
+    let (unwritable, small, _, _) = agrees.fixed a x holds in
     let sp = p.registers.sp % 2 ^ 64 in
     let inside : ltb a sp ≡ true → ltb a (sp - p.frame_room) ≡ false → ⊥ = λ below above.
         let at : a ≡ wrap (sp - p.frame_room + (a - (sp - p.frame_room))) =
@@ -130,7 +130,7 @@ answered-agrees {image} {rights} {p} r it reply registers bytes agrees room fill
   is_running = refl;
   holds_bytes = answers.are_bytes;
   code = λ a x holds.
-      let (unwritable, small, apart) = agrees.fixed a x holds in
+      let (unwritable, small, apart, _) = agrees.fixed a x holds in
       let sp = p.registers.sp % 2 ^ 64 in
       let outside : in_frame sp p.frame_room a ≡ false → bytes a ≡ p.bytes a = λ out.
           answers.memory a out ∙ with-error-outside p.errno_at (error_of reply.result) answers.filled a apart
