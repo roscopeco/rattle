@@ -498,6 +498,10 @@ Next, in this order:
      `unsigned-row-gives` (each answer's `Gives`, with `errno-at-answer`). Left for the answer phase: applying
      `foreign-*-call-returns` at the RowReplied leaf's process `t`, with `Extra a = (a ≡ t)`, `row-replied`'s
      `Returns` (its `Did` paired with `refl`), and `row-done`; then the three phases joined for each answer kind.
+     Done since: `answer-phase`, which takes `foreign-*-call-returns` partially applied (the use site gives the layout
+     facts and `Extra a = (a ≡ t)`) with `row-done` and `row-replied`'s `Returns`. So a row has all three phases as
+     lemmas (`request-phase`, `reply-phase`, `answer-phase`); joining them, and discharging their hypotheses
+     (acceptance, `is_set_up`, the transfer at `enters`, memory's bounds and apartness), is the composition's (5).
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
