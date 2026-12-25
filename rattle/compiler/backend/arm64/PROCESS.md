@@ -362,6 +362,14 @@ The pieces:
   is sound at the begun task (`IsSound`, which `FollowsSource.is_sound` gives at every state it reaches), a step of
   the process is the kill, or a run of threads' machine (`begins`, `retires`, and `flushes` for a store) to a process
   that `Matches` the next.
+- `lemmas/Traps.antt`: a panic's or an overflow's trap: the process's only steps are the trap's signal and the kill,
+  and threads' machine enters `ends_process` and ends.
+- `lemmas/Pieces.antt`: while a piece runs, the relation is a `ProcRuns` of `Catches`: every way of the process
+  through the piece ends where threads' machine can step to a process that `Matches` it (`piece-step`).
+- `lemmas/Blocks.antt`: `block-keeps` (a block keeps x86's registers but `rax`, `rcx` and `r11`), and
+  `yield-follows`: `Yield`'s block is threads' `yields` service, from `yield-call`. Its hypotheses are still
+  `yield-call`'s, and two of the join's: the kernel's `Resumes` there is the block's, and the program's memory is apart
+  from the save and libSystem's frame. They come from the load's layout next.
 
 Next, in this order:
 
