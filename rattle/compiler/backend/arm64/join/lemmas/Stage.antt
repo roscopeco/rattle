@@ -5,7 +5,9 @@
 -- matched, by a state that threads' machine reaches (`Done`), or inside a piece's tree, whose leaves are, after its
 -- visible steps, of the next phase. A row's piece has three phases, so three levels.
 
-from Arm64Process.Process use Activity, Process, Step, snapshot, status_of
+from Arm64Process.Process use Activity, Process, Step, running_with, snapshot, status_of
+from Arm64.State use Registers
+from Arm64.Execute use Bytes
 from RattleBehavior.Behavior use Status
 from RattleThreads.Runs use HasStatus, LooksLike
 from Rattle.arm64_join.specs.Lemmas.Pieces use has_ended
@@ -192,3 +194,27 @@ done-looks q (B, reach, inr (inr (stuck, running, all_stuck, trace, ledger))) = 
     refused_maps = ledger.refused_maps;
     refused_threads = ledger.refused_threads;
   })
+
+-- ## Trees whose steps nothing sees
+
+-- A tree of the process's runs in which every step either keeps what the process shows (its snapshot) or reaches a
+-- leaf, where threads' machine catches up. So every node shows what its root does.
+pub data QuietRuns (P : Process → Type 0) : Process → Type 0 where
+  arrives : {p : Process} → P p → QuietRuns P p
+  killed : {p : Process} → p.killed ≡ true → QuietRuns P p
+  advances : {p : Process} → ((q : Process) × Step p q)
+      → ((q : Process) → Step p q → P q ⊎ (snapshot q ≡ snapshot p))
+      → ((q : Process) → Step p q → QuietRuns P q)
+      → QuietRuns P p
+
+-- A step down it: at its leaf already, the world's kill, or on its way, at a leaf or with the same snapshot.
+pub quiet-step : {P : Process → Type 0} {p q : Process} → QuietRuns P p → Step p q
+    → P p ⊎ (p.killed ≡ true) ⊎ ((P q ⊎ (snapshot q ≡ snapshot p)) × QuietRuns P q)
+quiet-step (QuietRuns.arrives here) _ = inl here
+quiet-step (QuietRuns.killed dead) _ = inr (inl dead)
+quiet-step (QuietRuns.advances _ shown next) step = inr (inr (shown _ step, next _ step))
+
+-- An instruction's step keeps what the process shows: the trace, status and ledger are its own.
+pub runs-quiet : (p : Process) (registers : Registers) (bytes : Bytes) → p.activity ≡ Activity.running
+    → snapshot (running_with p registers bytes) ≡ snapshot p
+runs-quiet p registers bytes running = rw running refl
