@@ -65,15 +65,18 @@ pub entered-set-up : {abi : Abi arm64_chip} {host : Executable (processor_of arm
 entered-set-up find sound reach matches at =
     (entered-sound (Service.finds_transfer find) sound reach matches at).is_set_up _ refl
 
--- What threads' kernel finds in its memory is what it finds in the model's: by `IsFound`, it depends only on the bytes
--- it sends, which threads pins while it holds them, so they are loaded or mapped, where the two memories agree.
-pub entered-found : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+-- What threads' kernel finds in its memory is what it finds in the model's, or in any memory that agrees with the
+-- model's on the program's: by `IsFound`, it depends only on the bytes it sends, which threads pins while it holds
+-- them, so they are loaded or mapped, where the memories agree.
+pub entered-found-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
+    (pb : Bytes)
     → Sound host A → Reach host A B → Matches host p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
-    → find p.bytes ≡ some T
+    → ((a : ℕ) → (host.is_loaded a || B.mapped a) ≡ true → pb a ≡ p.bytes a)
+    → find pb ≡ some T
     → find (seen_by B.memory 0) ≡ some T
-entered-found {abi} {host} {A} {B} {p} find T sound reach matches at model =
+entered-found-at {abi} {host} {A} {B} {p} find T pb sound reach matches at agrees model =
     let service = Service.finds_transfer find in
     let seen = seen_by B.memory 0 in
     let it = Option.get_or (find seen)
@@ -82,13 +85,22 @@ entered-found {abi} {host} {A} {B} {p} find T sound reach matches at model =
     let found = sound_e.is_found p.registers it find refl at in
     let in_threads : find seen ≡ some it = found seen (λ a _. refl) in
     let ram : seen ≡ B.memory.ram = rw matches.drained refl in
-    let in_model : find p.bytes ≡ some it = found p.bytes (λ a sent.
+    let in_model : find pb ≡ some it = found pb (λ a sent.
         let pinned : is_pinned {processor = processor_of arm64_chip abi} (Task.in_kernel p.registers (transfers it) Phase.entered) a ≡ true =
             rw sent refl in
         let may = sound_e.pins a pinned in
-        sym (matches.bytes a may.is_mapped) ∙ sym (ap (λ f. f a) ram)) in
+        agrees a may.is_mapped ∙ sym (matches.bytes a may.is_mapped) ∙ sym (ap (λ f. f a) ram)) in
     let same : it ≡ T = some-injective _ _ (sym in_model ∙ model) in
     subst (λ x. find seen ≡ some x) same in_threads
+
+pub entered-found : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
+    → Sound host A → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find p.bytes ≡ some T
+    → find (seen_by B.memory 0) ≡ some T
+entered-found {p = p} find T sound reach matches at model =
+    entered-found-at find T p.bytes sound reach matches at (λ _ _. refl) model
 
 -- Where the call fills, the thread may write: threads lets its kernel fill only such memory.
 pub entered-may-write : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}

@@ -24,7 +24,8 @@ from RattleMacos.SystemCalls use same_name
 from Prim.Native.String use String
 from Arm64.State use reg
 from RattleFunction.Processor use Image, Rights
-from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_slot_call, slot-call-x
+from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_slot_call, before_slot, before_table, slot-call-x
+from Rattle.arm64_hosted.specs.Lemmas.Code use table-x0, table-x1, table-x2
 from Rattle.arm64_join.specs.Lemmas.Relation use number-of, register_of
 from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
 from Rattle.arm64_theory.specs.Lemmas.Steps use no_hole
@@ -543,3 +544,21 @@ reading-starts r s b it read = read_all-starts 0 r.kinds (argument r.fixed s b) 
 pub report-starts : (s : Registers) (b : Bytes) (it : Reading) → report_reading s b ≡ some it → StartsLow it
 unfolding all
 report-starts s b it read = read_all-starts 1 report_row.kinds (argument none s b) b nothing_read it (argument-small none s b) read refl
+
+-- ## The report's arrival
+
+-- Where the report's block arrives at `write`, X0 to X2 are `rdi`, `rsi` and `rdx` as they were: what `c_registers`
+-- says.
+pub report-args : {image : Image} {rights : Rights} {table land : ℕ} (loading : Cpu Registers → Cpu Registers)
+    (now : Cpu Registers) (b c : Bytes)
+    → LoadsTable image rights table land (before_table now) (before_slot loading now)
+    → ArgsBelow 3 (argument none (after_slot_call 13 (before_slot loading now)).registers b)
+        (argument none (c_registers now.registers) c)
+report-args loading now b c loads i small =
+    slot-arrival-regs 13 (before_table now) (before_slot loading now) loads i (omega small) ∙ by_index i small
+  where
+    by_index : (i : ℕ) → i < 3 → reg (before_table now).registers i ≡ reg (c_registers now.registers) i
+    by_index zero _ = table-x0 now ∙ omega
+    by_index (suc zero) _ = table-x1 now ∙ omega
+    by_index (suc (suc zero)) _ = table-x2 now ∙ omega
+    by_index (suc (suc (suc n))) big = absurd (omega big)

@@ -18,8 +18,10 @@ from Rattle.arm64_hosted.specs.Lemmas.Answer use Misses, stands-self
 from Rattle.arm64_hosted.specs.Lemmas.Host use row-replied
 from Rattle.arm64_join.specs.Lemmas.Stage use errno-at, frame-at, matches-agrees, piece_readable, piece_writable, room-at
 from Rattle.runtime.types use Int, Long, Unsigned
-from Rattle.arm64_join.specs.Lemmas.Entered use Sound, entered-accepted, entered-fills-apart, entered-fills-bytes, entered-fills-loaded, entered-found, entered-set-up, fills-low
-from Rattle.arm64_join.specs.Lemmas.Found use reading-starts, report-starts
+from Rattle.arm64_join.specs.Lemmas.Entered use Sound, entered-accepted, entered-found-at, entered-fills-apart, entered-fills-bytes, entered-fills-loaded, entered-found, entered-set-up, fills-low
+from Rattle.arm64_join.specs.Lemmas.Found use agrees-on-same, reading-starts, report-args, report-starts, report-transfer-found
+from Rattle.arm64_join.specs.Services use report_transfer
+from Rattle.arm64_hosted.specs.Lemmas.Calling use save-outside
 from Rattle.arm64_join.specs.Lemmas.Rows use call-of-row, named-call, report-named
 from Rattle.arm64_join.specs.Lemmas.Found use row-transfer
 from Rattle.arm64_join.specs.Kernel use transfer_of
@@ -1099,17 +1101,15 @@ unsigned-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fix
 -- At a matched process where the report's block (`Host::Write`) starts, the process's step keeps the relation, but
 -- for the kill: hosted's arrival (`host-arrives`), the report's request (`report-request-phase-with`), the reply and
 -- the answer (`asked-run`), with hosted's `write-call-returns`, `row-replied` and the join's `report-done`. Left to
--- give: the block's code and slots, X0 and the reading at the arrival, and the transfer
--- in the model's memory. `is_set_up`, the transfer in threads' memory, and the bytes where the call fills, their bounds
--- and their apartness from the image, come from threads' soundness (`entered-set-up`, `entered-found`,
--- `entered-fills-*`, `report-starts`).
+-- give: the block's code and slots, and X0 and the reading at the arrival. The transfer comes from the arrival's memory,
+-- which agrees with the model's on the program's (`report-args`, `report-transfer-found`, `entered-found-at`);
+-- `is_set_up`, acceptance, and the bytes where the call fills, their bounds and their apartness from the image, come
+-- from threads' soundness (`entered-set-up`, `entered-accepted`, `entered-fills-*`, `report-starts`).
 pub report-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
     (it : Reading) (loading : Cpu Registers → Cpu Registers) (at : Placement) (start to function efun : ℕ)
-    (find : (ℕ → ℕ) → Option Transfer)
     → Reach host A B → Matches host p B
-    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
-    → find p.bytes ≡ some (transfer_with report_row it)
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (report_transfer p.registers))
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block Write) p.registers result after
         → host.kernel.Resumes p.registers result after)
     → HasCode host.image at.image → CallsHost Write at start to
@@ -1131,9 +1131,10 @@ pub report-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     → SendsItsReads (arrival loading 13 p).bytes it → RangesFine (seen_by B.memory 0) (arrival loading 13 p).bytes it.reads
     → Sound host A
     → Step p q → (q.killed ≡ true) ⊎ Stage host A q
-report-from {abi} {host} {A} {B} {p} {q} it loading at start to function efun find reach matches service found
+report-from {abi} {host} {A} {B} {p} {q} it loading at start to function efun reach matches service
     resumes_here code fragment reads_img at_pc aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 loads two
     reading in_reads in_fills misses system sends fine sound step =
+    let find = report_transfer p.registers in
     let readable = piece_readable host B p in
     let writable = piece_writable host B p in
     let R = plain readable writable in
@@ -1155,7 +1156,13 @@ report-from {abi} {host} {A} {B} {p} {q} it loading at start to function efun fi
         rw sp_q0 frame in
     let errno_q0 : (i : ℕ) → i < 4 → in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room (q0.errno_at + i) ≡ false =
         λ i four_i. rw sp_q0 (errno_out i four_i) in
-    let found_threads = entered-found find (transfer_with report_row it) sound reach matches service found in
+    let q0_bytes : (a : ℕ) → (host.is_loaded a || B.mapped a) ≡ true → q0.bytes a ≡ p.bytes a = λ a loaded.
+        let apart : (a < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ a) =
+            elim (matches.stack a loaded) [ | inl lo ↦ inl (omega lo) | inr hi ↦ inr hi ] in
+        ap (λ f. f a) loads.bytes ∙ save-outside (view p) a deep high apart in
+    let found_threads = entered-found-at find (transfer_with report_row it) q0.bytes sound reach matches service q0_bytes
+        (report-transfer-found p.registers q0.registers q0.bytes q0.bytes it
+          (report-args loading (view p) q0.bytes q0.bytes loads) reading (agrees-on-same it.reads q0.bytes)) in
     let fills_low = fills-low it.fills
         (λ a inside. matches.low a (entered-fills-loaded find (transfer_with report_row it) sound reach matches service found_threads a inside))
         (report-starts q0.registers q0.bytes it reading) in
