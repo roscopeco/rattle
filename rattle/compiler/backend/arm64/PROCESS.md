@@ -470,6 +470,13 @@ Next, in this order:
      Left for the transfer at `enters`: that the reading's ranges are in the program's memory, where threads' memory
      is the model's (from threads' soundness of the thread's request, or `IsFound`), and that the piece's `fixed` is
      its rows' (the layout's, with `MACOS_IMPORTS`, task 5).
+     Done, in `lemmas/RowPhases.antt`: (1) `request-phase` (leaf `RowAsked`), with `request-phase-steps` (enters,
+     gathers, sends); (2) `reply-phase` (leaf `RowReplied`), whose hypotheses still to discharge are that MIR's row
+     accepts the request (threads' soundness), that threads' memory holds bytes on the filled ranges, and
+     `ignores_broken_pipes` (the second invariant). Left: (3) the answer, `foreign-*-call-returns` from the answered
+     process with a `ServedDone` that resumes threads' thread (`Resumes`, from `Resume.antt`) and gives `Matches` at
+     LEAVE's eighth word: memory on the program's is `replied-ram`'s `filled_with`, which is the model's `filled_in`
+     (`filled-is`), apart from libSystem's frame and `errno`, which the answer's words and LEAVE leave as they were.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
