@@ -1,0 +1,80 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What threads' soundness gives where its thread has entered a piece's service from a matched state: that the process
+-- was set up, and that the transfer threads' kernel finds in its memory is the one that the model's memory names.
+
+from Arm64Process.Process use Process
+from Arm64.Execute use Bytes
+from Prim.Native.Nat use ℕ
+from Rattle.arm64_join.specs.Lemmas.Relation use Matches
+from Rattle.arm64_join.specs.Lemmas.Stage use Reach, enters-steps, steps-append
+from RattleThreads.Machine use Host as Executable, Label, Phase, Process as Middle, Task, with_task
+from RattleThreads.Runs use is_pinned
+from RattleThreads.Kernel use Service, Transfer, found_in, transfers
+from RattleThreads.Buffers use seen_by
+from RattleThreads.Runs use IsSound, ProcessSteps
+from Rattle.assembler.specs.Running use Abi, processor_of
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from std.List use List, ◌++◌, ◌∷◌, []
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Bool use Bool, true, ◌||◌, ◌&&◌
+from std.Bool use or-eq-true_iff
+from std.Logic use inl, inr
+use std.Option
+from Prim.Native.Nat use ◌+◌
+
+-- threads' first process, sound at every state it reaches before the end: `FollowsSource.is_sound`.
+abbrev pub Sound : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Type 0
+Sound {abi} host A =
+    (labels : List Label) (now : Middle (processor_of arm64_chip abi)) → ProcessSteps host A labels now
+    → now.ended ≡ none → (id : ℕ) → IsSound host now id
+
+-- The state right after threads' thread enters a piece's service.
+abbrev pub entering : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Process → Service
+    → Middle (processor_of arm64_chip abi)
+entering {abi} B p service = with_task B 0 (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered)
+
+pub entered-sound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} (service : Service)
+    → Sound host A → Reach host A B → Matches host p B → host.kernel.service_at p.registers ≡ some service
+    → IsSound host (entering B p service) 0
+entered-sound service sound reach matches at =
+    let (labels, steps) = reach in
+    sound _ _ (steps-append steps (enters-steps service matches at)) matches.running.0 0
+
+-- The transfer is the process's, so the process was set up (and so ignores SIGPIPE).
+pub entered-set-up : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer)
+    → Sound host A → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → B.is_set_up ≡ true
+entered-set-up find sound reach matches at =
+    (entered-sound (Service.finds_transfer find) sound reach matches at).is_set_up _ refl
+
+-- What threads' kernel finds in its memory is what it finds in the model's: by `IsFound`, it depends only on the bytes
+-- it sends, which threads pins while it holds them, so they are loaded or mapped, where the two memories agree.
+pub entered-found : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
+    → Sound host A → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find p.bytes ≡ some T
+    → find (seen_by B.memory 0) ≡ some T
+entered-found {abi} {host} {A} {B} {p} find T sound reach matches at model =
+    let service = Service.finds_transfer find in
+    let seen = seen_by B.memory 0 in
+    let it = Option.get_or (find seen)
+        (record { name = ""; arguments = []; sent = []; unshown = 0; filled = []; lent = none }) in
+    let sound_e = entered-sound service sound reach matches at in
+    let found = sound_e.is_found p.registers it find refl at in
+    let in_threads : find seen ≡ some it = found seen (λ a _. refl) in
+    let ram : seen ≡ B.memory.ram = rw matches.drained refl in
+    let in_model : find p.bytes ≡ some it = found p.bytes (λ a sent.
+        let pinned : is_pinned {processor = processor_of arm64_chip abi} (Task.in_kernel p.registers (transfers it) Phase.entered) a ≡ true =
+            rw sent refl in
+        let may = sound_e.pins a pinned in
+        sym (matches.bytes a may.is_mapped) ∙ sym (ap (λ f. f a) ram)) in
+    let same : it ≡ T = some-injective _ _ (sym in_model ∙ model) in
+    subst (λ x. find seen ≡ some x) same in_threads
