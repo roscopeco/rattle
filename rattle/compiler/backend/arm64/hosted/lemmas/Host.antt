@@ -26,7 +26,8 @@ from Rattle.assembler.specs.Encoding use words_of
 from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
 from Rattle.assembler.types use R11
 from Arm64Process.Process use
-    Own, OwnStep, Pages, ReturnsFrom, can_execute, can_read, can_write, in_system, page_bytes, with_activity
+    AreFree, Own, OwnStep, Pages, ReturnsFrom, can_execute, can_read, can_write, in_pages, in_system, map_pages, page_bytes,
+    pages_for, with_activity, zeroed
 from Rattle.arm64_hosted.specs.Lemmas.Answer use image-outside-frame, return-keeps, returning
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use stored-bytes, stored-outside
 from Arm64.Execute use stored, wrap
@@ -466,7 +467,7 @@ abbrev pub OwnReturns : (S : ℕ) → Process → Process → Type 0
 OwnReturns S q a =
     (expected : Bytes) × (x0 : ℕ) × (error : Option ℕ) × ReturnsFrom q expected x0 error a × Same q a
     -- What it writes, the thread could write, and it leaves the save's bytes.
-    × ((c : ℕ) → c < 2 ^ 64 → can_write q.pages c ≡ false → expected c ≡ q.bytes c)
+    × ((c : ℕ) → c < 2 ^ 64 → can_read q.pages c ≡ true → can_write q.pages c ≡ false → expected c ≡ q.bytes c)
     × ((c : ℕ) → S ≤ c → c < S + 128 → expected c ≡ q.bytes c)
 
 -- A return with memory as it was, and only registers and memory changed.
@@ -474,7 +475,7 @@ pub plain-returns : {S x0 : ℕ} {error : Option ℕ} {q a : Process} → Return
     → a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running }
     → OwnReturns S q a
 plain-returns {S} {x0} {error} {q} {a} returned same =
-    (q.bytes, x0, error, returned, same-of {q = q} {a = a} {v = q.ignores_broken_pipes} same, λ c _ _. refl, λ c _ _. refl)
+    (q.bytes, x0, error, returned, same-of {q = q} {a = a} {v = q.ignores_broken_pipes} same, λ c _ _ _. refl, λ c _ _. refl)
 
 -- After one of the runtime's own functions returns so, the process agrees.
 pub own-returns-agrees : {image : Image} {rights : RattleFunction.Processor.Rights} {S : ℕ} {q a : Process}
@@ -490,9 +491,9 @@ own-returns-agrees {image} {rights} {S} {q} {a} agrees room back =
       is_running = running_a;
       holds_bytes = bytes;
       code = λ c x holds.
-          let (unwritable, small, apart, _) = agrees.fixed c x holds in
+          let (unwritable, small, apart, readable) = agrees.fixed c x holds in
           ap (λ b. b % 256) (outside c (image-outside-frame c x agrees room holds)
-            ∙ stored-error-outside q.errno_at error expected c apart ∙ unwritten c small unwritable)
+            ∙ stored-error-outside q.errno_at error expected c apart ∙ unwritten c small readable unwritable)
           ∙ agrees.code c x holds;
       fetch = λ b inside.
           let (ex, s0, s1, unbound, small) = agrees.fetch b inside in
@@ -597,7 +598,7 @@ exit-step q = (_, OwnStep.exits)
 -- `signal(SIGPIPE, SIG_IGN)`: it returns, and the process ignores broken pipes from then on.
 pub handle-steps : {S : ℕ} {q a : Process} → OwnStep q Own.handle a → OwnReturns S q a ⊎ Never a
 handle-steps {S} {q} {a} (OwnStep.ignores old _ _ returned same) =
-    inl (q.bytes, old, none, returned, same-of {q = q} {a = a} {v = true} same, λ c _ _. refl, λ c _ _. refl)
+    inl (q.bytes, old, none, returned, same-of {q = q} {a = a} {v = true} same, λ c _ _ _. refl, λ c _ _. refl)
 handle-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 handle-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 handle-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
@@ -620,7 +621,7 @@ stack-limit-steps {S} {q} {a} fits apart (OwnStep.sizes_stack _ room returned sa
         → stored 8 (wrap (x1 + 8)) q.stack_limit.1 (stored 8 x1 q.stack_limit.0 q.bytes) c ≡ q.bytes c = λ c far.
         stored-outside 8 (wrap (x1 + 8)) _ _ c (omega (far, fits)) ∙ stored-outside 8 x1 _ _ c (omega far) in
     inl (_, 0, none, returned, same-of {q = q} {a = a} {v = q.ignores_broken_pipes} same,
-      (λ c small unwritable. cond-split (ltb c x1) (λ below. outside c (inl ((ltb-eq-true_iff _ _).0 below)))
+      (λ c small _ unwritable. cond-split (ltb c x1) (λ below. outside c (inl ((ltb-eq-true_iff _ _).0 below)))
         (λ above. cond-split (ltb c (x1 + 16)) (λ inside.
             let hits : wrap (x1 + (c - x1)) ≡ c = omega ((ltb-eq-false_iff _ _).0 above, small) in
             absurd (false≢true (sym unwritable ∙ ap (can_write q.pages) (sym hits)
@@ -642,3 +643,59 @@ stack-limit-step q bytes is_stack room =
         stored-bytes 8 (wrap (x1 + 8)) _ (stored 8 x1 q.stack_limit.0 q.bytes) a (λ b. stored-bytes 8 x1 _ q.bytes b bytes) in
     (record q { registers = returning q.registers 0; bytes = written; activity = Activity.running },
      OwnStep.sizes_stack is_stack room (return-keeps q.registers 0, refl, λ a _. refl, refl, all_bytes) refl)
+
+-- `mmap` of anonymous pages: fresh pages, zeroed, or a refusal with ENOMEM.
+pub fresh-kept : (pages : Pages) (first count : ℕ) → AreFree pages first count → KeepsPages pages (map_pages pages first count)
+fresh-kept pages first count free n mapped =
+    cond-split (in_pages first count n) (λ fresh. absurd (mapped (free n fresh))) (λ old. rw old refl)
+
+pub zeroed-kept : (pages : Pages) (bytes : Bytes) (first count c : ℕ) → AreFree pages first count
+    → (pages (c / page_bytes) ≡ none → ⊥)
+    → zeroed bytes (first * page_bytes) (count * page_bytes) c ≡ bytes c
+zeroed-kept pages bytes first count c free mapped =
+    cond-split (ltb c (first * page_bytes))
+      (λ below. rw below refl)
+      (λ above. cond-split (ltb c (first * page_bytes + count * page_bytes))
+        (λ inside.
+          let low : ltb (c / page_bytes) first ≡ false =
+              (ltb-eq-false_iff _ _).1 (omega ((ltb-eq-false_iff _ _).0 above)) in
+          let high : ltb (c / page_bytes) (first + count) ≡ true =
+              (ltb-eq-true_iff _ _).1 (omega ((ltb-eq-true_iff _ _).0 inside)) in
+          absurd (mapped (free _ (rw (low, high) refl))))
+        (λ past. rw (above, past) refl))
+
+pub map-steps : {S : ℕ} {q a : Process}
+    → ((c : ℕ) → S ≤ c → c < S + 128 → q.pages (c / page_bytes) ≡ none → ⊥)
+    → OwnStep q Own.map a → OwnReturns S q a ⊎ Never a
+map-steps {S} {q} {a} slots_mapped (OwnStep.maps first _ _ _ _ _ free _ _ returned same) =
+    inl (_, _, none, returned,
+      (ap (λ x. x.activity) same, ap (λ x. x.system) same, ap (λ x. x.bound) same, ap (λ x. x.errno_at) same,
+       ap (λ x. x.frame_room) same,
+       λ n mapped. ap (λ x. x.pages n) same ∙ fresh-kept q.pages first _ free n mapped),
+      (λ c _ readable _. zeroed-kept q.pages q.bytes first _ c free (mapped-read q.pages c readable)),
+      (λ c above below. zeroed-kept q.pages q.bytes first _ c free (slots_mapped c above below)))
+map-steps {S} {q} {a} _ (OwnStep.refuses_map _ _ _ _ returned same) =
+    inl (q.bytes, 2 ^ 64 - 1, some 12, returned,
+      (ap (λ x. x.activity) same, ap (λ x. x.system) same, ap (λ x. x.bound) same, ap (λ x. x.errno_at) same,
+       ap (λ x. x.frame_room) same, λ n _. ap (λ x. x.pages n) same),
+      λ c _ _ _. refl, λ c _ _. refl)
+map-steps _ (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+map-steps _ (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+map-steps _ (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub map-step : (q : Process) → ((a : ℕ) → q.bytes a < 256)
+    → Arm64.State.reg q.registers 2 ≡ 3 → Arm64.State.reg q.registers 3 ≡ 0x1002
+    → Arm64.State.reg q.registers 4 % 2 ^ 32 ≡ 2 ^ 32 - 1 → Arm64.State.reg q.registers 5 ≡ 0
+    → (after : Process) × OwnStep q Own.map after
+map-step q bytes protection flags descriptor offset =
+    let size = Arm64.State.reg q.registers 1 in
+    (record q {
+       registers = returning q.registers (2 ^ 64 - 1);
+       bytes = stored 4 q.errno_at 12 q.bytes;
+       activity = Activity.running;
+       mapped = q.mapped + pages_for size * page_bytes;
+       refused = q.refused ++ [ size ];
+     },
+     OwnStep.refuses_map protection flags descriptor offset
+       (return-keeps q.registers (2 ^ 64 - 1), omega, λ a _. refl, refl, λ a. stored-bytes 4 q.errno_at 12 q.bytes a bytes)
+       refl)
