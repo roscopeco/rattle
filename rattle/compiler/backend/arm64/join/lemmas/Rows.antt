@@ -7,7 +7,8 @@
 
 from Arm64Process.Calls use Reading, argument, read_all, read_one, reading_of, size_in
 from Arm64Process.Process use command_of, row_for, row_in, selects, starts_with
-from RattleMacos.SystemCalls use same_name
+from RattleMacos.SystemCalls use macos_calls, same_name
+from RattleDenotation.Platform use SystemCall
 from Prim.Native.String use String
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, max
 from Arm64.Execute use Bytes, wrap
@@ -25,7 +26,7 @@ from std.Bool use Bool, false, true, ◌&&◌, and-eq-true_iff
 from std.List use List, [], all, map, ◌++◌, ◌∷◌
 from Arm64Process.Calls use bytes_at, string_at, with_argument, with_filled, with_sent
 from RattleLinux.Translation use may_be_null
-from std.Bool use cond
+from std.Bool use cond, false≢true
 from native.List use length
 from std.Option use Option, none, some, some-injective, none-ne-some
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
@@ -294,3 +295,32 @@ sent-ranges ram b (r ∷ rs) (same, small, fits, rest) =
 pub request-same : (ram b : ℕ → ℕ) (r : Row) (it : Reading) → SendsItsReads b it → RangesFine ram b it.reads
     → request_for (transfer_with r it) (sent_from ram (transfer_with r it)) ≡ request_of r it
 request-same ram b r it sends fine = rw (sent-ranges ram b it.reads fine ∙ sym sends) refl
+
+-- ## Every row is one of MIR's calls
+
+abbrev pub is_named : Row → Bool
+is_named r = elim (macos_calls r.name) [ some _ ↦ true | none ↦ false ]
+
+pub rows-named : all rows is_named ≡ true
+unfolding all
+rows-named = refl
+
+pub row_in-named : (list : List Row) (symbol : String) (s : Registers) (b : Bytes) (r : Row)
+    → all list is_named ≡ true → row_in list symbol s b ≡ some r → is_named r ≡ true
+unfolding row_in all
+row_in-named [] symbol s b r named never = absurd (none-ne-some _ never)
+row_in-named (first ∷ rest) symbol s b r named picked =
+    let (here, others) = (and-eq-true_iff _ _).0 named in
+    cond-split (selects first symbol (argument first.fixed s b))
+      (λ yes. let same : first ≡ r = some-injective _ _ (rw yes at picked) in rw (sym same) here)
+      (λ no. row_in-named rest symbol s b r others (rw no at picked))
+
+-- So the call that the row names, which MIR's table has.
+pub call-of-row : (symbol : String) (s : Registers) (b : Bytes) (r : Row) → row_for symbol s b ≡ some r
+    → (call : SystemCall) × (macos_calls r.name ≡ some call)
+call-of-row symbol s b r picked =
+    let named = row_in-named rows symbol s b r rows-named picked in
+    elim (macos_calls r.name) as (λ o. elim o [ some _ ↦ true | none ↦ false ] ≡ true → (call : SystemCall) × (o ≡ some call)) [
+      | some call ↦ λ _. (call, refl)
+      | none ↦ λ never. absurd (false≢true never)
+    ] named
