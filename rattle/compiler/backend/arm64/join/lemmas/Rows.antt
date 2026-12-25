@@ -26,7 +26,7 @@ from std.Bool use Bool, false, true, ◌&&◌, and-eq-true_iff
 from std.List use List, [], all, map, ◌++◌, ◌∷◌
 from Arm64Process.Calls use bytes_at, string_at, with_argument, with_filled, with_sent
 from RattleLinux.Translation use may_be_null
-from std.Bool use cond, false≢true, ◌||◌
+from std.Bool use cond, false≢true, not, ◌||◌
 from native.List use length
 from std.Option use Option, none, some, some-injective, none-ne-some
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
@@ -363,3 +363,15 @@ row_in-bytes (r ∷ rest) symbol s b c agree =
         (λ named. selects-same r symbol (argument r.fixed s b) (argument r.fixed s c) (agree r named) (row-test r))
         (λ other. rw other refl) in
     rw (picks, row_in-bytes rest symbol s b c agree) refl
+
+-- ## Rows with the same name have the same fixed arguments
+
+abbrev pub same_fixed : Option ℕ → Option ℕ → Bool
+same_fixed none none = true
+same_fixed (some a) (some b) = eqb a b
+same_fixed none (some _) = false
+same_fixed (some _) none = false
+
+pub rows-fixed : all rows (λ r1. all rows (λ r2. not (same_name r1.symbol r2.symbol) || same_fixed r1.fixed r2.fixed)) ≡ true
+unfolding all
+rows-fixed = refl
