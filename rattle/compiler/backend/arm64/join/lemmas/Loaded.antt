@@ -4,7 +4,7 @@
 -- What dyld loads, as threads' host has it: the segments that may be read, slid, and the rights the model gives
 -- their pages (`Starts.places`).
 
-from Arm64Process.Loading use Places, PlacesAll, Segment, are_laid_out, rights_of
+from Arm64Process.Loading use Places, PlacesAll, Segment, are_laid_out, end_of, rights_of
 from Arm64Process.Process use Process, can_read, can_write, can_execute, page_bytes
 from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
@@ -39,6 +39,7 @@ segment-page {file} {slide} {p} it a places start size inside =
 -- What `are_laid_out` says of its first segment: in whole pages; and of the rest.
 pub laid-head : (after size : ℕ) (it : Segment) (rest : List Segment) → are_laid_out after size (it ∷ rest) ≡ true
     → (it.address % page_bytes ≡ 0) × (it.size % page_bytes ≡ 0) × (are_laid_out (it.address + it.size) size rest ≡ true)
+      × (after ≤ it.address) × (0 < it.size)
 unfolding are_laid_out
 laid-head after size it rest laid =
     let (c9, more) = (and-eq-true_iff _ _).0 laid in
@@ -46,11 +47,12 @@ laid-head after size it rest laid =
     let (c7, _) = (and-eq-true_iff _ _).0 c8 in
     let (c6, _) = (and-eq-true_iff _ _).0 c7 in
     let (c5, _) = (and-eq-true_iff _ _).0 c6 in
-    let (c4, _) = (and-eq-true_iff _ _).0 c5 in
-    let (c3, _) = (and-eq-true_iff _ _).0 c4 in
+    let (c4, nonempty) = (and-eq-true_iff _ _).0 c5 in
+    let (c3, ordered) = (and-eq-true_iff _ _).0 c4 in
     let (c2, _) = (and-eq-true_iff _ _).0 c3 in
     let (addr, sz) = (and-eq-true_iff _ _).0 c2 in
-    ((eqb-eq-true_iff _ _).0 addr, (eqb-eq-true_iff _ _).0 sz, more)
+    ((eqb-eq-true_iff _ _).0 addr, (eqb-eq-true_iff _ _).0 sz, more, (leb-eq-true_iff _ _).0 ordered,
+      (ltb-eq-true_iff _ _).0 nonempty)
 
 -- So what dyld loaded may be read.
 pub loaded-readable : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process} {binds : List Arm64Process.Loading.Bind} {base : ℕ}
@@ -60,7 +62,7 @@ pub loaded-readable : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Proc
 unfolding are_laid_out
 loaded-readable [] after size a _ _ _ never = absurd (false≢true never)
 loaded-readable {slide = slide} (it ∷ rest) after size a (PlacesAll.one_more places others) laid slid loaded =
-    let (addr, sz, more) = laid-head after size it rest laid in
+    let (addr, sz, more, _, _) = laid-head after size it rest laid in
     cond-split (in_segment slide it a && may_read it)
       (λ here.
         let (inside, readable) = (and-eq-true_iff _ _).0 here in
@@ -80,7 +82,7 @@ pub loaded-writable : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Proc
     → loaded_writable_by slide segments a ≡ true → can_write p.pages a ≡ true
 loaded-writable [] after size a _ _ _ never = absurd (false≢true never)
 loaded-writable {slide = slide} (it ∷ rest) after size a (PlacesAll.one_more places others) laid slid loaded =
-    let (addr, sz, more) = laid-head after size it rest laid in
+    let (addr, sz, more, _, _) = laid-head after size it rest laid in
     cond-split (in_segment slide it a && may_read it && (rights_of it).write)
       (λ here.
         let (front, writable) = (and-eq-true_iff _ _).0 here in
@@ -95,7 +97,7 @@ pub loaded-page : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process}
     → loaded_by slide segments a ≡ true → (it : Segment) × (p.pages (a / page_bytes) ≡ some (rights_of it))
 loaded-page [] after size a _ _ _ never = absurd (false≢true never)
 loaded-page {slide = slide} (it ∷ rest) after size a (PlacesAll.one_more places others) laid slid loaded =
-    let (addr, sz, more) = laid-head after size it rest laid in
+    let (addr, sz, more, _, _) = laid-head after size it rest laid in
     cond-split (in_segment slide it a && may_read it)
       (λ here. (it, segment-page it a places (omega (addr, slid)) sz ((and-eq-true_iff _ _).0 here).0))
       (λ not_here. loaded-page rest (it.address + it.size) size a others more slid (rw not_here at loaded))
@@ -123,3 +125,35 @@ writable-loaded slide (it ∷ rest) a loaded = cond-split (in_segment slide it a
     (λ not_here. cond-split (in_segment slide it a && may_read it)
       (λ yes. rw yes refl)
       (λ no. rw no (writable-loaded slide rest a (rw not_here at loaded))))
+
+-- The segments end after they start.
+pub end-above : (after size : ℕ) (it : Segment) (rest : List Segment) → are_laid_out after size (it ∷ rest) ≡ true
+    → after < end_of (it ∷ rest)
+unfolding end_of
+end-above after size it [] laid = let (_, _, _, ordered, nonempty) = laid-head after size it [] laid in omega (ordered, nonempty)
+end-above after size it (next ∷ rest) laid =
+    let (_, _, more, ordered, nonempty) = laid-head after size it (next ∷ rest) laid in
+    omega (ordered, nonempty, end-above (it.address + it.size) size next rest more)
+
+-- A loaded byte lies in the segments' extent.
+pub loaded-span : (slide size after : ℕ) (it : Segment) (rest : List Segment) (a : ℕ)
+    → are_laid_out after size (it ∷ rest) ≡ true → loaded_by slide (it ∷ rest) a ≡ true
+    → (it.address + slide ≤ a) × (a < end_of (it ∷ rest) + slide)
+unfolding end_of
+loaded-span slide size after it [] a laid loaded = cond-split (in_segment slide it a && may_read it)
+    (λ here.
+      let (lo, hi) = (and-eq-true_iff _ _).0 ((and-eq-true_iff _ _).0 here).0 in
+      let e : end_of (it ∷ []) ≡ it.address + it.size = refl in
+      ((leb-eq-true_iff _ _).0 lo, omega ((ltb-eq-true_iff _ _).0 hi, e)))
+    (λ not_here. absurd (false≢true (rw not_here at loaded)))
+loaded-span slide size after it (next ∷ rest) a laid loaded =
+    let (_, _, more, ordered, nonempty) = laid-head after size it (next ∷ rest) laid in
+    let above = end-above (it.address + it.size) size next rest more in
+    cond-split (in_segment slide it a && may_read it)
+      (λ here.
+        let (lo, hi) = (and-eq-true_iff _ _).0 ((and-eq-true_iff _ _).0 here).0 in
+        ((leb-eq-true_iff _ _).0 lo, omega ((ltb-eq-true_iff _ _).0 hi, above)))
+      (λ not_here.
+        let (lo, hi) = loaded-span slide size (it.address + it.size) next rest a more (rw not_here at loaded) in
+        let (_, _, _, ordered2, _) = laid-head (it.address + it.size) size next rest more in
+        (omega (lo, ordered2), hi))
