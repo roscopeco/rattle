@@ -519,3 +519,43 @@ row-replies {abi} {host} {B} {p} {q0} {t} {r} {it} call matches named calls acce
     reply-phase {host = host} (asking_in (entered_in B p.registers T) p.registers r it) p.registers sent q0 r it call
       refl matches.running.0 matches.drained named calls accepted (request-same (seen_by B.memory 0) q0.bytes r it sends fine)
       small (trace_t ∙ ap (λ x. x.trace) is_t) (pipes ∙ matches.pipes set_up)
+
+-- ## A row as a case of the simulation's step
+
+-- At a matched process where a row's routine starts and arrives at the call as `q0`, the process's step keeps the
+-- relation, but for the kill: the request's tree (`request-phase`), at each of its leaves the reply's (`row-replies`),
+-- and at each of those the answer's, which `answering` gives.
+pub row-run : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q q0 : Process} {r : Row} {it : Reading}
+    (find : (ℕ → ℕ) → Option Transfer) (symbol : String) (call : SystemCall)
+    → Reach host A B → Matches host p B
+    → ProcRuns (λ u. u ≡ q0) p
+    → q0.activity ≡ Activity.running → q0.bound q0.registers.pc ≡ some (Callee.system symbol)
+    → row_for symbol q0.registers q0.bytes ≡ some r → reading_of r q0.registers q0.bytes ≡ some it
+    → AllReadable q0.pages it.reads → AllWritable q0.pages it.fills
+    → Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room })
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by B.memory 0) ≡ some (transfer_with r it)
+    → SendsItsReads q0.bytes it → RangesFine (seen_by B.memory 0) q0.bytes it.reads
+    → B.trace ≡ q0.trace
+    → host.system_calls r.name ≡ some call → macos_calls r.name ≡ some call
+    → call.accepts (request_of r it).sent ≡ true
+    → ((a : ℕ) → in_ranges (map ranged it.fills) a ≡ true → B.memory.ram a < 256)
+    → B.is_set_up ≡ true → q0.ignores_broken_pipes ≡ p.ignores_broken_pipes
+    → ((t : Process)
+        → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
+        → (C : Middle (processor_of arm64_chip abi))
+          × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
+          × ProcRuns (Catches host C) t)
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+row-run {abi} {host} {A} {B} {p} {q} {q0} {r} {it} find symbol call reach matches arrive active bound row reading reads fills
+    room service found sends fine trace named calls accepted small set_up pipes answering step =
+    let request = request-phase {host = host} B p q0 find symbol r it arrive active bound row reading reads fills room
+        matches.ready matches.running.0 service found sends fine trace in
+    let later : (t : Process) → RowAsked host B p.registers r it q0 t → ProcRuns (λ u. ProcRuns (Done host A) u) t =
+        λ t leaf.
+          let (labels, steps, is_t, _) = leaf in
+          subst (λ x. ProcRuns (λ u. ProcRuns (Done host A) u) x) (sym is_t)
+            (row-later {s = p.registers} {r = r} {it = it} {q0 = q0} (reach-more reach steps)
+              (row-replies {q0 = q0} {t = t} {r = r} {it = it} call matches named calls accepted sends fine small set_up pipes leaf) answering) in
+    row-from {q0 = q0} {r = r} {it = it} matches request later step
