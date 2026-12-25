@@ -5,7 +5,14 @@
 -- matched, by a state that threads' machine reaches (`Done`), or inside a piece's tree, whose leaves are, after its
 -- visible steps, of the next phase. A row's piece has three phases, so three levels.
 
-from Arm64Process.Process use Process, Step
+from Arm64Process.Process use Activity, Process, Step, snapshot, status_of
+from RattleBehavior.Behavior use Status
+from RattleThreads.Runs use HasStatus, LooksLike
+from Rattle.arm64_join.specs.Lemmas.Pieces use has_ended
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from native.Bool use eqb
+from std.Bool use Bool, false, false≢true
+from std.Option use some
 from Arm64Process.Runs use Path, Reachable
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
@@ -18,7 +25,7 @@ from RattleThreads.Runs use ProcessSteps
 from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ◌≡◌
+from std.Path use refl, ◌≡◌
 
 -- threads' machine goes from one process to another.
 abbrev pub Reach : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
@@ -127,3 +134,61 @@ stage-path {start = start} from first (suc n) now (Path.further {q = q} path ste
           | inr at_now ↦ inr at_now
         ]
     ]
+
+-- ## What threads' machine shows of a matched process
+
+abbrev pub is_final : Status → Bool
+is_final Status.running = false
+is_final Status.deadlocked = false
+is_final Status.panicked = true
+is_final Status.overflowed = true
+is_final (Status.exited _) = true
+is_final Status.crashed = true
+
+pub ended-status : {abi : Abi arm64_chip}
+    (B : Middle (processor_of arm64_chip abi)) (s : Status) → is_final s ≡ true → B.ended ≡ some s
+    → HasStatus {processor = processor_of arm64_chip abi} B s
+ended-status B Status.running never _ = absurd (false≢true never)
+ended-status B Status.deadlocked never _ = absurd (false≢true never)
+ended-status B Status.panicked _ e = e
+ended-status B Status.overflowed _ e = e
+ended-status B (Status.exited c) _ e = e
+ended-status B Status.crashed _ e = e
+
+-- A defined ending that the world didn't cause is a final status.
+pub ended-final : (q : Process) → has_ended q.activity ≡ true → q.killed ≡ false → is_final (status_of q) ≡ true
+ended-final q ended killed = elim q.activity as (λ a. q.activity ≡ a → has_ended a ≡ true → is_final (status_of q) ≡ true) [
+  | Activity.running ↦ λ _ never. absurd (false≢true never)
+  | Activity.calling _ _ ↦ λ _ never. absurd (false≢true never)
+  | Activity.stuck ↦ λ _ never. absurd (false≢true never)
+  | Activity.undefined ↦ λ _ never. absurd (false≢true never)
+  | Activity.exited code ↦ λ is _. rw is refl
+  | Activity.signalled signal ↦ λ is _. rw (is, killed) (cond-split (eqb signal 4)
+      (λ ill. rw ill refl)
+      (λ not_ill. rw not_ill (cond-split (eqb signal 5) (λ trap. rw trap refl) (λ not_trap. rw not_trap refl))))
+] refl ended
+
+pub done-looks : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → Done host A q
+    → (B : Middle (processor_of arm64_chip abi)) × Reach host A B × LooksLike {processor = processor_of arm64_chip abi} B (snapshot q)
+done-looks q (B, reach, inl matches) = (B, reach, record {
+    status = rw matches.running.1 matches.running.0;
+    trace = matches.trace;
+    asked = matches.ledger.asked;
+    refused_maps = matches.ledger.refused_maps;
+    refused_threads = matches.ledger.refused_threads;
+  })
+done-looks q (B, reach, inr (inl (ended, killed, at_end, trace, ledger))) = (B, reach, record {
+    status = ended-status B (status_of q) (ended-final q ended killed) at_end;
+    trace = trace;
+    asked = ledger.asked;
+    refused_maps = ledger.refused_maps;
+    refused_threads = ledger.refused_threads;
+  })
+done-looks q (B, reach, inr (inr (stuck, running, all_stuck, trace, ledger))) = (B, reach, record {
+    status = rw stuck (running, all_stuck);
+    trace = trace;
+    asked = ledger.asked;
+    refused_maps = ledger.refused_maps;
+    refused_threads = ledger.refused_threads;
+  })
