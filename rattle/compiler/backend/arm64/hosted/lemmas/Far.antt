@@ -16,7 +16,9 @@ from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, word_at
 from Rattle.assembler.specs.Encoding use words_of
 from Rattle.assembler.specs.Follows use Allows, HasImage, ReadsImage, Runs
 from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
-from Rattle.assembler.specs.Loaded use displace, sign_extend
+from Rattle.assembler.specs.Loaded use displace, rotate_right, sign_extend
+from Rattle.arm64_theory.specs.Lemmas.Decoding use is_movz, is_rorv
+from Rattle.arm64_theory.specs.Lemmas.More use displaces, rotates
 from RattleFunction.Processor use Cpu, Image, plain
 from RattleLanguage.Bytes use range
 from std.Option use some
@@ -77,3 +79,37 @@ pub jumped-keeps : (now : Cpu Registers)
     → ((jumped now).registers.sp ≡ now.registers.sp) × ((jumped now).bytes ≡ now.bytes)
       × ((jumped now).registers.q ≡ now.registers.q)
 jumped-keeps now = (refl, refl, refl)
+
+-- ## `Rorx r count`: `movz x17, #count`, `rorv r, r, x17`, here of R11
+
+abbrev pub rotated : ℕ → Cpu Registers → Cpu Registers
+rotated count now =
+    left (Instr.shift_by Arm64.Decode.ShiftBy.rorv 11 11 17) (left (Instr.movz 17 (count % 2 ^ 16) 0) now)
+
+pub rotate-exact : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0}
+    (count pc : ℕ) (now : Cpu Registers) → count < 64
+    → HasWords image pc (words_of (Instruction.Rorx Rattle.assembler.types.R11 count))
+    → now.registers.pc ≡ pc → pc % 4 ≡ 0 → pc + 8 < 2 ^ 47
+    → Then (rotated count now)
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+rotate-exact {image} {readable} {writable} {Then} count pc now small words at aligned low done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.movz 17 (count % 2 ^ 16) 0)
+      (word_at at w0.0) (omega (at, aligned)) (is_movz 17 count (omega only)) refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.movz 17 (count % 2 ^ 16) 0) now)
+        (Instr.shift_by Arm64.Decode.ShiftBy.rorv 11 11 17) (word_at (omega (at, low)) w1.0) (omega (at, aligned, low))
+        (is_rorv 11 11 17 (omega only)) refl tt (Runs.arrives done))
+
+pub rotated-x11 : (count : ℕ) (now : Cpu Registers) → count < 64
+    → (rotated count now).registers.x 11 % 2 ^ 64 ≡ rotate_right (now.registers.x 11 % 2 ^ 64) count
+rotated-x11 count now small =
+    let amount : count % 2 ^ 16 * 2 ^ (16 * 0) % 2 ^ 64 % 64 ≡ count % 64 = omega only small in
+    rw amount (rotates (now.registers.x 11 % 2 ^ 64) count (omega only))
+
+pub rotated-keeps : (count : ℕ) (now : Cpu Registers)
+    → ((rotated count now).registers.sp ≡ now.registers.sp) × ((rotated count now).bytes ≡ now.bytes)
+      × ((rotated count now).registers.q ≡ now.registers.q)
+      × ((rotated count now).registers.pc ≡ wrap (wrap (now.registers.pc + 4) + 4))
+rotated-keeps count now = (refl, refl, refl, refl)
