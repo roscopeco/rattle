@@ -285,6 +285,25 @@ what the chip's rights reach; as those rights are fixed for a run, this waits on
 follow the heap. Then each row's reading from the argument registers; and, for the join, `Agrees` at the start from
 `Starts` and that the table's slots keep dyld's binds.
 
+## The join's shape (3e), as planned
+
+`../refinement/threads` proves a program from its functions on an abstract machine whose system is a `Kernel`
+(`threads/src/Kernel.antt`): `service_at` names the service that the next instruction asks for, and `Resumes before
+result after` what it leaves. On Linux the service is a `syscall` instruction, and `../refinement/x86` and `linux` show
+the abstract machine's runs are the model's. On macOS the plan is the same with these as the pieces:
+
+- `service_at`: PC at the start of a `macos::call` block (`CallsHost`), or of a routine (`ForeignCode`), with the
+  service the block's host or row names.
+- `Resumes`: the chip standing for `returned`, which is `resume`'s shape; `call-runs`, `narrow-own-call` and its kin,
+  and `routine-runs` and its instances prove the block's words reach it, as the process's steps.
+- A transfer is a routine's row: MIR's `requested` and `replied` are the row's `Exchange` (`RowDid`).
+- An instruction outside these blocks: the bridge (`lemmas/Steps.antt`), over the chip's rights.
+- `Agrees` at the start (`start-agrees`) with an image that holds the table's bound slots (`slot-holds`), and kept by
+  every step above, so it holds along the whole run.
+
+So what is left is an arm64 macOS counterpart of `refinement/x86` and `linux`: that the abstract machine, with this
+`Kernel`, follows the process model, by the lemmas above at each step.
+
 Then the join (3e) puts `mac-image`, `elf-entry` and these together into `IsCompiledFrom` for macOS.
 
 ## Threads
