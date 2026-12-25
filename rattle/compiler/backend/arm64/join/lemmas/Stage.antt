@@ -281,3 +281,22 @@ pub block-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_c
     → Step p q → (q.killed ≡ true) ⊎ Stage host A q
 block-from service reach matches at tree step =
     piece-from reach (enters-steps service matches at) tree matches.running.1 matches.alive step
+
+-- ## A step from a matched process at a row's start
+
+-- A piece of three phases: a tree of trees of trees, the last ending matched. Its first step goes down it, where
+-- its root isn't a leaf of the first.
+pub phased-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {p q : Process} (Leaf1 : Process → Type 0)
+    → ProcRuns Leaf1 p
+    → ((t : Process) → Leaf1 t → ProcRuns (λ u. ProcRuns (Done host A) u) t)
+    → (Leaf1 p → ⊥) → p.killed ≡ false
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+phased-from {abi} {host} {A} {p} {q} Leaf1 tree next not_root alive step =
+    let lift : (t : Process) → Leaf1 t → Level2 host A t = λ t leaf.
+        inr (weaken-runs (λ u answer. inr answer) (next t leaf)) in
+    elim (tree-step tree step) [
+      | inl at_root ↦ absurd (not_root at_root)
+      | inr (inl dead) ↦ absurd (false≢true (sym alive ∙ dead))
+      | inr (inr later) ↦ inr (inr (weaken-runs lift later))
+    ]
