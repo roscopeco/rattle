@@ -10,7 +10,23 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<�
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_save, before_table, save-outside
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use HostLayout, ReadsErrorLayout, table-of
-from Rattle.arm64_hosted.specs.Lemmas.Host use KeepsPages, kept-write, mapped-write
+from Rattle.arm64_hosted.specs.Lemmas.Host use
+    KeepsPages, NarrowSays, Never, OwnReturns, Same, arrival, call-runs, kept-write, mapped-write, narrow-answer, own-callee,
+    yield-step, yield-steps
+from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use are-words, host-layout, reads-error-layout, words-words
+from Rattle.arm64_hosted.specs.Lemmas.Calling use after_slot_call, request-sp, request-x30, restore_words, returned, save-sp
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
+from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords
+from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.assembler.specs.Follows use Allows, core_of
+from Rattle.runtime.specs.Macos use CallsHost, ReadsErrorIfFailed
+from Rattle.runtime.types use Yield
+from Arm64Process.Process use Callee, Own, OwnStep
+from Arm64Process.Calls use in_frame
+from Arm64.Execute use Access
+from std.List use [], ◌∷◌
+from Arm64.Decode use decode
 from Arm64Process.Process use Pages, Writable
 from Arm64Process.Calls use Range
 from Rattle.arm64_hosted.specs.Lemmas.Answer use agrees-has-image
@@ -94,3 +110,118 @@ slot-holds {image} {rights} {p} {address} {word} agrees holds small =
     let b : (i : ℕ) → i < 8 → p.bytes (address + i) ≡ word / 256 ^ i % 256 = λ i small_i. has (address + i) _ (holds i small_i) in
     load8 address p.bytes
     ∙ rw (b0, b 1 omega, b 2 omega, b 3 omega, b 4 omega, b 5 omega, b 6 omega, b 7 omega) (omega small)
+
+-- An image byte isn't in the save's 128 bytes, which the thread may write.
+pub image-apart-save : {image : Image} {readable writable : ℕ → Bool} {p : Process} (a x : ℕ)
+    → Agrees image (plain readable writable) p → image.bytes a ≡ some x
+    → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ c → c < p.registers.sp % 2 ^ 64 → writable c ≡ true)
+    → (a < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
+image-apart-save {image} {readable} {writable} {p} a x agrees holds room =
+    let sp = p.registers.sp % 2 ^ 64 in
+    cond-split (ltb a (sp - 128))
+      (λ below. inl ((ltb-eq-true_iff _ _).0 below))
+      (λ above. cond-split (ltb a sp)
+        (λ inside. absurd (none-ne-some x (sym ((agrees.writes a
+            (room a ((ltb-eq-false_iff _ _).0 above) ((ltb-eq-true_iff _ _).0 inside))).3) ∙ holds)))
+        (λ past. inr ((ltb-eq-false_iff _ _).0 past)))
+
+-- A slot of the image's is wholly apart from the save's 128 bytes.
+pub slot-apart-save : {image : Image} {readable writable : ℕ → Bool} {p : Process} (a word : ℕ)
+    → Agrees image (plain readable writable) p → ImageHolds image a word
+    → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ c → c < p.registers.sp % 2 ^ 64 → writable c ≡ true)
+    → (a + 8 ≤ p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
+slot-apart-save {image} {readable} {writable} {p} a word agrees holds room =
+    let sp = p.registers.sp % 2 ^ 64 in
+    let byte : (i : ℕ) → i < 8 → (a + i < sp - 128) ⊎ (sp ≤ a + i) =
+        λ i small. image-apart-save (a + i) _ agrees (holds i small) room in
+    elim (byte 7 omega) [
+      | inl below ↦ inl (omega below)
+      | inr above ↦ cond-split (ltb a sp)
+          (λ inside. cond-split (ltb a (sp - 128))
+            (λ lower.
+              let k = sp - 128 - a in
+              elim (byte k (omega ((ltb-eq-true_iff _ _).0 lower, above))) [
+                | inl x ↦ absurd (omega (x, (ltb-eq-true_iff _ _).0 lower))
+                | inr x ↦ absurd (omega (x, (ltb-eq-true_iff _ _).0 lower, (ltb-eq-true_iff _ _).0 inside))
+              ])
+            (λ higher. elim (byte 0 omega) [
+                | inl x ↦ absurd (omega (x, (ltb-eq-false_iff _ _).0 higher))
+                | inr x ↦ absurd (omega (x, (ltb-eq-true_iff _ _).0 inside))
+              ]))
+          (λ past. inr ((ltb-eq-false_iff _ _).0 past))
+    ]
+
+-- ## A whole host call, from its code: `Yield`, `sched_yield`, whose answer is `Narrow`'s
+
+pub yield-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (at : Placement) (start to function efun : ℕ) (p : Process)
+    → HasCode image at.image → CallsHost Host.Yield at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 224 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    -- The table's slots for `sched_yield` and `__error`, in the image, and what they are bound to.
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 7) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.yield)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 7) % 2 ^ 64) 8)))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    -- Room for the callee's frame below the save, and `errno` outside it.
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → p.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
+    → ((f : Process) → Agrees image (plain readable writable) f
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 224) (view f)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ProcRuns P f)
+    → ProcRuns P p
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+yield-call {image} {readable} {writable} {P} {core} at start to function efun p code fragment agrees reads stands aligned low
+    deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out done =
+  let R = plain readable writable in
+  let T = at.image.address (Symbol.Marker LocalsEnd) in
+  let S = p.registers.sp % 2 ^ 64 - 128 in
+  let lay = host-layout {host = Yield} code (omega only) fragment in
+  let answers = lay.answers in
+  let (w_sx, e_sx) = words-words {at = at} code (are-words [ 0x9340_7C00 ] refl) answers.first in
+  let lay_e = reads-error-layout code (subst (λ x. ReadsErrorIfFailed at x lay.answer_end) e_sx answers.rest) in
+  let len_is : lay.answer_end ≡ start + 112 + 48 = lay_e.ends ∙ omega e_sx in
+  let (loading, loads) = host-table p code lay agrees stands (omega low) deep high room reads in
+  let q0 = arrival loading 7 p in
+  let sp_q0 : q0.registers.sp % 2 ^ 64 ≡ S = ap (λ v. v % 2 ^ 64) (request-sp loading 7 (view p) loads) ∙ save-sp (view p) deep in
+  let frame_q : Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room }) =
+      subst (λ v. Writable p.pages (record { start = v - p.frame_room; size = p.frame_room })) (sym sp_q0) frame in
+  let calls = λ (agrees_q : Agrees image R q0) (bound_q : q0.bound q0.registers.pc ≡ some (Callee.own Own.yield)).
+    own-callee Never Own.yield (start + 112) S q0 agrees_q bound_q frame_q (λ is. omega (own-apart is))
+      (yield-step q0 agrees_q.holds_bytes) (λ a step. yield-steps step)
+      (request-x30 loading 7 start (view p) loads (omega low)) sp_q0 (λ c above below. room c above (omega (deep, below))) in
+  let answering = λ (a : Process) (agrees_a : Agrees image R a) (pc_a : a.registers.pc ≡ start + 112)
+      (sp_a : a.registers.sp % 2 ^ 64 ≡ S) (same_a : Same q0 a)
+      (did : OwnStep q0 Own.yield a × OwnReturns S q0 a).
+    let (_, _, bound_a, errno_a, room_a, keep_a) = same_a in
+    weaken-runs (λ b finished.
+        let (agrees_b, pc_b, sp_b, bytes_b, trace_b, says) = finished in
+        (agrees_b, pc_b, sp_b, (λ c above below. bytes_b c above (omega (deep, below))), trace_b, says))
+      (narrow-answer {readable = readable} {writable = writable} T start S efun a agrees_a w_sx
+        (subst (λ x. HasWords image x [ 0xB100_041F, 0x5400_0141 ]) (omega only) lay_e.test)
+        (λ c pc has.
+          let (l, lt) = error-tables code lay_e reads c (omega pc) has in
+          (l, subst (λ x. LoadsTable image R T x c (l c)) (omega only) lt))
+        (subst (λ x. HasWords image x [ 0xF940_0170 + 0 * 1024, 0xD63F_0200 ]) (omega only) lay_e.slot_words)
+        (subst (λ x. HasWords image x [ 0xB980_0000, 0xCB00_03E0 ]) (omega only) lay_e.read)
+        pc_a aligned (omega low) sp_a reads allowed0 (slot-holds agrees_a holds0 small0) small0
+        (ap (λ f. f efun) bound_a ∙ bound0)
+        (subst (λ q. Writable a.pages (record { start = S - q; size = q })) (sym room_a) (writable-kept keep_a frame))
+        (omega (errno_a, errno_small))
+        (λ i small_i. subst (λ e. in_frame S a.frame_room (e + i) ≡ false) (sym errno_a)
+          (subst (λ r. in_frame S r (p.errno_at + i) ≡ false) (sym room_a) (errno_out i small_i)))) in
+  call-runs (λ a. OwnStep q0 Own.yield a × OwnReturns S q0 a) Never NarrowSays (Callee.own Own.yield) loading 48 T 7 start
+    function p agrees refl lay.saves lay.moves lay.slot_words
+    (subst (λ x. HasWords image x restore_words) len_is lay.restore) stands aligned (omega only) (omega low) deep high
+    room back loads allowed7 (slot-holds agrees holds7 small7) small7
+    (slot-apart-save _ _ agrees holds7 room) bound7 calls (λ a never. absurd never) answering
+    (λ a b f did says trace agrees_f kept_f is_f st_f sp_f.
+      done f agrees_f (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f))
+        (omega only) st_f) sp_f)
