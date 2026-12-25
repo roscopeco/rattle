@@ -9,9 +9,8 @@ from Arm64.Decode use Instr, Sum, decode
 from Arm64.Execute use Access, access_of, execute, keep_rest, load, signed, total, wrap
 from Arm64.State use Registers, reg
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_hosted.specs.Lemmas.Calling use after_load_address, chip-then, left, load-address-exact, load-address-stands, runs-word, split
+from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_load_address, chip-then, left, load-address-exact, load-address-stands, runs-word, split
 from Rattle.arm64_hosted.specs.Lemmas.Answer use stands-self
-from Rattle.arm64_hosted.specs.Lemmas.Routine use LoadsTable
 from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
 from Rattle.assembler.specs.Follows use core_of
 from Rattle.assembler.specs.Machine use set_register

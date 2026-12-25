@@ -986,3 +986,12 @@ restored-stands {core} {start} now back stands deep high lower kept end finish s
       flags = λ c known. absurd (false≢true known);
       bytes = refl;
     }
+
+-- The table's address in R11: a run from the state before it to `loaded`, at `land`, with SP and memory as they were.
+-- `LoadAddress` near (`near-table`), or through a stub when the linker puts the table out of its reach.
+pub record LoadsTable (image : Image) (rights : Rights) (table land : ℕ)
+    (before loaded : Cpu Registers) : Type 0 where
+  pub runs : Runs arm64_chip image rights (λ c. c ≡ loaded) before
+  pub stands : Stands no_hole (set_register R11 table (core_of arm64_chip before)) land loaded
+  pub sp : loaded.registers.sp ≡ before.registers.sp
+  pub bytes : loaded.bytes ≡ before.bytes

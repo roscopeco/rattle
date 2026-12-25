@@ -11,7 +11,7 @@ from Arm64.Richer use Place, Richer, Transfer
 from Arm64.State use Registers, base, reg
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Calling use
-    IsSlotLoad, after_load_address, after_slot_call, chip-then, left, load-address-exact, load-address-stands, runs-word,
+    IsSlotLoad, LoadsTable, after_load_address, after_slot_call, chip-then, left, load-address-exact, load-address-stands, runs-word,
     slot-call-pc, slot-call-runs, split, split_words, store-same, store-other
 from Rattle.arm64_hosted.specs.Lemmas.Answer use stands-self
 from Rattle.arm64_hosted.specs.Lemmas.Host use Returns, Same
@@ -50,14 +50,7 @@ from std.Path use ap, refl, ◌∙◌, ◌≡◌
 abbrev pub arrival_at : (slot : ℕ) (loaded : Cpu Registers) (p : Process) → Process
 arrival_at slot loaded p = running_with p (after_slot_call slot loaded).registers (after_slot_call slot loaded).bytes
 
--- The table's address in R11: a run from the state before it to `loaded`, at `land`, with SP and memory as they were.
--- `LoadAddress` near (`near-table`), or through a stub when the linker puts the table out of its reach.
-pub record LoadsTable (image : Image) (rights : RattleFunction.Processor.Rights) (table land : ℕ)
-    (before loaded : Cpu Registers) : Type 0 where
-  pub runs : Runs arm64_chip image rights (λ c. c ≡ loaded) before
-  pub stands : Stands no_hole (set_register R11 table (core_of arm64_chip before)) land loaded
-  pub sp : loaded.registers.sp ≡ before.registers.sp
-  pub bytes : loaded.bytes ≡ before.bytes
+
 
 -- ## `ENTER`'s stores
 

@@ -7,7 +7,8 @@
 from Arm64.Execute use wrap
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Far use far-table, far_loaded
-from Rattle.arm64_hosted.specs.Lemmas.Routine use LoadsTable, near-table
+from Rattle.arm64_hosted.specs.Lemmas.Routine use near-table
+from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable
 from Rattle.arm64_hosted.specs.Lemmas.Calling use after_load_address
 from Rattle.arm64_theory.specs.Lemmas.Follows use are_words
 from Rattle.arm64_theory.specs.Lemmas.Steps use AreWords, HasWords, has_words
