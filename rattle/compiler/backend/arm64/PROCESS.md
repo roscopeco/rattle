@@ -455,7 +455,7 @@ Next, in this order:
      routine's start, `routine-arrives` to the arrival, then the model's `calls` (hosted's `asks-cases`), whose leaf is
      `asked` with threads after `enters`, `gathers` and `sends` (`request-steps`). (2) From `asked`, the model's
      `replies` (`answers-cases`, `row-replied`), whose leaf is the answered process with threads after `reply-steps`;
-     a kill; a broken pipe, which ends as threads' does. (3) From there, `foreign-*-call-returns`, whose leaf is LEAVE's
+     a kill; a broken pipe is excluded, as threads' `IsSound.is_set_up` at the entered state says the process ignores SIGPIPE by any transfer (carried back to the arrival by the second invariant), and the model's `breaks_pipe` checks no row name. (3) From there, `foreign-*-call-returns`, whose leaf is LEAVE's
      eighth word with threads after `resumes` (`Resume.antt`), in `Matches`.
      At `enters`, threads' kernel resolves the row's transfer from its own memory (`found_in`, through `arrival_of`),
      so the transfer is the model's where the two memories agree on what the reading reads: the bytes it sends (a
@@ -485,6 +485,14 @@ Next, in this order:
      with `errno-answer-of` and `errno-answer-same` over `Answers.memory` (`gives`), `row-keeps` with `Stands`'
      registers (`keeps_others`), `sp_f`; memory: `post`, `Answers.memory`, `with-errno-outside`, `filled-is`, and
      `filled_with` pointwise in its old memory, back to `pre` and `Matches.bytes`; then `resumed-matches`.
+     From the review of 66e4c3371..d45e355ee, for the composition: `reply-phase`'s acceptance comes from threads'
+     soundness (`Proofs/Steps/Calling.antt`'s `was_accepted`, exported at `asking sent` for the actual `request_for`,
+     then rewritten by `request-same`), not from the world. The transfer at `enters` is best taken from threads'
+     side: `enters` first, then `FollowsSource.is_sound` at that reachable state, whose `pins` put the sent ranges
+     in loaded or mapped memory, where `Matches.bytes` gives agreement, and `IsFound` instantiated with the model's
+     memory before ENTER identifies the transfer with `transfer_with r it`. Two obligations stay explicit there: the
+     saves and the variadic stores miss the program's memory, and the ranges don't wrap (threads' `in_range` adds
+     without wrapping; the model's reads wrap), from a bound on loaded and mapped addresses.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
