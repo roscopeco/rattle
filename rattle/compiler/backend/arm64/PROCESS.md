@@ -211,7 +211,10 @@ Done of it, in `hosted/` (the crate `arm64_hosted`):
 - Found on the way: `call_slot` found the table with `adrp`, whose page is known only at link time, so its decoding
   would have been a proof of its own. It now uses the machine's `LoadAddress` into R11, which a call may change.
 - **Assumed**, in the model: memory holds bytes where it comes from outside, at the start and after a call
-  (`Starts.holds_bytes`, `ReturnsFrom`, `Answers.are_bytes`).
+  (`Starts.holds_bytes`, `ReturnsFrom`, `Answers.are_bytes`); and the world's reply is one a machine gives, a result
+  that fits in 64 bits and received lists of bytes that fit the buffers (`Answers.result_fits`,
+  `Answers.received_fit`), as threads' `replies` asks and MIR's events can hold. `fills` already assumed each list's
+  length.
 - The slot's word decodes by `refl` where the slot is a number, as at each call site; over a variable slot `grind_qf`
   runs out of steps, so the lemmas take it as `IsSlotLoad`.
 

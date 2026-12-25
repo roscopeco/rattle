@@ -1,0 +1,40 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A row's reply in threads' machine: what its `replies` asks, from the model's `replies` step.
+
+from Arm64Process.Calls use Range as ModelRange, received_fit
+from Arm64Process.Process use MayReply
+from Prim.Native.Nat use ℕ
+from Rattle.arm64_join.specs.Kernel use ranged
+from RattleDenotation.Platform use Event, Exchange, SystemCall
+from RattleMacos.Calls use Row
+from RattleMacos.SystemCalls use macos_calls
+from RattleThreads.Kernel use fits_buffers
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], all, map, ◌∷◌
+from RattleLanguage.Options use all as all_of
+from native.Bool use leb, ltb
+from native.List use length
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌
+
+pub all-bytes-same : (got : List ℕ) → all got (λ n. ltb n 256) ≡ all_of (λ n. ltb n 256) got
+unfolding all all_of
+all-bytes-same [] = refl
+all-bytes-same (n ∷ rest) = ap (λ tail. ltb n 256 && tail) (all-bytes-same rest)
+
+-- The model's bound on what the world sends is threads'.
+pub received-fit : (ranges : List ModelRange) (received : List (List ℕ))
+    → received_fit ranges received ≡ fits_buffers (map ranged ranges) received
+unfolding received_fit fits_buffers
+received-fit ranges [] = refl
+received-fit [] (_ ∷ _) = refl
+received-fit (r ∷ rs) (got ∷ rest) =
+    rw (all-bytes-same got, received-fit rs rest) refl
+
+-- Where MIR's row accepts what was sent, the reply is one that it allows.
+pub may-reply-allows : (r : Row) (trace : List Event) (reply : Exchange) (call : SystemCall)
+    → macos_calls r.name ≡ some call → call.accepts reply.request.sent ≡ true → MayReply r trace reply
+    → call.allows trace reply ≡ true
+may-reply-allows r trace reply call named accepted may = rw (named, accepted) at may
