@@ -7,7 +7,7 @@
 from Arm64.Decode use Instr
 from Arm64.Execute use Access, access_of
 from Arm64.State use Registers
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Arm64Process.Process use
     SIGKILL, Callee, Step, machine_of, overflow_word, panic_word, may_reach, reads_errno, running_with,
     Activity, CanFetch, Process, Readable, Writable, can_execute, can_read, can_write, in_system, may_access, page_bytes,
@@ -26,6 +26,9 @@ from Rattle.assembler.specs.Running use Abi, processor_of
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from RattleThreads.Machine use Host as Executable, Process as Middle, Task, code_bytes
 from RattleLanguage.Options use is_some
+from Rattle.assembler.specs.Instructions use Register
+from Rattle.assembler.specs.Encoding use number
+from Rattle.assembler.types use R10, R11, R12, R13, R14, R15, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Rsi, Rsp
 from Rattle.arm64_join.specs.Lemmas.Frame use in-reads, reads_at, writes_at
 from Rattle.arm64_theory.specs.Chip use wanted
 from Rattle.assembler.specs.Follows use AllPass, Allows
@@ -255,7 +258,7 @@ only-runs {abi} {host} {p} {q} {A} {rights} {stable} {i} matches next within rea
     by_step (Step.runs j _ _ _ means_j _ _) means _ =
         let same : j ≡ i = some-injective _ _ (sym means_j ∙ means) in
         inl (rw same refl)
-    by_step (Step.panics _ _ _ zero) means _ = absurd (none-ne-some _ (sym panic-unknown ∙ sym (ap decode zero) ∙ means))
+    by_step (Step.panics _ _ _ is_zero) means _ = absurd (none-ne-some _ (sym panic-unknown ∙ sym (ap decode is_zero) ∙ means))
     by_step (Step.overflows _ _ _ trap) means _ = absurd (none-ne-some _ (sym overflow-unknown ∙ sym (ap decode trap) ∙ means))
     by_step (Step.strays _ _ strays) means _ = absurd (elim strays [
       | inl fetching ↦ false≢true (sym (fetches matches next).3 ∙ fetching)
@@ -283,3 +286,43 @@ only-runs {abi} {host} {p} {q} {A} {rights} {stable} {i} matches next within rea
     by_step (Step.reports_badly _ is _) _ _ = absurd (none-ne-some _ (sym (fetches matches next).2 ∙ is))
     by_step (Step.calls_unknown which _ is _ _) _ _ = absurd (none-ne-some _ (sym (fetches matches next).2 ∙ is))
     by_step (Step.is_killed _) _ _ = inr refl
+
+-- ## x86's registers by their numbers
+
+abbrev pub register_of : ℕ → Register
+register_of zero = Rax
+register_of (suc zero) = Rcx
+register_of (suc (suc zero)) = Rdx
+register_of (suc (suc (suc zero))) = Rbx
+register_of (suc (suc (suc (suc zero)))) = Rsp
+register_of (suc (suc (suc (suc (suc zero))))) = Rbp
+register_of (suc (suc (suc (suc (suc (suc zero)))))) = Rsi
+register_of (suc (suc (suc (suc (suc (suc (suc zero))))))) = Rdi
+register_of (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) = R8
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) = R9
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) = R10
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) = R11
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) = R12
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) = R13
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) = R14
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) = R15
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))))))))) = Rax
+
+pub number-of : (n : ℕ) → n < 16 → number (register_of n) ≡ n
+number-of zero _ = refl
+number-of (suc zero) _ = refl
+number-of (suc (suc zero)) _ = refl
+number-of (suc (suc (suc zero))) _ = refl
+number-of (suc (suc (suc (suc zero)))) _ = refl
+number-of (suc (suc (suc (suc (suc zero))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc zero)))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))))))))) small = absurd (omega small)
