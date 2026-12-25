@@ -19,7 +19,7 @@ from Rattle.arm64_join.specs.Kernel use arrival_of
 from Rattle.arm64_hosted.specs.Lemmas.Routine use after_two, after_three
 from RattleFunction.Processor use Cpu
 from RattleMacos.Calls use Row
-from Rattle.arm64_join.specs.Lemmas.Rows use ArgsAgree, kinds_end, read_all-same, row_end
+from Rattle.arm64_join.specs.Lemmas.Rows use ArgsBelow, kinds_end, read_all-same, row-kinds, row-kinds-end, row_end
 from Prim.Native.Nat use ◌≤◌
 from native.List use length
 from std.Bool use cond, true, ◌&&◌
@@ -200,14 +200,13 @@ read_all-agrees index (kind ∷ kinds) f b c it last done all = elim (read_one k
 
 -- ## The whole reading
 
--- Where the memories agree on the argument words, and on what the reading reads, it is the same.
+-- Where the memories agree on the argument words that the row reads, and on what the reading reads, it is the same.
 pub reading-agrees : (r : Row) (s : Registers) (b c : Bytes) (it : Reading)
-    → ArgsAgree (argument r.fixed s b) (argument r.fixed s c) → leb (row_end r) 8 ≡ true
+    → ArgsBelow (row_end r) (argument r.fixed s b) (argument r.fixed s c)
     → reading_of r s b ≡ some it → AgreesOn it.reads b c → reading_of r s c ≡ some it
-reading-agrees r s b c it args low read all =
-    let bound : row_end r ≤ 8 = (leb-eq-true_iff _ _).0 low in
+reading-agrees r s b c it args read all =
     let moved : read_all 0 r.kinds (argument r.fixed s c) b nothing_read ≡ some it =
-        sym (read_all-same 0 r.kinds (argument r.fixed s b) (argument r.fixed s c) b nothing_read args (omega bound) (omega bound))
+        sym (read_all-same 0 r.kinds (argument r.fixed s b) (argument r.fixed s c) b nothing_read args (row-kinds r) (row-kinds-end r))
         ∙ read in
     read_all-agrees 0 r.kinds (argument r.fixed s c) b c nothing_read it moved all
 
