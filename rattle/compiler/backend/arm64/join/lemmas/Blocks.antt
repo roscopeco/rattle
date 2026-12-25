@@ -915,3 +915,179 @@ yield-from {abi} {host} {A} {B} {p} {q} at start to function efun reach matches 
         (omega matches.deep.0) matches.deep.1 room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0
         (block-frame matches) (omega errno_low) (block-errno matches))
       step
+
+-- ## The other blocks as cases of the simulation's step
+
+pub exit-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function : ℕ) (p : Process)
+    → Reach host A B
+    → Matches host p B
+    → p.registers.pc ≡ start
+    → HasCode host.image at.image
+    → CallsHost Exit at start to
+    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+    → start % 4 ≡ 0
+    → start + 176 < 2 ^ 47
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 8) % 2 ^ 64) function
+    → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.exit)
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 8) % 2 ^ 64) 8)))
+    → host.kernel.service_at p.registers ≡ some (ends_process (exited (p.registers.x 7 % 2 ^ 64 % 256)))
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+exit-from {abi} {host} {A} {B} {q} at start to function p reach matches at_pc code fragment reads aligned low holds small bound allowed service the_step =
+    block-from (ends_process (exited (p.registers.x 7 % 2 ^ 64 % 256))) reach matches service
+      (exit-follows {image = host.image} {readable = piece_readable host B p} {writable = piece_writable host B p}
+        at start to function p matches at_pc code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds small bound allowed (block-frame matches))
+      the_step
+
+pub signal-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function : ℕ) (p : Process)
+    → Reach host A B
+    → Matches host p B
+    → p.registers.pc ≡ start
+    → ((after : Registers) → Resumes (Piece.block Signal) p.registers (pos 0) after → host.kernel.Resumes p.registers (pos 0) after)
+    → HasCode host.image at.image
+    → CallsHost Signal at start to
+    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+    → start % 4 ≡ 0
+    → start + 176 < 2 ^ 47
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 12) % 2 ^ 64) function
+    → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.handle)
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 12) % 2 ^ 64) 8)))
+    → p.registers.x 7 % 2 ^ 64 % 2 ^ 32 ≡ 13
+    → p.registers.x 6 % 2 ^ 64 ≡ 1
+    → host.kernel.service_at p.registers ≡ some (sets_up (range 0 0))
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+signal-from {abi} {host} {A} {B} {q} at start to function p reach matches at_pc resumes_here code fragment reads aligned low holds small bound allowed pipe ignore service the_step =
+    block-from (sets_up (range 0 0)) reach matches service
+      (signal-follows {image = host.image} {readable = piece_readable host B p} {writable = piece_writable host B p}
+        at start to function p matches at_pc resumes_here code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds small bound allowed (block-frame matches) pipe ignore)
+      the_step
+
+pub wake-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (which : Own) (h : Host) (address : ℕ) (count : Option ℕ) (at : Placement) (start to function efun : ℕ) (p : Process)
+    → Reach host A B
+    → Matches host p B
+    → p.registers.pc ≡ start
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.block h) p.registers result after → host.kernel.Resumes p.registers result after)
+    → host_kind h ≡ Narrow
+    → host_slot h < 4096
+    → (which ≡ Own.write → ⊥)
+    → ((q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q which after)
+    → ((K : ℕ → Bool) (q a : Process) → OwnStep q which a → OwnReturns K q a ⊎ Never a)
+    → ((q a : Process) → OwnStep q which a → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running }) × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64) × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → (c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c) → a.bytes c ≡ q.bytes c))
+    → HasCode host.image at.image
+    → CallsHost h at start to
+    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+    → start % 4 ≡ 0
+    → start + 224 < 2 ^ 47
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot h) % 2 ^ 64) function
+    → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own which)
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun
+    → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot h) % 2 ^ 64) 8)))
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → host.kernel.service_at p.registers ≡ some (wakes address count)
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+wake-from {abi} {host} {A} {B} {q} which h address count at start to function efun p reach matches at_pc resumes_here kind slot_small not_write step classify keeping code fragment reads aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 service the_step =
+    block-from (wakes address count) reach matches service
+      (wake-follows {image = host.image} {readable = piece_readable host B p} {writable = piece_writable host B p}
+        which h address count at start to function efun p matches at_pc resumes_here kind slot_small not_write step classify keeping code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) (omega matches.errno_word.2) (block-errno matches))
+      the_step
+
+pub timed-wait-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (which : Own) (h : Host) (at : Placement) (start to function efun : ℕ) (p : Process)
+    → Reach host A B
+    → Matches host p B
+    → p.registers.pc ≡ start
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.block h) p.registers result after → host.kernel.Resumes p.registers result after)
+    → host_kind h ≡ Narrow
+    → host_slot h < 4096
+    → (which ≡ Own.write → ⊥)
+    → ((q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q which after)
+    → ((K : ℕ → Bool) (q a : Process) → OwnStep q which a → OwnReturns K q a ⊎ Never a)
+    → ((q a : Process) → OwnStep q which a → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running }) × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64) × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → (c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c) → a.bytes c ≡ q.bytes c))
+    → HasCode host.image at.image
+    → CallsHost h at start to
+    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+    → start % 4 ≡ 0
+    → start + 224 < 2 ^ 47
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot h) % 2 ^ 64) function
+    → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own which)
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun
+    → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot h) % 2 ^ 64) 8)))
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → host.kernel.service_at p.registers ≡ some (yields)
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+timed-wait-from {abi} {host} {A} {B} {q} which h at start to function efun p reach matches at_pc resumes_here kind slot_small not_write step classify keeping code fragment reads aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 service the_step =
+    block-from (yields) reach matches service
+      (timed-wait-follows {image = host.image} {readable = piece_readable host B p} {writable = piece_writable host B p}
+        which h at start to function efun p matches at_pc resumes_here kind slot_small not_write step classify keeping code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) (omega matches.errno_word.2) (block-errno matches))
+      the_step
+
+pub limit-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
+    → Reach host A B
+    → Matches host p B
+    → p.registers.pc ≡ start
+    → ((after : Registers) → Resumes (Piece.block Limit) p.registers (pos 0) after → host.kernel.Resumes p.registers (pos 0) after)
+    → host.stack_limit ≡ p.stack_limit.0 % 2 ^ 64
+    → ((c : ℕ) → in_range (range (p.registers.x 6 % 2 ^ 64) 16) c ≡ true → (host.is_loaded_writable c || B.mapped c) ≡ true)
+    → HasCode host.image at.image
+    → CallsHost Limit at start to
+    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+    → start % 4 ≡ 0
+    → start + 224 < 2 ^ 47
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 14) % 2 ^ 64) function
+    → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.stack_limit)
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun
+    → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 14) % 2 ^ 64) 8)))
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → p.registers.x 7 % 2 ^ 64 % 2 ^ 32 ≡ 3
+    → Writable p.pages (record { start = p.registers.x 6 % 2 ^ 64; size = 16 })
+    → p.registers.x 6 % 2 ^ 64 + 16 ≤ p.registers.sp % 2 ^ 64 - 128
+    → host.kernel.service_at p.registers ≡ some (reads_size stack_limit (p.registers.x 6 % 2 ^ 64))
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+limit-from {abi} {host} {A} {B} {q} at start to function efun p reach matches at_pc resumes_here host_limit place_writable code fragment reads aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 is_stack limits below service the_step =
+    block-from (reads_size stack_limit (p.registers.x 6 % 2 ^ 64)) reach matches service
+      (limit-follows {image = host.image} {readable = piece_readable host B p} {writable = piece_writable host B p}
+        at start to function efun p matches at_pc resumes_here host_limit place_writable code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) is_stack limits below (omega matches.errno_word.2) (block-errno matches))
+      the_step
+
+pub wait-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
+    → Reach host A B
+    → Matches host p B
+    → p.registers.pc ≡ start
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.block Wait) p.registers result after → host.kernel.Resumes p.registers result after)
+    → ((c : ℕ) → (p.registers.x 7 % 2 ^ 64) ≤ c → c < (p.registers.x 7 % 2 ^ 64) + 4 → (host.is_loaded c || B.mapped c) ≡ true)
+    → HasCode host.image at.image
+    → CallsHost Wait at start to
+    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+    → start % 4 ≡ 0
+    → start + 224 < 2 ^ 47
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 3) % 2 ^ 64) function
+    → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.wait)
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun
+    → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 3) % 2 ^ 64) 8)))
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → p.registers.x 2 % 2 ^ 64 ≡ 4
+    → host.kernel.service_at p.registers ≡ some (waits (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64 % 2 ^ 32) none)
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+wait-from {abi} {host} {A} {B} {q} at start to function efun p reach matches at_pc resumes_here word_mem code fragment reads aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 four service the_step =
+    block-from (waits (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64 % 2 ^ 32) none) reach matches service
+      (wait-follows {image = host.image} {readable = piece_readable host B p} {writable = piece_writable host B p}
+        at start to function efun p matches at_pc resumes_here word_mem code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) four (omega matches.errno_word.2) (block-errno matches))
+      the_step

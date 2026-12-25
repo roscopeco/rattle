@@ -18,6 +18,8 @@ from Rattle.arm64_hosted.specs.Lemmas.Host use mapped-read
 from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, view
 from Rattle.arm64_join.specs.Kernel use Piece, Resumes
 from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
+from Arm64Process.Process use Step
+from Rattle.arm64_join.specs.Lemmas.Stage use Reach, Stage, block-errno, block-frame, block-from, block-room, matches-agrees, piece_readable, piece_writable
 from Rattle.arm64_join.specs.Lemmas.Maps use map-read-old, map-write-old, not-free-execute, not-free-write,
     count-snoc, in-new-pages, map-read, map-write, map-execute, new-free, not-free, off-pages, zeroed-inside, zeroed-outside
 from Rattle.arm64_join.specs.Lemmas.Pieces use CatchesFrom, Catches
@@ -317,3 +319,37 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
+
+-- ## The other blocks as cases of the simulation's step
+
+pub map-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
+    → Reach host A B
+    → Matches host p B
+    → p.registers.pc ≡ start
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.block Map) p.registers result after → host.kernel.Resumes p.registers result after)
+    → ((c : ℕ) → p.pages (c / page_bytes) ≡ none → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)) × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false) × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c)))
+    → HasCode host.image at.image
+    → CallsHost Map at start to
+    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+    → start % 4 ≡ 0
+    → start + 220 < 2 ^ 47
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 1) % 2 ^ 64) function
+    → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.map)
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun
+    → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 1) % 2 ^ 64) 8)))
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → p.registers.x 2 % 2 ^ 64 ≡ 3
+    → p.registers.x 10 % 2 ^ 64 ≡ 0x1002
+    → p.registers.x 8 % 2 ^ 64 % 2 ^ 32 ≡ 2 ^ 32 - 1
+    → p.registers.x 9 % 2 ^ 64 ≡ 0
+    → host.kernel.service_at p.registers ≡ some (maps (p.registers.x 6 % 2 ^ 64))
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+map-from {abi} {host} {A} {B} {q} at start to function efun p reach matches at_pc resumes_here free_apart code fragment reads aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 prot flags descriptor offset service the_step =
+    block-from (maps (p.registers.x 6 % 2 ^ 64)) reach matches service
+      (map-follows {image = host.image} {readable = piece_readable host B p} {writable = piece_writable host B p}
+        at start to function efun p matches at_pc resumes_here free_apart code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) (omega matches.errno_word.2) (block-errno matches) prot flags descriptor offset)
+      the_step
