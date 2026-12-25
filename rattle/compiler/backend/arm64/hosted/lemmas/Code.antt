@@ -11,11 +11,12 @@ from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_save, before_table, save-outside
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use HostLayout, ReadsErrorLayout, table-of
 from Rattle.arm64_hosted.specs.Lemmas.Host use
-    KeepsPages, NarrowSays, Never, RowDid, RowEnds, WideSays, no-answer, wide-answer, write-callee, OwnReturns, Same, above-frame, arrival, call-runs, of-window, window, kept-write, mapped-write, narrow-answer, own-callee,
+    KeepsPages, NarrowSays, Never, Returns, RowDid, RowEnds, WideSays, no-answer, wide-answer, write-callee, OwnReturns, Same, above-frame, arrival, call-runs, of-window, window, kept-write, mapped-write, narrow-answer, own-callee,
     sign_extended, yield-keeps, yield-step, yield-steps
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
-from Rattle.arm64_hosted.specs.Lemmas.Fragments use AfterWords, are-words, host-layout, reads-error-layout, words-words
-from Rattle.arm64_hosted.specs.Lemmas.Routine use after_three, after_three_words, after_two, after_two_words, after-three-runs, after-two-runs
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use AfterWords, ForeignLayout, are-words, host-layout, reads-error-layout, words-words
+from Rattle.arm64_hosted.specs.Lemmas.Routine use
+    after_enter_moves, after_enter_saves, after_leave, arrival_at, enter-sp, leave_words, routine-runs, after_three, after_three_words, after_two, after_two_words, after-three-runs, after-two-runs
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use richer-stored-outside
 from Rattle.arm64_hosted.specs.Lemmas.Calling use left
 from Arm64.Richer use Place, Richer, Transfer
@@ -28,7 +29,8 @@ from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords
 from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
 from Rattle.assembler.specs.Follows use Allows, Runs, core_of
 from Rattle.runtime.specs.Macos use Answers, CallsHost, ReadsErrorIfFailed, host_kind, host_slot
-from Rattle.runtime.types use Ignored, Narrow, Wide, Write
+from Rattle.runtime.types use Ignored, Narrow, Wide, Write, macos-Answer as Answer
+from Rattle.assembler.types use R12, R13, R14, R15, Rbp, Rbx, Rsp
 from Arm64Process.Process use AllReadable, AllWritable, report_reading, report_row
 from Arm64Process.Calls use Reading
 from Rattle.arm64_hosted.specs.Lemmas.Answer use Misses
@@ -589,6 +591,7 @@ pub record MidRun (image : Image) (rights : RattleFunction.Processor.Rights) (c0
   pub pc : (mid c0).registers.pc ≡ pos + midlen
   pub sp : (mid c0).registers.sp ≡ c0.registers.sp
   pub bytes : (c : ℕ) → (c < c0.registers.sp % 2 ^ 64) ⊎ (c0.registers.sp % 2 ^ 64 + 16 ≤ c) → (mid c0).bytes c ≡ c0.bytes c
+  pub length : (midlen % 4 ≡ 0) × (midlen ≤ 8)
 
 abbrev pub mid_of : ℕ → Cpu Registers → Cpu Registers
 mid_of fixed c = cond (eqb fixed 2) (after_two c) (cond (eqb fixed 3) (after_three c) c)
@@ -623,6 +626,7 @@ after-fixed {image} {readable} {writable} fixed pos midlen c0 words at aligned l
         pc = rw two (omega (at, low, eight));
         sp = rw two refl;
         bytes = λ c apart. rw two (two-bytes c0 c (omega high) apart);
+        length = (omega eight, omega eight);
       })
     (λ other. cond-split (eqb fixed 3)
       (λ three.
@@ -634,6 +638,7 @@ after-fixed {image} {readable} {writable} fixed pos midlen c0 words at aligned l
           pc = rw (other, three) (omega (at, low, eight));
           sp = rw (other, three) refl;
           bytes = λ c apart. rw (other, three) (three-bytes c0 c (omega high) apart);
+          length = (omega eight, omega eight);
         })
       (λ neither.
         let zero = subst (λ b. cond b (HasWords image pos after_three_words × (midlen ≡ 8)) (midlen ≡ 0)) neither
@@ -644,4 +649,75 @@ after-fixed {image} {readable} {writable} fixed pos midlen c0 words at aligned l
           pc = rw (other, neither) (omega (at, zero));
           sp = rw (other, neither) refl;
           bytes = λ c apart. rw (other, neither) refl;
+          length = (omega zero, omega zero);
         }))
+
+-- ## A routine, whole, from its code
+
+pub foreign-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (Did Ends : Process → Type 0) (Says : Process → Process → Type 0) (callee : Callee)
+    (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement) (slot fixed : ℕ) (answer : Answer)
+    (len start to function : ℕ) (p : Process)
+    → (lay : ForeignLayout image at slot fixed answer start to) → IsSlotLoad slot
+    → lay.answer_end ≡ lay.land + 8 + len → len % 4 ≡ 0
+    → MidRun image (plain readable writable) (after_enter_moves (after_enter_saves (view p))) (start + 52) lay.midlen (mid_of fixed)
+    → Agrees image (plain readable writable) p
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → lay.answer_end + 40 < 2 ^ 47
+    → 96 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → LoadsTable image (plain readable writable) (at.image.address (Symbol.Marker LocalsEnd)) lay.land (mid_of fixed (after_enter_moves (after_enter_saves (view p)))) (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p)))))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * slot) % 2 ^ 64) 8)))
+    → load 8 ((at.image.address (Symbol.Marker LocalsEnd) + 8 * slot) % 2 ^ 64) (mid_of fixed (after_enter_moves (after_enter_saves (view p)))).bytes ≡ function → function < 2 ^ 64
+    → p.bound function ≡ some callee
+    → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ c → c < p.registers.sp % 2 ^ 64 → K c ≡ true)
+    → core.register Rsp + 8 < 2 ^ 47
+    → ((a : ℕ) → core.register Rsp ≤ a → a < core.register Rsp + 8 → readable a ≡ true)
+    → (core.register Rsp + 8 ≤ p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ core.register Rsp)
+    → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → K c ≡ true)
+    → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+    → (Agrees image (plain readable writable) (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) → (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bound (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers.pc ≡ some callee
+        → ProcRuns (λ a. Returns image readable writable (lay.land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) Did a ⊎ Ends a) (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p))
+    → ((a : Process) → Ends a → ProcRuns P a)
+    → ((a : Process) → Agrees image (plain readable writable) a → a.registers.pc ≡ lay.land + 8
+        → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96
+        → Same (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) a → Did a
+        → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ lay.land + 8 + len)
+            × (b.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96)
+            × ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → b.bytes c ≡ a.bytes c)
+            × (b ≡ running_with a b.registers b.bytes) × Says a b) a)
+    → ((a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
+        → Agrees image (plain readable writable) f
+        → f ≡ running_with b f.registers f.bytes
+        → view f ≡ after_leave (view b)
+        → f.registers.pc ≡ load 8 (core.register Rsp) p.bytes % 2 ^ 64
+        → f.registers.x 4 ≡ wrap (core.register Rsp + 8)
+        → f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx
+        → f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp
+        → f.registers.x 12 % 2 ^ 64 ≡ core.register R12
+        → f.registers.x 13 % 2 ^ 64 ≡ core.register R13
+        → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
+        → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
+        → f.registers.x 0 ≡ b.registers.x 0
+        → ProcRuns P f)
+    → ProcRuns P p
+foreign-call {image} {readable} {writable} {P} {core} Did Ends Says callee loading K at slot fixed answer len start to function
+    p lay decodes ends_ans four2 midrun agrees stands aligned low deep high room back loads allowed holds small bound in_K stack_top
+    stack ret_apart ret_K ret_frame calls ended answering done =
+  let c0 = after_enter_moves (after_enter_saves (view p)) in
+  let S = p.registers.sp % 2 ^ 64 - 96 in
+  let c0_sp : c0.registers.sp % 2 ^ 64 ≡ S = enter-sp (view p) deep in
+  let room16 = λ (c : ℕ) (above : S ≤ c) (below : c < S + 16). room c above (omega (below, deep)) in
+  let land_is = lay.lands in
+  routine-runs Did Ends Says callee (mid_of fixed) loading K lay.midlen len (at.image.address (Symbol.Marker LocalsEnd))
+    lay.land slot start function p agrees decodes lay.saves lay.moves lay.slot_words
+    (subst (λ x. HasWords image x leave_words) ends_ans lay.leave) stands aligned
+    (omega (land_is, aligned, midrun.length)) four2 (omega (land_is, low)) (omega (ends_ans, low)) deep high room back
+    midrun.runs midrun.sp
+    (λ c above below. midrun.bytes c (inr (omega (c0_sp, above)))) loads allowed holds small bound in_K stack_top stack
+    ret_apart
+    (λ c above below. midrun.bytes c (elim ret_apart [
+      | inl lower ↦ inl (omega (c0_sp, lower, below))
+      | inr upper ↦ inr (omega (c0_sp, upper, above, deep))
+    ]))
+    ret_K ret_frame calls ended answering done
