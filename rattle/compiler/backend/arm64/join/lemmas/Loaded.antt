@@ -1,0 +1,69 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What dyld loads, as threads' host has it: the segments that may be read, slid, and the rights the model gives
+-- their pages (`Starts.places`).
+
+from Arm64Process.Loading use Places, PlacesAll, Segment, are_laid_out, rights_of
+from Arm64Process.Process use Process, can_read, can_write, can_execute, page_bytes
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from std.Option use Option, none, some
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use Bool, and-eq-true_iff, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+abbrev pub in_segment : (slide : ℕ) → Segment → (a : ℕ) → Bool
+in_segment slide it a = leb (it.address + slide) a && ltb a (it.address + slide + it.size)
+
+abbrev pub may_read : Segment → Bool
+may_read it = not (eqb (bit_and it.rights 1) 0)
+
+-- The bytes that dyld loaded: those of a segment that may be read.
+abbrev pub loaded_by : (slide : ℕ) → List Segment → (a : ℕ) → Bool
+loaded_by slide [] a = false
+loaded_by slide (it ∷ rest) a = (in_segment slide it a && may_read it) || loaded_by slide rest a
+
+-- A byte of a segment that lies in whole pages is on one of its pages, which have its rights.
+pub segment-page : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process} {binds : List Arm64Process.Loading.Bind} {base : ℕ}
+    (it : Segment) (a : ℕ) → Places file slide p binds base it
+    → (it.address + slide) % page_bytes ≡ 0 → it.size % page_bytes ≡ 0
+    → in_segment slide it a ≡ true → p.pages (a / page_bytes) ≡ some (rights_of it)
+segment-page {file} {slide} {p} it a places start size inside =
+    let (lo, hi) = (and-eq-true_iff _ _).0 inside in
+    let lo_n : it.address + slide ≤ a = (leb-eq-true_iff _ _).0 lo in
+    let hi_n : a < it.address + slide + it.size = (ltb-eq-true_iff _ _).0 hi in
+    places.pages (a / page_bytes) (omega (lo_n, start)) (omega (hi_n, start, size))
+
+-- What `are_laid_out` says of its first segment: in whole pages; and of the rest.
+pub laid-head : (after size : ℕ) (it : Segment) (rest : List Segment) → are_laid_out after size (it ∷ rest) ≡ true
+    → (it.address % page_bytes ≡ 0) × (it.size % page_bytes ≡ 0) × (are_laid_out (it.address + it.size) size rest ≡ true)
+unfolding are_laid_out
+laid-head after size it rest laid =
+    let (c9, more) = (and-eq-true_iff _ _).0 laid in
+    let (c8, _) = (and-eq-true_iff _ _).0 c9 in
+    let (c7, _) = (and-eq-true_iff _ _).0 c8 in
+    let (c6, _) = (and-eq-true_iff _ _).0 c7 in
+    let (c5, _) = (and-eq-true_iff _ _).0 c6 in
+    let (c4, _) = (and-eq-true_iff _ _).0 c5 in
+    let (c3, _) = (and-eq-true_iff _ _).0 c4 in
+    let (c2, _) = (and-eq-true_iff _ _).0 c3 in
+    let (addr, sz) = (and-eq-true_iff _ _).0 c2 in
+    ((eqb-eq-true_iff _ _).0 addr, (eqb-eq-true_iff _ _).0 sz, more)
+
+-- So what dyld loaded may be read.
+pub loaded-readable : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process} {binds : List Arm64Process.Loading.Bind} {base : ℕ}
+    (segments : List Segment) (after size : ℕ) (a : ℕ)
+    → PlacesAll file slide p binds base segments → are_laid_out after size segments ≡ true → slide % page_bytes ≡ 0
+    → loaded_by slide segments a ≡ true → can_read p.pages a ≡ true
+unfolding are_laid_out
+loaded-readable [] after size a _ _ _ never = absurd (false≢true never)
+loaded-readable {slide = slide} (it ∷ rest) after size a (PlacesAll.one_more places others) laid slid loaded =
+    let (addr, sz, more) = laid-head after size it rest laid in
+    cond-split (in_segment slide it a && may_read it)
+      (λ here.
+        let (inside, readable) = (and-eq-true_iff _ _).0 here in
+        let page = segment-page it a places (omega (addr, slid)) sz inside in
+        rw page readable)
+      (λ not_here. loaded-readable rest (it.address + it.size) size a others more slid (rw not_here at loaded))
