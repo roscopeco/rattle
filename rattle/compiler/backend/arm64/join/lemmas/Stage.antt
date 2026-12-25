@@ -25,9 +25,11 @@ from Rattle.arm64_join.specs.Lemmas.Begin use errno-apart
 from Arm64.Execute use wrap
 from std.Path use subst
 from RattleFunction.Processor use plain
-from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
-from std.Bool use and-eq-true_iff, ◌&&◌, ◌||◌
-from Prim.Native.Nat use ◌%◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from Arm64Process.Process use Writable
+from Arm64Process.Calls use in_frame
+from std.Bool use and-eq-true_iff, not, ◌&&◌, ◌||◌
+from Prim.Native.Nat use ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.arm64_join.specs.Lemmas.Ordinary use begun, ordinary-follows
 from RattleThreads.Runs use IsSound
 from std.Path use ap, sym, ◌∙◌
@@ -407,3 +409,45 @@ matches-agrees {abi} {host} {p} {A} matches =
     ];
   }
 
+
+pub not-true : (b : Bool) → not b ≡ true → b ≡ false
+not-true true never = absurd (false≢true never)
+not-true false _ = refl
+
+-- ## What a block's lemma asks of the process's stack, from Matches
+
+pub block-room : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)} → Matches host p A
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → piece_writable host A p a ≡ true)
+      × ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → piece_readable host A p a ≡ true)
+block-room {abi} {host} {p} {A} matches =
+    let inside : (a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → in_room p a ≡ true =
+        λ a lo hi. (and-eq-true_iff _ _).1 ((leb-eq-true_iff _ _).1 (omega lo), (ltb-eq-true_iff _ _).1 hi) in
+    (λ a lo hi. rw (inside a lo hi) (or-false-right' _), λ a lo hi. rw (inside a lo hi) (or-false-right' _))
+
+pub block-frame : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)} → Matches host p A
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+block-frame {abi} {host} {p} {A} matches i small =
+    let a = p.registers.sp % 2 ^ 64 - 128 - p.frame_room + i in
+    let (w, _, _, lw) = matches.room a (omega small) (omega (small, matches.deep.0)) in
+    let at : wrap a ≡ a = omega lw in
+    rw at w
+
+pub block-errno : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)} → Matches host p A
+    → (i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false
+block-errno {abi} {host} {p} {A} matches i small =
+    let (aligned_e, system_e, _) = matches.errno_word in
+    cond-split (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i))
+      (λ inside.
+        let (below, not_lower) = (and-eq-true_iff _ _).0 inside in
+        let hi : p.errno_at + i < p.registers.sp % 2 ^ 64 - 128 = (ltb-eq-true_iff _ _).0 below in
+        let lo : p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ p.errno_at + i =
+            (ltb-eq-false_iff _ _).0 (not-true _ not_lower) in
+        let (_, _, sys, _) = matches.room (p.errno_at + i) (omega lo) (omega hi) in
+        elim (errno-apart p (p.errno_at + i) aligned_e system_e sys) [
+          | inl before ↦ absurd (omega before)
+          | inr after ↦ absurd (omega (after, small))
+        ])
+      (λ outside. outside)
