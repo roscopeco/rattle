@@ -387,7 +387,16 @@ Next, in this order:
    the task `ready` at the process's registers, or `in_kernel` with the rest of its piece's `ProcRuns`.
 2. An ordinary step: done (above).
 3. The pieces: `enters`, the kernel's steps by phase, and `resumes`, from `routine-runs`, `call-runs` and their
-   instances; the panic and overflow stubs as `ends_process`.
+   instances; the panic and overflow stubs as `ends_process` (done). As the review of fef0cd551..289d9cb83 found,
+   the `ProcRuns` tree relates only work that nothing sees. A piece with a visible step is cut there, and threads'
+   machine moves at each cut. For a row: `gathers` and `sends` into `asking` when `Step.calls` appends the request,
+   `replies` into `copying` when the reply's event appears, then the answer. An untimed wait that is stuck is
+   `asleep false`, with every task stuck for `deadlocked`. At each cut the relation carries `LooksLike`, that the
+   process is defined, and the kill's prefix. When `piece-step` arrives, the same step of the process is handed on
+   from the `Matches` that threads' machine has caught up to. Done: `Yield`, `Exit`.
+3b. Beside `Matches`, a second invariant that every step keeps: `ignores_broken_pipes` with `is_set_up`, the private
+   code and slots, the bindings, and SP and the frames apart from the program's memory. `IsSound` is taken at each
+   reachable kernel phase, with the run's prefix kept alongside.
 4. The start: `IsStart`, with `Prepares` through `claim_stack`, `getrlimit` and `signal`.
 5. `RunsAs` from `FollowsSource`: reachable states, fair runs, `Defined`.
 
