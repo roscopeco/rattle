@@ -14,12 +14,15 @@ from Rattle.arm64_join.specs.Lemmas.Pieces use has_ended
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from native.Bool use eqb
 from std.Bool use Bool, false, false≢true
-from std.Option use some
+from std.Option use none, some
 from Arm64Process.Runs use Path, Reachable
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
 from Rattle.arm64_join.specs.Lemmas.Pieces use EndsAs, StuckAs
-from Rattle.arm64_join.specs.Lemmas.Relation use Matches
+from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, Matches
+from Rattle.arm64_join.specs.Lemmas.Ordinary use begun, ordinary-follows
+from RattleThreads.Runs use IsSound
+from std.Path use ap
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleThreads.Machine use Host as Executable, Label, Process as Middle
@@ -67,7 +70,7 @@ Stage {abi} host A q = Done host A q ⊎ ProcRuns (Level2 host A) q
 -- What a step from a matched process gives, which the pieces' lemmas are to: the world's kill, or the relation again.
 abbrev pub FromDone : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
     → Middle (processor_of arm64_chip abi) → Type 0
-FromDone {abi} host A = (p q : Process) → Done host A p → Step p q → (p.killed ≡ true) ⊎ Stage host A q
+FromDone {abi} host A = (p q : Process) → Done host A p → Step p q → (q.killed ≡ true) ⊎ Stage host A q
 
 -- A step down a tree: at its leaf already, the world's kill, or on its way.
 pub tree-step : {P : Process → Type 0} {p q : Process} → ProcRuns P p → Step p q → P p ⊎ (p.killed ≡ true) ⊎ ProcRuns P q
@@ -88,35 +91,40 @@ pub done-to-level2 : {abi : Abi arm64_chip} {host : Executable (processor_of arm
     {A : Middle (processor_of arm64_chip abi)} (q : Process) → Done host A q → Level2 host A q
 done-to-level2 q d = inl d
 
+-- A step from a matched process, put among the others.
+pub inr' : {X Y Z : Type 0} → Y ⊎ Z → X ⊎ Y ⊎ Z
+inr' (inl y) = inr (inl y)
+inr' (inr z) = inr (inr z)
+
 -- So a step of the process keeps the relation, but for the world's kill.
 pub level1-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → FromDone host A → Level1 host A p → Step p q → (p.killed ≡ true) ⊎ Stage host A q
-level1-step {abi} {host} {A} {p} {q} from (inl done) step = from p q done step
+    → FromDone host A → Level1 host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
+level1-step {abi} {host} {A} {p} {q} from (inl done) step = inr' (from p q done step)
 level1-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
-  | inl done ↦ from p q done step
+  | inl done ↦ inr' (from p q done step)
   | inr (inl dead) ↦ inl dead
-  | inr (inr later) ↦ inr (inr (weaken-runs done-to-level2 later))
+  | inr (inr later) ↦ inr (inr (inr (weaken-runs done-to-level2 later)))
 ]
 
 pub level2-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → FromDone host A → Level2 host A p → Step p q → (p.killed ≡ true) ⊎ Stage host A q
-level2-step {abi} {host} {A} {p} {q} from (inl done) step = from p q done step
+    → FromDone host A → Level2 host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
+level2-step {abi} {host} {A} {p} {q} from (inl done) step = inr' (from p q done step)
 level2-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
   | inl level ↦ level1-step from level step
   | inr (inl dead) ↦ inl dead
-  | inr (inr later) ↦ inr (inr (weaken-runs level1-to-level2 later))
+  | inr (inr later) ↦ inr (inr (inr (weaken-runs level1-to-level2 later)))
 ]
 
 pub stage-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → FromDone host A → Stage host A p → Step p q → (p.killed ≡ true) ⊎ Stage host A q
-stage-step {abi} {host} {A} {p} {q} from (inl done) step = from p q done step
+    → FromDone host A → Stage host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
+stage-step {abi} {host} {A} {p} {q} from (inl done) step = inr' (from p q done step)
 stage-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
   | inl level ↦ level2-step from level step
   | inr (inl dead) ↦ inl dead
-  | inr (inr later) ↦ inr (inr later)
+  | inr (inr later) ↦ inr (inr (inr later))
 ]
 
 -- ## Along a path
@@ -133,7 +141,8 @@ stage-path {start = start} from first (suc n) now (Path.further {q = q} path ste
       | inl killed ↦ inl killed
       | inr at_q ↦ elim (stage-step from at_q step) [
           | inl dead ↦ inl (q, (n, path), dead)
-          | inr at_now ↦ inr at_now
+          | inr (inl dead_now) ↦ inl (now, (suc n, Path.further path step), dead_now)
+          | inr (inr at_now) ↦ inr at_now
         ]
     ]
 
@@ -218,3 +227,18 @@ quiet-step (QuietRuns.advances _ shown next) step = inr (inr (shown _ step, next
 pub runs-quiet : (p : Process) (registers : Registers) (bytes : Bytes) → p.activity ≡ Activity.running
     → snapshot (running_with p registers bytes) ≡ snapshot p
 runs-quiet p registers bytes running = rw running refl
+
+-- ## A step from a matched process, by the ordinary step
+
+-- At a matched process where no service starts, threads' thread runs the same instruction: the relation again, or
+-- the world's kill.
+pub ordinary-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
+    → Reach host A B → Matches host p B → host.kernel.service_at p.registers ≡ none
+    → IsSound host (begun B p.registers) 0 → KeepsSp host.image
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+ordinary-from {abi} {host} {A} {B} {p} {q} reach matches quiet sound keeps step =
+    elim (ordinary-follows matches quiet sound keeps step) [
+      | inl is_killed ↦ inl (ap (λ x. x.killed) is_killed)
+      | inr (labels, C, steps, matched) ↦ inr (inl (C, reach-more reach steps, inl matched))
+    ]
