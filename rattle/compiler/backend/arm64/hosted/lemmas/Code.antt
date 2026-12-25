@@ -11,7 +11,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_save, before_table, save-outside
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use HostLayout, ReadsErrorLayout, table-of
 from Rattle.arm64_hosted.specs.Lemmas.Host use
-    KeepsPages, NarrowSays, Never, WideSays, no-answer, wide-answer, OwnReturns, Same, above-frame, arrival, call-runs, of-window, window, kept-write, mapped-write, narrow-answer, own-callee,
+    KeepsPages, NarrowSays, Never, RowDid, RowEnds, WideSays, no-answer, wide-answer, write-callee, OwnReturns, Same, above-frame, arrival, call-runs, of-window, window, kept-write, mapped-write, narrow-answer, own-callee,
     sign_extended, yield-keeps, yield-step, yield-steps
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use are-words, host-layout, reads-error-layout, words-words
@@ -21,7 +21,11 @@ from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords
 from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
 from Rattle.assembler.specs.Follows use Allows, core_of
 from Rattle.runtime.specs.Macos use Answers, CallsHost, ReadsErrorIfFailed, host_kind, host_slot
-from Rattle.runtime.types use Ignored, Narrow, Wide
+from Rattle.runtime.types use Ignored, Narrow, Wide, Write
+from Arm64Process.Process use AllReadable, AllWritable, report_reading, report_row
+from Arm64Process.Calls use Reading
+from Rattle.arm64_hosted.specs.Lemmas.Answer use Misses
+from std.Option use some
 from Rattle.arm64_hosted.specs.Lemmas.Calling use IsSlotLoad, after_restore, before_slot
 from Rattle.arm64_hosted.specs.Lemmas.Steps use view
 from Rattle.runtime.types use Yield
@@ -356,6 +360,97 @@ wide-own-call {image} {readable} {writable} {P} {core} Ends which host loading a
       done a b f did.0 did.1 says kin agrees_f kept_f is_f
         (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f))
           (omega only) st_f) sp_f)
+
+
+pub write-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (it : Reading) (loading : Cpu Registers → Cpu Registers)
+    (at : Placement) (start to function efun : ℕ) (p : Process)
+    → HasCode image at.image → CallsHost Host.Write at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 220 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    -- The table's slots for `sched_yield` and `__error`, in the image, and what they are bound to.
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 13) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.write)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 13) % 2 ^ 64) 8)))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    -- Room for the callee's frame below the save, and `errno` outside it.
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → p.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
+    -- The table's load, and the function's steps where the request arrives: one, and each returns or ends.
+    → LoadsTable image (plain readable writable) (at.image.address (Symbol.Marker LocalsEnd)) (start + 104)
+        (before_table (view p)) (before_slot loading (view p))
+    -- The message: X0 the standard error, and what the report reads, where the request arrives.
+    → Arm64.State.reg (arrival loading 13 p).registers 0 % 2 ^ 32 ≡ 2
+    → report_reading (arrival loading 13 p).registers (arrival loading 13 p).bytes ≡ some it
+    → AllReadable p.pages it.reads → AllWritable p.pages it.fills
+    → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ c → c < p.registers.sp % 2 ^ 64 → Misses c it.fills)
+    → ((a : Process) → RowEnds (arrival loading 13 p) report_row it a → ProcRuns P a)
+    → ((a b f : Process)
+        → RowDid (arrival loading 13 p) report_row it a
+        → WideSays a b → b ≡ running_with a b.registers b.bytes
+        → Agrees image (plain readable writable) f
+        → f ≡ running_with b f.registers f.bytes
+        → view f ≡ after_restore (view b)
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 220) (view f)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ProcRuns P f)
+    → ProcRuns P p
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+write-call {image} {readable} {writable} {P} {core} it loading at start to function efun p code fragment agrees reads stands
+    aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out
+    loads two reading in_reads in_fills misses ended done =
+  let R = plain readable writable in
+  let T = at.image.address (Symbol.Marker LocalsEnd) in
+  let S = p.registers.sp % 2 ^ 64 - 128 in
+  let lay = host-layout {host = Write} code (omega only) fragment in
+  let answers = lay.answers in
+  let lay_e = reads-error-layout code answers in
+  let len_is : lay.answer_end ≡ start + 112 + 44 = lay_e.ends in
+  let q0 = arrival loading 13 p in
+  let sp_q0 : q0.registers.sp % 2 ^ 64 ≡ S = ap (λ v. v % 2 ^ 64) (request-sp loading 13 (view p) loads) ∙ save-sp (view p) deep in
+  let frame_q : Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room }) =
+      subst (λ v. Writable p.pages (record { start = v - p.frame_room; size = p.frame_room })) (sym sp_q0) frame in
+  let calls = λ (agrees_q : Agrees image R q0) (bound_q : q0.bound q0.registers.pc ≡ some (Callee.own Own.write)).
+    write-callee it (start + 112) S (window S 128) q0 agrees_q bound_q two reading in_reads in_fills frame_q
+      (request-x30 loading 13 start (view p) loads (omega low)) sp_q0
+      (λ c k. let (above, below) = of-window S 128 c k in
+        (subst (λ v. in_frame v q0.frame_room c ≡ false) (sym sp_q0) (above-frame S q0.frame_room c above),
+         room c above (omega (deep, below)), misses c above (omega (deep, below)), omega (high, below))) in
+  let answering = λ (a : Process) (agrees_a : Agrees image R a) (pc_a : a.registers.pc ≡ start + 112)
+      (sp_a : a.registers.sp % 2 ^ 64 ≡ S) (same_a : Same q0 a)
+      (did : RowDid q0 report_row it a).
+    let (_, _, bound_a, errno_a, room_a, keep_a) = same_a in
+    weaken-runs (λ b finished.
+        let (agrees_b, pc_b, sp_b, bytes_b, trace_b, says) = finished in
+        (agrees_b, pc_b, sp_b, bytes_b, trace_b, says))
+      (wide-answer {readable = readable} {writable = writable} T start S efun a agrees_a lay_e.test
+        (λ c pc has.
+          let (l, lt) = error-tables code lay_e reads c (omega pc) has in
+          (l, subst (λ x. LoadsTable image R T x c (l c)) (omega only) lt))
+        (subst (λ x. HasWords image x [ 0xF940_0170 + 0 * 1024, 0xD63F_0200 ]) (omega only) lay_e.slot_words)
+        (subst (λ x. HasWords image x [ 0xB980_0000, 0xCB00_03E0 ]) (omega only) lay_e.read)
+        pc_a aligned (omega low) sp_a reads allowed0 (slot-holds agrees_a holds0 small0) small0
+        (ap (λ f. f efun) bound_a ∙ bound0)
+        (subst (λ q. Writable a.pages (record { start = S - q; size = q })) (sym room_a) (writable-kept keep_a frame))
+        (omega (errno_a, errno_small))
+        (λ i small_i. subst (λ e. in_frame S a.frame_room (e + i) ≡ false) (sym errno_a)
+          (subst (λ r. in_frame S r (p.errno_at + i) ≡ false) (sym room_a) (errno_out i small_i)))) in
+  call-runs (RowDid q0 report_row it) (RowEnds q0 report_row it) WideSays (Callee.own Own.write) loading 44 T 13 start
+    function p agrees (slot-decodes Write) lay.saves lay.moves lay.slot_words
+    (subst (λ x. HasWords image x restore_words) len_is lay.restore) stands aligned (omega only) (omega low) deep high
+    room back loads allowed7 (slot-holds agrees holds7 small7) small7
+    (slot-apart-save _ _ agrees holds7 room) bound7 calls ended answering
+    (λ a b f did says kin agrees_f kept_f is_f st_f sp_f.
+      done a b f did says kin agrees_f kept_f is_f
+        (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f))
+          (omega only) st_f) sp_f)
+
 
 
 pub ignored-own-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}

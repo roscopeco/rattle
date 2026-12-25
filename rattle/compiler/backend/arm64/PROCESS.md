@@ -263,6 +263,13 @@ function's steps, `Narrow`'s answer with its own call of `__error`, and the rest
 the table's slots in the image, what they are bound to, room for the frame, and `errno` outside it. The other hosts
 follow it, each with its own function's steps.
 
+The host calls by their answer's kind, from the runtime's code (`lemmas/Code.antt`): `narrow-own-call` (Unmap, the waits,
+the wakes, Yield, Limit), `wide-own-call` (Map), `ignored-own-call` (Exit, Signal, EndThread) and `write-call` (Write, by
+the model's report). Each takes the function's steps as a hypothesis about the state where the request arrives, which
+the own functions' step lemmas give; `yield-call` is `narrow-own-call` for Yield, with its result. Spawn and Detach, of
+kind Status, and EndThread call functions that the model gives no step, so a program that calls them is undefined
+(one thread). Munmap's steps wait on the rights following the heap, as below.
+
 For the join: the table of pointers is in `__DATA_CONST`, which macOS fills and then makes read-only (`SG_READ_ONLY`,
 checked by `tests/start/check.py`). So the chip's image there can hold the table's bound bytes too, and every process
 that agrees holds them (`slot-holds`, `lemmas/Code.antt`): each call's "the slot holds its function" follows, with no
