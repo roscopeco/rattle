@@ -23,6 +23,7 @@ from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
+from std.Logic use ◌⊎◌
 
 -- ## Reading the file
 
@@ -331,7 +332,8 @@ own_names = [
   ("os_sync_wait_on_address", Own.wait), ("os_sync_wait_on_address_with_timeout", Own.wait_at_most),
   ("os_sync_wake_by_address_any", Own.wake_one), ("os_sync_wake_by_address_all", Own.wake_all),
   ("sched_yield", Own.yield), ("_exit", Own.exit), ("pthread_create", Own.spawn), ("pthread_detach", Own.detach),
-  ("pthread_exit", Own.end_thread), ("signal", Own.handle), ("write$NOCANCEL", Own.write), ("getrlimit", Own.stack_limit)
+  ("pthread_exit", Own.end_thread), ("signal", Own.handle), ("write$NOCANCEL", Own.write), ("getrlimit", Own.stack_limit),
+  ("pthread_self", Own.self), ("pthread_get_stackaddr_np", Own.stack_address), ("pthread_get_stacksize_np", Own.stack_size)
 ]
 
 unfoldable pub own_in : List (String × Own) → List ℕ → Option Own
@@ -453,6 +455,15 @@ pub record Starts (file : File) (launch : Launch) (frame_room : ℕ) (p : Proces
   pub stack_aligned : p.registers.sp % 16 ≡ 0
   pub stack_room : Writable p.pages (record { start = p.registers.sp - first_stack_room; size = first_stack_room })
   pub stack_readable : Readable p.pages (record { start = p.registers.sp - first_stack_room; size = first_stack_room })
+  -- dyld's stack is one region, which the thread may read and write, from `stack_bytes` below its end to its end.
+  -- SP is in it. Tested by `../tests/start/check.py`, which measured the soft RLIMIT_STACK as its size.
+  pub dyld_stack : (p.stack_top % page_bytes ≡ 0) × (p.stack_bytes % page_bytes ≡ 0)
+      × (p.stack_bytes ≤ p.stack_top) × (p.registers.sp < p.stack_top) × (p.stack_top - p.stack_bytes < p.registers.sp)
+      × (p.stack_top ≤ 2 ^ 47)
+  pub stack_writable : Writable p.pages (record { start = p.stack_top - p.stack_bytes; size = p.stack_bytes })
+  pub stack_readable_all : Readable p.pages (record { start = p.stack_top - p.stack_bytes; size = p.stack_bytes })
+  -- and it is apart from the image.
+  pub stack_apart : (end_of executable.segments + slide ≤ p.stack_top - p.stack_bytes) ⊎ (p.stack_top ≤ executable.base + slide)
   pub counts : p.registers.x 0 % 2 ^ 32 ≡ length launch.arguments
   pub arguments : HoldsStrings p.bytes p.pages (p.registers.x 1 % 2 ^ 64) launch.arguments
   pub environment : HoldsStrings p.bytes p.pages (p.registers.x 2 % 2 ^ 64) launch.environment

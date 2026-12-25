@@ -493,6 +493,8 @@ pub routine-runs : {image : Image} {readable writable : ℕ → Bool} {P : Proce
     → (mid (after_enter_moves (after_enter_saves (view p)))).registers.sp ≡ (after_enter_saves (view p)).registers.sp
     → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 96 + 32 ≤ c → c < p.registers.sp % 2 ^ 64
         → (mid (after_enter_moves (after_enter_saves (view p)))).bytes c ≡ (after_enter_saves (view p)).bytes c)
+    → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+        → (mid (after_enter_moves (after_enter_saves (view p)))).bytes c ≡ (after_enter_saves (view p)).bytes c)
     -- The table's address, and the slot.
     → LoadsTable image (plain readable writable) table land (mid (after_enter_moves (after_enter_saves (view p)))) (loading (mid (after_enter_moves (after_enter_saves (view p)))))
     → Allows (plain readable writable) (wanted (some (Access.reads ((table + 8 * slot) % 2 ^ 64) 8)))
@@ -534,12 +536,18 @@ pub routine-runs : {image : Image} {readable writable : ℕ → Bool} {P : Proce
         → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
         → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
         → f.registers.x 0 ≡ b.registers.x 0
+        -- What the routine leaves of memory: outside the room, the request saw the bytes as they were, and outside the
+        -- callee's frame, LEAVE ends with the answer's. SP is as it was.
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
         → ProcRuns P f)
     → ProcRuns P p
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
 routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid loading K midlen len table land slot start function p
     agrees decodes w_saves w_moves w_slot w_leave stands aligned four four2 low0 low deep high room back mid_runs mid_sp
-    mid_bytes loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended answering done =
+    mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended answering done =
   let R = plain readable writable in
   let c0 = after_enter_moves (after_enter_saves (view p)) in
   let m = mid c0 in
@@ -619,7 +627,13 @@ routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid l
                 ap (λ d. d.registers.x 15 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (left-15 (view b) ∙ slot_of 80 omega omega) ∙ omega (entered-15 (view p) deep high)
                 ∙ stands.register R15 refl in
         let x0_f : f.registers.x 0 ≡ b.registers.x 0 = ap (λ d. d.registers.x 0) is_f ∙ left-x0 (view b) in
-        done a b f did says trace_b agrees_f kept_f is_f pc_f rsp_f k3 k5 k12 k13 k14 k15 x0_f)) in
+        let pre : (c : ℕ) → (c < S) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c = λ c apart.
+            ap (λ g. g c) loads.bytes ∙ mid_out c apart ∙ enter-bytes-outside (view p) c deep high apart in
+        let post : (c : ℕ) → in_frame S a.frame_room c ≡ false → f.bytes c ≡ a.bytes c = λ c out.
+            ap (λ d. d.bytes c) is_f ∙ bytes_b c out in
+        let sp_f : f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 =
+            ap (λ d. d.registers.sp % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (left-sp (view b)) ∙ omega (sp_b, deep, high) in
+        done a b f did says trace_b agrees_f kept_f is_f pc_f rsp_f k3 k5 k12 k13 k14 k15 x0_f pre post sp_f)) in
   let at_q0 : Agrees image R q0 → q0.bound q0.registers.pc ≡ some callee → ProcRuns P q0 =
     λ agrees_q bound_q. then-runs (calls agrees_q bound_q) (λ a out. elim out [
       | inl back_a ↦ returned_to a back_a

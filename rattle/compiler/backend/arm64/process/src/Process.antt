@@ -104,6 +104,9 @@ pub data Own : Type 0 where
   handle : Own  -- `signal`
   write : Own  -- `write$NOCANCEL`, for a panic's message, which no program calls
   stack_limit : Own  -- `getrlimit`
+  self : Own  -- `pthread_self`
+  stack_address : Own  -- `pthread_get_stackaddr_np`
+  stack_size : Own  -- `pthread_get_stacksize_np`
 
 -- A function of libSystem: one that rows of `logic/macos/calls` name as their symbol, or one of the runtime's own.
 pub data Callee : Type 0 where
@@ -159,6 +162,11 @@ pub record Process : Type 0 where
   -- promises no bound, and the tests on this Mac measure one.
   pub frame_room : ℕ
   pub stack_limit : ℕ × ℕ  -- RLIMIT_STACK's soft and hard limits, from the launch
+  -- The stack that dyld gave the thread: the end of its region, and its size, as `pthread_get_stackaddr_np` and
+  -- `pthread_get_stacksize_np` give them, and what `pthread_self` names the thread by.
+  pub stack_top : ℕ
+  pub stack_bytes : ℕ
+  pub thread_self : ℕ
   pub ignores_broken_pipes : Bool
   pub activity : Activity
   pub killed : Bool  -- the world sent the signal that it died of
@@ -332,13 +340,13 @@ pub data OwnStep (p : Process) : Own → Process → Type 0 where
             unmappings = p.unmappings + 1;
           })
       → OwnStep p unmap after
-  -- `os_sync_wait_on_address` and the one with a time limit. A wait may always return, with 0 or an error, and
-  -- one with a limit may time out.
-  waits_on : {after : Process} {it : Own}
-      → (it ≡ wait) ⊎ (it ≡ wait_at_most)
+  -- `os_sync_wait_on_address` and the one with a time limit. A wait may always return, with 0 or an error. With one
+  -- thread, nothing wakes one without a limit if the word holds the value, so it may never return; one with a limit
+  -- returns by its time, with ETIMEDOUT.
+  waits_on : {after : Process}
       → (load (reg p.registers 2) (reg p.registers 0) p.bytes ≡ reg p.registers 1 % 2 ^ (8 * reg p.registers 2))
       → (after ≡ with_activity p stuck)
-      → OwnStep p it after
+      → OwnStep p wait after
   stops_waiting : {after : Process} {it : Own} (x0 : ℕ) (error : Option ℕ)
       → (it ≡ wait) ⊎ (it ≡ wait_at_most)
       → ReturnsFrom p p.bytes x0 error after
@@ -375,6 +383,21 @@ pub data OwnStep (p : Process) : Own → Process → Type 0 where
           0 none after
       → (after ≡ record p { registers = after.registers; bytes = after.bytes; activity = running })
       → OwnStep p stack_limit after
+  names_self : {after : Process}
+      → ReturnsFrom p p.bytes p.thread_self none after
+      → (after ≡ record p { registers = after.registers; bytes = after.bytes; activity = running })
+      → OwnStep p self after
+  -- Of the thread itself, as `pthread_self` names it.
+  gives_stack_top : {after : Process}
+      → (reg p.registers 0 ≡ p.thread_self)
+      → ReturnsFrom p p.bytes p.stack_top none after
+      → (after ≡ record p { registers = after.registers; bytes = after.bytes; activity = running })
+      → OwnStep p stack_address after
+  gives_stack_size : {after : Process}
+      → (reg p.registers 0 ≡ p.thread_self)
+      → ReturnsFrom p p.bytes p.stack_bytes none after
+      → (after ≡ record p { registers = after.registers; bytes = after.bytes; activity = running })
+      → OwnStep p stack_size after
 
 -- ## A panic's message
 

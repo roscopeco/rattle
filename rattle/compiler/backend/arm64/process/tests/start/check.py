@@ -98,7 +98,8 @@ calls = open(os.path.join(here, "../../../../../../logic/macos/calls/src/Calls.a
 symbols = set(re.findall(r'"(\w+)"', calls))
 own = {"__error", "mmap", "munmap", "os_sync_wait_on_address", "os_sync_wait_on_address_with_timeout",
        "os_sync_wake_by_address_any", "os_sync_wake_by_address_all", "sched_yield", "_exit", "pthread_create",
-       "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit"}
+       "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit", "pthread_self",
+       "pthread_get_stackaddr_np", "pthread_get_stacksize_np"}
 for _, name in binds:
     check(name.startswith("_") and (name[1:] in own or name[1:] in symbols), f"{name} names a function of the model's")
 
@@ -193,6 +194,28 @@ if errno_at is not None:
     check(owner != os.path.basename(path) and owner != "", f"errno is in a module of the system's, {owner}")
 lr = reg("lr")
 check(not (base + slide <= lr < after + slide), "X30 is outside the image")
+# `dyld_stack`, `stack_writable` and `stack_readable_all`: dyld's stack is one region that may be read and written, and
+# `names_self`, `gives_stack_top` and `gives_stack_size`: pthread gives its end and size, for the thread it names.
+stack = region(sp)
+top, size = stack.GetRegionEnd(), stack.GetRegionEnd() - stack.GetRegionBase()
+check(stack.IsReadable() and stack.IsWritable(), f"dyld's stack, [{top - size:#x}, {top:#x}), may be read and written")
+check(top % PAGE == 0 and size % PAGE == 0 and size <= top and top - size < sp < top and top <= 2**47,
+      "its end and size are whole pages, SP is in it, and it ends at or below 2^47")
+check(not region(top - size - 1).IsReadable(), "nothing readable is just below it")
+check(after + slide <= top - size or top <= base + slide, "it is apart from the image")
+limit = __import__("resource").getrlimit(__import__("resource").RLIMIT_STACK)[0]
+check(size == limit, f"its size is the soft RLIMIT_STACK, {limit} bytes, as measured")
+def call(expression):
+    v = frame.EvaluateExpression(expression)
+    return v.GetValueAsUnsigned() if v.GetError().Success() else None
+me = call("(unsigned long)((void*(*)(void))pthread_self)()")
+check(me is not None, "pthread_self() can be called at the entry")
+if me is not None:
+    given_top = call(f"(unsigned long)((void*(*)(void*))pthread_get_stackaddr_np)((void*){me})")
+    given_size = call(f"(unsigned long)((unsigned long(*)(void*))pthread_get_stacksize_np)((void*){me})")
+    check(given_top == top, f"pthread_get_stackaddr_np gives its end, {given_top and hex(given_top)}")
+    check(given_size == size, f"pthread_get_stacksize_np gives its size, {given_size}")
+    check(call("(unsigned long)((void*(*)(void))pthread_self)()") == me, "pthread_self() gives the same again")
 process.Kill()
 print(f"{len(failures)} failed")
 sys.exit(1 if failures else 0)

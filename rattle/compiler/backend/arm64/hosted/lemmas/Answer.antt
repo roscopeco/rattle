@@ -198,7 +198,6 @@ not-error w other is = false≢true (sym (ap is_error is ∙ other))
 pub error-returns : {e g : Process} → OwnStep e Own.error_address g
     → ReturnsFrom e e.bytes e.errno_at none g × (g ≡ record e { registers = g.registers; bytes = g.bytes; activity = running })
 error-returns (OwnStep.gives_errno returned same) = (returned, same)
-error-returns (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ not-error _ refl is | inr is ↦ not-error _ refl is ])
 error-returns (OwnStep.stops_waiting _ _ which _ _) =
     absurd (elim which [ inl is ↦ not-error _ refl is | inr is ↦ not-error _ refl is ])
 error-returns (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ not-error _ refl is | inr is ↦ not-error _ refl is ])
@@ -340,6 +339,9 @@ own_code Own.end_thread = 11
 own_code Own.handle = 12
 own_code Own.write = 13
 own_code Own.stack_limit = 14
+own_code Own.self = 15
+own_code Own.stack_address = 16
+own_code Own.stack_size = 17
 
 pub own-apart : {a b : Own} → a ≡ b → own_code a ≡ own_code b
 own-apart is = ap own_code is

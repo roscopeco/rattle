@@ -1,0 +1,78 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The service of each `macos::call` block, by its host, as `../../../refinement/linux/specs/Lemmas/Services.antt`
+-- gives Linux's by the number in `rax`. A block moves `rdi`, `rsi`, `rdx`, `r10`, `r8` and `r9` to C's X0 to X5, as
+-- the runtime's code puts a system call's arguments on Linux, so the services read those, in the registers that the
+-- chip keeps for them: `rdi` in X7, `rsi` in X6, `rdx` in X2, `r10` in X10, `r8` in X8 and `r9` in X9. Each asks only
+-- for what the model's own step for it describes (`OwnStep`, `../../process/src/Process.antt`).
+
+from Arm64.State use Registers
+from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌, ◌^◌
+from RattleBehavior.Behavior use exited
+from RattleLanguage.Bytes use range
+from RattleLanguage.Options use only_if
+from RattleThreads.Kernel use
+    Service, ends_process, ends_thread, maps, reads_size, sets_up, stack_limit, starts_thread, unmaps, waits, wakes,
+    yields
+from Rattle.runtime.types use
+    Detach, EndThread, Exit, Limit, Map, Signal, Spawn, StackSize, StackTop, ThreadSelf, Unmap, Wait, WaitAtMost,
+    WakeAll, WakeOne, Write, Yield, macos-Host as Host
+from native.Bool use eqb, ltb
+from std.Bool use ◌&&◌
+from std.Option use Option, none, some
+
+-- A register of x86's, as the chip keeps it.
+abbrev pub value : Registers → (number : ℕ) → ℕ
+value s number = s.x number % 2 ^ 64
+
+abbrev pub rdi : Registers → ℕ
+rdi s = value s 7
+
+abbrev pub rsi : Registers → ℕ
+rsi s = value s 6
+
+abbrev pub rdx : Registers → ℕ
+rdx s = value s 2
+
+abbrev pub r10 : Registers → ℕ
+r10 s = value s 10
+
+abbrev pub r8 : Registers → ℕ
+r8 s = value s 8
+
+abbrev pub r9 : Registers → ℕ
+r9 s = value s 9
+
+
+abbrev pub service_of_host : Host → Registers → Option Service
+-- `mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)`
+service_of_host Map s =
+    only_if (eqb (rdi s) 0 && ltb 0 (rsi s) && eqb (rdx s) 3 && eqb (r10 s) 0x1002
+        && eqb (r8 s % 2 ^ 32) (2 ^ 32 - 1) && eqb (r9 s) 0)
+      (maps (rsi s))
+service_of_host Unmap s = only_if (eqb (rdi s % 4096) 0 && ltb 0 (rsi s)) (unmaps (range (rdi s) (rsi s)))
+-- `os_sync_wait_on_address(address, value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE)`
+service_of_host Wait s = only_if (eqb (rdx s) 4 && eqb (r10 s) 0) (waits (rdi s) (rsi s % 2 ^ 32) none)
+-- `os_sync_wait_on_address_with_timeout(address, value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE,
+-- OS_CLOCK_MACH_ABSOLUTE_TIME, nanoseconds)`, which returns by its time at the latest. threads' `DoesWait` lets a wait
+-- with a time limit be a yield, and nothing reads what the wait returns.
+service_of_host WaitAtMost s = only_if (eqb (rdx s) 4 && eqb (r10 s) 0 && eqb (r8 s) 32) yields
+service_of_host WakeOne s = only_if (eqb (rsi s) 4 && eqb (rdx s) 0) (wakes (rdi s) (some 1))
+service_of_host WakeAll s = only_if (eqb (rsi s) 4 && eqb (rdx s) 0) (wakes (rdi s) none)
+service_of_host Yield _ = some yields
+service_of_host Exit s = some (ends_process (exited (rdi s % 256)))
+-- `signal(SIGPIPE, SIG_IGN)`; it reads nothing of the program's.
+service_of_host Signal s = only_if (eqb (rdi s % 2 ^ 32) 13 && eqb (rsi s) 1) (sets_up (range 0 0))
+-- `getrlimit(RLIMIT_STACK, limits)`, which writes the 16 bytes at `limits`.
+service_of_host Limit s = only_if (eqb (rdi s % 2 ^ 32) 3 && ltb 0 (rsi s)) (reads_size stack_limit (rsi s))
+-- The model has one thread: `pthread_create`, `pthread_detach` and `pthread_exit` have no step, nor does the
+-- runtime's `write$NOCANCEL` here, which is a row's (`../../process/src/Process.antt`).
+service_of_host Spawn _ = none
+service_of_host Detach _ = none
+service_of_host EndThread _ = none
+service_of_host Write _ = none
+-- The claim of the stack is one service with these, and the words between them (`Piece.claim`).
+service_of_host ThreadSelf _ = none
+service_of_host StackTop _ = none
+service_of_host StackSize _ = none

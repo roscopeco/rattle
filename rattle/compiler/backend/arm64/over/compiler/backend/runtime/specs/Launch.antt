@@ -14,7 +14,7 @@ from Rattle.assembler.types use
 from Rattle.object.types use Overflow, symbol-Symbol as Symbol, symbol-Symbol as Symbols
 from Rattle.runtime.specs.Inputs use CopiesStrings, RecordsBounds
 from Rattle.runtime.specs.Macos use CallsHost, Words
-from Rattle.runtime.types use Limit
+from Rattle.runtime.types use Limit, StackSize, StackTop, ThreadSelf
 from Rattle.runtime.specs.Routines use
     LoadsSettings, MapsStack, RoundsDownToPages, RoundsUpToPages, RunsMain, offset_from
 from RattleIntegers.Integer use negsuc, pos, ℤ
@@ -81,23 +81,16 @@ PicksSize default =
     ▹ Is (Cmov Above R12 R13)
 
 -- Maps the main thread's region, or one of the default size if macOS refuses.
-abbrev pub ClaimsStack : (default : ℕ) (reserve : ℤ) (failed : Label) → Fragment
-ClaimsStack default reserve failed = WithLabel λ claimed. WithLabel λ again.
-    Binds again
-    ▹ Is (Mov Rsi (Reg R12))
-    ▹ RoundsUpToPages
-    ▹ MapsStack
-    ▹ Is (Alu Cmp Rax (Imm (pos 0)))
-    ▹ RefersToLabel (JumpIf GreaterOrEqual) claimed
-    ▹ Is (MovAbs Rcx (min default max_stack))
-    ▹ Is (Alu Cmp R12 (Reg Rcx))
-    ▹ RefersToLabel (JumpIf Equal) failed
-    ▹ Is (Mov R12 (Reg Rcx))
-    ▹ RefersToLabel Jump again
-    ▹ Binds claimed
+abbrev pub ClaimsStack : (reserve : ℤ) (failed : Label) → Fragment
+ClaimsStack reserve failed =
+    CallsHost ThreadSelf
+    ▹ Is (Mov Rdi (Reg Rax))
+    ▹ CallsHost StackTop
     ▹ Is (Mov R13 (Reg Rax))
-    ▹ Is (Mov Rsp (Reg Rax))
-    ▹ Is (Alu Add Rsp (Reg Rsi))
+    ▹ CallsHost StackSize
+    ▹ Is (Alu Sub R13 (Reg Rax))
+    ▹ Words [ 0x9100_03E4, 0xD140_2084 ]
+    ▹ Is (Mov Rsi (Reg R13))
     ▹ Is (Lea Rcx (offset_from R13 reserve))
     ▹ Is (Alu Add Rcx (Imm (pos 16)))
     ▹ Is (Alu Cmp Rcx (Reg Rsp))
@@ -120,7 +113,7 @@ abbrev pub RunsProgram :
 RunsProgram main stack tables reserve Fills = WithLabel λ failed.
     AsksForLimit
     ▹ PicksSize stack
-    ▹ ClaimsStack stack reserve failed
+    ▹ ClaimsStack reserve failed
     ▹ RecordsSettings tables
     ▹ RunsMain main reserve Fills
     ▹ Binds failed

@@ -295,16 +295,20 @@ returns as MIR's call does (`threads/src/Stubs.antt`). `../refinement/linux` the
 that machine (`Follows/`), and `IsLinkedAt` is what is left for the linker.
 
 On macOS, a service is each piece of the runtime that runs on dyld's stack: a `macos::call` block (`CallsHost`: the
-save, the arguments, the slot's call, the restore), and a routine for a row (`ForeignCode`: from ENTER to LEAVE's
-`ret`), which is a whole routine. Linux's `syscall` instruction and its vDSO clock are its counterparts: the vDSO is
+save, the arguments, the slot's call, the restore), and a routine for a row (`ForeignCode`) from ENTER up to LEAVE's
+last two words. Those two, `ldr x30, [x4], #8` and `ret x30`, take the return address from the program's stack, so the
+abstract machine runs them: `Resumes` sees only registers, and can't name a return address that is in memory (the
+review of 9d18fc806..d2f0d8ad7 found that the plan's first version did). Linux's `syscall` instruction and its vDSO clock are its counterparts: the vDSO is
 foreign code run over many steps (`linux/specs/Lemmas/Clock.antt`, `linux/lemmas/Follows/Vdso`).
 
 This is sound because of where these pieces run. `claim_stack` maps a new region for the program's stack (`rsp`, X4,
 `over/compiler/backend/runtime/src/launch.rt`), and SP stays on the stack that dyld gave. Every room, save and libSystem
 frame is on dyld's stack, and nothing else of the program or the runtime addresses it (the `macos::raw` words in
 `thread.rt` use X0 to X13 only). So the abstract machine's memory is the program's: its image and what it maps. dyld's
-stack, `errno` and libSystem's pages are outside it. A service then writes nothing of the program's but a row's filled
-buffers (`kernel_fills`), and none needs to lend stack, which only `transfers` may (`Transfer.lent`).
+stack, `errno` and libSystem's pages are outside it. A service then writes of the program's memory only what its
+service may (`kernel_writes`): a row's filled buffers, and `getrlimit`'s answer (`reads_size`, 16 bytes in the
+settings, which `Prepares.asks_for_size` asks to be loaded and writable). None needs to lend stack, which only
+`transfers` may (`Transfer.lent`).
 
 Why not a larger or smaller piece:
 
@@ -323,12 +327,15 @@ The pieces:
   registers that the chip keeps for x86's (`rdi` in X7, and so on; `arrival-arguments` has C's in X0 to X5 where the
   request arrives). A row is `finds_transfer` (`DoesTransfer`, no lent stack), `Exit` is `ends_process`, `Yield`
   `yields`, the futex hosts `waits` and `wakes`, `Map` `maps`, `Unmap` `unmaps`, `Limit` `reads_size`, and so on.
-- **`Resumes`**: what the piece leaves. For a block, `call-runs`' end: PC after the block, the program's registers as
-  `returned` says, X0 the answer by the host's kind (`narrow-own-call` and its kin). For a row's routine,
-  `routine-runs`' end: PC the return address, `rsp` 8 higher, rbx, rbp and r12 to r15 kept, X0 the answer by its kind
-  (`foreign-unsigned-call`, `foreign-long-call`, `foreign-int-call`). Both keep SP. So `do_routines` for a row is
-  `Requests` with no step before the service, and `ReturnsValue` from `Resumes`; for the runtime's own routines it is
-  their words around the blocks, on the abstract machine, as upstream's are around `syscall`.
+- **`Resumes`**: what the piece leaves, as a function of its registers (`join/specs/Kernel.antt`): PC its end, SP as
+  it was, X0 the answer, and the registers that it keeps. A block keeps all of x86's but `rax`, `rcx` and `r11`
+  (`call-runs`, `returned`); a row's routine keeps `rbx`, `rsp`, `rbp` and `r12` to `r15`, and the abstract machine
+  then pops the return address. So `do_routines` for a row is `Requests` with no step before the service, then
+  `ReturnsValue` through the two words; for the runtime's own routines it is their words around the blocks, as
+  upstream's are around `syscall`.
+- **What the simulation needs of each piece's lemma**: the memory and SP that it leaves, and not only its registers.
+  `routine-runs`, `call-runs` and their wrappers pass on that the request saw the bytes outside the save or the room as
+  they were, that the end has the answer's bytes outside libSystem's frame, and the final SP (the same review).
 - **The simulation**, a counterpart of `linux/lemmas/Follows` for one thread and no store buffers: an ordinary step is
   the chip's step (the bridge, `lemmas/Steps.antt`); while a routine runs, the abstract thread is `in_kernel`, and the
   relation carries the rest of the routine's `ProcRuns`, so each step of the process consumes one `advances`; the
@@ -353,12 +360,20 @@ does from its kernel's:
   600 KB of them. `pthread_get_stackaddr_np(pthread_self())` is that end, and `pthread_get_stacksize_np` that size, in
   every case. Below the region nothing is mapped.
 - **The model**: `Starts` names the region, and two own functions give its end and its size. `check.py` tests both.
-- **The runtime**: the start asks for the end and the size, keeps a reserve at the top for the routines' rooms, the
-  saves and libSystem's frames (`frame_room_bound` and 224 bytes), and puts `rsp` below it. That piece is the
-  `claims_stack` service; its probe is the region's start, which the host knows, and it leaves the probe in `rsi`
-  and `rsp` at the claim's end. No `mmap`, so the start is also shorter.
-- **The join**: `stack_room` is the region without the reserve, and the routines' rooms stay outside the program's
-  memory, as they are now.
+- **The runtime** (`claim_stack`, done): the start asks libSystem for the thread, the end and the size, puts the
+  region's start in `r13` and `rsi`, and `rsp` at `SYSTEM_ROOM`, 32 KiB, below the live SP. The arguments, the
+  environment and dyld's frames are above SP, and the routines' rooms and libSystem's frames, at most
+  `frame_room_bound` and 224 bytes, are in the 32 KiB. Then the room check as before. No `mmap`, so the start is
+  shorter too.
+- **The join**: that piece is the `claims_stack` service. Its probe is the region's start, which the host knows from
+  `Starts`. `stack_room` runs from there to 32 KiB below the entry's SP. `Machine.stack_above` starts at the page
+  after the probe's, so the claimed stack is from there, and the room check has to count that page too. `Resumes`
+  for the claim holds only of the grant, `negsuc 21`, as macOS has mapped the whole region before the process
+  starts; so `asks_for_stack`'s refusal, `negsuc 13`, is never resumed.
+- **The model** (done): `Starts` names the region (`dyld_stack`, `stack_writable`, `stack_readable_all`,
+  `stack_apart` from the image), and `pthread_self`, `pthread_get_stackaddr_np` and `pthread_get_stacksize_np` are
+  own functions. `check.py` tests all of it at the entry. Also found: the model let a wait with a time limit get
+  `stuck` forever, though it returns by its time on macOS; now only the untimed wait may.
 
 ## Threads
 

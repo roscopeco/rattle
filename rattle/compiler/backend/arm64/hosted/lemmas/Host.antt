@@ -17,6 +17,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Answer use
     Misses, agrees-has-image, answered-agrees, checked, checked-fails, checked-passes, error-call, errno_answer,
     errno-answer-same, filled-misses, read-errno-x0, read_errno, stands-self, with-error-outside
 from Rattle.arm64_hosted.specs.Lemmas.Calling use
+    save-outside, restored-bytes,
     LoadsTable, after_load_address, chip-then, load-address-exact, load-address-stands, slot-call-pc, slot-call-runs, slot-call-x30,
     split_words
 from Rattle.arm64_hosted.specs.Lemmas.Memory use richer-load8
@@ -397,6 +398,11 @@ pub call-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process 
         → view f ≡ after_restore (view b)
         → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 176 + len) (view f)
         → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        -- What the block leaves of memory: outside the save, the request saw the bytes as they were, and outside the
+        -- callee's frame, the restore ends with the answer's.
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → (arrival loading slot p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 128) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
         → ProcRuns P f)
     → ProcRuns P p
 call-runs {image} {readable} {writable} {P} {core} Did Ends Says callee loading len table slot start function p agrees decodes
@@ -425,7 +431,11 @@ call-runs {image} {readable} {writable} {P} {core} Did Ends Says callee loading 
                 (sym is_f) st in
           let sp_f : f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 =
               ap (λ c. c.registers.sp % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (restored-sp (view b)) ∙ omega (sp_b, deep, high) in
-          done a b f did says trace_b agrees_f kept_f is_f st_f sp_f)) in
+          let pre : (c : ℕ) → (c < S) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c = λ c apart.
+              ap (λ g. g c) loads.bytes ∙ save-outside (view p) c deep high apart in
+          let post : (c : ℕ) → in_frame S a.frame_room c ≡ false → f.bytes c ≡ a.bytes c = λ c out.
+              ap (λ d. d.bytes c) is_f ∙ ap (λ g. g c) (restored-bytes (view b)) ∙ same_b c out in
+          done a b f did says trace_b agrees_f kept_f is_f st_f sp_f pre post sp_a)) in
     let at_q0 : Agrees image (plain readable writable) q0 → q0.bound q0.registers.pc ≡ some callee → ProcRuns P q0 =
       λ agrees_q bound_q. then-runs (calls agrees_q bound_q) (λ a out. elim out [
         | inl back_a ↦ returned_to a back_a
@@ -562,7 +572,6 @@ Never _ = ⊥
 
 pub yield-steps : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.yield a → OwnReturns K q a ⊎ Never a
 yield-steps {K} {q} {a} (OwnStep.yields returned same) = inl (plain-returns {K = K} {x0 = 0} {error = none} {q = q} {a = a} returned same)
-yield-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 yield-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 yield-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
@@ -571,7 +580,6 @@ yield-step q bytes = let (after, returned, same) = plain-return q 0 (omega) byte
 
 pub wake-one-steps : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.wake_one a → OwnReturns K q a ⊎ Never a
 wake-one-steps {K} {q} {a} (OwnStep.wakes x0 error _ returned same) = inl (plain-returns {K = K} {x0 = x0} {error = error} {q = q} {a = a} returned same)
-wake-one-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 wake-one-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
 pub wake-one-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.wake_one after
@@ -579,14 +587,13 @@ wake-one-step q bytes = let (after, returned, same) = plain-return q 0 (omega) b
 
 pub wake-all-steps : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.wake_all a → OwnReturns K q a ⊎ Never a
 wake-all-steps {K} {q} {a} (OwnStep.wakes x0 error _ returned same) = inl (plain-returns {K = K} {x0 = x0} {error = error} {q = q} {a = a} returned same)
-wake-all-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 wake-all-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
 pub wake-all-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.wake_all after
 wake-all-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.wakes 0 none (inr refl) returned same)
 
 pub wait-steps : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.wait a → OwnReturns K q a ⊎ (a ≡ with_activity q Activity.stuck)
-wait-steps (OwnStep.waits_on _ _ stuck) = inr stuck
+wait-steps (OwnStep.waits_on _ stuck) = inr stuck
 wait-steps {K} {q} {a} (OwnStep.stops_waiting x0 error _ returned same) = inl (plain-returns {K = K} {x0 = x0} {error = error} {q = q} {a = a} returned same)
 wait-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
@@ -594,7 +601,6 @@ pub wait-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : P
 wait-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.stops_waiting 0 none (inl refl) returned same)
 
 pub wait-at-most-steps : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.wait_at_most a → OwnReturns K q a ⊎ (a ≡ with_activity q Activity.stuck)
-wait-at-most-steps (OwnStep.waits_on _ _ stuck) = inr stuck
 wait-at-most-steps {K} {q} {a} (OwnStep.stops_waiting x0 error _ returned same) = inl (plain-returns {K = K} {x0 = x0} {error = error} {q = q} {a = a} returned same)
 wait-at-most-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
@@ -603,7 +609,6 @@ wait-at-most-step q bytes = let (after, returned, same) = plain-return q 0 (omeg
 
 pub exit-steps : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.exit a → OwnReturns K q a ⊎ (a ≡ with_activity q (Activity.exited (Arm64.State.reg q.registers 0 % 256)))
 exit-steps (OwnStep.exits) = inr refl
-exit-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 exit-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 exit-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
@@ -614,7 +619,6 @@ exit-step q = (_, OwnStep.exits)
 pub handle-steps : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.handle a → OwnReturns K q a ⊎ Never a
 handle-steps {K} {q} {a} (OwnStep.ignores old _ _ returned same) =
     inl (q.bytes, old, none, returned, same-of {q = q} {a = a} {v = true} same, λ c _ _ _. refl, λ c _. refl)
-handle-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 handle-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 handle-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
@@ -643,7 +647,6 @@ stack-limit-steps {K} {q} {a} fits apart (OwnStep.sizes_stack _ room returned sa
               ∙ room (c - x1) (omega ((ltb-eq-false_iff _ _).0 above, (ltb-eq-true_iff _ _).0 inside)))))
           (λ past. outside c (inr ((ltb-eq-false_iff _ _).0 past))))),
       (λ c k. outside c (apart c k)))
-stack-limit-steps _ _ (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 stack-limit-steps _ _ (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 stack-limit-steps _ _ (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
@@ -694,7 +697,6 @@ map-steps {K} {q} {a} _ (OwnStep.refuses_map _ _ _ _ returned same) =
       (ap (λ x. x.activity) same, ap (λ x. x.system) same, ap (λ x. x.bound) same, ap (λ x. x.errno_at) same,
        ap (λ x. x.frame_room) same, λ n _. ap (λ x. x.pages n) same),
       λ c _ _ _. refl, λ c _. refl)
-map-steps _ (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 map-steps _ (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 map-steps _ (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
@@ -744,7 +746,8 @@ write-callee {image} {readable} {writable} it back S K q agrees bound two readin
 pub yield-keeps : {q a : Process} → OwnStep q Own.yield a
     → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
       × (a.registers.x 0 % 2 ^ 64 ≡ 0)
-yield-keeps (OwnStep.yields returned same) = let (_, x0, _, _, _) = returned in (same, x0)
-yield-keeps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+      × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+      × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → a.bytes c ≡ q.bytes c)
+yield-keeps (OwnStep.yields returned same) = let (keeps, x0, outside, _, _) = returned in (same, x0, keeps.stack, outside)
 yield-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 yield-keeps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])

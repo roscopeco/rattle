@@ -60,6 +60,12 @@ pub enum Host {
     Write,
     /// `getrlimit(resource, limits)`
     Limit,
+    /// `pthread_self()`
+    ThreadSelf,
+    /// `pthread_get_stackaddr_np(thread)`: the end of the thread's stack.
+    StackTop,
+    /// `pthread_get_stacksize_np(thread)`
+    StackSize,
 }
 
 /// How a function's result says that it failed.
@@ -101,6 +107,9 @@ fn slot_of(host: Host) -> (u32, Kind)
         Host::Signal => (12, Kind::Ignored),
         Host::Write => (13, Kind::Wide),
         Host::Limit => (14, Kind::Narrow),
+        Host::ThreadSelf => (15, Kind::Ignored),
+        Host::StackTop => (16, Kind::Ignored),
+        Host::StackSize => (17, Kind::Ignored),
     }
 }
 

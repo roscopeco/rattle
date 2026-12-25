@@ -1,8 +1,8 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! The main thread's stack, which is a mapping of `RLIMIT_STACK` bytes. macOS's own stack for `main`
-//! is only for calls to its library. The proofs of these are still Linux's, and don't hold of them.
+//! The main thread's stack, which is dyld's, below a room that the runtime keeps for calls to macOS's library. The
+//! proofs of these are still Linux's, and don't hold of them.
 
 ghost { from Rattle.assembler.specs.Assembler use Appends };
 ghost { from Rattle.assembler.specs.Labels use IsMade, SettlesWithin };
@@ -109,33 +109,26 @@ pub fn pick_size(asm: &mut Assembler, default: u64)
     asm.emit(Cmov(Condition::Above, R12, R13));
 }
 
-/// Maps the main thread's region of `r12` bytes, and leaves its lowest address in `r13` and its end in
-/// `rsp`. If macOS refuses, it tries the default size once. It jumps to `failed` if that is refused too,
-/// or leaves no room for a call.
-pub fn claim_stack(asm: &mut Assembler, default: u64, reserve: i32, failed: Label)
+/// The room that the runtime keeps at the top of dyld's stack, below SP, for the routines' saves and the frames of
+/// libSystem's functions, which the theorem bounds by 16 KiB. The program's stack is below it.
+pub const SYSTEM_ROOM: i32 = 32768;
+
+/// Claims the main thread's stack from dyld's, whose end and size libSystem gives: from the region's lowest address,
+/// which goes in `r13` and `rsi`, to `SYSTEM_ROOM` below SP, which goes in `rsp`. It jumps to `failed` if that leaves
+/// no room for a call. macOS maps the whole region, of the soft `RLIMIT_STACK`, before the process starts.
+pub fn claim_stack(asm: &mut Assembler, _default: u64, reserve: i32, failed: Label)
     requires { IsMade asm.old failed }
-    ensures appends { Appends asm.old asm.new (spec.ClaimsStack default reserve failed) }
+    ensures appends { Appends asm.old asm.new (spec.ClaimsStack reserve failed) }
     ensures settles { SettlesWithin asm.old asm.new 8192 }
 {
-    let claimed = asm.new_label();
-    let to_claimed = claimed.label();
-
-    let again = asm.label_here();
-    asm.emit(Mov(Rsi, Reg(R12)));
-    pages::round_up_to_pages(asm);
-    pages::map_stack(asm);
-    asm.emit(Alu(Cmp, Rax, Imm(0)));
-    asm.jump(JumpIf(Condition::GreaterOrEqual), to_claimed);
-    asm.emit(MovAbs(Rcx, default.min(MAX_STACK_BYTES)));
-    asm.emit(Alu(Cmp, R12, Reg(Rcx)));
-    asm.jump(JumpIf(Condition::Equal), failed);
-    asm.emit(Mov(R12, Reg(Rcx)));
-    asm.jump(Jump, again);
-
-    asm.bind(claimed);
+    macos::call(asm, Host::ThreadSelf);
+    asm.emit(Mov(Rdi, Reg(Rax)));
+    macos::call(asm, Host::StackTop);
     asm.emit(Mov(R13, Reg(Rax)));
-    asm.emit(Mov(Rsp, Reg(Rax)));
-    asm.emit(Alu(Add, Rsp, Reg(Rsi)));
+    macos::call(asm, Host::StackSize);
+    asm.emit(Alu(Sub, R13, Reg(Rax)));
+    macos::raw(asm, &[0x9100_03E4, 0xD140_2084]); // mov x4, sp; sub x4, x4, #8, lsl #12
+    asm.emit(Mov(Rsi, Reg(R13)));
     asm.emit(Lea(Rcx, at(R13, reserve)));
     asm.emit(Alu(Add, Rcx, Imm(16)));
     asm.emit(Alu(Cmp, Rcx, Reg(Rsp)));

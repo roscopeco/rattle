@@ -14,7 +14,8 @@ from Rattle.object.specs.Code use Code
 from Rattle.object.types use LocalsEnd, PageHigh, PageLow, symbol-Symbol as Symbols
 from Rattle.runtime.types use
     Detach, EndThread, Exit, Ignored, Limit, Map, Narrow, Signal, Spawn, Status, Unmap, Wait,
-    WaitAtMost, WakeAll, WakeOne, Wide, Write, Yield, macos-Answer as Answer, macos-Host as Host,
+    WaitAtMost, WakeAll, WakeOne, Wide, Write, Yield, ThreadSelf, StackTop, StackSize, macos-Answer as Answer,
+    macos-Host as Host,
     macos-Kind as Kind, Long, Int, Unsigned
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
@@ -81,6 +82,9 @@ host_slot EndThread = 11
 host_slot Signal = 12
 host_slot Write = 13
 host_slot Limit = 14
+host_slot ThreadSelf = 15
+host_slot StackTop = 16
+host_slot StackSize = 17
 
 abbrev pub host_kind : Host → Kind
 host_kind Map = Wide
@@ -97,6 +101,9 @@ host_kind EndThread = Ignored
 host_kind Signal = Ignored
 host_kind Write = Wide
 host_kind Limit = Narrow
+host_kind ThreadSelf = Ignored
+host_kind StackTop = Ignored
+host_kind StackSize = Ignored
 
 -- What `macos::call` writes: it keeps what the runtime keeps, moves Linux's arguments to Apple's, calls, turns a
 -- failure into minus an error number, and restores.
@@ -138,7 +145,8 @@ abbrev pub runtime_imports : List String
 runtime_imports = [
   "__error", "mmap", "munmap", "os_sync_wait_on_address", "os_sync_wait_on_address_with_timeout",
   "os_sync_wake_by_address_any", "os_sync_wake_by_address_all", "sched_yield", "_exit", "pthread_create",
-  "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit"
+  "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit", "pthread_self", "pthread_get_stackaddr_np",
+  "pthread_get_stacksize_np"
 ]
 
 abbrev pub same : List ℕ → List ℕ → Bool

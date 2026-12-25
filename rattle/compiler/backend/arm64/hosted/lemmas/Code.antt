@@ -195,6 +195,9 @@ slot-decodes Host.EndThread = refl
 slot-decodes Host.Signal = refl
 slot-decodes Host.Write = refl
 slot-decodes Host.Limit = refl
+slot-decodes Host.ThreadSelf = refl
+slot-decodes Host.StackTop = refl
+slot-decodes Host.StackSize = refl
 
 pub narrow-own-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (Ends : Process → Type 0) (which : Own) (host : Host) (loading : Cpu Registers → Cpu Registers)
@@ -234,6 +237,10 @@ pub narrow-own-call : {image : Image} {readable writable : ℕ → Bool} {P : Pr
         → view f ≡ after_restore (view b)
         → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 224) (view f)
         → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → (arrival loading (host_slot host) p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 128) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
         → ProcRuns P f)
     → ProcRuns P p
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
@@ -283,10 +290,10 @@ narrow-own-call {image} {readable} {writable} {P} {core} Ends which host loading
     (subst (λ x. HasWords image x restore_words) len_is lay.restore) stands aligned (omega only) (omega low) deep high
     room back loads allowed7 (slot-holds agrees holds7 small7) small7
     (slot-apart-save _ _ agrees holds7 room) bound7 calls ended answering
-    (λ a b f did says kin agrees_f kept_f is_f st_f sp_f.
+    (λ a b f did says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
       done a b f did.0 did.1 says kin agrees_f kept_f is_f
         (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f))
-          (omega only) st_f) sp_f)
+          (omega only) st_f) sp_f pre post sp_a)
 
 pub wide-own-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (Ends : Process → Type 0) (which : Own) (host : Host) (loading : Cpu Registers → Cpu Registers)
@@ -326,6 +333,10 @@ pub wide-own-call : {image : Image} {readable writable : ℕ → Bool} {P : Proc
         → view f ≡ after_restore (view b)
         → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 220) (view f)
         → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → (arrival loading (host_slot host) p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 128) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
         → ProcRuns P f)
     → ProcRuns P p
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
@@ -373,10 +384,10 @@ wide-own-call {image} {readable} {writable} {P} {core} Ends which host loading a
     (subst (λ x. HasWords image x restore_words) len_is lay.restore) stands aligned (omega only) (omega low) deep high
     room back loads allowed7 (slot-holds agrees holds7 small7) small7
     (slot-apart-save _ _ agrees holds7 room) bound7 calls ended answering
-    (λ a b f did says kin agrees_f kept_f is_f st_f sp_f.
+    (λ a b f did says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
       done a b f did.0 did.1 says kin agrees_f kept_f is_f
         (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f))
-          (omega only) st_f) sp_f)
+          (omega only) st_f) sp_f pre post sp_a)
 
 
 pub write-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
@@ -416,6 +427,10 @@ pub write-call : {image : Image} {readable writable : ℕ → Bool} {P : Process
         → view f ≡ after_restore (view b)
         → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 220) (view f)
         → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → (arrival loading 13 p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 128) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
         → ProcRuns P f)
     → ProcRuns P p
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
@@ -463,10 +478,10 @@ write-call {image} {readable} {writable} {P} {core} it loading at start to funct
     (subst (λ x. HasWords image x restore_words) len_is lay.restore) stands aligned (omega only) (omega low) deep high
     room back loads allowed7 (slot-holds agrees holds7 small7) small7
     (slot-apart-save _ _ agrees holds7 room) bound7 calls ended answering
-    (λ a b f did says kin agrees_f kept_f is_f st_f sp_f.
+    (λ a b f did says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
       done a b f did says kin agrees_f kept_f is_f
         (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f))
-          (omega only) st_f) sp_f)
+          (omega only) st_f) sp_f pre post sp_a)
 
 
 
@@ -503,6 +518,10 @@ pub ignored-own-call : {image : Image} {readable writable : ℕ → Bool} {P : P
         → view f ≡ after_restore (view b)
         → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 176) (view f)
         → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → (arrival loading (host_slot host) p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 128) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
         → ProcRuns P f)
     → ProcRuns P p
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
@@ -536,10 +555,10 @@ ignored-own-call {image} {readable} {writable} {P} {core} Ends which host loadin
     (subst (λ x. HasWords image x restore_words) len_is lay.restore) stands aligned (omega only) (omega low) deep high
     room back loads allowed7 (slot-holds agrees holds7 small7) small7
     (slot-apart-save _ _ agrees holds7 room) bound7 calls ended answering
-    (λ a b f did says kin agrees_f kept_f is_f st_f sp_f.
+    (λ a b f did says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
       done a b f did.0 did.1 says kin agrees_f kept_f is_f
         (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f))
-          (omega only) st_f) sp_f)
+          (omega only) st_f) sp_f pre post sp_a)
 
 
 -- ## `Yield`, `sched_yield`
@@ -567,6 +586,9 @@ pub yield-call : {image : Image} {readable writable : ℕ → Bool} {P : Process
         -- `sched_yield`'s answer, 0, and the process kept but for registers and memory: its trace, bindings and all.
         → f.registers.x 0 % 2 ^ 64 ≡ 0
         → f ≡ running_with p f.registers f.bytes
+        -- and memory, but for the save and the callee's frame.
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false → f.bytes c ≡ p.bytes c)
         → ProcRuns P f)
     → ProcRuns P p
 yield-call {image} {readable} {writable} {P} {core} at start to function efun p code fragment agrees reads stands aligned low
@@ -578,8 +600,8 @@ yield-call {image} {readable} {writable} {P} {core} at start to function efun p 
     code fragment agrees reads stands aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
     allowed0 frame errno_small errno_out loads (λ agrees_q. yield-step q0 agrees_q.holds_bytes) (λ a step. yield-steps step)
     (λ a never. absurd never)
-    (λ a b f step _ says kin agrees_f kept_f is_f st_f sp_f.
-      let (same_a, x0_a) = yield-keeps step in
+    (λ a b f step _ says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
+      let (same_a, x0_a, sp_q, outside_a) = yield-keeps step in
       let sx_x0 : (sign_extended a).registers.x 0 % 2 ^ 64 ≡ 0 = rw x0_a refl in
       let passes : eqb ((sign_extended a).registers.x 0 % 2 ^ 64) (2 ^ 64 - 1) ≡ false = rw sx_x0 refl in
       let x0_b : b.registers.x 0 ≡ (sign_extended a).registers.x 0 = says.0 passes in
@@ -589,7 +611,13 @@ yield-call {image} {readable} {writable} {P} {core} at start to function efun p 
       let kin_f : f ≡ running_with p f.registers f.bytes =
           kept_f ∙ ap (λ x. running_with x f.registers f.bytes)
             (kin ∙ ap (λ x. running_with x b.registers b.bytes) same_a) in
-      done f agrees_f st_f sp_f x0_f kin_f)
+      let frame_a : a.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) same_a in
+      let mem_f : (c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+          → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false → f.bytes c ≡ p.bytes c = λ c apart out.
+          post c (subst (λ r. in_frame (p.registers.sp % 2 ^ 64 - 128) r c ≡ false) (sym frame_a) out)
+          ∙ outside_a c (subst (λ v. in_frame v p.frame_room c ≡ false) (sym (sym sp_q ∙ sp_a)) out)
+          ∙ pre c apart in
+      done f agrees_f st_f sp_f x0_f kin_f mem_f)
 
 -- ## A routine's words between ENTER and the call: the variadic stores, or none
 
@@ -711,6 +739,10 @@ pub foreign-call : {image : Image} {readable writable : ℕ → Bool} {P : Proce
         → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
         → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
         → f.registers.x 0 ≡ b.registers.x 0
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
         → ProcRuns P f)
     → ProcRuns P p
 foreign-call {image} {readable} {writable} {P} {core} Did Ends Says callee loading K at slot fixed answer len start to function
@@ -726,7 +758,11 @@ foreign-call {image} {readable} {writable} {P} {core} Did Ends Says callee loadi
     (subst (λ x. HasWords image x leave_words) ends_ans lay.leave) stands aligned
     (omega (land_is, aligned, midrun.length)) four2 (omega (land_is, low)) (omega (ends_ans, low)) deep high room back
     midrun.runs midrun.sp
-    (λ c above below. midrun.bytes c (inr (omega (c0_sp, above)))) loads allowed holds small bound in_K stack_top stack
+    (λ c above below. midrun.bytes c (inr (omega (c0_sp, above))))
+    (λ c apart. midrun.bytes c (elim apart [
+      | inl lower ↦ inl (omega (c0_sp, lower))
+      | inr upper ↦ inr (omega (c0_sp, upper, deep))
+    ])) loads allowed holds small bound in_K stack_top stack
     ret_apart
     (λ c above below. midrun.bytes c (elim ret_apart [
       | inl lower ↦ inl (omega (c0_sp, lower, below))
@@ -778,6 +814,10 @@ pub foreign-unsigned-call : {image : Image} {readable writable : ℕ → Bool} {
         → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
         → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
         → f.registers.x 0 ≡ b.registers.x 0
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
         → ProcRuns P f)
     → ProcRuns P p
 foreign-unsigned-call {image} {readable} {writable} {P} {core} symbol r it loading K at slot fixed start to function p code lay
@@ -856,6 +896,10 @@ pub foreign-long-call : {image : Image} {readable writable : ℕ → Bool} {P : 
         → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
         → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
         → f.registers.x 0 ≡ b.registers.x 0
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
         → ProcRuns P f)
     → ProcRuns P p
 foreign-long-call {image} {readable} {writable} {P} {core} symbol r it loading K at slot fixed start to function efun p code lay
@@ -953,6 +997,10 @@ pub foreign-int-call : {image : Image} {readable writable : ℕ → Bool} {P : P
         → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
         → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
         → f.registers.x 0 ≡ b.registers.x 0
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
         → ProcRuns P f)
     → ProcRuns P p
 foreign-int-call {image} {readable} {writable} {P} {core} symbol r it loading K at slot fixed start to function efun p code lay

@@ -72,24 +72,15 @@ inputs-pass_list-returns-clause-appends known =
 
 pub launch-claim_stack-returns-clause-appends : goal.launch-claim_stack-returns-clause-appends-goal
 launch-claim_stack-returns-clause-appends known =
-    with_label _ known.label-to_claimed.result known.new_label-claimed.ensures.appends (
-      with_label _ known.label_here-again.result appends_nothing (
-        known.label_here-again.ensures.appends
-        ▸ known.emit.ensures.appends
-        ▸ known.round_up_to_pages.ensures.appends
-        ▸ known.map_stack.ensures.appends
-        ▸ known.emit-2.ensures.appends
-        ▸ known.jump.ensures.appends
-        ▸ (rw known.min.ensures.value at known.emit-3.ensures.appends)
-        ▸ known.emit-4.ensures.appends
-        ▸ known.jump-2.ensures.appends
-        ▸ known.emit-5.ensures.appends
-        ▸ known.jump-3.ensures.appends
-        ▸ (rw (← known.label-to_claimed.ensures.value) at known.bind.ensures.appends)
-        ▸ known.emit-6.ensures.appends
-        ▸ known.emit-7.ensures.appends
-        ▸ known.emit-8.ensures.appends
-        ▸ (rw known.at.ensures.value at known.emit-9.ensures.appends)
-        ▸ known.emit-10.ensures.appends
-        ▸ known.emit-11.ensures.appends
-        ▸ known.jump-4.ensures.appends))
+    known.call.ensures.appends
+    ▸ known.emit.ensures.appends
+    ▸ known.call-2.ensures.appends
+    ▸ known.emit-2.ensures.appends
+    ▸ known.call-3.ensures.appends
+    ▸ known.emit-3.ensures.appends
+    ▸ known.raw.ensures.appends
+    ▸ known.emit-4.ensures.appends
+    ▸ (rw known.at.ensures.value at known.emit-5.ensures.appends)
+    ▸ known.emit-6.ensures.appends
+    ▸ known.emit-7.ensures.appends
+    ▸ known.jump.ensures.appends
