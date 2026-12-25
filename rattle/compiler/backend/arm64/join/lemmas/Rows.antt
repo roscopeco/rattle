@@ -10,7 +10,10 @@ from Arm64Process.Process use command_of, row_for, row_in, selects, starts_with
 from RattleMacos.SystemCalls use same_name
 from Prim.Native.String use String
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, max
-from Arm64.Execute use Bytes
+from Arm64.Execute use Bytes, wrap
+from RattleThreads.Kernel use bytes_in
+from Prim.Native.Nat use ◌%◌, ◌^◌
+from std.Path use subst
 from Arm64.State use Registers, reg
 from RattleCallTable.Linux.External.Signature use Extent
 from RattleLinux.Translation use Kind
@@ -236,3 +239,36 @@ read_all-sends index (kind ∷ kinds) f b it last sends done = elim (read_one ki
   | some next ↦ λ one rest. read_all-sends (suc index) kinds f b next last (read_one-sends kind (f index) f b it next sends one) rest
   | none ↦ λ _ never. absurd (none-ne-some _ never)
 ] refl done
+
+-- ## Those bytes, as threads' kernel reads them
+
+pub bytes-at-in : (b : Bytes) (start size : ℕ) → ((k : ℕ) → k < size → b (start + k) < 256) → start + size ≤ 2 ^ 64
+    → bytes_at size start b ≡ bytes_in b start size
+unfolding bytes_at bytes_in
+bytes-at-in b start zero _ _ = refl
+bytes-at-in b start (suc zero) small fits =
+    let first : b (start + 0) < 256 = small 0 omega in
+    let at0 : b (start + 0) ≡ b start = ap b omega in
+    let here : b start % 256 ≡ b start = omega (first, at0) in
+    rw here refl
+bytes-at-in b start (suc (suc size)) small fits =
+    let first : b (start + 0) < 256 = small 0 omega in
+    let at0 : b (start + 0) ≡ b start = ap b omega in
+    let here : b start % 256 ≡ b start = omega (first, at0) in
+    let next : wrap (start + 1) ≡ suc start = omega fits in
+    let tail = bytes-at-in b (suc start) (suc size) (λ k below.
+        let ak : start + suc k ≡ suc start + k = omega in
+        subst (λ a. b a < 256) ak (small (suc k) omega)) (omega fits) in
+    rw (here, next, tail) refl
+
+pub bytes_in-same : (f g : ℕ → ℕ) (start size : ℕ) → ((k : ℕ) → k < size → f (start + k) ≡ g (start + k))
+    → bytes_in f start size ≡ bytes_in g start size
+unfolding bytes_in
+bytes_in-same f g start zero _ = refl
+bytes_in-same f g start (suc size) same =
+    let a0 : start ≡ start + 0 = omega in
+    let here : f start ≡ g start = ap f a0 ∙ same 0 omega ∙ ap g (sym a0) in
+    let rest = bytes_in-same f g (suc start) size (λ k below.
+        let ak : suc start + k ≡ start + suc k = omega in
+        ap f ak ∙ same (suc k) omega ∙ ap g (sym ak)) in
+    rw (here, rest) refl
