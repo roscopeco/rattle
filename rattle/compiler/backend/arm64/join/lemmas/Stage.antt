@@ -20,6 +20,8 @@ from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches, CatchesFrom, EndsAs, StuckAs, not-at-root
 from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, Matches
+from Rattle.arm64_join.specs.Kernel use Piece, Pieces, Resumes, macos_kernel, service_of
+from RattleIntegers.Integer use ℤ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees
 from Rattle.arm64_join.specs.Lemmas.Begin use errno-apart
 from Arm64.Execute use wrap
@@ -451,3 +453,16 @@ block-errno {abi} {host} {p} {A} matches i small =
           | inr after ↦ absurd (omega (after, small))
         ])
       (λ outside. outside)
+
+-- ## The kernel at a piece
+
+-- Where a piece starts, the macOS kernel's `Resumes` is the piece's.
+pub resumes-at : {abi : Abi arm64_chip} (pieces : Pieces) (s : Registers) (piece : Piece) (result : ℤ) (after : Registers)
+    → pieces.at s.pc ≡ some piece → Resumes piece s result after
+    → (macos_kernel {abi = abi} pieces).Resumes s result after
+resumes-at pieces s piece result after at resumed = rw at resumed
+
+-- And its service is the piece's.
+pub service-at : {abi : Abi arm64_chip} (pieces : Pieces) (s : Registers) (piece : Piece)
+    → pieces.at s.pc ≡ some piece → (macos_kernel {abi = abi} pieces).service_at s ≡ service_of piece s
+service-at pieces s piece at = rw at refl
