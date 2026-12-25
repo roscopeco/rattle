@@ -6,6 +6,8 @@
 -- visible steps, of the next phase. A row's piece has three phases, so three levels.
 
 from Arm64Process.Process use Process, Step
+from Arm64Process.Runs use Path, Reachable
+from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
 from Rattle.arm64_join.specs.Lemmas.Pieces use EndsAs, StuckAs
 from Rattle.arm64_join.specs.Lemmas.Relation use Matches
@@ -107,3 +109,21 @@ stage-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree 
   | inr (inl dead) ↦ inl dead
   | inr (inr later) ↦ inr (inr later)
 ]
+
+-- ## Along a path
+
+-- Every state that the process reaches is in the relation, unless the world killed it on the way.
+pub stage-path : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {start : Process}
+    → FromDone host A → Stage host A start
+    → (n : ℕ) (now : Process) → Path n start now
+    → ((q : Process) × Reachable start q × (q.killed ≡ true)) ⊎ Stage host A now
+stage-path from first zero now Path.here = inr first
+stage-path {start = start} from first (suc n) now (Path.further {q = q} path step) =
+    elim (stage-path from first n q path) [
+      | inl killed ↦ inl killed
+      | inr at_q ↦ elim (stage-step from at_q step) [
+          | inl dead ↦ inl (q, (n, path), dead)
+          | inr at_now ↦ inr at_now
+        ]
+    ]
