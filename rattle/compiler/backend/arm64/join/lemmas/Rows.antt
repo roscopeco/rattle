@@ -6,6 +6,7 @@
 -- routine's start, though the two register files differ in X11, X16, X30 and PC.
 
 from Arm64Process.Calls use Reading, argument, read_all, read_one, reading_of, size_in
+from Arm64Process.Process use report_row
 from Arm64Process.Process use command_of, row_for, row_in, selects, starts_with
 from RattleMacos.SystemCalls use macos_calls, same_name
 from RattleDenotation.Platform use SystemCall
@@ -403,3 +404,7 @@ row-named-symbol (first ∷ rest) symbol s b r picked =
         let named : same_name first.symbol symbol ≡ true = ((and-eq-true_iff _ _).0 yes).0 in
         rw (sym same) named)
       (λ no. row-named-symbol rest symbol s b r (rw no at picked))
+
+-- The report is one of MIR's calls too.
+pub report-named : is_named report_row ≡ true
+report-named = refl
