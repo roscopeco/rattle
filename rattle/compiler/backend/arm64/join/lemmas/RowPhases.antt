@@ -187,10 +187,11 @@ pub resumed-matches : {abi : Abi arm64_chip} {host : Executable (processor_of ar
     → f.activity ≡ Activity.running → ((c : ℕ) → f.bytes c < 256)
     → C.trace ≡ f.trace
     → f.ignores_broken_pipes ≡ p.ignores_broken_pipes → C.is_set_up ≡ A.is_set_up
+    → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 → f.frame_room ≡ p.frame_room
     → ProcessStep host C 0 Label.other_step (with_task C 0 (Task.ready f.registers))
       × Matches host f (with_task C 0 (Task.ready f.registers))
 resumed-matches {abi} {host} {p} {f} {A} {C} service result matches at others drained mapped ledger leaving ended resumes
-    memory code pages system bound ledger_f killed running bytes trace pipes_f set_up =
+    memory code pages system bound ledger_f killed running bytes trace pipes_f set_up sp_f frame_f =
   let B = with_task C 0 (Task.ready f.registers) in
   (ProcessStep.by_user at (UserStep.resumes resumes),
    record {
@@ -225,6 +226,7 @@ resumed-matches {abi} {host} {p} {f} {A} {C} service result matches at others dr
      quiet = λ c. ap (λ l. l c) leaving ∙ matches.quiet c;
      alive = killed ∙ matches.alive;
      pipes = λ set. pipes_f ∙ matches.pipes (rw set_up at set);
+     stack = λ c mem. rw (sp_f, frame_f) (matches.stack c (rw mapped at mem));
    })
 
 -- ## The answer, in both: from the world's reply to LEAVE's eighth word, then threads' resume
@@ -297,7 +299,8 @@ row-done {abi} {host} {image} {readable} {writable} {core} A C p q0 t symbol fix
       (ap (λ x. x.pages) kin_f ∙ ap (λ x. x.pages) kin_b ∙ ap (λ x. x.pages) a_t ∙ ap (λ x. x.pages) t_is ∙ ap (λ x. x.pages) q0_kin) (ap (λ x. x.system) kin_f ∙ ap (λ x. x.system) kin_b ∙ ap (λ x. x.system) a_t ∙ ap (λ x. x.system) t_is ∙ ap (λ x. x.system) q0_kin) (ap (λ x. x.bound) kin_f ∙ ap (λ x. x.bound) kin_b ∙ ap (λ x. x.bound) a_t ∙ ap (λ x. x.bound) t_is ∙ ap (λ x. x.bound) q0_kin) (ap ledger_of kin_f ∙ ap ledger_of kin_b ∙ ap ledger_of a_t ∙ ap ledger_of t_is ∙ ap ledger_of q0_kin) (ap (λ x. x.killed) kin_f ∙ ap (λ x. x.killed) kin_b ∙ ap (λ x. x.killed) a_t ∙ ap (λ x. x.killed) t_is ∙ ap (λ x. x.killed) q0_kin)
       agrees_f.is_running agrees_f.holds_bytes
       (trace ∙ sym (ap (λ x. x.trace) kin_f ∙ ap (λ x. x.trace) kin_b ∙ ap (λ x. x.trace) a_t))
-      (ap (λ x. x.ignores_broken_pipes) kin_f ∙ ap (λ x. x.ignores_broken_pipes) kin_b ∙ ap (λ x. x.ignores_broken_pipes) a_t ∙ ap (λ x. x.ignores_broken_pipes) t_is ∙ ap (λ x. x.ignores_broken_pipes) q0_kin) set_up in
+      (ap (λ x. x.ignores_broken_pipes) kin_f ∙ ap (λ x. x.ignores_broken_pipes) kin_b ∙ ap (λ x. x.ignores_broken_pipes) a_t ∙ ap (λ x. x.ignores_broken_pipes) t_is ∙ ap (λ x. x.ignores_broken_pipes) q0_kin) set_up
+      sp_f (ap (λ x. x.frame_room) kin_f ∙ ap (λ x. x.frame_room) kin_b ∙ ap (λ x. x.frame_room) a_t ∙ ap (λ x. x.frame_room) t_is ∙ ap (λ x. x.frame_room) q0_kin) in
   ProcRuns.arrives (Label.other_step ∷ [], with_task C 0 (Task.ready f.registers),
     ProcessSteps.then_steps 0 (ended ∙ matches.running.0) step ProcessSteps.stays, inl matched)
 
@@ -422,6 +425,7 @@ report-done {abi} {host} {image} {readable} {writable} A C p q0 t it reply servi
       (ap (λ x. x.killed) kin_f ∙ ap (λ x. x.killed) kin_b ∙ ap (λ x. x.killed) a_t ∙ ap (λ x. x.killed) t_is ∙ ap (λ x. x.killed) q0_kin)
       agrees_f.is_running agrees_f.holds_bytes
       (trace ∙ sym (ap (λ x. x.trace) kin_f ∙ ap (λ x. x.trace) kin_b ∙ ap (λ x. x.trace) a_t))
-      (ap (λ x. x.ignores_broken_pipes) kin_f ∙ ap (λ x. x.ignores_broken_pipes) kin_b ∙ ap (λ x. x.ignores_broken_pipes) a_t ∙ ap (λ x. x.ignores_broken_pipes) t_is ∙ ap (λ x. x.ignores_broken_pipes) q0_kin) set_up in
+      (ap (λ x. x.ignores_broken_pipes) kin_f ∙ ap (λ x. x.ignores_broken_pipes) kin_b ∙ ap (λ x. x.ignores_broken_pipes) a_t ∙ ap (λ x. x.ignores_broken_pipes) t_is ∙ ap (λ x. x.ignores_broken_pipes) q0_kin) set_up
+      sp_f (ap (λ x. x.frame_room) kin_f ∙ ap (λ x. x.frame_room) kin_b ∙ ap (λ x. x.frame_room) a_t ∙ ap (λ x. x.frame_room) t_is ∙ ap (λ x. x.frame_room) q0_kin) in
   ProcRuns.arrives (Label.other_step ∷ [], with_task C 0 (Task.ready f.registers),
     ProcessSteps.then_steps 0 (ended ∙ matches.running.0) step ProcessSteps.stays, inl matched)

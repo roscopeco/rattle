@@ -5,6 +5,8 @@
 -- instruction that the model's process runs.
 
 from Arm64.Decode use Instr
+from Arm64.Execute use Bytes, set_registers
+from RattleFunction.Processor use Image
 from Arm64.Execute use Access, access_of
 from Arm64.State use Registers
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
@@ -112,6 +114,15 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   pub alive : p.killed ≡ false
   -- The second invariant (3b), kept by every step: once threads' machine is set up, the process ignores SIGPIPE.
   pub pipes : A.is_set_up ≡ true → p.ignores_broken_pipes ≡ true
+  -- And the program's memory is apart from dyld's stack below SP, where the pieces save, call and keep their frames.
+  pub stack : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true
+      → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
+
+-- What the code generator is to give of the abstract image: no instruction of it writes SP, which only the pieces,
+-- whose words the abstract image doesn't have, move. **An obligation**, like the linker's.
+abbrev pub KeepsSp : Image → Type 0
+KeepsSp image = (a w : ℕ) (i : Instr) → HasWord image a w → decode w ≡ some i
+    → (b : Bytes) (r : Registers) → (set_registers i b r).sp ≡ r.sp
 
 -- ## Where threads' machine runs an instruction, the process can fetch it
 
