@@ -64,6 +64,10 @@ pub map-execute : (pages : Pages) (first count c : ℕ) → in_pages first count
 map-execute pages first count c old = rw old refl
 
 -- A readable address is on no free page.
+pub map-write-old : (pages : Pages) (first count c : ℕ) → in_pages first count (c / page_bytes) ≡ false
+    → can_write (map_pages pages first count) c ≡ can_write pages c
+map-write-old pages first count c old = rw old refl
+
 pub not-free : {pages : Pages} {first count : ℕ} (c : ℕ) → AreFree pages first count → can_read pages c ≡ true
     → in_pages first count (c / page_bytes) ≡ false
 not-free {pages} {first} {count} c free can = cond-split (in_pages first count (c / page_bytes))

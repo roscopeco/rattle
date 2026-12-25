@@ -33,6 +33,10 @@ pub record LoaderAgrees {abi : Abi arm64_chip} (host : Executable (processor_of 
   pub writable_loaded : (a : ℕ) → host.is_loaded_writable a ≡ true → host.is_loaded a ≡ true
   pub code_fixed : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded_writable a ≡ false
   pub code_loaded : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true
+  -- The image's bytes, constants with the code: the process's, loaded and not writable.
+  pub image : (a x : ℕ) → host.image.bytes a ≡ some x
+      → (p.bytes a ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true)
+        × (host.is_loaded_writable a ≡ false) × (a < 2 ^ 47)
   -- The loaded memory is apart from dyld's stack below SP, where the pieces work.
   pub stack : (a : ℕ) → host.is_loaded a ≡ true
       → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
@@ -103,5 +107,8 @@ start-matches {abi} {host} p A starts loader ready others drained unmapped memor
     alive = killed;
     pipes = λ set. absurd (false≢true (sym set_up ∙ set));
     stack = λ a mem. loader.stack a (loaded a mem);
+    image = λ a x has.
+      let (byte, unwritten, loaded_a, fixed, low) = loader.image a x has in
+      (byte, unwritten, loaded_a, rw (fixed, unmapped a) refl, low);
     errno = λ a mem. errno-apart p a starts.errno_word.0 starts.errno_apart (loader.apart a (loaded a mem));
   }

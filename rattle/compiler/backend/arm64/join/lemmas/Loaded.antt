@@ -199,6 +199,9 @@ pub record ImageLoaded {abi : Abi arm64_chip} (host : Executable (processor_of a
   pub code_low : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → a < 2 ^ 47
   pub code_fixed : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded_writable a ≡ false
   pub code_loaded : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true
+  pub image : (a x : ℕ) → host.image.bytes a ≡ some x
+      → (p.bytes a ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true)
+        × (host.is_loaded_writable a ≡ false) × (a < 2 ^ 47)
 
 -- With threads' host loading what dyld did, the rest of what the start needs of the loader follows from `Starts`.
 pub loader-agrees : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
@@ -228,6 +231,7 @@ loader-agrees {abi} {host} p starts page_zero first rest after size segments lai
       writable_loaded = λ a is. rw loaded (writable-loaded starts.slide (first ∷ rest) a (rw writable at is));
       code_fixed = image.code_fixed;
       code_loaded = image.code_loaded;
+      image = image.image;
       stack = λ a is. loaded-stack starts.slide size after first rest p a laid (rw loaded at is)
         (rw (sym base, ap end_of segments) at starts.stack_apart) below_top top (start-deep p starts small);
     }
@@ -249,8 +253,11 @@ pub image-loaded : {abi : Abi arm64_chip} {host : Executable (processor_of arm64
     → B + D ≤ 2 ^ 47
     → ((a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true)
     → ((a : ℕ) → host.is_loaded_writable a ≡ true → can_write p.pages a ≡ true)
+    -- All of the image's bytes, constants with the code, are the ELF's, on pages not writable, loaded.
+    → ((a x : ℕ) → host.image.bytes a ≡ some x
+        → (p.bytes a % 256 ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true) × (a < 2 ^ 47))
     → ImageLoaded host p
-image-loaded {abi} {host} p starts B T D pages image low loaded writable =
+image-loaded {abi} {host} p starts B T D pages image low loaded writable all_image =
     let at : (a n : ℕ) → code_bytes host.image a ≡ some n
         → (t : ℕ) × (a ≡ B + t) × (T ≤ t) × (t < D) × (p.bytes a % 256 ≡ n) × (p.pages (a / page_bytes) ≡ some code_rights) =
       λ a n has.
@@ -291,4 +298,11 @@ image-loaded {abi} {host} p starts B T D pages image low loaded writable =
           (λ yes. absurd (false≢true (rw page at (writable a yes))))
           (λ no. no);
       code_loaded = loaded;
+      image = λ a x has.
+        let (byte, unwritten, loaded_a, low_a) = all_image a x has in
+        let small : p.bytes a ≡ p.bytes a % 256 = omega (starts.holds_bytes a) in
+        let not_writable : host.is_loaded_writable a ≡ false = cond-split (host.is_loaded_writable a)
+            (λ yes. absurd (false≢true (sym unwritten ∙ writable a yes)))
+            (λ no. no) in
+        (small ∙ byte, unwritten, loaded_a, not_writable, low_a);
     }

@@ -10,7 +10,7 @@ from Arm64Process.Calls use Answers, Reading, answer_of, reading_of, request_of
 from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayReply, Process, Step, Writable, can_execute, can_read, can_write, ledger_of, page_bytes, report_reading, report_row, row_for
 from Arm64Process.Process use Own
 from Arm64.State use reg
-from Rattle.arm64_join.specs.Lemmas.Relation use Matches, pieces-apart
+from Rattle.arm64_join.specs.Lemmas.Relation use Matches, code-image, pieces-apart
 from Rattle.arm64_join.specs.Lemmas.Stage use Done, Reach, Stage, phased-from, reach-more
 from Rattle.arm64_hosted.specs.Lemmas.Steps use weaken-runs
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
@@ -184,7 +184,7 @@ pub resumed-matches : {abi : Abi arm64_chip} {host : Executable (processor_of ar
     → C.memory.buffers 0 ≡ [] → C.mapped ≡ A.mapped → C.ledger ≡ A.ledger → C.leaving ≡ A.leaving → C.ended ≡ A.ended
     → host.kernel.Resumes p.registers result f.registers
     → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → C.memory.ram c ≡ f.bytes c)
-    → ((c : ℕ) (n : ℕ) → code_bytes host.image c ≡ some n → f.bytes c ≡ p.bytes c)
+    → ((c x : ℕ) → host.image.bytes c ≡ some x → f.bytes c ≡ p.bytes c)
     → f.pages ≡ p.pages → f.system ≡ p.system → f.bound ≡ p.bound → ledger_of f ≡ ledger_of p → f.killed ≡ p.killed
     → f.activity ≡ Activity.running → ((c : ℕ) → f.bytes c < 256)
     → C.trace ≡ f.trace
@@ -208,7 +208,11 @@ resumed-matches {abi} {host} {p} {f} {A} {C} service result matches at others dr
      apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c (rw mapped at mem);
      code = λ c n has.
        let (exec, byte, sys) = matches.code c n has in
-       (subst (λ pg. can_execute pg c ≡ true) (sym pages) exec, code c n has ∙ byte, ap (λ s. s (c / page_bytes)) system ∙ sys);
+       (subst (λ pg. can_execute pg c ≡ true) (sym pages) exec, code c n (code-image host.image c n has) ∙ byte,
+         ap (λ s. s (c / page_bytes)) system ∙ sys);
+     image = λ a x has.
+       let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
+       (code a x has ∙ byte, subst (λ pg. can_write pg a ≡ false) (sym pages) unwritten, loaded, rw mapped fixed, low);
      unbound = λ c is_code. ap (λ b. b c) bound ∙ matches.unbound c is_code;
      code_low = matches.code_low;
      writable_loaded = matches.writable_loaded;
@@ -254,7 +258,7 @@ pub row-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chi
     → q0.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96
     → all it.fills (λ x. leb (x.start + x.size) (2 ^ 64)) ≡ true
     -- code is apart from the buffers
-    → ((c n : ℕ) → code_bytes host.image c ≡ some n → in_ranges (map ranged it.fills) c ≡ false)
+    → ((c x : ℕ) → host.image.bytes c ≡ some x → in_ranges (map ranged it.fills) c ≡ false)
     -- the answer's
     → ((a b : Process) → a ≡ t → Says a b → from_bits i64 (b.registers.x 0 % 2 ^ 64) ≡ reply.result)
     → ((after : Registers) → Resumes (Piece.row symbol fixed answer) p.registers reply.result after
@@ -296,10 +300,11 @@ row-done {abi} {host} {image} {readable} {writable} {core} A C p q0 t symbol fix
           answer-memory r it reply q0.errno_at q0.frame_room q0.registers t.registers q0.bytes t.bytes A.memory.ram c answers
             out_q0 errno_apart low (same_q0 ∙ sym (matches.bytes c mem)) in
       ram c ∙ sym (f_a ∙ a_bytes ∙ filled) in
-  let code : (c n : ℕ) → code_bytes host.image c ≡ some n → f.bytes c ≡ p.bytes c = λ c n has.
-      let mem : (host.is_loaded c || A.mapped c) ≡ true = rw (matches.code_loaded c (rw has refl)) refl in
+  let code : (c x : ℕ) → host.image.bytes c ≡ some x → f.bytes c ≡ p.bytes c = λ c x has.
+      let (_, _, loaded_c, _, _) = matches.image c x has in
+      let mem : (host.is_loaded c || A.mapped c) ≡ true = rw loaded_c refl in
       let outside = filled_with-outside (map ranged it.fills) reply.received A.memory.ram c
-          (sym (received-fit it.fills reply.received) ∙ answers.received_fit) (unfilled c n has) in
+          (sym (received-fit it.fills reply.received) ∙ answers.received_fit) (unfilled c x has) in
       sym (memory c mem) ∙ ram c ∙ outside ∙ matches.bytes c mem in
   let (step, matched) = resumed-matches {host = host} {p = p} {f = f} {A = A} {C = C} service reply.result matches at others
       drained mapped ledger leaving ended (resumes_here f.registers resumed) memory code
@@ -375,7 +380,7 @@ pub report-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     → t ≡ answered q0 report_row it reply t.registers t.bytes
     → q0.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
     → all it.fills (λ x. leb (x.start + x.size) (2 ^ 64)) ≡ true
-    → ((c n : ℕ) → code_bytes host.image c ≡ some n → in_ranges (map ranged it.fills) c ≡ false)
+    → ((c x : ℕ) → host.image.bytes c ≡ some x → in_ranges (map ranged it.fills) c ≡ false)
     → q0.errno_at < 2 ^ 64
     → ((i : ℕ) → i < 4 → in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room (q0.errno_at + i) ≡ false)
     → ((after : Registers) → Resumes (Piece.block Write) p.registers reply.result after
@@ -421,10 +426,11 @@ report-done {abi} {host} {image} {readable} {writable} A C p q0 t it reply servi
           answer-memory report_row it reply q0.errno_at q0.frame_room q0.registers t.registers q0.bytes t.bytes A.memory.ram c answers
             out_q0 errno_apart low (same_q0 ∙ sym (matches.bytes c mem)) in
       ram c ∙ sym (f_a ∙ a_bytes ∙ filled) in
-  let code : (c n : ℕ) → code_bytes host.image c ≡ some n → f.bytes c ≡ p.bytes c = λ c n has.
-      let mem : (host.is_loaded c || A.mapped c) ≡ true = rw (matches.code_loaded c (rw has refl)) refl in
+  let code : (c x : ℕ) → host.image.bytes c ≡ some x → f.bytes c ≡ p.bytes c = λ c x has.
+      let (_, _, loaded_c, _, _) = matches.image c x has in
+      let mem : (host.is_loaded c || A.mapped c) ≡ true = rw loaded_c refl in
       let outside = filled_with-outside (map ranged it.fills) reply.received A.memory.ram c
-          (sym (received-fit it.fills reply.received) ∙ answers.received_fit) (unfilled c n has) in
+          (sym (received-fit it.fills reply.received) ∙ answers.received_fit) (unfilled c x has) in
       sym (memory c mem) ∙ ram c ∙ outside ∙ matches.bytes c mem in
   let (step, matched) = resumed-matches {host = host} {p = p} {f = f} {A = A} {C = C} service reply.result matches at others
       drained mapped ledger leaving ended (resumes_here f.registers resumed) memory code

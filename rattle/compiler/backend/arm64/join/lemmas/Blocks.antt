@@ -166,6 +166,10 @@ yield-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
           ready = refl;
           drained = matches.drained;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
+          image = λ a x has.
+            let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
+            let mem : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
+            (same a mem ∙ byte, subst (λ pg. can_write pg a ≡ false) (sym pages) unwritten, loaded, fixed, low);
           readable = λ c mem. subst (λ pg. can_read pg c ≡ true) (sym pages) (matches.readable c mem);
           writable = λ c mem. subst (λ pg. can_write pg c ≡ true) (sym pages) (matches.writable c mem);
           apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c mem;
@@ -287,6 +291,10 @@ signal-follows {abi} {host} {A} {image} {readable} {writable} at start to functi
           ready = refl;
           drained = matches.drained;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
+          image = λ a x has.
+            let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
+            let mem : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
+            (same a mem ∙ byte, subst (λ pg. can_write pg a ≡ false) (sym pages) unwritten, loaded, fixed, low);
           readable = λ c mem. subst (λ pg. can_read pg c ≡ true) (sym pages) (matches.readable c mem);
           writable = λ c mem. subst (λ pg. can_write pg c ≡ true) (sym pages) (matches.writable c mem);
           apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c mem;
@@ -388,6 +396,10 @@ wake-follows {abi} {host} {A} {image} {readable} {writable} which h address coun
           ready = refl;
           drained = matches.drained;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
+          image = λ a x has.
+            let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
+            let mem : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
+            (same a mem ∙ byte, subst (λ pg. can_write pg a ≡ false) (sym pages) unwritten, loaded, fixed, low);
           readable = λ c mem. subst (λ pg. can_read pg c ≡ true) (sym pages) (matches.readable c mem);
           writable = λ c mem. subst (λ pg. can_write pg c ≡ true) (sym pages) (matches.writable c mem);
           apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c mem;
@@ -488,6 +500,10 @@ timed-wait-follows {abi} {host} {A} {image} {readable} {writable} which h at sta
           ready = refl;
           drained = matches.drained;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
+          image = λ a x has.
+            let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
+            let mem : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
+            (same a mem ∙ byte, subst (λ pg. can_write pg a ≡ false) (sym pages) unwritten, loaded, fixed, low);
           readable = λ c mem. subst (λ pg. can_read pg c ≡ true) (sym pages) (matches.readable c mem);
           writable = λ c mem. subst (λ pg. can_write pg c ≡ true) (sym pages) (matches.writable c mem);
           apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c mem;
@@ -625,6 +641,16 @@ limit-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
           ready = refl;
           drained = refl;
           bytes = ram;
+          image = λ a x has.
+            let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
+            let mem : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
+            let not_written : (host.is_loaded_writable a || A.mapped a) ≡ false = fixed in
+            let not_answer : in_range (range place 16) a ≡ false = cond-split (in_range (range place 16) a)
+                (λ inside. absurd (false≢true (sym not_written ∙ place_writable a inside)))
+                (λ out_a. out_a) in
+            let kept_a : B.memory.ram a ≡ A.memory.ram a = rw not_answer refl in
+            (sym (ram a mem) ∙ kept_a ∙ matches.bytes a mem ∙ byte, subst (λ pg. can_write pg a ≡ false) (sym pages) unwritten,
+              loaded, fixed, low);
           readable = λ c mem. subst (λ pg. can_read pg c ≡ true) (sym pages) (matches.readable c mem);
           writable = λ c mem. subst (λ pg. can_write pg c ≡ true) (sym pages) (matches.writable c mem);
           apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c mem;
@@ -722,6 +748,10 @@ wait-follows {abi} {host} {A} {image} {readable} {writable} at start to function
           ready = refl;
           drained = matches.drained;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
+          image = λ a x has.
+            let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
+            let mem : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
+            (same a mem ∙ byte, subst (λ pg. can_write pg a ≡ false) (sym pages) unwritten, loaded, fixed, low);
           readable = λ c mem. subst (λ pg. can_read pg c ≡ true) (sym pages) (matches.readable c mem);
           writable = λ c mem. subst (λ pg. can_write pg c ≡ true) (sym pages) (matches.writable c mem);
           apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c mem;

@@ -207,6 +207,13 @@ ordinary-follows {abi} {host} {p} {q} {A} matches quiet sound keeps_sp step =
               readable = λ c mem. matches.readable c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem);
               writable = λ c mem. matches.writable c (subst (λ m. (host.is_loaded_writable c || m c) ≡ true) settled.mapped mem);
               apart = λ c mem. matches.apart c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem);
+              image = λ a x has.
+                let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
+                let not_written : writes_at made a ≡ false = cond-split (writes_at made a)
+                    (λ inside. absurd (false≢true (sym fixed ∙ run.writing a (writes-allowed run.rights made a run.allows inside))))
+                    (λ outside. outside) in
+                (set_bytes-outside i p.registers p.bytes a not_written ∙ byte, unwritten, loaded,
+                  rw settled.mapped fixed, low);
               code = λ c n has.
                 let (exec, byte, system) = matches.code c n has in
                 (exec, set_bytes-outside i p.registers p.bytes c (unwritten_code c (rw has refl)) ∙ byte, system);

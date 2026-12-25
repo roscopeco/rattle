@@ -119,6 +119,10 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
       → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
   -- And from `errno`'s four bytes, which libSystem keeps.
   pub errno : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → (a < p.errno_at) ⊎ (p.errno_at + 4 ≤ a)
+  -- The image's bytes, constants with the code, are the process's, loaded, never written, and below 2^47.
+  pub image : (a x : ℕ) → host.image.bytes a ≡ some x
+      → (p.bytes a ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true)
+        × ((host.is_loaded_writable a || A.mapped a) ≡ false) × (a < 2 ^ 47)
 
 -- What the code generator is to give of the abstract image: no instruction of it writes SP, which only the pieces,
 -- whose words the abstract image doesn't have, move. **An obligation**, like the linker's.
@@ -376,3 +380,9 @@ pieces-apart {abi} {host} {p} {A} d small matches c mem =
           let high : ltb c (S - d) ≡ false = (ltb-eq-false_iff _ _).1 (omega above) in
           (inr above, rw high refl, matches.errno c mem)
     ]
+
+-- The image's code is of its bytes.
+pub code-image : (image : Image) (c n : ℕ) → code_bytes image c ≡ some n → image.bytes c ≡ some n
+code-image image c n has = cond-split (in_range image.code c)
+    (λ inside. rw inside at has)
+    (λ outside. absurd (none-ne-some _ (rw outside at has)))

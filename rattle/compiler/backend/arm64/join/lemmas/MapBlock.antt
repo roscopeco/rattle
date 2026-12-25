@@ -18,7 +18,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Host use mapped-read
 from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, view
 from Rattle.arm64_join.specs.Kernel use Piece, Resumes
 from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
-from Rattle.arm64_join.specs.Lemmas.Maps use
+from Rattle.arm64_join.specs.Lemmas.Maps use map-write-old,
     count-snoc, in-new-pages, map-read, map-write, map-execute, new-free, not-free, off-pages, zeroed-inside, zeroed-outside
 from Rattle.arm64_join.specs.Lemmas.Pieces use CatchesFrom, Catches
 from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, LedgerWithin, Matches
@@ -148,6 +148,16 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
             rw other (matches.alone n);
           ready = refl;
           drained = matches.drained;
+          image = λ a x has.
+            let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
+            let held : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
+            let not_new = not-free a free (matches.readable a held) in
+            let outside : in_range W a ≡ false = cond-split (in_range W a)
+                (λ inside. absurd (mapped-read p.pages a (matches.readable a held) (new-free free inside)))
+                (λ out_a. out_a) in
+            (mem_f a (apart a held).0 (apart a held).1 ∙ zeroed-outside p.bytes s0 (np * page_bytes) a (off a held) ∙ byte,
+              subst (λ pg. can_write pg a ≡ false) (sym pages) (map-write-old p.pages first np a not_new ∙ unwritten),
+              loaded, rw outside fixed, low);
           bytes = λ c mem. cond-split (in_range W c)
             (λ inside.
               let (lo, hi) = span c inside in
@@ -237,6 +247,10 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
           ready = refl;
           drained = matches.drained;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
+          image = λ a x has.
+            let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
+            let mem : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
+            (same a mem ∙ byte, subst (λ pg. can_write pg a ≡ false) (sym pages) unwritten, loaded, fixed, low);
           readable = λ c mem. subst (λ pg. can_read pg c ≡ true) (sym pages) (matches.readable c mem);
           writable = λ c mem. subst (λ pg. can_write pg c ≡ true) (sym pages) (matches.writable c mem);
           apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c mem;
