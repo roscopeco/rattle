@@ -405,6 +405,14 @@ Next, in this order:
    `Wait`, `WaitAtMost`, `Map`. Left: `Unmap` (macOS unmaps whole 16 KiB pages and threads 4 KiB ones, so it needs
    that threads' maps lie in distinct 16 KiB pages), the claim, the report and the rows (visible requests and
    replies), and `Spawn`, `Detach` and `EndThread`, which the model has no step for.
+   - `Unmap`: threads' `removes_pages` unmaps `whole_pages` of the range, in 4 KiB pages; macOS unmaps whole 16 KiB
+     pages. The difference is the tail of the same map's last 16 KiB page, which threads never mapped. So the second
+     invariant has to say that threads' mapped memory from maps lies in 16 KiB pages that no other region shares.
+     Each map starts at a fresh 16 KiB page, and the main stack is dyld's, apart from them.
+   - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
+     asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
+     mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
+     the pthread functions and the words between.
 3b. Beside `Matches`, a second invariant that every step keeps: `ignores_broken_pipes` with `is_set_up`, the private
    code and slots, the bindings, and SP and the frames apart from the program's memory. `IsSound` is taken at each
    reachable kernel phase, with the run's prefix kept alongside.
