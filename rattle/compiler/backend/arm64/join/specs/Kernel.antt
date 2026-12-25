@@ -94,7 +94,7 @@ pub record Resumes (piece : Piece) (before : Registers) (result : ℤ) (after : 
   pub is_next : after.pc ≡ before.pc + piece_length piece
   pub gives : Gives piece result after
   pub keeps_others : (n : ℕ) → n < 16 → keeps piece n ≡ true → after.x n % 2 ^ 64 ≡ before.x n % 2 ^ 64
-  pub keeps_sp : after.sp ≡ before.sp
+  pub keeps_sp : after.sp % 2 ^ 64 ≡ before.sp % 2 ^ 64
 
 -- Where a row's request arrives, if its routine starts with these registers and memory: after ENTER, the moves to C's
 -- registers, and the variadic stores. The table's address and the slot's call change only X11, X16, X30 and PC.

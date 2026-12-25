@@ -1,0 +1,33 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- While a piece of the runtime runs, threads' task waits in the kernel. The process's every way through the piece is a
+-- `ProcRuns` whose end threads' machine catches up with: it answers, resumes, and matches the process again.
+
+from Arm64Process.Process use Process, Step
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns
+from Rattle.arm64_join.specs.Lemmas.Relation use Matches
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleThreads.Machine use Host as Executable, Label, Process as Middle
+from RattleThreads.Runs use ProcessSteps
+from std.Bool use true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- threads' machine can go from `A` to a process that matches `f`.
+abbrev pub Catches : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Catches {abi} host A f =
+    (labels : List Label) × (B : Middle (processor_of arm64_chip abi)) × ProcessSteps host A labels B × Matches host f B
+
+-- Where a piece's run is, after a step of the process: at its end, which threads' machine catches up with; killed;
+-- or still on its way.
+pub piece-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {p q : Process}
+    → ProcRuns (Catches host A) p → Step p q
+    → Catches host A p ⊎ (p.killed ≡ true) ⊎ ProcRuns (Catches host A) q
+piece-step (ProcRuns.arrives caught) _ = inl caught
+piece-step (ProcRuns.killed dead) _ = inr (inl dead)
+piece-step (ProcRuns.advances _ next) step = inr (inr (next _ step))

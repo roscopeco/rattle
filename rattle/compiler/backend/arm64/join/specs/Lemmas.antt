@@ -6,3 +6,4 @@ pub mod Retire
 pub mod Relation
 pub mod Ordinary
 pub mod Traps
+pub mod Pieces
