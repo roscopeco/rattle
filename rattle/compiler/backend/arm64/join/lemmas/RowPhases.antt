@@ -1,0 +1,49 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A row's piece in phases, each a tree of the process's runs whose leaves come right after a visible step, where
+-- threads' machine has caught up.
+
+from Arm64.Execute use Bytes
+from Arm64.State use Registers
+from Arm64Process.Calls use Reading, request_of
+from Prim.Native.Nat use ℕ
+from Rattle.arm64_join.specs.Kernel use transfer_with
+from Rattle.arm64_join.specs.Lemmas.RowSteps use asking_in, request-steps
+from Rattle.arm64_join.specs.Lemmas.Rows use RangesFine, SendsItsReads
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleDenotation.Platform use Event
+from RattleMacos.Calls use Row
+from RattleThreads.Buffers use seen_by
+from RattleThreads.Kernel use Service, Transfer, found_in, transfers
+from RattleThreads.Machine use
+    Host as Executable, Label, Phase, Process as Middle, ProcessStep, Task, UserStep, with_task
+from RattleThreads.Runs use ProcessSteps
+from std.List use [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
+
+abbrev pub entered_in : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Registers → Transfer
+    → Middle (processor_of arm64_chip abi)
+entered_in A s T = with_task A 0 (Task.in_kernel s (transfers T) Phase.entered)
+
+-- ## The request, in threads' machine: `enters`, which finds the row's transfer, then `gathers` and `sends`
+
+pub request-phase-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (A : Middle (processor_of arm64_chip abi)) (s : Registers) (find : (ℕ → ℕ) → Option Transfer) (r : Row) (it : Reading)
+    (b : Bytes)
+    → A.tasks 0 ≡ Task.ready s → A.ended ≡ none
+    → host.kernel.service_at s ≡ some (Service.finds_transfer find)
+    → find (seen_by A.memory 0) ≡ some (transfer_with r it)
+    → SendsItsReads b it → RangesFine (seen_by A.memory 0) b it.reads
+    → ProcessSteps host A (Label.advancing 0 ∷ Label.other_step ∷ Label.other_step ∷ [])
+        (asking_in (entered_in A s (transfer_with r it)) s r it)
+      × ((asking_in (entered_in A s (transfer_with r it)) s r it).trace ≡ A.trace ++ [ Event.requested 0 (request_of r it) ])
+request-phase-steps {abi} {host} A s find r it b ready running service found sends fine =
+    let enter : ProcessStep host A 0 (Label.advancing 0)
+        (with_task A 0 (Task.in_kernel s (found_in (seen_by A.memory 0) (Service.finds_transfer find)) Phase.entered)) =
+        ProcessStep.by_user ready (UserStep.enters service) in
+    let entered : ProcessStep host A 0 (Label.advancing 0) (entered_in A s (transfer_with r it)) = rw found at enter in
+    let (rest, trace) = request-steps (entered_in A s (transfer_with r it)) s r it b refl running sends fine in
+    (ProcessSteps.then_steps 0 running entered rest, trace)
