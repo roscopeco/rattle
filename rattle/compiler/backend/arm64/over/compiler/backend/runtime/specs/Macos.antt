@@ -36,7 +36,6 @@ pub record Sized (size : ℕ) (fragment : Fragment) (at : Placement) (from to : 
 abbrev pub Words : List ℕ → Fragment
 Words list at from to = Contains (words list) at from to × (to ≡ from + length (code_bytes list))
 
--- `adrp x16, table; add x16, x16, table; ldr x16, [x16, #8 * slot]; blr x16`, where the table is at `LocalsEnd`.
 -- The table's address in R11, by the machine's `LoadAddress`; the slot's pointer in X16; and a call of it.
 abbrev pub CallsSlot : (slot : ℕ) → Fragment
 CallsSlot slot = Sized 20 (RefersToSymbol (LoadAddress R11) (Symbols.Marker LocalsEnd)) ▹ Words [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]

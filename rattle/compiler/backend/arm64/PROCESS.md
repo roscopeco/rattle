@@ -229,8 +229,9 @@ Not covered, by the model's choice: `pthread_create`, `pthread_detach` and `pthr
 that calls them is undefined; the first theorem is for one thread (see Threads).
 
 From the second review of PR #1, fixed: errno is a 4-aligned word below 2^47 (`Starts.errno_word`), every bound
-address is on a system page (`bound_system`), the first stack is readable (`stack_readable`), all three checked by
-`tests/start/check.py` on a real process; and `call-runs` passes the answer's words where the callee returned, with
+address is on a system page (`bound_system`), the first stack is readable (`stack_readable`). `tests/start/check.py` checks on a real
+process the stack's room and errno's address at the entry (its alignment, bound, and that it is outside the image and
+the stack, in a module of the system's); of `bound_system` it checks the file's slots, not that nothing else is bound; and `call-runs` passes the answer's words where the callee returned, with
 `Same` and `Did`, and ties the result to the answer's (`view f ≡ after_restore (view b)`). Since done: the answer's words keep the trace,
 and `call-runs` passes it on; `Host::Write` is the model's report, not an own step (`report-call`, `write-callee`). The
 reach of `LoadAddress`'s 32-bit distance is `IsLoaded.reaches` (`x86/assembler/specs/Loaded.antt`), which every near
