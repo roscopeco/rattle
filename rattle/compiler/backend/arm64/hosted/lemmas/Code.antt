@@ -16,7 +16,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Host use
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use AfterWords, ForeignLayout, are-words, host-layout, reads-error-layout, words-words
 from Rattle.arm64_hosted.specs.Lemmas.Routine use
-    unsigned-answer, zero_extend, after_enter_moves, after_enter_saves, after_leave, arrival_at, enter-sp, leave_words, routine-runs, after_three, after_three_words, after_two, after_two_words, after-three-runs, after-two-runs
+    c_arguments, enter-moves-stands, enter-saves-stands, unsigned-answer, zero_extend, after_enter_moves, after_enter_saves, after_leave, arrival_at, enter-sp, leave_words, routine-runs, after_three, after_three_words, after_two, after_two_words, after-three-runs, after-two-runs
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use richer-stored-outside
 from Rattle.arm64_hosted.specs.Lemmas.Calling use left
 from Arm64.Richer use Place, Richer, Transfer
@@ -31,6 +31,11 @@ from Rattle.assembler.specs.Follows use Allows, Runs, core_of
 from Rattle.runtime.specs.Macos use Answers, CallsHost, ReadsErrorIfFailed, host_kind, host_slot
 from Rattle.runtime.types use Ignored, Narrow, Wide, Write, macos-Answer as Answer
 from Rattle.assembler.types use R12, R13, R14, R15, Rbp, Rbx, Rsp
+from Rattle.assembler.specs.Instructions use Register
+from Rattle.assembler.specs.Encoding use number
+from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
+from Rattle.arm64_hosted.specs.Lemmas.Calling use slot-call-x
+from native.Bool use eqb-eq-false_iff
 from Arm64Process.Process use AllReadable, AllWritable, report_reading, report_row, row_for
 from Arm64Process.Calls use reading_of
 from RattleMacos.Calls use Row
@@ -595,6 +600,7 @@ pub record MidRun (image : Image) (rights : RattleFunction.Processor.Rights) (c0
   pub sp : (mid c0).registers.sp ≡ c0.registers.sp
   pub bytes : (c : ℕ) → (c < c0.registers.sp % 2 ^ 64) ⊎ (c0.registers.sp % 2 ^ 64 + 16 ≤ c) → (mid c0).bytes c ≡ c0.bytes c
   pub length : (midlen % 4 ≡ 0) × (midlen ≤ 8)
+  pub keeps_x : (mid c0).registers.x ≡ c0.registers.x
 
 abbrev pub mid_of : ℕ → Cpu Registers → Cpu Registers
 mid_of fixed c = cond (eqb fixed 2) (after_two c) (cond (eqb fixed 3) (after_three c) c)
@@ -630,6 +636,7 @@ after-fixed {image} {readable} {writable} fixed pos midlen c0 words at aligned l
         sp = rw two refl;
         bytes = λ c apart. rw two (two-bytes c0 c (omega high) apart);
         length = (omega eight, omega eight);
+        keeps_x = rw two refl;
       })
     (λ other. cond-split (eqb fixed 3)
       (λ three.
@@ -642,6 +649,7 @@ after-fixed {image} {readable} {writable} fixed pos midlen c0 words at aligned l
           sp = rw (other, three) refl;
           bytes = λ c apart. rw (other, three) (three-bytes c0 c (omega high) apart);
           length = (omega eight, omega eight);
+          keeps_x = rw (other, three) refl;
         })
       (λ neither.
         let zero = subst (λ b. cond b (HasWords image pos after_three_words × (midlen ≡ 8)) (midlen ≡ 0)) neither
@@ -653,6 +661,7 @@ after-fixed {image} {readable} {writable} fixed pos midlen c0 words at aligned l
           sp = rw (other, neither) refl;
           bytes = λ c apart. rw (other, neither) refl;
           length = (omega zero, omega zero);
+          keeps_x = rw (other, neither) refl;
         }))
 
 -- ## A routine, whole, from its code
@@ -996,3 +1005,27 @@ foreign-int-call {image} {readable} {writable} {P} {core} symbol r it loading K 
   foreign-call (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) (RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) NarrowSays (Callee.system symbol) loading K at slot fixed Answer.Int 48
     start to function p lay decodes e_ans refl midrun agrees stands aligned low deep high room back loads allowed holds small
     bound in_K stack_top stack ret_apart ret_K ret_frame calls ended answering done
+
+-- ## Where a routine's request arrives, its arguments are the program's
+
+-- C's arguments, `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, in X0 to X5; and every other register of the program's but
+-- R11, which holds the table, as it was.
+pub arrival-arguments : {image : Image} {rights : RattleFunction.Processor.Rights} {core : Core} {table land : ℕ}
+    (fixed slot start midlen : ℕ) (loading : Cpu Registers → Cpu Registers) (p : Process)
+    → Stands no_hole core start (view p) → start + 52 < 2 ^ 47
+    → MidRun image rights (after_enter_moves (after_enter_saves (view p))) (start + 52) midlen (mid_of fixed)
+    → LoadsTable image rights table land (mid_of fixed (after_enter_moves (after_enter_saves (view p)))) (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p)))))
+    → (r : Register) → (number r ≡ 11 → ⊥)
+    → (after_slot_call slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p)))))).registers.x (number r) % 2 ^ 64 ≡ (c_arguments core).register r
+arrival-arguments {image} {rights} {core} {table} {land} fixed slot start midlen loading p stands low midrun loads r not11 =
+    let ours = number-lt r in
+    let c0 = after_enter_moves (after_enter_saves (view p)) in
+    let st_c0 : Stands no_hole (c_arguments (record core { bytes = (after_enter_saves (view p)).bytes })) (start + 32 + 20) c0 =
+        enter-moves-stands (start + 32) (after_enter_saves (view p)) (enter-saves-stands (view p) stands (omega low)) (omega low) in
+    let M = mid_of fixed c0 in
+    let n11 : eqb (number r) 11 ≡ false = (eqb-eq-false_iff _ _).1 not11 in
+    let at_L : (loading M).registers.x (number r) % 2 ^ 64 ≡ M.registers.x (number r) % 2 ^ 64 =
+        loads.stands.register r ((eqb-eq-false_iff _ _).1 (omega ours)) ∙ rw n11 refl in
+    ap (λ v. v % 2 ^ 64) (slot-call-x slot (loading M) (number r) ((eqb-eq-false_iff _ _).1 (omega ours))
+      ((eqb-eq-false_iff _ _).1 (omega ours)))
+    ∙ at_L ∙ ap (λ f. f (number r) % 2 ^ 64) midrun.keeps_x ∙ st_c0.register r ((eqb-eq-false_iff _ _).1 (omega ours))

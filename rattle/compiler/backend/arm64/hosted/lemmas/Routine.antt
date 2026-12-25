@@ -268,6 +268,29 @@ enter-moves-runs {image} {readable} {writable} {Then} {core} pc now words stands
       (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))) (Instr.logic Logic.orr 5 31 9) (word_at s3.is_at w4.0) (omega (s3.is_at, aligned)) refl refl tt
       (Runs.arrives {now = (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))))} (done (subst (λ a. Stands no_hole (c_arguments core) a (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))))) twenty s4)))))))
 
+
+-- The moves leave the chip standing for C's arguments.
+pub enter-moves-stands : {core : Core} (pc : ℕ) (now : Cpu Registers) → Stands no_hole core pc now → pc + 20 < 2 ^ 47
+    → Stands no_hole (c_arguments core) (pc + 20) (after_enter_moves now)
+enter-moves-stands {core} pc now stands low =
+    let twenty : pc + 4 + 4 + 4 + 4 + 4 ≡ pc + 20 = omega in
+    let v0 : logic_result Logic.orr 0 (now.registers.x 1 % 2 ^ 64) % 2 ^ 64 ≡ core.register Rcx =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ stands.register Rcx refl in
+    let s0 = sets Rbx (core.register Rcx) _ refl (omega low) v0 stands in
+    let v1 : logic_result Logic.orr 0 ((left (Instr.logic Logic.orr 3 31 1) now).registers.x 7 % 2 ^ 64) % 2 ^ 64 ≡ (set_register Rbx (core.register Rcx) core).register Rdi =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ s0.register Rdi refl in
+    let s1 = sets Rax ((set_register Rbx (core.register Rcx) core).register Rdi) _ refl (omega low) v1 s0 in
+    let v2 : logic_result Logic.orr 0 ((left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)).registers.x 6 % 2 ^ 64) % 2 ^ 64 ≡ (set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core)).register Rsi =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ s1.register Rsi refl in
+    let s2 = sets Rcx ((set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core)).register Rsi) _ refl (omega low) v2 s1 in
+    let v3 : logic_result Logic.orr 0 ((left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now))).registers.x 8 % 2 ^ 64) % 2 ^ 64 ≡ (set_register Rcx (core.register Rsi) (set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core))).register R8 =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ s2.register R8 refl in
+    let s3 = sets Rsp ((set_register Rcx (core.register Rsi) (set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core))).register R8) _ refl (omega low) v3 s2 in
+    let v4 : logic_result Logic.orr 0 ((left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))).registers.x 9 % 2 ^ 64) % 2 ^ 64 ≡ (set_register Rsp (core.register R8) (set_register Rcx (core.register Rsi) (set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core)))).register R9 =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ s3.register R9 refl in
+    let s4 = sets Rbp ((set_register Rsp (core.register R8) (set_register Rcx (core.register Rsi) (set_register Rax (core.register Rdi) (set_register Rbx (core.register Rcx) core)))).register R9) _ refl (omega low) v4 s3 in
+    subst (λ a. Stands no_hole (c_arguments core) a (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))))) twenty s4
+
 -- ## `LEAVE`: the caller's registers back, the room freed, and back to the address on the program's stack
 
 abbrev pub leave_words : List ℕ
