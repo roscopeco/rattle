@@ -29,7 +29,18 @@ from Rattle.runtime.specs.Macos use CallsHost
 from Rattle.runtime.types use Yield
 from RattleFunction.Processor use Image, plain
 from RattleIntegers.Integer use pos
-from RattleThreads.Kernel use ends_process, sets_up, yields
+from RattleThreads.Kernel use ends_process, sets_up, wakes, yields
+from RattleThreads.Machine use sleeps_at, woken_up
+from Rattle.arm64_hosted.specs.Lemmas.Code use plain-narrow-call
+from Rattle.arm64_hosted.specs.Lemmas.Host use Never, OwnReturns
+from Rattle.arm64_join.specs.Kernel use kind_length
+from Rattle.runtime.specs.Macos use host_kind, host_slot
+from Rattle.runtime.types use Narrow, Write
+from RattleLanguage.Syntax use i64
+from RattleLanguage.Value use from_bits
+from RattleIntegers.Integer use ℤ
+from std.Option use Option
+from Arm64Process.Process use OwnStep, Activity
 from RattleLanguage.Bytes use range
 from Rattle.arm64_hosted.specs.Lemmas.Code use signal-call
 from Rattle.runtime.types use Signal
@@ -276,3 +287,102 @@ signal-follows {abi} {host} {A} {image} {readable} {writable} at start to functi
           };
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
+
+-- ## The wakes' blocks: with one thread, they wake no one
+
+pub wake-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
+    (which : Own) (h : Host) (address : ℕ) (count : Option ℕ) (at : Placement) (start to function efun : ℕ) (p : Process)
+    → Matches host p A → p.registers.pc ≡ start
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.block h) p.registers result after
+        → host.kernel.Resumes p.registers result after)
+    -- The program's memory is apart from the save, libSystem's frame below it, and `errno`.
+    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
+        → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
+          × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false)
+          × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c)))
+    → host_kind h ≡ Narrow → host_slot h < 4096 → (which ≡ Own.write → ⊥)
+    -- The function's step from any process that holds bytes, and what each keeps.
+    → ((q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q which after)
+    → ((K : ℕ → Bool) (q a : Process) → OwnStep q which a → OwnReturns K q a ⊎ Never a)
+    → ((q a : Process) → OwnStep q which a
+        → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+          × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+          × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → (c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c)
+              → a.bytes c ≡ q.bytes c))
+    → HasCode image at.image → CallsHost h at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → start % 4 ≡ 0 → start + 224 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot h) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own which)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot h) % 2 ^ 64) 8)))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → p.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
+    → ProcRuns (Catches host (with_task A 0 (Task.in_kernel p.registers (wakes address count) Phase.entered))) p
+wake-follows {abi} {host} {A} {image} {readable} {writable} which h address count at start to function efun p matches at_pc
+    resumes_here apart kind slot_small not_write step classify keeping code fragment agrees reads aligned low deep high room
+    back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out =
+    let A1 = (with_task A 0 (Task.in_kernel p.registers (wakes address count) Phase.entered)) in
+    plain-narrow-call {P = Catches host A1} {core = core_of arm64_chip (view p)} which h at start to function efun p kind
+      slot_small not_write step classify keeping code fragment agrees reads (stands-self (view p) start at_pc) aligned low
+      deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out
+      (λ f agrees_f st_f sp_f kin_f mem_f.
+        let pages : f.pages ≡ p.pages = ap (λ x. x.pages) kin_f in
+        let system : f.system ≡ p.system = ap (λ x. x.system) kin_f in
+        let bound : f.bound ≡ p.bound = ap (λ x. x.bound) kin_f in
+        let trace : f.trace ≡ p.trace = ap (λ x. x.trace) kin_f in
+        let same : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → f.bytes c ≡ p.bytes c = λ c mem.
+            let (save, frame_c, errno_c) = apart c mem in mem_f c save frame_c errno_c in
+        let r = from_bits i64 (f.registers.x 0 % 2 ^ 64) in
+        let resumed : Resumes (Piece.block h) p.registers r f.registers = record {
+          is_next = st_f.is_at ∙ ap (λ s. s + 224) (sym at_pc) ∙ rw kind refl;
+          gives = rw kind refl;
+          keeps_others = block-keeps h (f.registers.x 0 % 2 ^ 64) (view f) (view p) (start + 224) st_f;
+          keeps_sp = sp_f;
+        } in
+        let woken = λ (o : ℕ). sleeps_at address (A1.tasks o) in
+        let A2 = record A1 { tasks = λ other. cond (woken other) (woken_up (A1.tasks other)) (A1.tasks other) } in
+        let A3 = with_task A2 0 (Task.in_kernel p.registers (wakes address count) (Phase.answered r)) in
+        let B = with_task A3 0 (Task.ready f.registers) in
+        let steps : ProcessSteps host A1 (Label.other_step ∷ Label.other_step ∷ []) B =
+            ProcessSteps.then_steps 0 matches.running.0
+              (ProcessStep.by_kernel refl (KernelStep.wakes_some woken r (λ _ _. matches.drained) (λ other is. is) (inr (λ other. refl))))
+              (ProcessSteps.then_steps 0 matches.running.0
+                (ProcessStep.by_user refl (UserStep.resumes (resumes_here r f.registers resumed))) ProcessSteps.stays) in
+        let matched : Matches host f B = record {
+          alone = λ n.
+            let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in
+            rw (other, matches.alone n) refl;
+          ready = refl;
+          drained = matches.drained;
+          bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
+          readable = λ c mem. subst (λ pg. can_read pg c ≡ true) (sym pages) (matches.readable c mem);
+          writable = λ c mem. subst (λ pg. can_write pg c ≡ true) (sym pages) (matches.writable c mem);
+          apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c mem;
+          code = λ c n has.
+            let (exec, byte, sys) = matches.code c n has in
+            let mem : (host.is_loaded c || A.mapped c) ≡ true = rw (matches.code_loaded c (rw has refl)) refl in
+            (subst (λ pg. can_execute pg c ≡ true) (sym pages) exec, same c mem ∙ byte,
+              ap (λ s. s (c / page_bytes)) system ∙ sys);
+          unbound = λ c code. ap (λ b. b c) bound ∙ matches.unbound c code;
+          code_low = matches.code_low;
+          writable_loaded = matches.writable_loaded;
+          code_fixed = matches.code_fixed;
+          holds_bytes = agrees_f.holds_bytes;
+          code_loaded = matches.code_loaded;
+          trace = matches.trace ∙ sym trace;
+          running = (matches.running.0, agrees_f.is_running);
+          ledger = record {
+            asked = λ r. rw (ap (λ x. x.mapped) kin_f, ap (λ x. x.unmappings) kin_f) (matches.ledger.asked r);
+            refused_maps = λ s. rw (ap (λ x. x.refused) kin_f) (matches.ledger.refused_maps s);
+            refused_threads = matches.ledger.refused_threads;
+          };
+        } in
+        ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
