@@ -9,6 +9,24 @@ from Arm64.State use Registers
 from Arm64Process.Calls use Answers, Reading, answer_of, reading_of, request_of
 from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayReply, Process, Step, Writable, can_execute, can_read, can_write, ledger_of, page_bytes, row_for
 from Rattle.arm64_join.specs.Lemmas.Relation use Matches
+from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
+from Rattle.arm64_join.specs.Lemmas.Resume use row-keeps
+from Rattle.arm64_join.specs.Lemmas.RowReply use answer-memory, filled_with-outside
+from Rattle.arm64_join.specs.Kernel use Piece, Resumes, piece_length
+from Rattle.arm64_hosted.specs.Lemmas.Routine use ServedDone
+from Rattle.arm64_hosted.specs.Lemmas.Host use RowDid
+from Rattle.runtime.types use macos-Answer as RuntimeAnswer
+from RattleFunction.Processor use Image
+from Rattle.assembler.specs.Machine use Core
+from Rattle.assembler.types use R12, R13, R14, R15, Rbp, Rbx, Rsp
+from Arm64Process.Calls use in_frame
+from Arm64Process.Process use running_with
+from RattleLanguage.Value use from_bits
+from RattleThreads.Kernel use filled_with
+from native.Bool use leb
+from std.List use all
+from std.Logic use ◌⊎◌
+from Prim.Native.Nat use ◌+◌
 from RattleThreads.Machine use code_bytes
 from RattleIntegers.Integer use ℤ
 from native.Bool use eqb, eqb-eq-false_iff
@@ -22,7 +40,7 @@ from RattleDenotation.Platform use Exchange, SystemCall
 from RattleMacos.SystemCalls use macos_calls
 from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use fits
-from std.Bool use false, false≢true, true, ◌||◌
+from std.Bool use Bool, false, false≢true, true, ◌||◌
 from std.Logic use inl, inr
 from std.List use map
 from Prim.Native.String use String
@@ -196,3 +214,76 @@ resumed-matches {abi} {host} {p} {f} {A} {C} service result matches at others dr
      quiet = λ c. ap (λ l. l c) leaving ∙ matches.quiet c;
      alive = killed ∙ matches.alive;
    })
+
+-- ## The answer, in both: from the world's reply to LEAVE's eighth word, then threads' resume
+
+-- What follows a row's answer, given the answer's own `Gives`: threads' thread resumes, and the two match.
+pub row-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {image : Image} {readable writable : ℕ → Bool} {core : Core}
+    (A C : Middle (processor_of arm64_chip abi)) (p q0 t : Process) (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer)
+    (r : Row) (it : Reading) (reply : Exchange) (service : Service)
+    (Says : Process → Process → Type 0) (Pre : Type 0) (land len : ℕ)
+    → Matches host p A
+    -- threads' state, answered
+    → C.tasks 0 ≡ Task.in_kernel p.registers service (Phase.answered reply.result)
+    → ((n : ℕ) → C.tasks (suc n) ≡ A.tasks (suc n))
+    → C.memory.buffers 0 ≡ [] → C.mapped ≡ A.mapped → C.ledger ≡ A.ledger → C.leaving ≡ A.leaving → C.ended ≡ A.ended
+    → ((c : ℕ) → C.memory.ram c ≡ filled_with (map ranged it.fills) reply.received A.memory.ram c)
+    → C.trace ≡ t.trace
+    -- the process, answered
+    → q0 ≡ running_with p q0.registers q0.bytes
+    → Answers r it reply q0.errno_at q0.frame_room q0.registers q0.bytes t.registers t.bytes
+    → t ≡ answered q0 r it reply t.registers t.bytes
+    → q0.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96
+    → all it.fills (λ x. leb (x.start + x.size) (2 ^ 64)) ≡ true
+    -- the program's memory is apart from the frame, `errno` and the room, and code from the buffers
+    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
+        → (in_frame (p.registers.sp % 2 ^ 64 - 96) q0.frame_room c ≡ false) × ((c < q0.errno_at) ⊎ (q0.errno_at + 4 ≤ c))
+          × (q0.bytes c ≡ p.bytes c))
+    → ((c n : ℕ) → code_bytes host.image c ≡ some n → in_ranges (map ranged it.fills) c ≡ false)
+    -- the answer's
+    → ((a b : Process) → a ≡ t → Says a b → from_bits i64 (b.registers.x 0 % 2 ^ 64) ≡ reply.result)
+    → ((after : Registers) → Resumes (Piece.row symbol fixed answer) p.registers reply.result after
+        → host.kernel.Resumes p.registers reply.result after)
+    → land + 8 + len + 32 ≡ p.registers.pc + piece_length (Piece.row symbol fixed answer)
+    → core.register Rbx ≡ p.registers.x 3 % 2 ^ 64 → core.register Rsp ≡ p.registers.x 4 % 2 ^ 64
+    → core.register Rbp ≡ p.registers.x 5 % 2 ^ 64 → core.register R12 ≡ p.registers.x 12 % 2 ^ 64
+    → core.register R13 ≡ p.registers.x 13 % 2 ^ 64 → core.register R14 ≡ p.registers.x 14 % 2 ^ 64
+    → core.register R15 ≡ p.registers.x 15 % 2 ^ 64
+    → ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host C} {core = core}
+        (λ a. RowDid q0 r it a × (a ≡ t)) Says Pre land len p
+row-done {abi} {host} {image} {readable} {writable} {core} A C p q0 t symbol fixed answer r it reply service Says Pre land len
+    matches at others drained mapped ledger leaving ended ram trace q0_kin answers t_is q0_sp low apart unfilled gives
+    resumes_here next c3 c4 c5 c12 c13 c14 c15
+    w al lo a b f did says kin_b agrees_f kin_f is_f pc_f rsp_f ret_f k3 k5 k12 k13 k14 k15 x0_f pre post sp_f =
+  let a_t : a ≡ t = did.1 in
+  let resumed : Resumes (Piece.row symbol fixed answer) p.registers reply.result f.registers = record {
+    is_next = pc_f ∙ next;
+    gives = rw x0_f (gives a b a_t says);
+    keeps_others = row-keeps symbol fixed answer p.registers f.registers (k3 ∙ c3) (rsp_f ∙ c4) (k5 ∙ c5) (k12 ∙ c12)
+      (k13 ∙ c13) (k14 ∙ c14) (k15 ∙ c15);
+    keeps_sp = sp_f;
+  } in
+  let frame_a : a.frame_room ≡ q0.frame_room = ap (λ x. x.frame_room) a_t ∙ ap (λ x. x.frame_room) t_is in
+  let bytes_t : f.bytes ≡ t.bytes → (c : ℕ) → f.bytes c ≡ t.bytes c = λ e c. ap (λ m. m c) e in
+  let memory : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → C.memory.ram c ≡ f.bytes c = λ c mem.
+      let (out, errno_apart, same_q0) = apart c mem in
+      let f_a : f.bytes c ≡ a.bytes c = post c (subst (λ room. in_frame (p.registers.sp % 2 ^ 64 - 96) room c ≡ false) (sym frame_a) out) in
+      let a_bytes : a.bytes c ≡ t.bytes c = ap (λ x. x.bytes c) a_t in
+      let out_q0 : in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room c ≡ false = rw q0_sp out in
+      let filled : t.bytes c ≡ filled_with (map ranged it.fills) reply.received A.memory.ram c =
+          answer-memory r it reply q0.errno_at q0.frame_room q0.registers t.registers q0.bytes t.bytes A.memory.ram c answers
+            out_q0 errno_apart low (same_q0 ∙ sym (matches.bytes c mem)) in
+      ram c ∙ sym (f_a ∙ a_bytes ∙ filled) in
+  let code : (c n : ℕ) → code_bytes host.image c ≡ some n → f.bytes c ≡ p.bytes c = λ c n has.
+      let mem : (host.is_loaded c || A.mapped c) ≡ true = rw (matches.code_loaded c (rw has refl)) refl in
+      let outside = filled_with-outside (map ranged it.fills) reply.received A.memory.ram c
+          (sym (received-fit it.fills reply.received) ∙ answers.received_fit) (unfilled c n has) in
+      sym (memory c mem) ∙ ram c ∙ outside ∙ matches.bytes c mem in
+  let (step, matched) = resumed-matches {host = host} {p = p} {f = f} {A = A} {C = C} service reply.result matches at others
+      drained mapped ledger leaving ended (resumes_here f.registers resumed) memory code
+      (ap (λ x. x.pages) kin_f ∙ ap (λ x. x.pages) kin_b ∙ ap (λ x. x.pages) a_t ∙ ap (λ x. x.pages) t_is ∙ ap (λ x. x.pages) q0_kin) (ap (λ x. x.system) kin_f ∙ ap (λ x. x.system) kin_b ∙ ap (λ x. x.system) a_t ∙ ap (λ x. x.system) t_is ∙ ap (λ x. x.system) q0_kin) (ap (λ x. x.bound) kin_f ∙ ap (λ x. x.bound) kin_b ∙ ap (λ x. x.bound) a_t ∙ ap (λ x. x.bound) t_is ∙ ap (λ x. x.bound) q0_kin) (ap ledger_of kin_f ∙ ap ledger_of kin_b ∙ ap ledger_of a_t ∙ ap ledger_of t_is ∙ ap ledger_of q0_kin) (ap (λ x. x.killed) kin_f ∙ ap (λ x. x.killed) kin_b ∙ ap (λ x. x.killed) a_t ∙ ap (λ x. x.killed) t_is ∙ ap (λ x. x.killed) q0_kin)
+      agrees_f.is_running agrees_f.holds_bytes
+      (trace ∙ sym (ap (λ x. x.trace) kin_f ∙ ap (λ x. x.trace) kin_b ∙ ap (λ x. x.trace) a_t)) in
+  ProcRuns.arrives (Label.other_step ∷ [], with_task C 0 (Task.ready f.registers),
+    ProcessSteps.then_steps 0 (ended ∙ matches.running.0) step ProcessSteps.stays, inl matched)
