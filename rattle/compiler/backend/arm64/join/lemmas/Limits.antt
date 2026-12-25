@@ -1,0 +1,38 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What threads' kernel reads back of `getrlimit`'s answer: the soft limit, the first 8 of its 16 bytes.
+
+from Arm64.Execute use load, stored, wrap
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use stored-bytes, stored-outside
+from Rattle.arm64_hosted.specs.Lemmas.Memory use load-stored8, load8-same
+from RattleThreads.Machine use long_at
+from std.Logic use inl, inr
+from std.Path use ap, ◌≡◌, ◌∙◌
+
+-- Where memory holds bytes, `long_at` is the model's `load` of 8.
+pub long-load : (b : ℕ → ℕ) (a : ℕ) → ((c : ℕ) → b c < 256) → long_at b a ≡ load 8 a b
+unfolding load
+long-load b a all =
+    let k0 = all a in let k1 = all (a + 1) in let k2 = all (a + 2) in let k3 = all (a + 3) in
+    let k4 = all (a + 4) in let k5 = all (a + 4 + 1) in let k6 = all (a + 4 + 2) in let k7 = all (a + 4 + 3) in
+    let e2 : b (a + 1 + 1) ≡ b (a + 2) = ap b omega in
+    let e3 : b (a + 1 + 1 + 1) ≡ b (a + 3) = ap b omega in
+    let e4 : b (a + 1 + 1 + 1 + 1) ≡ b (a + 4) = ap b omega in
+    let e5 : b (a + 1 + 1 + 1 + 1 + 1) ≡ b (a + 4 + 1) = ap b omega in
+    let e6 : b (a + 1 + 1 + 1 + 1 + 1 + 1) ≡ b (a + 4 + 2) = ap b omega in
+    let e7 : b (a + 1 + 1 + 1 + 1 + 1 + 1 + 1) ≡ b (a + 4 + 3) = ap b omega in
+    omega (k0, k1, k2, k3, k4, k5, k6, k7, e2, e3, e4, e5, e6, e7)
+
+-- The soft limit, where `getrlimit` stored both.
+pub soft-limit : (place soft hard : ℕ) (b : ℕ → ℕ) → place + 16 ≤ 2 ^ 64 → ((c : ℕ) → b c < 256)
+    → long_at (stored 8 (wrap (place + 8)) hard (stored 8 place soft b)) place ≡ soft % 2 ^ 64
+soft-limit place soft hard b fits all =
+    let inner = stored 8 place soft b in
+    let bytes_inner : (c : ℕ) → inner c < 256 = λ c. stored-bytes 8 place soft b c all in
+    let outer = stored 8 (wrap (place + 8)) hard inner in
+    let bytes_outer : (c : ℕ) → outer c < 256 = λ c. stored-bytes 8 (wrap (place + 8)) hard inner c bytes_inner in
+    long-load outer place bytes_outer
+    ∙ load8-same place outer inner (λ c above below. stored-outside 8 (wrap (place + 8)) hard inner c (inl (omega (below, fits))))
+    ∙ load-stored8 place soft b
