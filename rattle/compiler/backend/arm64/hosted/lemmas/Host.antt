@@ -12,7 +12,7 @@ from RattleBehavior.Budget use bytes_for
 from Arm64Process.Process use Writable
 from Arm64Process.Process use
     Activity, AllReadable, AllWritable, Callee, MayReply, Process, Writable, row_for, running_with, with_activity
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Prim.Native.String use String
 from Rattle.arm64_hosted.specs.Lemmas.Answer use
     Misses, agrees-has-image, answered-agrees, checked, checked-fails, checked-passes, error-call, errno_answer,
@@ -33,7 +33,7 @@ from Arm64Process.Process use
 from Rattle.arm64_hosted.specs.Lemmas.Answer use image-outside-frame, return-keeps, returning
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use stored-bytes, stored-outside
 from Arm64.Execute use stored, wrap
-from native.Bool use ltb-eq-true_iff
+from native.Bool use ltb-eq-true_iff, eqb-eq-false_iff
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart, plain-return, returns-agrees, stored-error-outside
 from Rattle.arm64_hosted.specs.Lemmas.Steps use own-call, report-call
 from Arm64Process.Process use report_reading, report_row
@@ -687,6 +687,35 @@ stack-limit-steps {K} {q} {a} fits apart (OwnStep.sizes_stack _ room returned sa
       (λ c k. outside c (apart c k)))
 stack-limit-steps _ _ (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 stack-limit-steps _ _ (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+-- A store agrees on two memories that agree outside it.
+pub stored-same : (count address word : ℕ) (b b' : ℕ → ℕ) (c : ℕ)
+    → ((c < address) ⊎ (address + count ≤ c) → b c ≡ b' c)
+    → stored count address word b c ≡ stored count address word b' c
+unfolding stored
+stored-same zero address word b b' c agree = cond-split (ltb c address)
+    (λ lt. agree (inl ((ltb-eq-true_iff _ _).0 lt)))
+    (λ ge. agree (inr (omega ((ltb-eq-false_iff _ _).0 ge))))
+stored-same (suc count) address word b b' c agree = cond-split (eqb c address)
+    (λ here. rw here refl)
+    (λ other. rw other (stored-same count (address + 1) (word / 256) b b' c (λ far.
+      agree (elim far [
+        | inl below ↦ inl (omega (below, (eqb-eq-false_iff _ _).0 other))
+        | inr above ↦ inr (omega above)
+      ]))))
+
+-- `getrlimit` returns 0, with the process kept but for registers, and memory but for its frame the limits' 16 bytes.
+pub stack-limit-keeps : {q a : Process} → OwnStep q Own.stack_limit a
+    → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+      × (a.registers.x 0 % 2 ^ 64 ≡ 0)
+      × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+      × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false
+          → a.bytes c ≡ stored 8 (wrap (Arm64.State.reg q.registers 1 + 8)) q.stack_limit.1
+              (stored 8 (Arm64.State.reg q.registers 1) q.stack_limit.0 q.bytes) c)
+stack-limit-keeps (OwnStep.sizes_stack _ _ returned same) =
+    let (keeps, x0, outside, _, _) = returned in (same, x0, keeps.stack, outside)
+stack-limit-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+stack-limit-keeps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
 pub stack-limit-step : (q : Process) → ((a : ℕ) → q.bytes a < 256)
     → Arm64.State.reg q.registers 0 % 2 ^ 32 ≡ 3

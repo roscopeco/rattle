@@ -50,7 +50,11 @@ from Rattle.assembler.types use Rcx
 from native.Bits use zero-bit_or
 from Arm64Process.Process use with_activity
 from Rattle.assembler.types use Rax
-from Rattle.arm64_hosted.specs.Lemmas.Host use exit-step, exit-steps, handle-keeps, handle-step, handle-steps
+from Rattle.arm64_hosted.specs.Lemmas.Host use
+    exit-step, exit-steps, handle-keeps, handle-step, handle-steps, stack-limit-keeps, stack-limit-step, stack-limit-steps,
+    stored-same
+from Rattle.runtime.types use Limit
+from Arm64.Execute use stored
 from std.Bool use true≢false
 from Arm64Process.Process use Activity, Callee, Own, OwnStep, running_with
 from native.Bool use eqb
@@ -1252,3 +1256,76 @@ plain-narrow-call {image} {readable} {writable} {P} {core} which host at start t
           ∙ outside_a c (subst (λ v. in_frame v p.frame_room c ≡ false) (sym (sym sp_q ∙ sp_a)) out) errno
           ∙ pre c apart in
       done f agrees_f st_f sp_f kin_f mem_f)
+
+-- ## `Limit`'s block: `getrlimit(RLIMIT_STACK, limits)`
+
+pub limit-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (at : Placement) (start to function efun : ℕ) (p : Process)
+    → HasCode image at.image → CallsHost Host.Limit at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 224 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 14) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.stack_limit)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 14) % 2 ^ 64) 8)))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    -- RLIMIT_STACK, and 16 writable bytes at `rsi`, apart from the save.
+    → p.registers.x 7 % 2 ^ 64 % 2 ^ 32 ≡ 3
+    → Writable p.pages (record { start = p.registers.x 6 % 2 ^ 64; size = 16 })
+    → p.registers.x 6 % 2 ^ 64 + 16 ≤ p.registers.sp % 2 ^ 64 - 128
+    → p.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
+    → ((f : Process) → Agrees image (plain readable writable) f
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 224) (view f)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        -- `getrlimit`'s answer, 0, the process kept but for registers and memory, and memory the limits' 16 bytes at
+        -- `rsi`, but for the save and the callee's frame.
+        → f.registers.x 0 % 2 ^ 64 ≡ 0
+        → f ≡ running_with p f.registers f.bytes
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false
+            → f.bytes c ≡ stored 8 (wrap (p.registers.x 6 % 2 ^ 64 + 8)) p.stack_limit.1
+                (stored 8 (p.registers.x 6 % 2 ^ 64) p.stack_limit.0 p.bytes) c)
+        → ProcRuns P f)
+    → ProcRuns P p
+limit-call {image} {readable} {writable} {P} {core} at start to function efun p code fragment agrees reads stands aligned low
+    deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame is_stack limits below errno_small
+    errno_out done =
+  let lay = host-layout {host = Limit} code (omega only) fragment in
+  let (loading, loads) = host-table p code lay agrees stands (omega low) deep high room reads in
+  let q0 = arrival loading 14 p in
+  let stack_is : (view p).registers.x 7 % 2 ^ 64 % 2 ^ 32 ≡ 3 = is_stack in
+  let x0 : Arm64.State.reg q0.registers 0 % 2 ^ 32 ≡ 3 =
+      ap (λ v. v % 2 ^ 64 % 2 ^ 32) (slot-call-x 14 (before_slot loading (view p)) 0 refl refl)
+      ∙ ap (λ v. v % 2 ^ 32) (loads.stands.register Rax refl ∙ table-x0 (view p)) ∙ stack_is in
+  let x1 : Arm64.State.reg q0.registers 1 ≡ p.registers.x 6 % 2 ^ 64 =
+      ap (λ v. v % 2 ^ 64) (slot-call-x 14 (before_slot loading (view p)) 1 refl refl)
+      ∙ loads.stands.register Rcx refl ∙ table-x1 (view p) in
+  narrow-own-call Never Own.stack_limit Limit loading at start to function efun p refl (omega only) (λ is. omega (own-apart is))
+    code fragment agrees reads stands aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
+    allowed0 frame errno_small errno_out loads (λ agrees_q. stack-limit-step q0 agrees_q.holds_bytes x0 (subst (λ s. Writable q0.pages (record { start = s; size = 16 })) (sym x1) limits))
+    (λ a step. stack-limit-steps (omega (x1, below, high)) (λ c k. let (lo, _) = of-window _ _ c k in inr (omega (x1, below, lo))) step)
+    (λ a never. absurd never)
+    (λ a b f step _ says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
+      let (same_a, x0_a, sp_q, outside_a) = stack-limit-keeps step in
+      let sx_x0 : (sign_extended a).registers.x 0 % 2 ^ 64 ≡ 0 = rw x0_a refl in
+      let passes : eqb ((sign_extended a).registers.x 0 % 2 ^ 64) (2 ^ 64 - 1) ≡ false = rw sx_x0 refl in
+      let x0_b : b.registers.x 0 ≡ (sign_extended a).registers.x 0 = says.0 passes in
+      let x0_f : f.registers.x 0 % 2 ^ 64 ≡ 0 =
+          ap (λ d. d.registers.x 0 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (restored-other (view b)).0
+          ∙ ap (λ v. v % 2 ^ 64) x0_b ∙ sx_x0 in
+      let kin_f : f ≡ running_with p f.registers f.bytes =
+          kept_f ∙ ap (λ x. running_with x f.registers f.bytes)
+            (kin ∙ ap (λ x. running_with x b.registers b.bytes) same_a) in
+      let frame_a : a.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) same_a in
+      let mem_f = λ (c : ℕ) (apart : (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
+          (out : in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false).
+          post c (subst (λ r. in_frame (p.registers.sp % 2 ^ 64 - 128) r c ≡ false) (sym frame_a) out)
+          ∙ outside_a c (subst (λ v. in_frame v p.frame_room c ≡ false) (sym (sym sp_q ∙ sp_a)) out)
+          ∙ rw x1 (stored-same 8 _ _ _ _ c (λ far1. stored-same 8 _ _ q0.bytes p.bytes c (λ far2. pre c apart))) in
+      done f agrees_f st_f sp_f x0_f kin_f mem_f)
