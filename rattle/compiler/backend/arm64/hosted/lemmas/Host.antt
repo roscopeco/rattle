@@ -341,10 +341,10 @@ kept-execute keep address mapped = ap (λ o. elim o as (λ _. Bool) [ some it �
 
 -- What a callee does from where the request arrives: it returns to the answer's words with SP and the save's bytes
 -- kept and `Did` of it, or it ends otherwise, as `Ends` says.
-abbrev pub Returns : (image : Image) (readable writable : ℕ → Bool) (start S : ℕ) (q : Process)
+abbrev pub Returns : (image : Image) (readable writable : ℕ → Bool) (back S : ℕ) (q : Process)
     (Did : Process → Type 0) → Process → Type 0
-Returns image readable writable start S q Did a =
-    Agrees image (plain readable writable) a × (a.registers.pc ≡ start + 112) × (a.registers.sp % 2 ^ 64 ≡ S)
+Returns image readable writable back S q Did a =
+    Agrees image (plain readable writable) a × (a.registers.pc ≡ back) × (a.registers.sp % 2 ^ 64 ≡ S)
     × ((c : ℕ) → S ≤ c → c < S + 128 → a.bytes c ≡ q.bytes c) × Same q a × Did a
 
 pub call-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
@@ -367,7 +367,7 @@ pub call-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process 
     -- The callee.
     → (Agrees image (plain readable writable) (arrival slot p)
         → (arrival slot p).bound (arrival slot p).registers.pc ≡ some callee
-        → ProcRuns (λ a. Returns image readable writable start (p.registers.sp % 2 ^ 64 - 128) (arrival slot p) Did a ⊎ Ends a)
+        → ProcRuns (λ a. Returns image readable writable (start + 112) (p.registers.sp % 2 ^ 64 - 128) (arrival slot p) Did a ⊎ Ends a)
             (arrival slot p))
     → ((a : Process) → Ends a → ProcRuns P a)
     -- The answer's words, from where the callee returns.
@@ -391,7 +391,7 @@ call-runs {image} {readable} {writable} {P} {core} Did Ends Says callee len dist
     answering done =
     let q0 = arrival slot p in
     let S = p.registers.sp % 2 ^ 64 - 128 in
-    let returned_to : (a : Process) → Returns image readable writable start S q0 Did a → ProcRuns P a = λ a back_a.
+    let returned_to : (a : Process) → Returns image readable writable (start + 112) S q0 Did a → ProcRuns P a = λ a back_a.
       let (agrees_a, pc_a, sp_a, kept_a, same_a, did) = back_a in
       let kept : (c : ℕ) → S ≤ c → c < p.registers.sp % 2 ^ 64 → a.bytes c ≡ (after_save (view p)).bytes c =
           λ c above below. kept_a c above (omega (deep, below)) in
@@ -439,19 +439,19 @@ abbrev pub RowEnds : (q : Process) (r : Row) (it : Reading) → Process → Type
 RowEnds q r it a = (q.ignores_broken_pipes ≡ false) × (a ≡ with_activity (asked q r it) (Activity.signalled 13))
 
 pub row-callee : {image : Image} {readable writable : ℕ → Bool} (symbol : String) (r : Row) (it : Reading)
-    (start S : ℕ) (q : Process)
+    (back S : ℕ) (q : Process)
     → Agrees image (plain readable writable) q
     → q.activity ≡ Activity.running
     → q.bound q.registers.pc ≡ some (Callee.system symbol)
     → row_for symbol q.registers q.bytes ≡ some r → reading_of r q.registers q.bytes ≡ some it
     → AllReadable q.pages it.reads → AllWritable q.pages it.fills
     → Writable q.pages (record { start = q.registers.sp % 2 ^ 64 - q.frame_room; size = q.frame_room })
-    → q.registers.x 30 % 2 ^ 64 ≡ start + 112 → q.registers.sp % 2 ^ 64 ≡ S → S + 128 < 2 ^ 64
+    → q.registers.x 30 % 2 ^ 64 ≡ back → q.registers.sp % 2 ^ 64 ≡ S → S + 128 < 2 ^ 64
     -- The save's bytes: the thread may write them, and no buffer covers them.
     → ((c : ℕ) → S ≤ c → c < S + 128 → writable c ≡ true)
     → ((c : ℕ) → S ≤ c → c < S + 128 → Misses c it.fills)
-    → ProcRuns (λ a. Returns image readable writable start S q (RowDid q r it) a ⊎ RowEnds q r it a) q
-row-callee {image} {readable} {writable} symbol r it start S q agrees active bound row reading in_reads in_fills frame
+    → ProcRuns (λ a. Returns image readable writable back S q (RowDid q r it) a ⊎ RowEnds q r it a) q
+row-callee {image} {readable} {writable} symbol r it back S q agrees active bound row reading in_reads in_fills frame
     x30 sp small room misses =
     system-call symbol r it active bound row reading in_reads in_fills frame
       (λ reply registers bytes may answers.
@@ -521,7 +521,7 @@ own-returns-agrees {image} {rights} {S} {q} {a} agrees room back =
     }
 
 pub own-callee : {image : Image} {readable writable : ℕ → Bool} (Ends : Process → Type 0) (which : Own)
-    (start S : ℕ) (q : Process)
+    (back S : ℕ) (q : Process)
     → Agrees image (plain readable writable) q
     → q.bound q.registers.pc ≡ some (Callee.own which)
     → Writable q.pages (record { start = q.registers.sp % 2 ^ 64 - q.frame_room; size = q.frame_room })
@@ -529,10 +529,10 @@ pub own-callee : {image : Image} {readable writable : ℕ → Bool} (Ends : Proc
     -- The model describes a step, and each step that it describes returns or ends.
     → (after : Process) × OwnStep q which after
     → ((a : Process) → OwnStep q which a → OwnReturns S q a ⊎ Ends a)
-    → q.registers.x 30 % 2 ^ 64 ≡ start + 112 → q.registers.sp % 2 ^ 64 ≡ S
+    → q.registers.x 30 % 2 ^ 64 ≡ back → q.registers.sp % 2 ^ 64 ≡ S
     → ((c : ℕ) → S ≤ c → c < S + 128 → writable c ≡ true)
-    → ProcRuns (λ a. Returns image readable writable start S q (λ a'. OwnStep q which a' × OwnReturns S q a') a ⊎ Ends a) q
-own-callee {image} {readable} {writable} Ends which start S q agrees bound frame not_write some_step classify x30 sp room =
+    → ProcRuns (λ a. Returns image readable writable back S q (λ a'. OwnStep q which a' × OwnReturns S q a') a ⊎ Ends a) q
+own-callee {image} {readable} {writable} Ends which back S q agrees bound frame not_write some_step classify x30 sp room =
     own-call which agrees.is_running bound frame not_write some_step (λ a step. elim (classify a step) [
       | inl back ↦
           let (expected, x0, error, returned, same, unwritten, slots) = back in
@@ -709,17 +709,17 @@ map-step q bytes protection flags descriptor offset =
 
 -- ## The callee: `write`, a panic's message, as the model's report
 
-pub write-callee : {image : Image} {readable writable : ℕ → Bool} (it : Reading) (start S : ℕ) (q : Process)
+pub write-callee : {image : Image} {readable writable : ℕ → Bool} (it : Reading) (back S : ℕ) (q : Process)
     → Agrees image (plain readable writable) q
     → q.bound q.registers.pc ≡ some (Callee.own Own.write)
     → Arm64.State.reg q.registers 0 % 2 ^ 32 ≡ 2 → report_reading q.registers q.bytes ≡ some it
     → AllReadable q.pages it.reads → AllWritable q.pages it.fills
     → Writable q.pages (record { start = q.registers.sp % 2 ^ 64 - q.frame_room; size = q.frame_room })
-    → q.registers.x 30 % 2 ^ 64 ≡ start + 112 → q.registers.sp % 2 ^ 64 ≡ S → S + 128 < 2 ^ 64
+    → q.registers.x 30 % 2 ^ 64 ≡ back → q.registers.sp % 2 ^ 64 ≡ S → S + 128 < 2 ^ 64
     → ((c : ℕ) → S ≤ c → c < S + 128 → writable c ≡ true)
     → ((c : ℕ) → S ≤ c → c < S + 128 → Misses c it.fills)
-    → ProcRuns (λ a. Returns image readable writable start S q (RowDid q report_row it) a ⊎ RowEnds q report_row it a) q
-write-callee {image} {readable} {writable} it start S q agrees bound two reading in_reads in_fills frame x30 sp small room
+    → ProcRuns (λ a. Returns image readable writable back S q (RowDid q report_row it) a ⊎ RowEnds q report_row it a) q
+write-callee {image} {readable} {writable} it back S q agrees bound two reading in_reads in_fills frame x30 sp small room
     misses =
     report-call it agrees.is_running bound two reading in_reads frame
       (λ reply registers bytes may answers.

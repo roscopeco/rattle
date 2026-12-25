@@ -350,3 +350,63 @@ left-14 now = refl
 
 pub left-15 : (now : Cpu Registers) → (after_leave now).registers.x 15 ≡ leave_slot now 80
 left-15 now = refl
+
+-- ## `AFTER_TWO`: the arguments after C's `...`, at SP, where Apple's convention has them
+
+abbrev pub after_two_words : List ℕ
+after_two_words = [ 0xF900_03E2, 0xF900_07E3 ]
+
+abbrev pub after_two : Cpu Registers → Cpu Registers
+after_two now = left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 8) 3)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 2)) now)
+
+pub after-two-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} (start : ℕ) (now : Cpu Registers)
+    → HasWords image start after_two_words → now.registers.pc ≡ start → start % 4 ≡ 0 → start + 8 < 2 ^ 47
+    → now.registers.sp % 2 ^ 64 + 16 < 2 ^ 47
+    → ((a : ℕ) → now.registers.sp % 2 ^ 64 ≤ a → a < now.registers.sp % 2 ^ 64 + 16 → writable a ≡ true)
+    → Then (after_two now)
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+after-two-runs {image} {readable} {writable} {Then} start now words at aligned low high room done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let a0 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 2)) now.registers)) =
+        record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let a1 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 8) 3)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 2)) now).registers)) =
+        record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 2)) (word_at at w0.0) (omega (at, aligned)) refl refl a0
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 2)) now) (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 8) 3))
+        (word_at (omega (at, low)) w1.0) (omega (at, aligned, low)) refl refl a1 (Runs.arrives done))
+
+pub after-two-keeps : (now : Cpu Registers)
+    → ((after_two now).registers ≡ (record now.registers { pc = (after_two now).registers.pc }))
+after-two-keeps now = refl
+
+-- ## `AFTER_THREE`: the arguments after C's `...`, at SP, where Apple's convention has them
+
+abbrev pub after_three_words : List ℕ
+after_three_words = [ 0xF900_03E3, 0xF900_07E4 ]
+
+abbrev pub after_three : Cpu Registers → Cpu Registers
+after_three now = left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 8) 4)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 3)) now)
+
+pub after-three-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} (start : ℕ) (now : Cpu Registers)
+    → HasWords image start after_three_words → now.registers.pc ≡ start → start % 4 ≡ 0 → start + 8 < 2 ^ 47
+    → now.registers.sp % 2 ^ 64 + 16 < 2 ^ 47
+    → ((a : ℕ) → now.registers.sp % 2 ^ 64 ≤ a → a < now.registers.sp % 2 ^ 64 + 16 → writable a ≡ true)
+    → Then (after_three now)
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+after-three-runs {image} {readable} {writable} {Then} start now words at aligned low high room done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let a0 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 3)) now.registers)) =
+        record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let a1 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 8) 4)) (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 3)) now).registers)) =
+        record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 3)) (word_at at w0.0) (omega (at, aligned)) refl refl a0
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 3)) now) (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 8) 4))
+        (word_at (omega (at, low)) w1.0) (omega (at, aligned, low)) refl refl a1 (Runs.arrives done))
+
+pub after-three-keeps : (now : Cpu Registers)
+    → ((after_three now).registers ≡ (record now.registers { pc = (after_three now).registers.pc }))
+after-three-keeps now = refl
