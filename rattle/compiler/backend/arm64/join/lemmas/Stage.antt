@@ -20,6 +20,14 @@ from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches, CatchesFrom, EndsAs, StuckAs, not-at-root
 from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, Matches
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees
+from Rattle.arm64_join.specs.Lemmas.Begin use errno-apart
+from Arm64.Execute use wrap
+from std.Path use subst
+from RattleFunction.Processor use plain
+from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use and-eq-true_iff, ◌&&◌, ◌||◌
+from Prim.Native.Nat use ◌%◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.arm64_join.specs.Lemmas.Ordinary use begun, ordinary-follows
 from RattleThreads.Runs use IsSound
 from std.Path use ap, sym, ◌∙◌
@@ -300,3 +308,101 @@ phased-from {abi} {host} {A} {p} {q} Leaf1 tree next not_root alive step =
       | inr (inl dead) ↦ absurd (false≢true (sym alive ∙ dead))
       | inr (inr later) ↦ inr (inr (weaken-runs lift later))
     ]
+
+-- ## What the pieces' lemmas ask of the process, from Matches
+
+-- The room below SP where the pieces work.
+abbrev pub in_room : Process → (a : ℕ) → Bool
+in_room p a = leb (p.registers.sp % 2 ^ 64 - 128 - p.frame_room) a && ltb a (p.registers.sp % 2 ^ 64)
+
+-- The rights the pieces run with: the program's memory, which threads' machine has, and the room below SP.
+abbrev pub piece_readable : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → (a : ℕ) → Bool
+piece_readable host A p a = host.is_loaded a || A.mapped a || in_room p a
+
+abbrev pub piece_writable : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → (a : ℕ) → Bool
+piece_writable host A p a = host.is_loaded_writable a || A.mapped a || in_room p a
+
+pub in-room : (p : Process) (a : ℕ) → in_room p a ≡ true
+    → (p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a) × (a < p.registers.sp % 2 ^ 64)
+in-room p a inside = let (lo, hi) = (and-eq-true_iff _ _).0 inside in ((leb-eq-true_iff _ _).0 lo, (ltb-eq-true_iff _ _).0 hi)
+
+pub or-false-right : (a : Bool) → (a || false) ≡ a
+or-false-right true = refl
+or-false-right false = refl
+
+pub or-false-right' : (a : Bool) → (a || true) ≡ true
+or-false-right' true = refl
+or-false-right' false = refl
+
+-- Three-way: the program's memory, or the room.
+pub or3-cases : (a b c : Bool) → (a || b || c) ≡ true → ((a || b) ≡ true) ⊎ (c ≡ true)
+or3-cases a b true _ = inr refl
+or3-cases a b false holds = inl (rw (or-false-right (a || b)) at holds)
+
+pub matches-agrees : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)}
+    → Matches host p A → Agrees host.image (plain (piece_readable host A p) (piece_writable host A p)) p
+matches-agrees {abi} {host} {p} {A} matches =
+  let low_wrap : (a : ℕ) → a < 2 ^ 47 → wrap a ≡ a = λ a lw. omega lw in
+  let to_mem : (a : ℕ) → (host.is_loaded_writable a || A.mapped a) ≡ true → (host.is_loaded a || A.mapped a) ≡ true =
+      λ a w. cond-split (host.is_loaded_writable a)
+        (λ is_w. rw (matches.writable_loaded a is_w) refl)
+        (λ not_w. let m : A.mapped a ≡ true = rw not_w at w in rw m (or-false-right' (host.is_loaded a))) in
+  record {
+    is_running = matches.running.1;
+    holds_bytes = matches.holds_bytes;
+    code = λ a x has.
+      let (byte, _, _, _, _) = matches.image a x has in
+      let small : x < 256 = subst (λ v. v < 256) byte (matches.holds_bytes a) in
+      ap (λ v. v % 256) byte ∙ omega small;
+    fetch = λ a inside.
+      let (e, sys, unb, lw) = matches.fetch a inside in
+      let w = low_wrap a lw in
+      (rw w e, sys, rw w sys, unb, lw);
+    reads = λ a may. elim (or3-cases (host.is_loaded a) (A.mapped a) (in_room p a) may) [
+      | inl mem ↦
+          let w = low_wrap a (matches.low a mem) in
+          (rw w (matches.readable a mem), matches.apart a mem, rw w (matches.apart a mem))
+      | inr room ↦
+          let (lo, hi) = in-room p a room in
+          let (_, r, sys, lw) = matches.room a lo hi in
+          let w = low_wrap a lw in
+          (rw w r, sys, rw w sys)
+    ];
+    writes = λ a may. elim (or3-cases (host.is_loaded_writable a) (A.mapped a) (in_room p a) may) [
+      | inl memw ↦
+          let mem = to_mem a memw in
+          let w = low_wrap a (matches.low a mem) in
+          let unfixed : host.image.bytes a ≡ none = elim (host.image.bytes a) as (λ o. host.image.bytes a ≡ o → o ≡ none) [
+            | some x ↦ λ has. let (_, _, _, fixed, _) = matches.image a x has in absurd (false≢true (sym fixed ∙ memw))
+            | none ↦ λ _. refl
+          ] refl in
+          (rw w (matches.writable a memw), matches.apart a mem, rw w (matches.apart a mem), unfixed)
+      | inr room ↦
+          let (lo, hi) = in-room p a room in
+          let (wr, _, sys, lw) = matches.room a lo hi in
+          let w = low_wrap a lw in
+          let unfixed : host.image.bytes a ≡ none = elim (host.image.bytes a) as (λ o. host.image.bytes a ≡ o → o ≡ none) [
+            | some x ↦ λ has.
+                let (_, _, loaded, _, _) = matches.image a x has in
+                let apart = matches.stack a (rw loaded refl) in
+                elim apart [ inl below ↦ absurd (omega (below, lo)) | inr above ↦ absurd (omega (above, hi)) ]
+            | none ↦ λ _. refl
+          ] refl in
+          (rw w wr, sys, rw w sys, unfixed)
+    ];
+    fixed = λ a x has.
+      let (_, unwritten, loaded, _, lw) = matches.image a x has in
+      let mem : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
+      (unwritten, omega lw, matches.errno a mem, matches.readable a mem);
+    errno_apart = λ a may. elim (or3-cases (host.is_loaded_writable a) (A.mapped a) (in_room p a) may) [
+      | inl memw ↦ matches.errno a (to_mem a memw)
+      | inr room ↦
+          let (lo, hi) = in-room p a room in
+          let (_, _, sys, _) = matches.room a lo hi in
+          errno-apart p a matches.errno_word.0 matches.errno_word.1 sys
+    ];
+  }
+
