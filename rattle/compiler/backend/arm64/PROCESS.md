@@ -502,6 +502,11 @@ Next, in this order:
      facts and `Extra a = (a ≡ t)`) with `row-done` and `row-replied`'s `Returns`. So a row has all three phases as
      lemmas (`request-phase`, `reply-phase`, `answer-phase`); joining them, and discharging their hypotheses
      (acceptance, `is_set_up`, the transfer at `enters`, memory's bounds and apartness), is the composition's (5).
+   - The report (`Host::Write`, `write$NOCANCEL` to fd 2): `service_of_host Write` is still `none`. It is a row in
+     the model (`report_row`, `Step.reports`), with a visible request and reply, so it is done as the rows are: its
+     service `finds_transfer` of `report_reading` (from X0 to X2 at the block's arrival), and three phases. A block
+     ends at its restore, which leaves nothing to the program, so no tail is cut; `call-runs` needs the same two cuts
+     as `routine-runs` had: to the arrival (`call-arrives`) and from where the function returns (`call-returns`).
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
