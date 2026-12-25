@@ -13,13 +13,19 @@ from RattleBehavior.Behavior use exited
 from RattleLanguage.Bytes use range
 from RattleLanguage.Options use only_if
 from RattleThreads.Kernel use
-    Service, ends_process, ends_thread, maps, reads_size, sets_up, stack_limit, starts_thread, unmaps, waits, wakes,
+    Service, Transfer, ends_process, finds_transfer, ends_thread, maps, reads_size, sets_up, stack_limit, starts_thread, unmaps, waits, wakes,
     yields
 from Rattle.runtime.types use
     Detach, EndThread, Exit, Limit, Map, Signal, Spawn, StackSize, StackTop, ThreadSelf, Unmap, Wait, WaitAtMost,
     WakeAll, WakeOne, Write, Yield, macos-Host as Host
 from native.Bool use eqb, ltb
-from std.Bool use ◌&&◌
+from std.Bool use cond, ◌&&◌
+from Arm64Process.Process use report_reading, report_row
+from RattleLanguage.Options use bind
+from RattleLanguage.Bytes use Range
+from Arm64Process.Calls use Reading
+from RattleMacos.Calls use Row
+from std.List use map
 from std.Option use Option, none, some
 
 -- A register of x86's, as the chip keeps it.
@@ -45,6 +51,30 @@ abbrev pub r9 : Registers → ℕ
 r9 s = value s 9
 
 
+abbrev pub ranged : Arm64Process.Calls.Range → Range
+ranged part = range part.start part.size
+
+-- What the row asks there, as the model reads it (`row_for`, `reading_of`). The routine lends no stack: what libSystem
+-- writes of dyld's is outside the program's memory.
+abbrev pub transfer_with : Row → Reading → Transfer
+transfer_with r it = record {
+  name = r.name;
+  arguments = it.arguments;
+  sent = map ranged it.reads;
+  unshown = 0;
+  filled = map ranged it.fills;
+  lent = none;
+}
+
+-- The registers where a block's request arrives, as the model's reading sees them: C's X0 to X2 from `rdi`, `rsi`
+-- and `rdx`.
+abbrev pub c_registers : Registers → Registers
+c_registers s = record s { x = λ n. cond (eqb n 0) (rdi s) (cond (eqb n 1) (rsi s) (cond (eqb n 2) (rdx s) (s.x n))) }
+
+-- The report's transfer, as the model reads it.
+abbrev pub report_transfer : Registers → (bytes : ℕ → ℕ) → Option Transfer
+report_transfer s bytes = bind (report_reading (c_registers s) bytes) λ it. some (transfer_with report_row it)
+
 abbrev pub service_of_host : Host → Registers → Option Service
 -- `mmap(hint, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)`. The address is only a hint, which the
 -- runtime computes (`pages.rt`), and the model's `maps` ignores it.
@@ -67,12 +97,13 @@ service_of_host Exit s = some (ends_process (exited (rdi s % 256)))
 service_of_host Signal s = only_if (eqb (rdi s % 2 ^ 32) 13 && eqb (rsi s) 1) (sets_up (range 0 0))
 -- `getrlimit(RLIMIT_STACK, limits)`, which writes the 16 bytes at `limits`.
 service_of_host Limit s = only_if (eqb (rdi s % 2 ^ 32) 3 && ltb 0 (rsi s)) (reads_size stack_limit (rsi s))
--- The model has one thread: `pthread_create`, `pthread_detach` and `pthread_exit` have no step, nor does the
--- runtime's `write$NOCANCEL` here, which is a row's (`../../process/src/Process.antt`).
+-- The model has one thread: `pthread_create`, `pthread_detach` and `pthread_exit` have no step.
 service_of_host Spawn _ = none
 service_of_host Detach _ = none
 service_of_host EndThread _ = none
-service_of_host Write _ = none
+-- A panic's report, `write$NOCANCEL(2, buffer, count)`: the model's `reports`, a call of `report_row`, which reads
+-- `rsi` and `rdx` where the block's moves put them, X1 and X2, and the buffer from memory.
+service_of_host Write s = only_if (eqb (rdi s % 2 ^ 32) 2) (finds_transfer (report_transfer s))
 -- The claim of the stack is one service with these, and the words between them (`Piece.claim`).
 service_of_host ThreadSelf _ = none
 service_of_host StackTop _ = none

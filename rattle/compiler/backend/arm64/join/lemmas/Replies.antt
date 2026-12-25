@@ -9,7 +9,7 @@ from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use fits
 from Arm64Process.Process use MayReply
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
-from Rattle.arm64_join.specs.Kernel use ranged
+from Rattle.arm64_join.specs.Services use ranged
 from RattleDenotation.Platform use Event, Exchange, SystemCall
 from RattleMacos.Calls use Row
 from RattleMacos.SystemCalls use macos_calls

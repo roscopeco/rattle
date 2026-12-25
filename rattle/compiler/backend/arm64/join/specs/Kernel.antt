@@ -8,7 +8,7 @@
 
 from Arm64.State use Registers
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
-from Rattle.arm64_join.specs.Services use service_of_host
+from Rattle.arm64_join.specs.Services use ranged, service_of_host, transfer_with
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
 from Rattle.runtime.specs.Macos use host_kind
@@ -111,21 +111,6 @@ pub record Resumes (piece : Piece) (before : Registers) (result : ℤ) (after : 
 -- registers, and the variadic stores. The table's address and the slot's call change only X11, X16, X30 and PC.
 abbrev pub arrival_of : (fixed : ℕ) → Registers → (bytes : ℕ → ℕ) → Cpu Registers
 arrival_of fixed s bytes = mid_of fixed (after_enter_moves (after_enter_saves (record { registers = s; bytes = bytes })))
-
-abbrev pub ranged : Arm64Process.Calls.Range → Range
-ranged part = range part.start part.size
-
--- What the row asks there, as the model reads it (`row_for`, `reading_of`). The routine lends no stack: what libSystem
--- writes of dyld's is outside the program's memory.
-abbrev pub transfer_with : Row → Reading → Transfer
-transfer_with r it = record {
-  name = r.name;
-  arguments = it.arguments;
-  sent = map ranged it.reads;
-  unshown = 0;
-  filled = map ranged it.fills;
-  lent = none;
-}
 
 abbrev pub transfer_at : (symbol : String) → Registers → (bytes : ℕ → ℕ) → Option Transfer
 transfer_at symbol s bytes =

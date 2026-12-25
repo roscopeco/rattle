@@ -15,7 +15,8 @@ from Rattle.arm64_hosted.specs.Lemmas.Bridge use richer-stored-outside
 from std.Logic use inl, inr
 from Prim.Native.Nat use ◌*◌, ◌-◌, ◌<◌, ◌^◌
 from Arm64.State use Registers
-from Rattle.arm64_join.specs.Kernel use arrival_of, transfer_of, transfer_with
+from Rattle.arm64_join.specs.Kernel use arrival_of, transfer_of
+from Rattle.arm64_join.specs.Services use transfer_with
 from Arm64Process.Process use row_for
 from RattleMacos.Calls use rows
 from RattleMacos.SystemCalls use same_name

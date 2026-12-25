@@ -8,7 +8,7 @@ from Arm64.Execute use Bytes, stored, wrap
 from Arm64Process.Calls use Range as ModelRange, filled_in, received_fit, written
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
-from Rattle.arm64_join.specs.Kernel use ranged
+from Rattle.arm64_join.specs.Services use ranged
 from RattleLanguage.Bytes use in_range, range
 from RattleThreads.Kernel use filled_with
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
