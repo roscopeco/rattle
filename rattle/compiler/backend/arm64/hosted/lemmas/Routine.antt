@@ -245,3 +245,108 @@ enter-moves-runs {image} {readable} {writable} {Then} {core} pc now words stands
       (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now))) (Instr.logic Logic.orr 4 31 8) (word_at s2.is_at w3.0) (omega (s2.is_at, aligned)) refl refl tt
       (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))) (Instr.logic Logic.orr 5 31 9) (word_at s3.is_at w4.0) (omega (s3.is_at, aligned)) refl refl tt
       (Runs.arrives {now = (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))))} (done (subst (λ a. Stands no_hole (c_arguments core) a (left (Instr.logic Logic.orr 5 31 9) (left (Instr.logic Logic.orr 4 31 8) (left (Instr.logic Logic.orr 1 31 6) (left (Instr.logic Logic.orr 0 31 7) (left (Instr.logic Logic.orr 3 31 1) now)))))) twenty s4)))))))
+
+-- ## `LEAVE`: the caller's registers back, the room freed, and back to the address on the program's stack
+
+abbrev pub leave_words : List ℕ
+leave_words = [ 0xF940_13E3, 0xF940_17E4, 0xF940_1BE5, 0xF940_1FEC, 0xF940_23ED, 0xF940_27EE, 0xF940_2BEF, 0xF846_07F0, 0xF840_849E, 0xD65F_03C0 ]
+
+abbrev pub after_leave : Cpu Registers → Cpu Registers
+after_leave now = (left (Instr.richer (Richer.return 30)) (left (Instr.ldr Size.bits64 Index.post 30 4 8) (left (Instr.ldr Size.bits64 Index.post 16 31 96) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))))))
+
+-- The program's stack pointer, as `LEAVE` reads it back.
+abbrev pub leave_rsp : Cpu Registers → ℕ
+leave_rsp now = (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))).registers.x 4 % 2 ^ 64
+
+pub leave-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} (start : ℕ) (now : Cpu Registers)
+    → HasWords image start leave_words → now.registers.pc ≡ start → start % 4 ≡ 0 → start + 40 < 2 ^ 47
+    → now.registers.sp % 2 ^ 64 + 96 < 2 ^ 47
+    → ((a : ℕ) → now.registers.sp % 2 ^ 64 ≤ a → a < now.registers.sp % 2 ^ 64 + 96 → readable a ≡ true)
+    → leave_rsp now + 8 < 2 ^ 47
+    → ((a : ℕ) → leave_rsp now ≤ a → a < leave_rsp now + 8 → readable a ≡ true)
+    → Then (after_leave now)
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+leave-runs {image} {readable} {writable} {Then} start now words at aligned low high room top stack done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let w2 = split w1.1 in
+    let w3 = split w2.1 in
+    let w4 = split w3.1 in
+    let w5 = split w4.1 in
+    let w6 = split w5.1 in
+    let w7 = split w6.1 in
+    let w8 = split w7.1 in
+    let w9 = split w8.1 in
+    let pc0 : now.registers.pc ≡ start = omega (at, low) in
+    let a0 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now.registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc1 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now).registers.pc ≡ start + 4 = omega (at, low) in
+    let a1 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc2 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)).registers.pc ≡ start + 4 + 4 = omega (at, low) in
+    let a2 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc3 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))).registers.pc ≡ start + 4 + 4 + 4 = omega (at, low) in
+    let a3 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc4 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))).registers.pc ≡ start + 4 + 4 + 4 + 4 = omega (at, low) in
+    let a4 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc5 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))).registers.pc ≡ start + 4 + 4 + 4 + 4 + 4 = omega (at, low) in
+    let a5 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc6 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))))).registers.pc ≡ start + 4 + 4 + 4 + 4 + 4 + 4 = omega (at, low) in
+    let a6 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))))).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc7 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))).registers.pc ≡ start + 4 + 4 + 4 + 4 + 4 + 4 + 4 = omega (at, low) in
+    let a7 : Allows (plain readable writable) (wanted (access_of (Instr.ldr Size.bits64 Index.post 16 31 96) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc8 : (left (Instr.ldr Size.bits64 Index.post 16 31 96) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))))))).registers.pc ≡ start + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 = omega (at, low) in
+    let a8 : Allows (plain readable writable) (wanted (access_of (Instr.ldr Size.bits64 Index.post 30 4 8) (left (Instr.ldr Size.bits64 Index.post 16 31 96) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))))))).registers)) = record { each = λ a above below. stack a (omega above) (omega below); is_low = omega top } in
+    let pc9 : (left (Instr.ldr Size.bits64 Index.post 30 4 8) (left (Instr.ldr Size.bits64 Index.post 16 31 96) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))))).registers.pc ≡ start + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 = omega (at, low) in
+    let a9 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.return 30)) (left (Instr.ldr Size.bits64 Index.post 30 4 8) (left (Instr.ldr Size.bits64 Index.post 16 31 96) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))))).registers)) = tt in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) (word_at pc0 w0.0) (omega (pc0, aligned)) refl refl a0
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (word_at pc1 w1.0) (omega (pc1, aligned)) refl refl a1
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (word_at pc2 w2.0) (omega (pc2, aligned)) refl refl a2
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (word_at pc3 w3.0) (omega (pc3, aligned)) refl refl a3
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (word_at pc4 w4.0) (omega (pc4, aligned)) refl refl a4
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (word_at pc5 w5.0) (omega (pc5, aligned)) refl refl a5
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))))) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (word_at pc6 w6.0) (omega (pc6, aligned)) refl refl a6
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))) (Instr.ldr Size.bits64 Index.post 16 31 96) (word_at pc7 w7.0) (omega (pc7, aligned)) refl refl a7
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.ldr Size.bits64 Index.post 16 31 96) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))))))) (Instr.ldr Size.bits64 Index.post 30 4 8) (word_at pc8 w8.0) (omega (pc8, aligned)) refl refl a8
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.ldr Size.bits64 Index.post 30 4 8) (left (Instr.ldr Size.bits64 Index.post 16 31 96) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))))) (Instr.richer (Richer.return 30)) (word_at pc9 w9.0) (omega (pc9, aligned)) refl refl a9
+      (Runs.arrives done))))))))))
+
+-- What `LEAVE` leaves: PC the address that was on the program's stack, which is 8 higher; SP 96 higher; each register
+-- the caller keeps from its slot; X0 and memory as they were.
+abbrev pub leave_slot : Cpu Registers → ℕ → ℕ
+leave_slot now offset = Arm64.RicherRuns.load_bytes 8 ((now.registers.sp % 2 ^ 64 + offset) % 2 ^ 64) now.bytes
+
+pub left-pc : (now : Cpu Registers) → (after_leave now).registers.pc ≡ load 8 (leave_rsp now) now.bytes % 2 ^ 64
+left-pc now = refl
+
+pub left-rsp : (now : Cpu Registers) → (after_leave now).registers.x 4 ≡ wrap (leave_rsp now + 8)
+left-rsp now = refl
+
+pub left-rsp-is : (now : Cpu Registers) → leave_rsp now ≡ leave_slot now 40 % 2 ^ 64
+left-rsp-is now = refl
+
+pub left-sp : (now : Cpu Registers) → (after_leave now).registers.sp ≡ (now.registers.sp % 2 ^ 64 + 96) % 2 ^ 64
+left-sp now = refl
+
+pub left-x0 : (now : Cpu Registers) → (after_leave now).registers.x 0 ≡ now.registers.x 0
+left-x0 now = refl
+
+pub left-bytes : (now : Cpu Registers) → (after_leave now).bytes ≡ now.bytes
+left-bytes now = refl
+
+pub left-3 : (now : Cpu Registers) → (after_leave now).registers.x 3 ≡ leave_slot now 32
+left-3 now = refl
+
+pub left-5 : (now : Cpu Registers) → (after_leave now).registers.x 5 ≡ leave_slot now 48
+left-5 now = refl
+
+pub left-12 : (now : Cpu Registers) → (after_leave now).registers.x 12 ≡ leave_slot now 56
+left-12 now = refl
+
+pub left-13 : (now : Cpu Registers) → (after_leave now).registers.x 13 ≡ leave_slot now 64
+left-13 now = refl
+
+pub left-14 : (now : Cpu Registers) → (after_leave now).registers.x 14 ≡ leave_slot now 72
+left-14 now = refl
+
+pub left-15 : (now : Cpu Registers) → (after_leave now).registers.x 15 ≡ leave_slot now 80
+left-15 now = refl
