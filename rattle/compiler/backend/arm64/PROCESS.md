@@ -493,6 +493,11 @@ Next, in this order:
      memory before ENTER identifies the transfer with `transfer_with r it`. Two obligations stay explicit there: the
      saves and the variadic stores miss the program's memory, and the ranges don't wrap (threads' `in_range` adds
      without wrapping; the model's reads wrap), from a bound on loaded and mapped addresses.
+     Done since: `row-done` (the answer's `ServedDone`, generic in the answer, with its `Gives` as a hypothesis, and
+     `Matches` at threads' resume), `answer-memory` and `filled_with-at`, and `long-row-gives`, `int-row-gives` and
+     `unsigned-row-gives` (each answer's `Gives`, with `errno-at-answer`). Left for the answer phase: applying
+     `foreign-*-call-returns` at the RowReplied leaf's process `t`, with `Extra a = (a ≡ t)`, `row-replied`'s
+     `Returns` (its `Did` paired with `refl`), and `row-done`; then the three phases joined for each answer kind.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
