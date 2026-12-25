@@ -30,6 +30,9 @@ from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
 from Rattle.arm64_theory.specs.Lemmas.Steps use no_hole
 from Rattle.assembler.specs.Encoding use number
 from native.Bool use eqb-eq-false_iff
+from std.List use all
+from std.Bool use Bool, and-eq-true_iff
+from Rattle.arm64_hosted.specs.Lemmas.Memory use load8
 from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter_saves, after_three, after_two
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load8-same
 from RattleFunction.Processor use Cpu
@@ -449,3 +452,94 @@ row-transfer symbol fixed slot s b loading r it loads row reading fixed_is fits 
       (subst (λ m. row_for symbol X.registers m ≡ some r) bytes_X row)
       (subst (λ m. reading_of r X.registers m ≡ some it) bytes_X reading)
       fixed_is fits (agrees-on-same it.reads b)
+
+-- ## The model's fills start below 2^64
+
+-- A reading's fills each start below 2^64.
+abbrev pub StartsLow : Reading → Type 0
+StartsLow it = all it.fills (λ x. ltb x.start (2 ^ 64)) ≡ true
+
+pub all-snoc : (xs : List Range) (x : Range) (f : Range → Bool) → all xs f ≡ true → f x ≡ true → all (xs ++ [ x ]) f ≡ true
+unfolding all
+all-snoc [] x f _ fx = rw fx refl
+all-snoc (y ∷ ys) x f both fx =
+    let (fy, rest) = (and-eq-true_iff _ _).0 both in (and-eq-true_iff _ _).1 (fy, all-snoc ys x f rest fx)
+
+pub shown-starts : (kind : Kind) (it : Reading) → StartsLow it → StartsLow (cond (may_be_null kind) (with_argument 1 it) it)
+shown-starts kind it ok = cond-split (may_be_null kind) (λ y. rw y ok) (λ n. rw n ok)
+
+pub filled-starts : (word size : ℕ) (it : Reading) → word < 2 ^ 64 → StartsLow it
+    → StartsLow (with_filled (record { start = word; size = size }) it)
+filled-starts word size it small ok = all-snoc it.fills (record { start = word; size = size }) (λ x. ltb x.start (2 ^ 64)) ok
+    ((ltb-eq-true_iff _ _).1 small)
+
+pub read_one-starts : (kind : Kind) (word : ℕ) (f : ℕ → ℕ) (b : Bytes) (it next : Reading)
+    → word < 2 ^ 64 → read_one kind word f b it ≡ some next → StartsLow it → StartsLow next
+read_one-starts Kind.narrow word f b it next small read ok = subst StartsLow (some-injective _ _ read) ok
+read_one-starts Kind.wide word f b it next small read ok = subst StartsLow (some-injective _ _ read) ok
+read_one-starts Kind.unknown word f b it next small never _ = absurd (none-ne-some _ never)
+read_one-starts Kind.path word f b it next small read ok = elim (string_at 4096 word b) as
+    (λ o. elim o [ some string ↦ some (with_sent (record { start = word; size = length string }) b it) | none ↦ none ] ≡ some next
+      → StartsLow next) [
+  | some string ↦ λ is. subst StartsLow (some-injective _ _ is) ok
+  | none ↦ λ never. absurd (none-ne-some _ never)
+] read
+read_one-starts (Kind.input extent counted) word f b it next small read ok =
+    cond-split (may_be_null (Kind.input extent counted) && eqb word 0)
+      (λ null. subst StartsLow (some-injective _ _ (rw null at read)) ok)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+          → StartsLow next) [
+        | some size ↦ λ is. subst StartsLow (some-injective _ _ is) (shown-starts (Kind.input extent counted) it ok)
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+read_one-starts (Kind.output extent counted) word f b it next small read ok =
+    cond-split (may_be_null (Kind.output extent counted) && eqb word 0)
+      (λ null. subst StartsLow (some-injective _ _ (rw null at read)) ok)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (cond (may_be_null (Kind.output extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+          → StartsLow next) [
+        | some size ↦ λ is. subst StartsLow (some-injective _ _ is)
+            (filled-starts word size (cond (may_be_null (Kind.output extent counted)) (with_argument 1 it) it) small
+              (shown-starts (Kind.output extent counted) it ok))
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+read_one-starts (Kind.updated extent form) word f b it next small read ok =
+    cond-split (may_be_null (Kind.updated extent form) && eqb word 0)
+      (λ null. subst StartsLow (some-injective _ _ (rw null at read)) ok)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it))) | none ↦ none ] ≡ some next
+          → StartsLow next) [
+        | some size ↦ λ is. subst StartsLow (some-injective _ _ is)
+            (filled-starts word size (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it)) small
+              (shown-starts (Kind.updated extent form) it ok))
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+
+pub read_all-starts : (index : ℕ) (kinds : List Kind) (f : ℕ → ℕ) (b : Bytes) (it last : Reading)
+    → ((i : ℕ) → f i < 2 ^ 64) → read_all index kinds f b it ≡ some last → StartsLow it → StartsLow last
+unfolding read_all
+read_all-starts index [] f b it last small done ok = subst StartsLow (some-injective _ _ done) ok
+read_all-starts index (kind ∷ kinds) f b it last small done ok = elim (read_one kind (f index) f b it) as
+    (λ o. read_one kind (f index) f b it ≡ o
+      → elim o [ some next ↦ read_all (suc index) kinds f b next | none ↦ none ] ≡ some last
+      → StartsLow last) [
+  | some next ↦ λ one rest.
+      read_all-starts (suc index) kinds f b next last small rest (read_one-starts kind (f index) f b it next (small index) one ok)
+  | none ↦ λ _ never. absurd (none-ne-some _ never)
+] refl done
+
+-- Every argument is a 64-bit word.
+pub argument-small : (fixed : Option ℕ) (s : Registers) (b : Bytes) (i : ℕ) → argument fixed s b i < 2 ^ 64
+argument-small none s b i = cond-split (eqb i 31) (λ y. rw y (omega tt)) (λ n. rw n (omega tt))
+argument-small (some count) s b i = cond-split (ltb i count)
+    (λ y. rw y (cond-split (eqb i 31) (λ y31. rw y31 (omega tt)) (λ n31. rw n31 (omega tt))))
+    (λ n. rw n (omega (load8 (wrap (s.sp + 8 * (i - count))) b)))
+
+pub reading-starts : (r : Row) (s : Registers) (b : Bytes) (it : Reading) → reading_of r s b ≡ some it → StartsLow it
+unfolding all
+reading-starts r s b it read = read_all-starts 0 r.kinds (argument r.fixed s b) b nothing_read it (argument-small r.fixed s b) read refl
+
+pub report-starts : (s : Registers) (b : Bytes) (it : Reading) → report_reading s b ≡ some it → StartsLow it
+unfolding all
+report-starts s b it read = read_all-starts 1 report_row.kinds (argument none s b) b nothing_read it (argument-small none s b) read refl
