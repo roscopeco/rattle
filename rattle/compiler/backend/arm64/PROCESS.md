@@ -559,9 +559,23 @@ Next, in this order:
      `FromDone`'s cases so far: `ordinary-from` (no service at the registers: `ordinary-follows`), `block-from`
      (threads' `enters`, then the block's tree, `piece-from`; every block's tree now carries `Past`, so no leaf is its
      root, `not-at-root`), and `row-from` with `row-later` (the request, reply and answer trees into `Stage`'s three
-     levels, `phased-from`; `asked-not-root`). Left: the dispatch itself, by the piece at the registers
-     (`Pieces.at`), with each piece's layout facts from the image (a record of them per piece, from the runtime's
-     code), the claim and the traps; and `QuietRuns` for the trees.
+     levels, `phased-from`; `asked-not-root`). Done since, each a whole case of the step from a matched process:
+     every block (`yield-`, `exit-`, `signal-`, `wake-`, `timed-wait-`, `limit-`, `wait-` and `map-from`: the block's
+     `-follows` under the pieces' rights, with what `Matches` gives filled in: Agrees by `matches-agrees`, SP's depth,
+     the save's room, libSystem's frame and errno by `room-at`, `frame-at` and `errno-at`, which `Matches.deep` and
+     errno's bound now carry); the traps (`trap-from`, by `trap-steps` and `traps-follow`); the rows of each answer
+     kind (`long-`, `int-` and `unsigned-row-from`: hosted's `foreign-arrives` and `foreign-arrival` for the arrival,
+     `request-phase-with`, then `asked-run`, which is `row-replies` and `row-answering`, with hosted's
+     `foreign-*-call-returns` and `row-replied`); and the report (`report-from`, with hosted's `host-arrives`,
+     `report-request-phase-with`, `asked-run`, `write-call-returns` and `report-done`). The arrival's Agrees is known
+     only at the arrival tree's leaves, so the request phase carries a fact `E` from them to the answer. A stopped
+     process: `step-activity` (every step starts running or calling, but the kill of a stuck one), so an ended one
+     takes no step and a stuck one only the kill, and `FromDone` is `from-matched` of the matched case.
+     `resumes-at` and `service-at`: at a piece, `macos_kernel`'s `Resumes` and service are the piece's.
+     Left: the dispatch over `Pieces.at` with a record per piece of its layout facts (code, slots, bindings, the
+     words' bounds), the obligations each case still takes (acceptance, `is_set_up`, threads' transfer at
+     `enters`, the row and reading at the arrival, the bytes where calls fill, the fills' bounds, the x86 return
+     word's place), Unmap, the claim, and `QuietRuns` for the trees.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
