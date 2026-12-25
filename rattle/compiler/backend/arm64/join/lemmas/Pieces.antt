@@ -8,7 +8,7 @@ from Arm64Process.Process use Activity, Process, Step, status_of
 from std.Bool use Bool, false
 from std.Option use some
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns
-from Rattle.arm64_join.specs.Lemmas.Relation use Matches
+from Rattle.arm64_join.specs.Lemmas.Relation use LedgerWithin, Matches
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleThreads.Machine use Host as Executable, Label, Process as Middle
@@ -27,7 +27,7 @@ has_ended _ = false
 -- threads' machine has ended as the process has, by a defined ending: with the status that its snapshot shows, and
 -- the same trace.
 abbrev pub EndsAs : {abi : Abi arm64_chip} → Process → Middle (processor_of arm64_chip abi) → Type 0
-EndsAs f B = (has_ended f.activity ≡ true) × (B.ended ≡ some (status_of f)) × (B.trace ≡ f.trace)
+EndsAs f B = (has_ended f.activity ≡ true) × (B.ended ≡ some (status_of f)) × (B.trace ≡ f.trace) × LedgerWithin f B
 
 -- threads' machine can go from `A` to a process that matches `f`, or that has ended as `f` has.
 abbrev pub Catches : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)

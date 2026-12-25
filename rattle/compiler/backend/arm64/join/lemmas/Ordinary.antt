@@ -213,6 +213,11 @@ ordinary-follows {abi} {host} {p} {q} {A} matches quiet sound step =
               code_loaded = matches.code_loaded;
               trace = settled.trace ∙ matches.trace;
               running = (settled.ended ∙ matches.running.0, refl);
+              ledger = record {
+                asked = λ r. rw settled.ledger (matches.ledger.asked r);
+                refused_maps = λ h. rw settled.ledger (matches.ledger.refused_maps h);
+                refused_threads = rw settled.ledger matches.ledger.refused_threads;
+              };
             } in
           inr (Label.other_step ∷ Label.advancing 0 ∷ labels, Y, steps, subst (λ x. Matches host x Y) (sym is_q) matched)
     ]

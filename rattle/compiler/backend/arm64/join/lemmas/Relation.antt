@@ -26,6 +26,8 @@ from Rattle.assembler.specs.Running use Abi, processor_of
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from RattleThreads.Machine use Host as Executable, Process as Middle, Task, code_bytes
 from RattleLanguage.Options use is_some
+from RattleBehavior.Budget use Resource
+from Arm64Process.Process use ledger_of
 from Rattle.assembler.specs.Instructions use Register
 from Rattle.assembler.specs.Encoding use number
 from Rattle.assembler.types use R10, R11, R12, R13, R14, R15, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Rsi, Rsp
@@ -73,6 +75,12 @@ writes-allowed (atomic only) (some (Access.reads start size)) c _ never = absurd
 
 -- ## The relation
 
+-- The process's ledger is within threads' as `LooksLike` asks: no more asked, no fewer refused.
+pub record LedgerWithin {abi : Abi arm64_chip} (p : Process) (A : Middle (processor_of arm64_chip abi)) : Type 0 where
+  pub asked : (resource : Resource) → (ledger_of p).asked resource ≤ A.ledger.asked resource
+  pub refused_maps : (has_size : ℕ → Bool) → A.ledger.refused_maps has_size ≤ (ledger_of p).refused_maps has_size
+  pub refused_threads : A.ledger.refused_threads ≤ (ledger_of p).refused_threads
+
 -- A process of the model and one of threads' machine, between instructions: one thread, ready at the same registers,
 -- with nothing in its buffer; the same bytes, trace and ending where the program's memory is; and that memory is the
 -- process's to read, to write where it may be written, and to run where it is code, apart from the system's pages.
@@ -97,6 +105,7 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   pub code_loaded : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true
   pub trace : A.trace ≡ p.trace
   pub running : (A.ended ≡ none) × (p.activity ≡ Activity.running)
+  pub ledger : LedgerWithin p A
 
 -- ## Where threads' machine runs an instruction, the process can fetch it
 

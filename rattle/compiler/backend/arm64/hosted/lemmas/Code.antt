@@ -1111,9 +1111,10 @@ pub exit-call : {image : Image} {readable writable : ℕ → Bool} {P : Process 
     → p.bound function ≡ some (Callee.own Own.exit)
     → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 8) % 2 ^ 64) 8)))
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
-    -- The process exits with `rdi`'s low byte, its trace and the world's kill as they were.
+    -- The process exits with `rdi`'s low byte, its trace, the world's kill and its counts as they were.
     → ((a : Process) → a.activity ≡ Activity.exited (p.registers.x 7 % 2 ^ 64 % 256) → a.trace ≡ p.trace
-        → a.killed ≡ p.killed → ProcRuns P a)
+        → a.killed ≡ p.killed → (a.mapped ≡ p.mapped) × (a.unmappings ≡ p.unmappings) × (a.refused ≡ p.refused)
+        → ProcRuns P a)
     → ProcRuns P p
 exit-call {image} {readable} {writable} {P} {core} at start to function p code fragment agrees reads stands aligned low
     deep high room back holds small bound allowed frame exited =
@@ -1127,7 +1128,7 @@ exit-call {image} {readable} {writable} {P} {core} at start to function p code f
     loading at start to function p refl (omega only) (λ is. omega (own-apart is)) code fragment agrees reads stands aligned
     low deep high room back holds small bound allowed frame loads (λ _. exit-step q0) (λ a step. exit-steps step)
     (λ a is_a. exited a (ap (λ x. x.activity) is_a ∙ ap Activity.exited x0) (ap (λ x. x.trace) is_a)
-      (ap (λ x. x.killed) is_a))
+      (ap (λ x. x.killed) is_a) (ap (λ x. x.mapped) is_a, ap (λ x. x.unmappings) is_a, ap (λ x. x.refused) is_a))
     (λ a b f step returns _ _ _ _ _ _ _ _ _ _.
       let ran : a.activity ≡ Activity.running = returns.3.3 in
       let is_a = exit-exits step in

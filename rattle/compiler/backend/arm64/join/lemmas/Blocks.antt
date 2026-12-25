@@ -19,7 +19,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, view
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from Rattle.arm64_join.specs.Kernel use Piece, Resumes, keeps, piece_length
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
-from Rattle.arm64_join.specs.Lemmas.Relation use Matches, number-of, register_of
+from Rattle.arm64_join.specs.Lemmas.Relation use LedgerWithin, Matches, number-of, register_of
 from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
 from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage, core_of
 from Rattle.assembler.specs.Running use Abi, processor_of
@@ -150,6 +150,11 @@ yield-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
           code_loaded = matches.code_loaded;
           trace = matches.trace ∙ sym trace;
           running = (matches.running.0, agrees_f.is_running);
+          ledger = record {
+            asked = λ r. rw (ap (λ x. x.mapped) kin_f, ap (λ x. x.unmappings) kin_f) (matches.ledger.asked r);
+            refused_maps = λ h. rw (ap (λ x. x.refused) kin_f) (matches.ledger.refused_maps h);
+            refused_threads = matches.ledger.refused_threads;
+          };
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
 
@@ -175,10 +180,16 @@ exit-follows {abi} {host} {A} {image} {readable} {writable} at start to function
     let A1 = (with_task A 0 (Task.in_kernel p.registers (ends_process (exited (p.registers.x 7 % 2 ^ 64 % 256))) Phase.entered)) in
     exit-call {P = Catches host A1} {core = core_of arm64_chip (view p)} at start to function p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds small bound allowed frame
-      (λ f is_exited trace killed.
+      (λ f is_exited trace killed counts.
         let B = with_task (record A1 { ended = some (exited (p.registers.x 7 % 2 ^ 64 % 256)) }) 0
             (Task.in_kernel p.registers (ends_process (exited (p.registers.x 7 % 2 ^ 64 % 256))) Phase.entered) in
         let steps : ProcessSteps host A1 (Label.other_step ∷ []) B =
             ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl KernelStep.ends) ProcessSteps.stays in
         let shown : status_of f ≡ exited (p.registers.x 7 % 2 ^ 64 % 256) = rw is_exited refl in
-        ProcRuns.arrives (Label.other_step ∷ [], B, steps, inr (rw is_exited refl, ap some (sym shown), matches.trace ∙ sym trace)))
+        let (mapped, unmappings, refused) = counts in
+        let within : LedgerWithin f B = record {
+          asked = λ r. rw (mapped, unmappings) (matches.ledger.asked r);
+          refused_maps = λ h. rw refused (matches.ledger.refused_maps h);
+          refused_threads = matches.ledger.refused_threads;
+        } in
+        ProcRuns.arrives (Label.other_step ∷ [], B, steps, inr (rw is_exited refl, ap some (sym shown), matches.trace ∙ sym trace, within)))
