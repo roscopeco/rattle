@@ -141,6 +141,7 @@ pub record ForeignLayout (image : Image) (at : Placement) (slot fixed : ℕ) (an
   pub moves : HasWords image (from + 32) enter_move_words
   pub after_fixed : AfterWords image fixed (from + 52) midlen
   pub table : RefersToSymbol (RelativeOp.LoadAddress R11) (Symbol.Marker LocalsEnd) at (from + 52 + midlen) land
+  pub lands : land ≡ from + 52 + midlen + 20
   pub slot_words : HasWords image land [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
   pub answers : ForeignAnswer answer at (land + 8) answer_end
   pub leave : HasWords image answer_end leave_words
@@ -184,7 +185,8 @@ foreign-layout {image} {at} {slot} {fixed} {answer} {from} {to} code small fragm
       saves = saves;
       moves = subst (λ x. HasWords image x enter_move_words) (omega only) moves;
       after_fixed = laid.0;
-      table = subst (λ x. RefersToSymbol (RelativeOp.LoadAddress R11) (Symbol.Marker LocalsEnd) at x calls.middle) laid.1 calls.first;
+      table = subst (λ x. RefersToSymbol (RelativeOp.LoadAddress R11) (Symbol.Marker LocalsEnd) at x calls.middle) laid.1 calls.first.code;
+      lands = calls.first.ends ∙ ap (λ x. x + 20) laid.1;
       slot_words = w_slot;
       answers = subst (λ x. ForeignAnswer answer at x fragment.rest.rest.rest.middle) e_slot fragment.rest.rest.rest.first;
       leave = w_leave;

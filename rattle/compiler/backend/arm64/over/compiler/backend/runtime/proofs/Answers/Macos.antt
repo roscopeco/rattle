@@ -3,7 +3,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Macos {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
-from Rattle.assembler.specs.Encoding use code_bytes
+from Rattle.assembler.specs.Encoding use code_bytes, relative_opcode
+from Rattle.assembler.specs.Assembler use Appends, Draft, Fragment
+from Rattle.assembler.types use LoadAddress, R11
+from Rattle.runtime.specs.Macos use Sized
+from native.List use length
 from Rattle.assembler.specs.Lemmas.Appends use code_bytes-append, length-code_bytes, ◌▸◌
 from Rattle.assembler.specs.Lemmas.Words use length-words
 use Rattle.goal_lemmas.specs.Bridge {𝓁} as bridge
@@ -17,6 +21,18 @@ from Rattle.runtime.specs.Macos use ForeignCode
 from RattleLemmas.Proofs.Quantifiers use All-cons, All-nil
 from std.List use [], append-nil, ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Code of exactly `size` bytes, added after `old`, is `Sized size` of what it meets.
+sized : {old new : Draft} {fragment : Fragment} (size : ℕ)
+    → Appends old new fragment → length new.code.bytes ≡ length old.code.bytes + size → Appends old new (Sized size fragment)
+sized {old} {new} size appends grows = record {
+  keeps = appends.keeps;
+  adds = λ at placed. record { code = appends.adds at placed; ends = omega grows };
+}
+
+load_address_bytes : length (relative_opcode (LoadAddress R11)) ≡ 16
+unfolding relative_opcode code_bytes little_endian
+load_address_bytes = refl
 
 one_word : (word : ℕ) → code_bytes [ word ] ≡ little_endian 4 word
 unfolding code_bytes
@@ -65,3 +81,8 @@ macos-routine-returns known =
         ▸ known.call_slot.ensures.appends
         ▸ known.foreign_answer.ensures.appends
         ▸ known.raw-2.ensures.appends))
+
+pub macos-call_slot-returns-clause-appends : goal.macos-call_slot-returns-clause-appends-goal
+macos-call_slot-returns-clause-appends known =
+    sized 20 known.refer.ensures.appends (omega (known.refer.ensures.exact, load_address_bytes))
+    ▸ known.raw.ensures.appends

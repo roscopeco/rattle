@@ -7,7 +7,7 @@ from Prim.Native.String use String
 from RattleCallTable.Linux.External.Signature use Result, unsigned, wide
 from RattleLemmas.Text use codes
 from RattleMacos.Calls use Row, every_row
-from Rattle.assembler.specs.Assembler use Contains, Fragment, Nothing, RefersToSymbol, ◌▹◌
+from Rattle.assembler.specs.Assembler use Contains, Fragment, Nothing, Placement, RefersToSymbol, ◌▹◌
 from Rattle.assembler.types use LoadAddress, R11
 from Rattle.assembler.specs.Encoding use code_bytes
 from Rattle.object.specs.Code use Code
@@ -27,6 +27,11 @@ from std.Option use Option, none, some
 abbrev pub words : List ℕ → Code
 words list = record { bytes = code_bytes list; relocations = [] }
 
+-- A fragment that ends `size` bytes after it starts.
+pub record Sized (size : ℕ) (fragment : Fragment) (at : Placement) (from to : ℕ) : Type 0 where
+  pub code : fragment at from to
+  pub ends : to ≡ from + size
+
 -- The words, loaded where the fragment starts, and it ends after them.
 abbrev pub Words : List ℕ → Fragment
 Words list at from to = Contains (words list) at from to × (to ≡ from + length (code_bytes list))
@@ -34,7 +39,7 @@ Words list at from to = Contains (words list) at from to × (to ≡ from + lengt
 -- `adrp x16, table; add x16, x16, table; ldr x16, [x16, #8 * slot]; blr x16`, where the table is at `LocalsEnd`.
 -- The table's address in R11, by the machine's `LoadAddress`; the slot's pointer in X16; and a call of it.
 abbrev pub CallsSlot : (slot : ℕ) → Fragment
-CallsSlot slot = RefersToSymbol (LoadAddress R11) (Symbols.Marker LocalsEnd) ▹ Words [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
+CallsSlot slot = Sized 20 (RefersToSymbol (LoadAddress R11) (Symbols.Marker LocalsEnd)) ▹ Words [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
 
 abbrev pub save : List ℕ
 save = [
