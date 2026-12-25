@@ -20,7 +20,7 @@ from Arm64.State use Registers, reg
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from Prim.Native.String use String
 from RattleBehavior.Behavior use Ledger, Snapshot, Status
-from RattleBehavior.Budget use Resource
+from RattleBehavior.Budget use Resource, bytes_for
 from RattleDenotation.Platform use Event, Exchange
 from RattleCallTable.Linux.External.Signature use Extent, Result
 from RattleLinux.Translation use Kind
@@ -171,7 +171,7 @@ pub record Process : Type 0 where
   pub activity : Activity
   pub killed : Bool  -- the world sent the signal that it died of
   pub trace : List Event
-  pub mapped : ℕ  -- bytes that the runtime asked to map
+  pub mapped : ℕ  -- bytes that the runtime asked to map, as MIR's budget counts them (`bytes_for`)
   pub unmappings : ℕ
   pub refused : List ℕ  -- the sizes of the maps that were refused
 
@@ -303,6 +303,8 @@ pub data OwnStep (p : Process) : Own → Process → Type 0 where
       → (reg p.registers 2 ≡ 3) → (reg p.registers 3 ≡ 0x1002) → (reg p.registers 4 % 2 ^ 32 ≡ 2 ^ 32 - 1)
       → (reg p.registers 5 ≡ 0)
       → (0 < reg p.registers 1)
+      -- Never page zero, which `__PAGEZERO` reserves.
+      → 0 < first
       → AreFree p.pages first (pages_for (reg p.registers 1))
       → ((page : ℕ) → in_pages first (pages_for (reg p.registers 1)) page ≡ true → p.system page ≡ false)
       → (first + pages_for (reg p.registers 1)) * page_bytes < 2 ^ 47
@@ -313,7 +315,7 @@ pub data OwnStep (p : Process) : Own → Process → Type 0 where
             bytes = after.bytes;
             pages = map_pages p.pages first (pages_for (reg p.registers 1));
             activity = running;
-            mapped = p.mapped + pages_for (reg p.registers 1) * page_bytes;
+            mapped = p.mapped + bytes_for (reg p.registers 1);
           })
       → OwnStep p map after
   refuses_map : {after : Process}
@@ -324,7 +326,7 @@ pub data OwnStep (p : Process) : Own → Process → Type 0 where
             registers = after.registers;
             bytes = after.bytes;
             activity = running;
-            mapped = p.mapped + pages_for (reg p.registers 1) * page_bytes;
+            mapped = p.mapped + bytes_for (reg p.registers 1);
             refused = p.refused ++ [ reg p.registers 1 ];
           })
       → OwnStep p map after
@@ -545,7 +547,7 @@ status_of p = elim p.activity [
 
 unfoldable pub count_of : (has_size : ℕ → Bool) → List ℕ → ℕ
 count_of _ [] = 0
-count_of has_size (size ∷ rest) = cond (has_size (pages_for size * page_bytes)) 1 0 + count_of has_size rest
+count_of has_size (size ∷ rest) = cond (ltb 0 (bytes_for size) && has_size (bytes_for size)) 1 0 + count_of has_size rest
 
 abbrev pub ledger_of : Process → Ledger
 ledger_of p = record {

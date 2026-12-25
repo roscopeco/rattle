@@ -46,9 +46,10 @@ r9 s = value s 9
 
 
 abbrev pub service_of_host : Host → Registers → Option Service
--- `mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)`
+-- `mmap(hint, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)`. The address is only a hint, which the
+-- runtime computes (`pages.rt`), and the model's `maps` ignores it.
 service_of_host Map s =
-    only_if (eqb (rdi s) 0 && ltb 0 (rsi s) && eqb (rdx s) 3 && eqb (r10 s) 0x1002
+    only_if (ltb 0 (rsi s) && eqb (rdx s) 3 && eqb (r10 s) 0x1002
         && eqb (r8 s % 2 ^ 32) (2 ^ 32 - 1) && eqb (r9 s) 0)
       (maps (rsi s))
 service_of_host Unmap s = only_if (eqb (rdi s % 4096) 0 && ltb 0 (rsi s)) (unmaps (range (rdi s) (rsi s)))

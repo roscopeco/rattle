@@ -8,6 +8,7 @@
 from Arm64.Execute use Access, Bytes, load
 from Arm64.State use Registers
 from Arm64Process.Calls use Answers, Reading, in_frame, reading_of
+from RattleBehavior.Budget use bytes_for
 from Arm64Process.Process use Writable
 from Arm64Process.Process use
     Activity, AllReadable, AllWritable, Callee, MayReply, Process, Writable, row_for, running_with, with_activity
@@ -685,7 +686,7 @@ zeroed-kept pages bytes first count c free mapped =
 pub map-steps : {K : ℕ → Bool} {q a : Process}
     → ((c : ℕ) → K c ≡ true → q.pages (c / page_bytes) ≡ none → ⊥)
     → OwnStep q Own.map a → OwnReturns K q a ⊎ Never a
-map-steps {K} {q} {a} slots_mapped (OwnStep.maps first _ _ _ _ _ free _ _ returned same) =
+map-steps {K} {q} {a} slots_mapped (OwnStep.maps first _ _ _ _ _ _ free _ _ returned same) =
     inl (_, _, none, returned,
       (ap (λ x. x.activity) same, ap (λ x. x.system) same, ap (λ x. x.bound) same, ap (λ x. x.errno_at) same,
        ap (λ x. x.frame_room) same,
@@ -710,7 +711,7 @@ map-step q bytes protection flags descriptor offset =
        registers = returning q.registers (2 ^ 64 - 1);
        bytes = stored 4 q.errno_at 12 q.bytes;
        activity = Activity.running;
-       mapped = q.mapped + pages_for size * page_bytes;
+       mapped = q.mapped + bytes_for size;
        refused = q.refused ++ [ size ];
      },
      OwnStep.refuses_map protection flags descriptor offset

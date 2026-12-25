@@ -4,7 +4,8 @@
 -- While a piece of the runtime runs, threads' task waits in the kernel. The process's every way through the piece is a
 -- `ProcRuns` whose end threads' machine catches up with: it answers, resumes, and matches the process again.
 
-from Arm64Process.Process use Process, Step, status_of
+from Arm64Process.Process use Activity, Process, Step, status_of
+from std.Bool use Bool, false
 from std.Option use some
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns
 from Rattle.arm64_join.specs.Lemmas.Relation use Matches
@@ -17,9 +18,16 @@ from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌
 
--- threads' machine has ended as the process has: with the status that its snapshot shows, and the same trace.
+-- The model's defined endings: an exit, or a signal.
+abbrev pub has_ended : Activity → Bool
+has_ended (Activity.exited _) = true
+has_ended (Activity.signalled _) = true
+has_ended _ = false
+
+-- threads' machine has ended as the process has, by a defined ending: with the status that its snapshot shows, and
+-- the same trace.
 abbrev pub EndsAs : {abi : Abi arm64_chip} → Process → Middle (processor_of arm64_chip abi) → Type 0
-EndsAs f B = (B.ended ≡ some (status_of f)) × (B.trace ≡ f.trace)
+EndsAs f B = (has_ended f.activity ≡ true) × (B.ended ≡ some (status_of f)) × (B.trace ≡ f.trace)
 
 -- threads' machine can go from `A` to a process that matches `f`, or that has ended as `f` has.
 abbrev pub Catches : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)

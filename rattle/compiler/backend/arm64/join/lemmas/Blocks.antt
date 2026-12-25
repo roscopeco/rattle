@@ -181,4 +181,4 @@ exit-follows {abi} {host} {A} {image} {readable} {writable} at start to function
         let steps : ProcessSteps host A1 (Label.other_step ∷ []) B =
             ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl KernelStep.ends) ProcessSteps.stays in
         let shown : status_of f ≡ exited (p.registers.x 7 % 2 ^ 64 % 256) = rw is_exited refl in
-        ProcRuns.arrives (Label.other_step ∷ [], B, steps, inr (ap some (sym shown), matches.trace ∙ sym trace)))
+        ProcRuns.arrives (Label.other_step ∷ [], B, steps, inr (rw is_exited refl, ap some (sym shown), matches.trace ∙ sym trace)))

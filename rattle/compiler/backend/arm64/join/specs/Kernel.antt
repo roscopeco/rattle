@@ -21,7 +21,7 @@ from std.List use map
 from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use from_bits
 from RattleThreads.Kernel use Kernel, Service, Transfer, claims_stack, ends_process, finds_transfer
-from RattleBehavior.Behavior use Status as Ending
+from RattleBehavior.Behavior use Status as Ending, overflowed
 from Prim.Native.String use String
 from Rattle.arm64_hosted.specs.Lemmas.Code use mid_of
 from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter_saves
@@ -42,8 +42,9 @@ pub data Piece : Type 0 where
   -- A routine for a row (`ForeignCode`), from ENTER to LEAVE's restore of SP.
   row : (symbol : String) (fixed : ℕ) (answer : Answer) → Piece
   -- The start's claim of its stack (`ClaimsStack`), from the call of `pthread_self` to the move of the probe to `rsi`:
-  -- the start of dyld's stack, where the program's stack ends, and the piece's length, which the host knows.
-  claim : (probe top length : ℕ) → Piece
+  -- the start of dyld's stack, where the program's stack ends, the piece's length, and whether dyld's stack is deep
+  -- enough for the probe's page, the reserve and the room for the routines below SP. The host knows each from `Starts`.
+  claim : (probe top length : ℕ) (deep : Bool) → Piece
   -- The word that a panic or an overflow jumps to, which ends the process (`panic_word`, `overflow_word`).
   trap : Ending → Piece
 
@@ -68,7 +69,7 @@ stores_length fixed = cond (eqb fixed 2 || eqb fixed 3) 8 0
 abbrev pub piece_length : Piece → ℕ
 piece_length (block host) = 176 + kind_length (host_kind host)
 piece_length (row _ fixed answer) = 52 + stores_length fixed + 28 + answer_length answer + 32
-piece_length (claim _ _ length) = length
+piece_length (claim _ _ length _) = length
 piece_length (trap _) = 4
 
 -- The registers of x86's that a piece keeps, by their numbers. A block restores all but `rax`, `rcx` and `r11`; a
@@ -78,13 +79,15 @@ keeps (block _) n = cond (eqb n 0 || eqb n 1 || eqb n 11) false true
 keeps (row _ _ _) n = eqb n 3 || eqb n 4 || eqb n 5 || (leb 12 n && leb n 15)
 -- The claim also sets `rdi`, `rsi`, `rsp` and `r13`.
 keeps (trap _) _ = false
-keeps (claim _ _ _) n = cond (eqb n 0 || eqb n 1 || eqb n 11 || eqb n 7 || eqb n 6 || eqb n 4 || eqb n 13) false true
+keeps (claim _ _ _ _) n = cond (eqb n 0 || eqb n 1 || eqb n 11 || eqb n 7 || eqb n 6 || eqb n 4 || eqb n 13) false true
 
 -- What a piece answers with: X0, or for the claim, which macOS can't refuse, as it maps the whole of dyld's stack before
 -- the process starts, the grant (`Prepares.asks_for_stack`), with the probe in `rsi` and `r13` and the stack's end in
 -- `rsp`.
 abbrev pub Gives : Piece → (result : ℤ) (after : Registers) → Type 0
-Gives (claim probe top _) result after =
+-- A claim on a stack too shallow gives up first (`Prepares.gives_up`), and never resumes.
+Gives (claim _ _ _ false) _ _ = ⊥
+Gives (claim probe top _ true) result after =
     (result ≡ negsuc 21) × (after.x 6 % 2 ^ 64 ≡ probe) × (after.x 13 % 2 ^ 64 ≡ probe) × (after.x 4 % 2 ^ 64 ≡ top)
 -- A trap never resumes.
 Gives (trap _) _ _ = ⊥
@@ -127,7 +130,8 @@ pub record Pieces : Type 0 where
 abbrev pub service_of : Piece → Registers → Option Service
 service_of (block host) s = service_of_host host s
 service_of (row symbol fixed _) s = some (finds_transfer (transfer_of symbol fixed s))
-service_of (claim probe _ _) _ = some (claims_stack probe)
+service_of (claim probe _ _ true) _ = some (claims_stack probe)
+service_of (claim _ _ _ false) _ = some (ends_process overflowed)
 service_of (trap status) _ = some (ends_process status)
 
 abbrev pub ResumesAt : Pieces → (before : Registers) (result : ℤ) (after : Registers) → Type 0

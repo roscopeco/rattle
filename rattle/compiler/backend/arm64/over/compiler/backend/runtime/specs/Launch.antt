@@ -92,7 +92,7 @@ ClaimsStack reserve failed =
     ▹ Words [ 0x9100_03E4, 0xD140_2084 ]
     ▹ Is (Mov Rsi (Reg R13))
     ▹ Is (Lea Rcx (offset_from R13 reserve))
-    ▹ Is (Alu Add Rcx (Imm (pos 16)))
+    ▹ Is (Alu Add Rcx (Imm (pos 4112)))
     ▹ Is (Alu Cmp Rcx (Reg Rsp))
     ▹ RefersToLabel (JumpIf Above) failed
 

@@ -113,9 +113,12 @@ pub fn pick_size(asm: &mut Assembler, default: u64)
 /// libSystem's functions, which the theorem bounds by 16 KiB. The program's stack is below it.
 pub const SYSTEM_ROOM: i32 = 32768;
 
+/// The page at the region's start, which the probe names, and which threads' machine leaves out of the stack.
+const PROBE_PAGE: i32 = 4096;
+
 /// Claims the main thread's stack from dyld's, whose end and size libSystem gives: from the region's lowest address,
 /// which goes in `r13` and `rsi`, to `SYSTEM_ROOM` below SP, which goes in `rsp`. It jumps to `failed` if that leaves
-/// no room for a call. macOS maps the whole region, of the soft `RLIMIT_STACK`, before the process starts.
+/// no room for a call above the probe's page. macOS maps the whole region, of the soft `RLIMIT_STACK`, before the process starts.
 pub fn claim_stack(asm: &mut Assembler, _default: u64, reserve: i32, failed: Label)
     requires { IsMade asm.old failed }
     ensures appends { Appends asm.old asm.new (spec.ClaimsStack reserve failed) }
@@ -130,7 +133,8 @@ pub fn claim_stack(asm: &mut Assembler, _default: u64, reserve: i32, failed: Lab
     macos::raw(asm, &[0x9100_03E4, 0xD140_2084]); // mov x4, sp; sub x4, x4, #8, lsl #12
     asm.emit(Mov(Rsi, Reg(R13)));
     asm.emit(Lea(Rcx, at(R13, reserve)));
-    asm.emit(Alu(Add, Rcx, Imm(16)));
+    // threads' machine claims from the page after the region's first (`stack_above`).
+    asm.emit(Alu(Add, Rcx, Imm(16 + PROBE_PAGE)));
     asm.emit(Alu(Cmp, Rcx, Reg(Rsp)));
     asm.jump(JumpIf(Condition::Above), failed);
 }

@@ -48,6 +48,14 @@ writes are run, and what they do is compared with what the model says that they 
 - **Only a result's size is checked against Apple's headers.** `logic/macos/calls/tests/headers.py` checks that
   a result has 8 bytes if its row says `wide`, and 4 otherwise. That a `uid_t` is unsigned isn't checked.
 
+- **The ledger counted pages, not what MIR's budget counts** (found by the review of fef0cd551..289d9cb83). The model
+  added a map's 16 KiB pages to what the runtime asked for, and counted a refusal by them; MIR's budget, which the
+  theorem's bounds are about, and threads' machine count `bytes_for` of the size. Now the model does too. It also no
+  longer lets `mmap` return page zero, which `__PAGEZERO` reserves and threads' `grants_pages` rules out.
+- **A shallow stack.** `Starts` allows dyld's stack to be too shallow for the claim. The claim's service then is
+  `ends_process overflowed` (`Prepares.gives_up`), and the runtime's room check, which now counts the probe's page
+  as threads' `stack_above` does, jumps to the overflow trap.
+
 ## Done
 
 - `process/src/Calls.antt`: a call of a row's function. What it reads of the registers, the stack and memory, as
