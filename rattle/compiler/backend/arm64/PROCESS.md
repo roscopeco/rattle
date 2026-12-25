@@ -507,6 +507,13 @@ Next, in this order:
      service `finds_transfer` of `report_reading` (from X0 to X2 at the block's arrival), and three phases. A block
      ends at its restore, which leaves nothing to the program, so no tail is cut; `call-runs` needs the same two cuts
      as `routine-runs` had: to the arrival (`call-arrives`) and from where the function returns (`call-returns`).
+     Done: `service_of_host Write` (`finds_transfer` of `report_transfer`, at `c_registers`); hosted's `call-returns`
+     and `call-serves` (`call-runs` is the two, with `request-arrives` its arrival part), `write-call-returns` (with
+     `Extra`; `write-call` is `call-serves` with it) and `write-callee` by `row-replied`; the join's
+     `report-request-phase`, `reply-phase` with `report_row` (`report-named`), and `report-done`, which
+     `write-call-returns` takes at the answered process with `Extra a = (a ≡ t)`. Left for the composition, as for
+     rows: the transfer at `enters` (`report_transfer` at `c_registers` against the model's reading at the arrival)
+     and the phases' hypotheses.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
