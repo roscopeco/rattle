@@ -3,7 +3,7 @@
 
 -- Where a row's service ends: threads' `Resumes` for its piece, from the model's reply and the routine's run.
 
-from Arm64.Execute use stored
+from Arm64.Execute use Bytes, stored
 from Arm64.Decode use Instr
 from Arm64.State use Registers
 from RattleFunction.Processor use Cpu
@@ -25,7 +25,14 @@ from Prim.Native.String use String
 from std.Bool use and-eq-true_iff, ◌&&◌, ◌||◌
 from std.Logic use ◌≢◌
 from std.Path use subst, sym
-from Arm64Process.Calls use result_of
+from Arm64Process.Calls use Answers, Reading, answer_of, in_frame, result_of, with_errno
+from Rattle.arm64_hosted.specs.Lemmas.Answer use errno-answer-same
+from Rattle.arm64_hosted.specs.Lemmas.Host use NarrowSays, WideSays, sign_extended
+from Rattle.arm64_hosted.specs.Lemmas.Code use UnsignedSays
+from Rattle.arm64_hosted.specs.Lemmas.Steps use view
+from RattleDenotation.Platform use Exchange
+from RattleMacos.Calls use Row
+from Arm64Process.Process use Process
 from Arm64Process.Calls use Answer as ModelAnswer
 from RattleIntegers.Integer use neg_ℤ, negative, negsuc, pos, ℤ
 from RattleLanguage.Syntax use i32, i64
@@ -238,3 +245,53 @@ row-keeps symbol fixed answer s g k3 k4 k5 k12 k13 k14 k15 n small kept =
     let not13 : n ≢ 13 = (eqb-eq-false_iff _ _).0 n13 in
     let not14 : n ≢ 14 = (eqb-eq-false_iff _ _).0 n14 in
     at 15 ((eqb-eq-true_iff _ _).1 (omega (lo_n, hi_n, not12, not13, not14))) k15))))))
+
+-- ## Each answer's Gives, from the world's reply
+
+-- `errno`'s answer at the answered process: minus the `errno` that the function left, from `Answers.memory`.
+pub errno-at-answer : (r : Row) (it : Reading) (reply : Exchange) (errno_at room : ℕ) (before after : Registers)
+    (bytes now : Bytes) (answers : Answers r it reply errno_at room before bytes after now)
+    → errno_at < 2 ^ 64 → ((i : ℕ) → i < 4 → in_frame (before.sp % 2 ^ 64) room (errno_at + i) ≡ false)
+    → errno_answer errno_at now ≡ (2 ^ 64 - signed 32 (answers.errno % 2 ^ 32)) % 2 ^ 64
+errno-at-answer r it reply errno_at room before after bytes now answers small out =
+    errno-answer-same errno_at now (with_errno errno_at answers.errno answers.filled) small (λ i below. answers.memory (errno_at + i) (out i below))
+    ∙ errno-answer-of errno_at answers.errno answers.filled small
+
+-- A `long` row's answer gives the world's result.
+pub long-row-gives : (r : Row) (it : Reading) (reply : Exchange) (q t : Process)
+    (answers : Answers r it reply q.errno_at q.frame_room q.registers q.bytes t.registers t.bytes)
+    → answer_of r.result ≡ ModelAnswer.long → q.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (q.registers.sp % 2 ^ 64) q.frame_room (q.errno_at + i) ≡ false)
+    → t.errno_at ≡ q.errno_at
+    → (a b : Process) → a ≡ t → WideSays a b → from_bits i64 (b.registers.x 0 % 2 ^ 64) ≡ reply.result
+long-row-gives r it reply q t answers long small out errno_t a b a_t says =
+    let word = errno-at-answer r it reply q.errno_at q.frame_room q.registers t.registers q.bytes t.bytes answers small out in
+    let word_a : errno_answer a.errno_at a.bytes ≡ (2 ^ 64 - signed 32 (answers.errno % 2 ^ 32)) % 2 ^ 64 =
+        rw (a_t, errno_t) word in
+    let (plain, failed) = says in
+    long-gives (a.registers.x 0) (b.registers.x 0) answers.errno a.errno_at a.bytes plain failed word_a
+      ∙ rw (a_t, sym (rw long at answers.result)) refl
+
+-- An `int` row's: `sxtw`, then the same.
+pub int-row-gives : (r : Row) (it : Reading) (reply : Exchange) (q t : Process)
+    (answers : Answers r it reply q.errno_at q.frame_room q.registers q.bytes t.registers t.bytes)
+    → answer_of r.result ≡ ModelAnswer.int → q.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (q.registers.sp % 2 ^ 64) q.frame_room (q.errno_at + i) ≡ false)
+    → t.errno_at ≡ q.errno_at
+    → (a b : Process) → a ≡ t → NarrowSays a b → from_bits i64 (b.registers.x 0 % 2 ^ 64) ≡ reply.result
+int-row-gives r it reply q t answers int small out errno_t a b a_t says =
+    let word = errno-at-answer r it reply q.errno_at q.frame_room q.registers t.registers q.bytes t.bytes answers small out in
+    let word_a : errno_answer (sign_extended a).errno_at (sign_extended a).bytes ≡ (2 ^ 64 - signed 32 (answers.errno % 2 ^ 32)) % 2 ^ 64 =
+        rw (a_t, errno_t) word in
+    let (plain, failed) = says in
+    int-gives (a.registers.x 0) (b.registers.x 0) answers.errno (sign_extended a).errno_at (sign_extended a).bytes plain failed word_a
+      ∙ rw (a_t, sym (rw int at answers.result)) refl
+
+-- An `unsigned int` row's: X0's low half.
+pub unsigned-row-gives : (r : Row) (it : Reading) (reply : Exchange) (q t : Process)
+    (answers : Answers r it reply q.errno_at q.frame_room q.registers q.bytes t.registers t.bytes)
+    → answer_of r.result ≡ ModelAnswer.unsigned
+    → (a b : Process) → a ≡ t → UnsignedSays a b → from_bits i64 (b.registers.x 0 % 2 ^ 64) ≡ reply.result
+unsigned-row-gives r it reply q t answers unsigned a b a_t says =
+    unsigned-gives (a.registers.x 0) (b.registers.x 0) answers.errno (says ∙ zero-x0 (view a))
+      ∙ rw (a_t, sym (rw unsigned at answers.result)) refl
