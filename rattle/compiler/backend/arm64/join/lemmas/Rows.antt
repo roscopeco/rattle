@@ -124,17 +124,17 @@ reading-same r s s' b regs sp low =
 
 -- ## The row chosen agrees too
 
-pub starts_with-same : (codes : List ℕ) (f g : ℕ → ℕ) (index : ℕ) → ArgsAgree f g → index + length codes ≤ 8
+pub starts_with-same : {n : ℕ} (codes : List ℕ) (f g : ℕ → ℕ) (index : ℕ) → ArgsBelow n f g → index + length codes ≤ n
     → starts_with codes f index ≡ starts_with codes g index
 unfolding starts_with
 starts_with-same [] f g index agree fits = refl
 starts_with-same (code ∷ codes) f g index agree fits =
     rw (agree index omega, starts_with-same codes f g (index + 1) agree (omega fits)) refl
 
-pub selects-same : (r : Row) (symbol : String) (f g : ℕ → ℕ) → ArgsAgree f g → test_end r.test ≤ 8
+pub selects-same : {n : ℕ} (r : Row) (symbol : String) (f g : ℕ → ℕ) → ArgsBelow n f g → test_end r.test ≤ n
     → selects r symbol f ≡ selects r symbol g
-selects-same r symbol f g agree low = elim (command_of r.test) as
-    (λ o. (test_end_of o ≤ 8) → (same_name r.symbol symbol && elim o [ some (index, codes) ↦ starts_with codes f index | none ↦ true ])
+selects-same {n} r symbol f g agree low = elim (command_of r.test) as
+    (λ o. (test_end_of o ≤ n) → (same_name r.symbol symbol && elim o [ some (index, codes) ↦ starts_with codes f index | none ↦ true ])
       ≡ (same_name r.symbol symbol && elim o [ some (index, codes) ↦ starts_with codes g index | none ↦ true ])) [
   | some (index, codes) ↦ λ fits. rw (starts_with-same codes f g index agree fits) refl
   | none ↦ λ _. refl
@@ -346,3 +346,20 @@ stored_end (some count) = cond (eqb count 2 || eqb count 3) (count + 2) count
 pub rows-stored : all rows (λ r. leb (row_end r) (stored_end r.fixed)) ≡ true
 unfolding all kinds_end
 rows-stored = refl
+
+-- ## The row chosen, over two memories
+
+pub row-test : (r : Row) → test_end r.test ≤ row_end r
+row-test r = omega
+
+-- Over two memories, `row_in` picks the same row where the arguments of each row with the symbol's name agree.
+pub row_in-bytes : (list : List Row) (symbol : String) (s : Registers) (b c : Bytes)
+    → ((r : Row) → same_name r.symbol symbol ≡ true → ArgsBelow (row_end r) (argument r.fixed s b) (argument r.fixed s c))
+    → row_in list symbol s b ≡ row_in list symbol s c
+unfolding row_in
+row_in-bytes [] symbol s b c agree = refl
+row_in-bytes (r ∷ rest) symbol s b c agree =
+    let picks : selects r symbol (argument r.fixed s b) ≡ selects r symbol (argument r.fixed s c) = cond-split (same_name r.symbol symbol)
+        (λ named. selects-same r symbol (argument r.fixed s b) (argument r.fixed s c) (agree r named) (row-test r))
+        (λ other. rw other refl) in
+    rw (picks, row_in-bytes rest symbol s b c agree) refl
