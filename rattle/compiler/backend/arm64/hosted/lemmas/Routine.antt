@@ -396,6 +396,105 @@ left-14 now = refl
 pub left-15 : (now : Cpu Registers) → (after_leave now).registers.x 15 ≡ leave_slot now 80
 left-15 now = refl
 
+-- `LEAVE` but its last two words: the program's registers back from their slots, and SP 96 higher. A row's service
+-- ends here; the last two words, which take the return address from the program's stack, are the program's.
+abbrev pub after_leave_front : Cpu Registers → Cpu Registers
+after_leave_front now = (left (Instr.ldr Size.bits64 Index.post 16 31 96) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))))
+
+pub leave-split : (now : Cpu Registers) → after_leave now ≡ left (Instr.richer (Richer.return 30)) (left (Instr.ldr Size.bits64 Index.post 30 4 8) (after_leave_front now))
+leave-split now = refl
+
+pub front-3 : (now : Cpu Registers) → (after_leave_front now).registers.x 3 ≡ leave_slot now 32
+front-3 now = refl
+
+pub front-5 : (now : Cpu Registers) → (after_leave_front now).registers.x 5 ≡ leave_slot now 48
+front-5 now = refl
+
+pub front-12 : (now : Cpu Registers) → (after_leave_front now).registers.x 12 ≡ leave_slot now 56
+front-12 now = refl
+
+pub front-13 : (now : Cpu Registers) → (after_leave_front now).registers.x 13 ≡ leave_slot now 64
+front-13 now = refl
+
+pub front-14 : (now : Cpu Registers) → (after_leave_front now).registers.x 14 ≡ leave_slot now 72
+front-14 now = refl
+
+pub front-15 : (now : Cpu Registers) → (after_leave_front now).registers.x 15 ≡ leave_slot now 80
+front-15 now = refl
+
+pub front-rsp : (now : Cpu Registers) → (after_leave_front now).registers.x 4 % 2 ^ 64 ≡ leave_rsp now
+front-rsp now = refl
+
+pub leave-front-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} (start : ℕ) (now : Cpu Registers)
+    → HasWords image start leave_words → now.registers.pc ≡ start → start % 4 ≡ 0 → start + 40 < 2 ^ 47
+    → now.registers.sp % 2 ^ 64 + 96 < 2 ^ 47
+    → ((a : ℕ) → now.registers.sp % 2 ^ 64 ≤ a → a < now.registers.sp % 2 ^ 64 + 96 → readable a ≡ true)
+    → Then (after_leave_front now)
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+leave-front-runs {image} {readable} {writable} {Then} start now words at aligned low high room done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let w2 = split w1.1 in
+    let w3 = split w2.1 in
+    let w4 = split w3.1 in
+    let w5 = split w4.1 in
+    let w6 = split w5.1 in
+    let w7 = split w6.1 in
+    let pc0 : now.registers.pc ≡ start = omega (at, low) in
+    let a0 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now.registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc1 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now).registers.pc ≡ start + 4 = omega (at, low) in
+    let a1 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc2 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)).registers.pc ≡ start + 4 + 4 = omega (at, low) in
+    let a2 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc3 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))).registers.pc ≡ start + 4 + 4 + 4 = omega (at, low) in
+    let a3 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc4 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))).registers.pc ≡ start + 4 + 4 + 4 + 4 = omega (at, low) in
+    let a4 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc5 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))).registers.pc ≡ start + 4 + 4 + 4 + 4 + 4 = omega (at, low) in
+    let a5 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc6 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))))).registers.pc ≡ start + 4 + 4 + 4 + 4 + 4 + 4 = omega (at, low) in
+    let a6 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))))).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc7 : (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))).registers.pc ≡ start + 4 + 4 + 4 + 4 + 4 + 4 + 4 = omega (at, low) in
+    let a7 : Allows (plain readable writable) (wanted (access_of (Instr.ldr Size.bits64 Index.post 16 31 96) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))).registers)) = record { each = λ a above below. room a (omega (high, above)) (omega (high, below)); is_low = omega high } in
+    let pc8 : (left (Instr.ldr Size.bits64 Index.post 16 31 96) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))))))).registers.pc ≡ start + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 = omega (at, low) in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) (word_at pc0 w0.0) (omega (pc0, aligned)) refl refl a0
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (word_at pc1 w1.0) (omega (pc1, aligned)) refl refl a1
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (word_at pc2 w2.0) (omega (pc2, aligned)) refl refl a2
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (word_at pc3 w3.0) (omega (pc3, aligned)) refl refl a3
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (word_at pc4 w4.0) (omega (pc4, aligned)) refl refl a4
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (word_at pc5 w5.0) (omega (pc5, aligned)) refl refl a5
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now)))))) (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (word_at pc6 w6.0) (omega (pc6, aligned)) refl refl a6
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 80) 15)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 72) 14)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 64) 13)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 56) 12)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 48) 5)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 40) 4)) (left (Instr.richer (Richer.moves Transfer.load 3 (Place.ahead 31 32) 3)) now))))))) (Instr.ldr Size.bits64 Index.post 16 31 96) (word_at pc7 w7.0) (omega (pc7, aligned)) refl refl a7
+      (Runs.arrives done))))))))
+
+-- The last two words: the return address from the program's stack, and the return.
+pub leave-tail-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} (start : ℕ) (now : Cpu Registers)
+    → HasWords image start leave_words → now.registers.pc ≡ start + 32 → start % 4 ≡ 0 → start + 40 < 2 ^ 47
+    → now.registers.x 4 % 2 ^ 64 + 8 < 2 ^ 47
+    → ((a : ℕ) → now.registers.x 4 % 2 ^ 64 ≤ a → a < now.registers.x 4 % 2 ^ 64 + 8 → readable a ≡ true)
+    → Then (left (Instr.richer (Richer.return 30)) (left (Instr.ldr Size.bits64 Index.post 30 4 8) now))
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+leave-tail-runs {image} {readable} {writable} {Then} start now words at aligned low top stack done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let w2 = split w1.1 in
+    let w3 = split w2.1 in
+    let w4 = split w3.1 in
+    let w5 = split w4.1 in
+    let w6 = split w5.1 in
+    let w7 = split w6.1 in
+    let w8 = split w7.1 in
+    let w9 = split w8.1 in
+    let pc8 : now.registers.pc ≡ start + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 = omega at in
+    let a8 : Allows (plain readable writable) (wanted (access_of (Instr.ldr Size.bits64 Index.post 30 4 8) now.registers)) = record { each = λ a above below. stack a (omega above) (omega below); is_low = omega top } in
+    let pc9 : (left (Instr.ldr Size.bits64 Index.post 30 4 8) now).registers.pc ≡ start + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 = omega (at, low) in
+    let a9 : Allows (plain readable writable) (wanted (access_of (Instr.richer (Richer.return 30)) (left (Instr.ldr Size.bits64 Index.post 30 4 8) now).registers)) = tt in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.ldr Size.bits64 Index.post 30 4 8) (word_at pc8 w8.0) (omega (pc8, aligned)) refl refl a8
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.ldr Size.bits64 Index.post 30 4 8) now) (Instr.richer (Richer.return 30)) (word_at pc9 w9.0) (omega (pc9, aligned)) refl refl a9
+      (Runs.arrives done))
+
 -- ## `AFTER_TWO`: the arguments after C's `...`, at SP, where Apple's convention has them
 
 abbrev pub after_two_words : List ℕ
@@ -472,8 +571,261 @@ near-table {image} {readable} {writable} distance pos m words has reads at align
 }
 
 -- From where the program calls the routine, its words run, as the process's steps, to the call of the slot's
+-- function, and from where that returns, through the answer's words and `LEAVE` but its last two words: with SP as
+-- it was, the program's stack pointer in X4 and each register the program's convention keeps as it was, and the
+-- return address on the program's stack as the program left it. This is where a row's service ends.
+pub routine-serves : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (Did Ends : Process → Type 0) (Says : Process → Process → Type 0) (callee : Callee)
+    (mid loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (midlen len table land slot start function : ℕ) (p : Process)
+    → Agrees image (plain readable writable) p
+    → IsSlotLoad slot
+    → HasWords image start enter_save_words → HasWords image (start + 32) enter_move_words
+    → HasWords image land [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
+    → HasWords image (land + 8 + len) leave_words
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → land % 4 ≡ 0 → len % 4 ≡ 0
+    → start + 52 + midlen < 2 ^ 47 → land + 8 + len + 40 < 2 ^ 47
+    → 96 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    -- The room below SP, which the thread may write and read.
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    -- The words between ENTER and the table's address, if any: the arguments after C's `...`.
+    → Runs arm64_chip image (plain readable writable) (λ d. d ≡ (mid (after_enter_moves (after_enter_saves (view p))))) (after_enter_moves (after_enter_saves (view p)))
+    → (mid (after_enter_moves (after_enter_saves (view p)))).registers.sp ≡ (after_enter_saves (view p)).registers.sp
+    → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 96 + 32 ≤ c → c < p.registers.sp % 2 ^ 64
+        → (mid (after_enter_moves (after_enter_saves (view p)))).bytes c ≡ (after_enter_saves (view p)).bytes c)
+    → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+        → (mid (after_enter_moves (after_enter_saves (view p)))).bytes c ≡ (after_enter_saves (view p)).bytes c)
+    -- The table's address, and the slot.
+    → LoadsTable image (plain readable writable) table land (mid (after_enter_moves (after_enter_saves (view p)))) (loading (mid (after_enter_moves (after_enter_saves (view p)))))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((table + 8 * slot) % 2 ^ 64) 8)))
+    → load 8 ((table + 8 * slot) % 2 ^ 64) (mid (after_enter_moves (after_enter_saves (view p)))).bytes ≡ function
+    → function < 2 ^ 64
+    → p.bound function ≡ some callee
+    -- The bytes the callee keeps: at least the room's.
+    → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ c → c < p.registers.sp % 2 ^ 64 → K c ≡ true)
+    -- The return address, on the program's stack: readable, and kept through the call, as it is apart from the room,
+    -- kept by the words between, kept by the callee, and outside `__error`'s frame.
+    → core.register Rsp + 8 < 2 ^ 47
+    → ((a : ℕ) → core.register Rsp ≤ a → a < core.register Rsp + 8 → readable a ≡ true)
+    → (core.register Rsp + 8 ≤ p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ core.register Rsp)
+    → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → (mid (after_enter_moves (after_enter_saves (view p)))).bytes c ≡ (after_enter_saves (view p)).bytes c)
+    → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → K c ≡ true)
+    → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+    -- The callee, from where the request arrives.
+    → (Agrees image (plain readable writable) (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) → (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).bound (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).registers.pc ≡ some callee
+        → ProcRuns (λ a. Returns image readable writable (land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) Did a ⊎ Ends a) (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p))
+    → ((a : Process) → Ends a → ProcRuns P a)
+    -- The answer's words.
+    → ((a : Process) → Agrees image (plain readable writable) a → a.registers.pc ≡ land + 8
+        → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96
+        → Same (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) a → Did a
+        → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ land + 8 + len)
+            × (b.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96)
+            × ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → b.bytes c ≡ a.bytes c)
+            × (b ≡ running_with a b.registers b.bytes) × Says a b) a)
+    → ((a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
+        → Agrees image (plain readable writable) f
+        → f ≡ running_with b f.registers f.bytes
+        → view f ≡ after_leave_front (view b)
+        → f.registers.pc ≡ land + 8 + len + 32
+        → f.registers.x 4 % 2 ^ 64 ≡ core.register Rsp
+        → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → f.bytes c ≡ p.bytes c)
+        → f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx
+        → f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp
+        → f.registers.x 12 % 2 ^ 64 ≡ core.register R12
+        → f.registers.x 13 % 2 ^ 64 ≡ core.register R13
+        → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
+        → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
+        → f.registers.x 0 ≡ b.registers.x 0
+        -- What the routine leaves of memory: outside the room, the request saw the bytes as they were, and outside the
+        -- callee's frame, LEAVE ends with the answer's. SP is as it was.
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ProcRuns P f)
+    → ProcRuns P p
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+routine-serves {image} {readable} {writable} {P} {core} Did Ends Says callee mid loading K midlen len table land slot start function p
+    agrees decodes w_saves w_moves w_slot w_leave stands aligned four four2 low0 low deep high room back mid_runs mid_sp
+    mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended answering done =
+  let R = plain readable writable in
+  let c0 = after_enter_moves (after_enter_saves (view p)) in
+  let m = mid c0 in
+  let L = loading m in
+  let X = after_slot_call slot L in
+  let q0 = arrival_at slot L p in
+  let S = p.registers.sp % 2 ^ 64 - 96 in
+  let Q = λ (c : Cpu Registers). c ≡ X in
+  let st_L = loads.stands in
+  let l_run : Runs arm64_chip image R Q L =
+      slot-call-runs slot land L decodes w_slot st_L four (omega low) allowed refl in
+  let la_run : Runs arm64_chip image R Q m = chip-then loads.runs (λ d is. subst (Runs arm64_chip image R Q) (sym is) l_run) in
+  let mid_part : Runs arm64_chip image R Q c0 = chip-then mid_runs (λ d is. subst (Runs arm64_chip image R Q) (sym is) la_run) in
+  let st_saves = enter-saves-stands (view p) stands (omega low0) in
+  let moves_part : Runs arm64_chip image R Q (after_enter_saves (view p)) = chip-then
+      (enter-moves-runs {Then = Runs arm64_chip image R Q} (start + 32) (after_enter_saves (view p)) w_moves st_saves
+        (omega aligned) (omega low0) (λ _. mid_part))
+      (λ _ inner. inner) in
+  let all : Runs arm64_chip image R Q (view p) = chip-then
+      (enter-saves-runs {Then = Runs arm64_chip image R Q} start (view p) w_saves stands.is_at aligned (omega low0) deep high
+        room moves_part)
+      (λ _ inner. inner) in
+  let r11 : L.registers.x 11 % 2 ^ 64 ≡ table = st_L.register R11 refl in
+  let slot_at = (table + 8 * slot) % 2 ^ 64 in
+  let pc_X : X.registers.pc ≡ function =
+      slot-call-pc slot L
+      ∙ ap (λ v. Arm64.RicherRuns.load_bytes 8 ((v + 8 * slot) % 2 ^ 64) L.bytes % 2 ^ 64) r11
+      ∙ ap (λ v. v % 2 ^ 64) (richer-load8 slot_at L.bytes ∙ ap (λ f. load 8 slot_at f) loads.bytes ∙ holds) ∙ omega small in
+  let returned_to : (a : Process) → Returns image readable writable (land + 8) S K q0 Did a → ProcRuns P a = λ a back_a.
+    let (agrees_a, pc_a, sp_a, kept_a, same_a, did) = back_a in
+    then-runs (answering a agrees_a pc_a sp_a same_a did) (λ b answered_b.
+      let (agrees_b, pc_b, sp_b, bytes_b, trace_b, says) = answered_b in
+      let kept : (c : ℕ) → S + 32 ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ (after_enter_saves (view p)).bytes c =
+          λ c above below. bytes_b c (above-frame S a.frame_room c (omega above)) ∙ kept_a c (in_K c (omega above) (omega (deep, below)))
+            ∙ ap (λ f. f c) loads.bytes ∙ mid_bytes c above below in
+      let slot_of : (o : ℕ) → 32 ≤ o → o + 8 ≤ 96 → leave_slot (view b) o ≡ load 8 (p.registers.sp % 2 ^ 64 - 96 + o) (after_enter_saves (view p)).bytes =
+          λ o low_o high_o.
+            let at : (b.registers.sp % 2 ^ 64 + o) % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96 + o = omega (sp_b, deep, high, high_o) in
+            richer-load8 _ b.bytes ∙ ap (λ x. load 8 x b.bytes) at
+              ∙ load8-same _ b.bytes _ (λ c above below. kept c (omega (above, low_o)) (omega (below, high_o, deep))) in
+      let rsp_b : leave_rsp (view b) ≡ core.register Rsp =
+          left-rsp-is (view b) ∙ ap (λ v. v % 2 ^ 64) (slot_of 40 omega omega) ∙ omega (entered-4 (view p) deep high)
+          ∙ stands.register Rsp refl in
+      let runs = leave-front-runs {Then = λ c. c ≡ after_leave_front (view b)} (land + 8 + len) (view b) w_leave pc_b
+          (omega (four, four2)) (omega low) (omega (sp_b, deep, high))
+          (λ c above below. back c (omega (sp_b, above)) (omega (sp_b, deep, below))) refl in
+      then-runs (bridge-keeps (view b) runs b refl agrees_b) (λ f arrived.
+        let (agrees_f, is_f, kept_f) = arrived in
+        let (_, _, _, _, frame_a, _) = same_a in
+        let ret_word : (c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → b.bytes c ≡ p.bytes c = λ c above below.
+            bytes_b c (subst (λ r. in_frame S r c ≡ false) (sym frame_a) (ret_frame c above below))
+            ∙ kept_a c (ret_K c above below) ∙ ap (λ f. f c) loads.bytes ∙ ret_mid c above below
+            ∙ enter-bytes-outside (view p) c deep high (omega (ret_apart, above, below)) in
+        let pc_f : f.registers.pc ≡ land + 8 + len + 32 = ap (λ d. d.registers.pc) is_f ∙ omega (pc_b, low) in
+        let rsp_f : f.registers.x 4 % 2 ^ 64 ≡ core.register Rsp = ap (λ d. d.registers.x 4 % 2 ^ 64) is_f ∙ rsp_b in
+        let ret_f : (c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → f.bytes c ≡ p.bytes c = λ c above below.
+            ap (λ d. d.bytes c) is_f ∙ ret_word c above below in
+            let k3 : f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx =
+                ap (λ d. d.registers.x 3 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (front-3 (view b) ∙ slot_of 32 omega omega) ∙ omega (entered-3 (view p) deep high)
+                ∙ stands.register Rbx refl in
+            let k5 : f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp =
+                ap (λ d. d.registers.x 5 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (front-5 (view b) ∙ slot_of 48 omega omega) ∙ omega (entered-5 (view p) deep high)
+                ∙ stands.register Rbp refl in
+            let k12 : f.registers.x 12 % 2 ^ 64 ≡ core.register R12 =
+                ap (λ d. d.registers.x 12 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (front-12 (view b) ∙ slot_of 56 omega omega) ∙ omega (entered-12 (view p) deep high)
+                ∙ stands.register R12 refl in
+            let k13 : f.registers.x 13 % 2 ^ 64 ≡ core.register R13 =
+                ap (λ d. d.registers.x 13 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (front-13 (view b) ∙ slot_of 64 omega omega) ∙ omega (entered-13 (view p) deep high)
+                ∙ stands.register R13 refl in
+            let k14 : f.registers.x 14 % 2 ^ 64 ≡ core.register R14 =
+                ap (λ d. d.registers.x 14 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (front-14 (view b) ∙ slot_of 72 omega omega) ∙ omega (entered-14 (view p) deep high)
+                ∙ stands.register R14 refl in
+            let k15 : f.registers.x 15 % 2 ^ 64 ≡ core.register R15 =
+                ap (λ d. d.registers.x 15 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (front-15 (view b) ∙ slot_of 80 omega omega) ∙ omega (entered-15 (view p) deep high)
+                ∙ stands.register R15 refl in
+        let x0_f : f.registers.x 0 ≡ b.registers.x 0 = ap (λ d. d.registers.x 0) is_f in
+        let pre : (c : ℕ) → (c < S) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c = λ c apart.
+            ap (λ g. g c) loads.bytes ∙ mid_out c apart ∙ enter-bytes-outside (view p) c deep high apart in
+        let post : (c : ℕ) → in_frame S a.frame_room c ≡ false → f.bytes c ≡ a.bytes c = λ c out.
+            ap (λ d. d.bytes c) is_f ∙ bytes_b c out in
+        let sp_f : f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 =
+            ap (λ d. d.registers.sp % 2 ^ 64) is_f ∙ omega (sp_b, deep, high) in
+        done a b f did says trace_b agrees_f kept_f is_f pc_f rsp_f ret_f k3 k5 k12 k13 k14 k15 x0_f pre post sp_f)) in
+  let at_q0 : Agrees image R q0 → q0.bound q0.registers.pc ≡ some callee → ProcRuns P q0 =
+    λ agrees_q bound_q. then-runs (calls agrees_q bound_q) (λ a out. elim out [
+      | inl back_a ↦ returned_to a back_a
+      | inr end_a ↦ ended a end_a
+    ]) in
+  then-runs (bridge-keeps (view p) all p refl agrees) (λ q arrived.
+    let (agrees_q, is, kept_q) = arrived in
+    let same : q ≡ q0 = kept_q ∙ ap (λ c. running_with p c.registers c.bytes) is in
+    let bound_q0 : q0.bound q0.registers.pc ≡ some callee = ap p.bound pc_X ∙ bound in
+    subst (λ x. ProcRuns P x) (sym same) (at_q0 (subst (λ x. Agrees image R x) same agrees_q) bound_q0))
+
+-- What follows LEAVE, given what follows its first eight words: its last two, which return to the program.
+abbrev pub LeftDone : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (Did : Process → Type 0) (Says : Process → Process → Type 0) (Pre : Type 0) (land len : ℕ) (p : Process) → Type 0
+LeftDone {image} {readable} {writable} {P} {core} Did Says Pre land len p =
+    (a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
+        → Agrees image (plain readable writable) f
+        → f ≡ running_with b f.registers f.bytes
+        → view f ≡ after_leave (view b)
+        → f.registers.pc ≡ load 8 (core.register Rsp) p.bytes % 2 ^ 64
+        → f.registers.x 4 ≡ wrap (core.register Rsp + 8)
+        → f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx
+        → f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp
+        → f.registers.x 12 % 2 ^ 64 ≡ core.register R12
+        → f.registers.x 13 % 2 ^ 64 ≡ core.register R13
+        → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
+        → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
+        → f.registers.x 0 ≡ b.registers.x 0
+        → Pre
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ProcRuns P f
+
+abbrev pub ServedDone : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (Did : Process → Type 0) (Says : Process → Process → Type 0) (Pre : Type 0) (land len : ℕ) (p : Process) → Type 0
+ServedDone {image} {readable} {writable} {P} {core} Did Says Pre land len p =
+    (a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
+        → Agrees image (plain readable writable) f
+        → f ≡ running_with b f.registers f.bytes
+        → view f ≡ after_leave_front (view b)
+        → f.registers.pc ≡ land + 8 + len + 32
+        → f.registers.x 4 % 2 ^ 64 ≡ core.register Rsp
+        → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → f.bytes c ≡ p.bytes c)
+        → f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx
+        → f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp
+        → f.registers.x 12 % 2 ^ 64 ≡ core.register R12
+        → f.registers.x 13 % 2 ^ 64 ≡ core.register R13
+        → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
+        → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
+        → f.registers.x 0 ≡ b.registers.x 0
+        → Pre
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ProcRuns P f
+
+pub leave-tail-done : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (Did : Process → Type 0) (Says : Process → Process → Type 0) (Pre : Type 0) (land len : ℕ) (p : Process)
+    → HasWords image (land + 8 + len) leave_words → land % 4 ≡ 0 → len % 4 ≡ 0 → land + 8 + len + 40 < 2 ^ 47
+    → core.register Rsp + 8 < 2 ^ 47
+    → ((a : ℕ) → core.register Rsp ≤ a → a < core.register Rsp + 8 → readable a ≡ true)
+    → LeftDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says Pre land len p
+    → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says Pre land len p
+leave-tail-done {image} {readable} {writable} {P} {core} Did Says Pre land len p w_leave four four2 low stack_top stack done
+    a b g did says trace_b agrees_g kept_g is_g pc_g rsp_g ret_g k3 k5 k12 k13 k14 k15 x0_g pre post sp_g =
+      let runs = leave-tail-runs {Then = λ c. c ≡ left (Instr.richer (Richer.return 30)) (left (Instr.ldr Size.bits64 Index.post 30 4 8) (view g))}
+          (land + 8 + len) (view g) w_leave pc_g (omega (four, four2)) (omega low)
+          (subst (λ v. v + 8 < 2 ^ 47) (sym rsp_g) stack_top)
+          (λ c above below. stack c (omega (rsp_g, above)) (omega (rsp_g, below))) refl in
+      then-runs (bridge-keeps (view g) runs g refl agrees_g) (λ f arrived.
+        let (agrees_f, is_f, kept_f) = arrived in
+        let is_left : view f ≡ after_leave (view b) =
+            is_f ∙ ap (λ c. left (Instr.richer (Richer.return 30)) (left (Instr.ldr Size.bits64 Index.post 30 4 8) c)) is_g in
+        let pc_f : f.registers.pc ≡ load 8 (core.register Rsp) p.bytes % 2 ^ 64 =
+            ap (λ d. d.registers.pc) is_f ∙ ap (λ v. load 8 v g.bytes % 2 ^ 64) rsp_g
+            ∙ ap (λ v. v % 2 ^ 64) (load8-same _ g.bytes p.bytes (λ c above below. ret_g c above below)) in
+        let rsp_f : f.registers.x 4 ≡ wrap (core.register Rsp + 8) =
+            ap (λ d. d.registers.x 4) is_f ∙ ap (λ v. wrap (v + 8)) rsp_g in
+        let f3 : f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx = ap (λ d. d.registers.x 3 % 2 ^ 64) is_f ∙ k3 in
+        let f5 : f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp = ap (λ d. d.registers.x 5 % 2 ^ 64) is_f ∙ k5 in
+        let f12 : f.registers.x 12 % 2 ^ 64 ≡ core.register R12 = ap (λ d. d.registers.x 12 % 2 ^ 64) is_f ∙ k12 in
+        let f13 : f.registers.x 13 % 2 ^ 64 ≡ core.register R13 = ap (λ d. d.registers.x 13 % 2 ^ 64) is_f ∙ k13 in
+        let f14 : f.registers.x 14 % 2 ^ 64 ≡ core.register R14 = ap (λ d. d.registers.x 14 % 2 ^ 64) is_f ∙ k14 in
+        let f15 : f.registers.x 15 % 2 ^ 64 ≡ core.register R15 = ap (λ d. d.registers.x 15 % 2 ^ 64) is_f ∙ k15 in
+        let x0_f : f.registers.x 0 ≡ b.registers.x 0 = ap (λ d. d.registers.x 0) is_f ∙ x0_g in
+        let post_f : (c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c =
+            λ c out. ap (λ d. d.bytes c) is_f ∙ post c out in
+        let sp_f : f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 = ap (λ d. d.registers.sp % 2 ^ 64) is_f ∙ sp_g in
+        let kept : f ≡ running_with b f.registers f.bytes = kept_f ∙ ap (λ x. running_with x f.registers f.bytes) kept_g in
+        done a b f did says trace_b agrees_f kept is_left pc_f rsp_f f3 f5 f12 f13 f14 f15 x0_f pre post_f sp_f)
+
+-- From where the program calls the routine, its words run, as the process's steps, to the call of the slot's
 -- function, and from where that returns, through the answer's words and `LEAVE`, back to the program: at the address
--- on its stack, with that stack 8 higher and each register the program's convention keeps as it was.
+-- on its stack, with that stack 8 higher and each register the program's convention keeps as it was. It is
+-- `routine-serves`, then LEAVE's last two words.
 pub routine-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (Did Ends : Process → Type 0) (Says : Process → Process → Type 0) (callee : Callee)
     (mid loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (midlen len table land slot start function : ℕ) (p : Process)
@@ -548,102 +900,13 @@ unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
 routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid loading K midlen len table land slot start function p
     agrees decodes w_saves w_moves w_slot w_leave stands aligned four four2 low0 low deep high room back mid_runs mid_sp
     mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended answering done =
-  let R = plain readable writable in
-  let c0 = after_enter_moves (after_enter_saves (view p)) in
-  let m = mid c0 in
-  let L = loading m in
-  let X = after_slot_call slot L in
-  let q0 = arrival_at slot L p in
-  let S = p.registers.sp % 2 ^ 64 - 96 in
-  let Q = λ (c : Cpu Registers). c ≡ X in
-  let st_L = loads.stands in
-  let l_run : Runs arm64_chip image R Q L =
-      slot-call-runs slot land L decodes w_slot st_L four (omega low) allowed refl in
-  let la_run : Runs arm64_chip image R Q m = chip-then loads.runs (λ d is. subst (Runs arm64_chip image R Q) (sym is) l_run) in
-  let mid_part : Runs arm64_chip image R Q c0 = chip-then mid_runs (λ d is. subst (Runs arm64_chip image R Q) (sym is) la_run) in
-  let st_saves = enter-saves-stands (view p) stands (omega low0) in
-  let moves_part : Runs arm64_chip image R Q (after_enter_saves (view p)) = chip-then
-      (enter-moves-runs {Then = Runs arm64_chip image R Q} (start + 32) (after_enter_saves (view p)) w_moves st_saves
-        (omega aligned) (omega low0) (λ _. mid_part))
-      (λ _ inner. inner) in
-  let all : Runs arm64_chip image R Q (view p) = chip-then
-      (enter-saves-runs {Then = Runs arm64_chip image R Q} start (view p) w_saves stands.is_at aligned (omega low0) deep high
-        room moves_part)
-      (λ _ inner. inner) in
-  let r11 : L.registers.x 11 % 2 ^ 64 ≡ table = st_L.register R11 refl in
-  let slot_at = (table + 8 * slot) % 2 ^ 64 in
-  let pc_X : X.registers.pc ≡ function =
-      slot-call-pc slot L
-      ∙ ap (λ v. Arm64.RicherRuns.load_bytes 8 ((v + 8 * slot) % 2 ^ 64) L.bytes % 2 ^ 64) r11
-      ∙ ap (λ v. v % 2 ^ 64) (richer-load8 slot_at L.bytes ∙ ap (λ f. load 8 slot_at f) loads.bytes ∙ holds) ∙ omega small in
-  let returned_to : (a : Process) → Returns image readable writable (land + 8) S K q0 Did a → ProcRuns P a = λ a back_a.
-    let (agrees_a, pc_a, sp_a, kept_a, same_a, did) = back_a in
-    then-runs (answering a agrees_a pc_a sp_a same_a did) (λ b answered_b.
-      let (agrees_b, pc_b, sp_b, bytes_b, trace_b, says) = answered_b in
-      let kept : (c : ℕ) → S + 32 ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ (after_enter_saves (view p)).bytes c =
-          λ c above below. bytes_b c (above-frame S a.frame_room c (omega above)) ∙ kept_a c (in_K c (omega above) (omega (deep, below)))
-            ∙ ap (λ f. f c) loads.bytes ∙ mid_bytes c above below in
-      let slot_of : (o : ℕ) → 32 ≤ o → o + 8 ≤ 96 → leave_slot (view b) o ≡ load 8 (p.registers.sp % 2 ^ 64 - 96 + o) (after_enter_saves (view p)).bytes =
-          λ o low_o high_o.
-            let at : (b.registers.sp % 2 ^ 64 + o) % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96 + o = omega (sp_b, deep, high, high_o) in
-            richer-load8 _ b.bytes ∙ ap (λ x. load 8 x b.bytes) at
-              ∙ load8-same _ b.bytes _ (λ c above below. kept c (omega (above, low_o)) (omega (below, high_o, deep))) in
-      let rsp_b : leave_rsp (view b) ≡ core.register Rsp =
-          left-rsp-is (view b) ∙ ap (λ v. v % 2 ^ 64) (slot_of 40 omega omega) ∙ omega (entered-4 (view p) deep high)
-          ∙ stands.register Rsp refl in
-      let runs = leave-runs {Then = λ c. c ≡ after_leave (view b)} (land + 8 + len) (view b) w_leave pc_b
-          (omega (four, four2)) (omega low) (omega (sp_b, deep, high))
-          (λ c above below. back c (omega (sp_b, above)) (omega (sp_b, deep, below)))
-          (subst (λ v. v + 8 < 2 ^ 47) (sym rsp_b) stack_top)
-          (λ c above below. stack c (omega (rsp_b, above)) (omega (rsp_b, below))) refl in
-      then-runs (bridge-keeps (view b) runs b refl agrees_b) (λ f arrived.
-        let (agrees_f, is_f, kept_f) = arrived in
-        let (_, _, _, _, frame_a, _) = same_a in
-        let ret_word : (c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → b.bytes c ≡ p.bytes c = λ c above below.
-            bytes_b c (subst (λ r. in_frame S r c ≡ false) (sym frame_a) (ret_frame c above below))
-            ∙ kept_a c (ret_K c above below) ∙ ap (λ f. f c) loads.bytes ∙ ret_mid c above below
-            ∙ enter-bytes-outside (view p) c deep high (omega (ret_apart, above, below)) in
-        let pc_f : f.registers.pc ≡ load 8 (core.register Rsp) p.bytes % 2 ^ 64 =
-            ap (λ d. d.registers.pc) is_f ∙ left-pc (view b) ∙ ap (λ v. load 8 v b.bytes % 2 ^ 64) rsp_b
-            ∙ ap (λ v. v % 2 ^ 64) (load8-same _ b.bytes p.bytes (λ c above below. ret_word c above below)) in
-        let rsp_f : f.registers.x 4 ≡ wrap (core.register Rsp + 8) =
-            ap (λ d. d.registers.x 4) is_f ∙ left-rsp (view b) ∙ ap (λ v. wrap (v + 8)) rsp_b in
-            let k3 : f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx =
-                ap (λ d. d.registers.x 3 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (left-3 (view b) ∙ slot_of 32 omega omega) ∙ omega (entered-3 (view p) deep high)
-                ∙ stands.register Rbx refl in
-            let k5 : f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp =
-                ap (λ d. d.registers.x 5 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (left-5 (view b) ∙ slot_of 48 omega omega) ∙ omega (entered-5 (view p) deep high)
-                ∙ stands.register Rbp refl in
-            let k12 : f.registers.x 12 % 2 ^ 64 ≡ core.register R12 =
-                ap (λ d. d.registers.x 12 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (left-12 (view b) ∙ slot_of 56 omega omega) ∙ omega (entered-12 (view p) deep high)
-                ∙ stands.register R12 refl in
-            let k13 : f.registers.x 13 % 2 ^ 64 ≡ core.register R13 =
-                ap (λ d. d.registers.x 13 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (left-13 (view b) ∙ slot_of 64 omega omega) ∙ omega (entered-13 (view p) deep high)
-                ∙ stands.register R13 refl in
-            let k14 : f.registers.x 14 % 2 ^ 64 ≡ core.register R14 =
-                ap (λ d. d.registers.x 14 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (left-14 (view b) ∙ slot_of 72 omega omega) ∙ omega (entered-14 (view p) deep high)
-                ∙ stands.register R14 refl in
-            let k15 : f.registers.x 15 % 2 ^ 64 ≡ core.register R15 =
-                ap (λ d. d.registers.x 15 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (left-15 (view b) ∙ slot_of 80 omega omega) ∙ omega (entered-15 (view p) deep high)
-                ∙ stands.register R15 refl in
-        let x0_f : f.registers.x 0 ≡ b.registers.x 0 = ap (λ d. d.registers.x 0) is_f ∙ left-x0 (view b) in
-        let pre : (c : ℕ) → (c < S) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c = λ c apart.
-            ap (λ g. g c) loads.bytes ∙ mid_out c apart ∙ enter-bytes-outside (view p) c deep high apart in
-        let post : (c : ℕ) → in_frame S a.frame_room c ≡ false → f.bytes c ≡ a.bytes c = λ c out.
-            ap (λ d. d.bytes c) is_f ∙ bytes_b c out in
-        let sp_f : f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 =
-            ap (λ d. d.registers.sp % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (left-sp (view b)) ∙ omega (sp_b, deep, high) in
-        done a b f did says trace_b agrees_f kept_f is_f pc_f rsp_f k3 k5 k12 k13 k14 k15 x0_f pre post sp_f)) in
-  let at_q0 : Agrees image R q0 → q0.bound q0.registers.pc ≡ some callee → ProcRuns P q0 =
-    λ agrees_q bound_q. then-runs (calls agrees_q bound_q) (λ a out. elim out [
-      | inl back_a ↦ returned_to a back_a
-      | inr end_a ↦ ended a end_a
-    ]) in
-  then-runs (bridge-keeps (view p) all p refl agrees) (λ q arrived.
-    let (agrees_q, is, kept_q) = arrived in
-    let same : q ≡ q0 = kept_q ∙ ap (λ c. running_with p c.registers c.bytes) is in
-    let bound_q0 : q0.bound q0.registers.pc ≡ some callee = ap p.bound pc_X ∙ bound in
-    subst (λ x. ProcRuns P x) (sym same) (at_q0 (subst (λ x. Agrees image R x) same agrees_q) bound_q0))
+  routine-serves {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Ends Says callee mid loading K midlen len table land slot start function p
+    agrees decodes w_saves w_moves w_slot w_leave stands aligned four four2 low0 low deep high room back mid_runs mid_sp
+    mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended answering
+    (leave-tail-done {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says
+      ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+        → (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
+      land len p w_leave four four2 low stack_top stack done)
 
 -- ## The words between ENTER and the call
 
