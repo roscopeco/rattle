@@ -108,3 +108,20 @@ mod _ {file : File} {launch : Launch} {room : ℕ} {p : Process} (starts : Start
         let inner = (and-eq-true_iff _ _).0 outer.0 in
         apart-from-errno a (own-of a inner.1).0;
   }
+
+-- Fewer rights agree too: `Agrees` reads the rights only as what the thread may do.
+pub fewer-rights : {image : Image} {p : Process} {readable writable fewer_read fewer_write : ℕ → Bool}
+    → Agrees image (plain readable writable) p
+    → ((a : ℕ) → fewer_read a ≡ true → readable a ≡ true)
+    → ((a : ℕ) → fewer_write a ≡ true → writable a ≡ true)
+    → Agrees image (plain fewer_read fewer_write) p
+fewer-rights agrees reads writes = record {
+  is_running = agrees.is_running;
+  holds_bytes = agrees.holds_bytes;
+  code = agrees.code;
+  fetch = agrees.fetch;
+  reads = λ a may. agrees.reads a (reads a may);
+  writes = λ a may. agrees.writes a (writes a may);
+  fixed = agrees.fixed;
+  errno_apart = λ a may. agrees.errno_apart a (writes a may);
+}
