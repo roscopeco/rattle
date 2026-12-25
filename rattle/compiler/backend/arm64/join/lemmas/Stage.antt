@@ -25,7 +25,9 @@ from RattleThreads.Runs use IsSound
 from std.Path use ap, sym, ◌∙◌
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
-from RattleThreads.Machine use Host as Executable, Label, Process as Middle
+from RattleThreads.Machine use Host as Executable, Label, Phase, Process as Middle, ProcessStep, Task, UserStep, with_task
+from RattleThreads.Kernel use Service, found_in
+from RattleThreads.Buffers use seen_by
 from RattleThreads.Runs use ProcessSteps
 from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -261,3 +263,21 @@ piece-from {abi} {host} {A} {B} {B'} {p} {q} reach entering tree running alive s
       | inr (inl dead) ↦ absurd (false≢true (sym alive ∙ dead))
       | inr (inr later) ↦ inr (inr (weaken-runs (λ f caught. inl (to_done f caught)) later))
     ]
+
+-- threads' thread enters the service that starts at the process's registers.
+pub enters-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {B : Middle (processor_of arm64_chip abi)} (service : Service)
+    → Matches host p B → host.kernel.service_at p.registers ≡ some service
+    → ProcessSteps host B (Label.advancing 0 ∷ [])
+        (with_task B 0 (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered))
+enters-steps service matches at =
+    ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_user matches.ready (UserStep.enters at)) ProcessSteps.stays
+
+-- So a step from a matched process at the start of a piece, given the piece's tree from threads' entered state.
+pub block-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q : Process} (service : Service)
+    → Reach host A B → Matches host p B → host.kernel.service_at p.registers ≡ some service
+    → ProcRuns (CatchesFrom host (with_task B 0 (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered)) p) p
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+block-from service reach matches at tree step =
+    piece-from reach (enters-steps service matches at) tree matches.running.1 matches.alive step
