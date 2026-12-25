@@ -10,3 +10,4 @@ pub mod Pieces
 pub mod Blocks
 pub mod Limits
 pub mod Maps
+pub mod MapBlock
