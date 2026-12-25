@@ -53,18 +53,23 @@ from Rattle.assembler.types use Rax
 from Rattle.arm64_hosted.specs.Lemmas.Host use
     exit-step, exit-steps, handle-keeps, handle-step, handle-steps, stack-limit-keeps, stack-limit-step, stack-limit-steps,
     stored-same
-from Rattle.runtime.types use Limit, Wait
+from Rattle.runtime.types use Limit, Map, Wait
+from Rattle.assembler.types use Rbx, Rbp
+from Rattle.arm64_hosted.specs.Lemmas.Host use MapGranted, MapRefused, map-keeps, map-step, map-steps, mapped-write
+from Arm64Process.Process use AreFree, in_pages, map_pages, page_bytes, pages_for, zeroed
+from RattleBehavior.Budget use bytes_for
+from std.List use [], ◌∷◌
 from Rattle.assembler.types use Rdx
 from Rattle.arm64_hosted.specs.Lemmas.Host use wait-cases, wait-keeps, wait-step
 from Arm64.Execute use stored
 from Rattle.arm64_hosted.specs.Lemmas.Memory use stored-at
-from Rattle.arm64_hosted.specs.Lemmas.Answer use errno_answer
+from Rattle.arm64_hosted.specs.Lemmas.Answer use errno-answer-same, errno_answer
 from std.Bool use true≢false
 from Arm64Process.Process use Activity, Callee, Own, OwnStep, running_with
 from native.Bool use eqb
 from Arm64Process.Calls use in_frame
 from Arm64.Execute use Access
-from std.List use [], ◌∷◌
+from std.List use [], ◌∷◌, ◌++◌
 from Arm64.Decode use decode
 from Arm64Process.Process use Pages, Writable
 from Arm64Process.Calls use Range
@@ -1438,3 +1443,157 @@ refused-answer e b small =
     let s2 : stored 4 e 12 b (e + 1 + 1) ≡ 0 = ap (stored 4 e 12 b) omega ∙ stored-at 4 e 12 2 b omega in
     let s3 : stored 4 e 12 b (e + 1 + 1 + 1) ≡ 0 = ap (stored 4 e 12 b) omega ∙ stored-at 4 e 12 3 b omega in
     rw (at, s0, s1, s2, s3) refl
+
+pub map-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (at : Placement) (start to function efun : ℕ) (p : Process)
+    → HasCode image at.image → CallsHost Host.Map at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 220 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 1) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.map)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 1) % 2 ^ 64) 8)))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    -- Room for the callee's frame below the save, and `errno` outside it.
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → p.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
+    -- The table's load, and the function's steps where the request arrives: one, and each returns or ends.
+    -- PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, no file and no offset, as the runtime passes them.
+    → p.registers.x 2 % 2 ^ 64 ≡ 3 → p.registers.x 10 % 2 ^ 64 ≡ 0x1002 → p.registers.x 8 % 2 ^ 64 % 2 ^ 32 ≡ 2 ^ 32 - 1
+    → p.registers.x 9 % 2 ^ 64 ≡ 0
+    -- Granted: X0 the first page's address; the pages mapped, zeroed and counted.
+    → ((f : Process) (first : ℕ) → Agrees image (plain readable writable) f
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 220) (view f)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → 0 < first → AreFree p.pages first (pages_for (p.registers.x 6 % 2 ^ 64))
+        → ((page : ℕ) → in_pages first (pages_for (p.registers.x 6 % 2 ^ 64)) page ≡ true → p.system page ≡ false)
+        → (first + pages_for (p.registers.x 6 % 2 ^ 64)) * page_bytes < 2 ^ 47
+        → f.registers.x 0 % 2 ^ 64 ≡ first * page_bytes
+        → f ≡ record p {
+            registers = f.registers;
+            bytes = f.bytes;
+            pages = map_pages p.pages first (pages_for (p.registers.x 6 % 2 ^ 64));
+            activity = Activity.running;
+            mapped = p.mapped + bytes_for (p.registers.x 6 % 2 ^ 64);
+          }
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false
+            → f.bytes c ≡ zeroed p.bytes (first * page_bytes) (pages_for (p.registers.x 6 % 2 ^ 64) * page_bytes) c)
+        → ProcRuns P f)
+    -- Refused: X0 minus ENOMEM; counted and listed; memory kept but for `errno`.
+    → ((f : Process) → Agrees image (plain readable writable) f
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 220) (view f)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → f.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 12
+        → f ≡ record p {
+            registers = f.registers;
+            bytes = f.bytes;
+            activity = Activity.running;
+            mapped = p.mapped + bytes_for (p.registers.x 6 % 2 ^ 64);
+            refused = p.refused ++ [ (p.registers.x 6 % 2 ^ 64) ];
+          }
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false
+            → (c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c) → f.bytes c ≡ p.bytes c)
+        → ProcRuns P f)
+    → ProcRuns P p
+map-call {image} {readable} {writable} {P} {core} at start to function efun p code fragment agrees reads stands aligned low
+    deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out prot flags
+    descriptor offset granted refused =
+  let lay = host-layout {host = Map} code (omega only) fragment in
+  let (loading, loads) = host-table p code lay agrees stands (omega low) deep high room reads in
+  let q0 = arrival loading 1 p in
+  let L = before_slot loading (view p) in
+  let x1 : Arm64.State.reg q0.registers 1 ≡ (p.registers.x 6 % 2 ^ 64) =
+      ap (λ v. v % 2 ^ 64) (slot-call-x 1 L 1 refl refl) ∙ loads.stands.register Rcx refl ∙ table-x1 (view p) in
+  let x2 : Arm64.State.reg q0.registers 2 ≡ 3 =
+      ap (λ v. v % 2 ^ 64) (slot-call-x 1 L 2 refl refl) ∙ loads.stands.register Rdx refl ∙ prot in
+  let x3 : Arm64.State.reg q0.registers 3 ≡ 0x1002 =
+      ap (λ v. v % 2 ^ 64) (slot-call-x 1 L 3 refl refl) ∙ loads.stands.register Rbx refl ∙ table-x3 (view p) ∙ flags in
+  let x4 : Arm64.State.reg q0.registers 4 % 2 ^ 32 ≡ 2 ^ 32 - 1 =
+      ap (λ v. v % 2 ^ 64 % 2 ^ 32) (slot-call-x 1 L 4 refl refl)
+      ∙ ap (λ v. v % 2 ^ 32) (loads.stands.register Rsp refl ∙ table-x4 (view p)) ∙ descriptor in
+  let x5 : Arm64.State.reg q0.registers 5 ≡ 0 =
+      ap (λ v. v % 2 ^ 64) (slot-call-x 1 L 5 refl refl) ∙ loads.stands.register Rbp refl ∙ table-x5 (view p) ∙ offset in
+  let S = p.registers.sp % 2 ^ 64 - 128 in
+  wide-own-call Never Own.map Map loading at start to function efun p refl (omega only) (λ is. omega (own-apart is))
+    code fragment agrees reads stands aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
+    allowed0 frame errno_small errno_out loads (λ agrees_q. map-step q0 agrees_q.holds_bytes x2 x3 x4 x5)
+    (λ a step. map-steps (λ c k none_here.
+        let (lo, hi) = of-window S 128 c k in
+        mapped-write p.pages (wrap c) ((agrees.writes c (room c lo (omega (hi, deep)))).0)
+          (ap p.pages (ap (λ v. v / page_bytes) (omega (hi, high))) ∙ none_here)) step)
+    (λ a never. absurd never)
+    (λ a b f step returns says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
+      let frame_a : a.frame_room ≡ p.frame_room = returns.4.4 in
+      let at_frame = λ (c : ℕ) (out : in_frame S p.frame_room c ≡ false). subst (λ r. in_frame S r c ≡ false) (sym frame_a) out in
+      let q_frame = λ (c : ℕ) (out : in_frame S p.frame_room c ≡ false). subst (λ v. in_frame v p.frame_room c ≡ false)
+          (sym (sym returns.3.0.stack ∙ sp_a)) out in
+      elim (map-keeps step) [
+        | inl g ↦
+          let below_top : g.first * page_bytes < 2 ^ 47 = omega g.fits in
+          let passes : eqb (a.registers.x 0 % 2 ^ 64) (2 ^ 64 - 1) ≡ false =
+              rw g.x0 ((eqb-eq-false_iff _ _).1 (omega below_top)) in
+          let x0_b : b.registers.x 0 ≡ a.registers.x 0 = says.0 passes in
+          let x0_f : f.registers.x 0 % 2 ^ 64 ≡ g.first * page_bytes =
+              ap (λ d. d.registers.x 0 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (restored-other (view b)).0
+              ∙ ap (λ v. v % 2 ^ 64) x0_b ∙ g.x0 in
+          let kin0 : f ≡ record q0 {
+              registers = f.registers; bytes = f.bytes;
+              pages = map_pages q0.pages g.first (pages_for (Arm64.State.reg q0.registers 1));
+              activity = Activity.running; mapped = q0.mapped + bytes_for (Arm64.State.reg q0.registers 1);
+            } =
+              kept_f ∙ ap (λ x. running_with x f.registers f.bytes) (kin ∙ ap (λ x. running_with x b.registers b.bytes) g.same) in
+          let kin_f : f ≡ record p {
+              registers = f.registers; bytes = f.bytes; pages = map_pages p.pages g.first (pages_for (p.registers.x 6 % 2 ^ 64));
+              activity = Activity.running; mapped = p.mapped + bytes_for (p.registers.x 6 % 2 ^ 64);
+            } =
+              subst (λ n. f ≡ record p {
+                  registers = f.registers; bytes = f.bytes; pages = map_pages p.pages g.first (pages_for n);
+                  activity = Activity.running; mapped = p.mapped + bytes_for n;
+                }) x1 kin0 in
+          let mem_f = λ (c : ℕ) (apart : (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
+              (out : in_frame S p.frame_room c ≡ false).
+              let z = g.bytes c (q_frame c out) in
+              let rewritten : zeroed q0.bytes (g.first * page_bytes) (pages_for (Arm64.State.reg q0.registers 1) * page_bytes) c
+                  ≡ zeroed p.bytes (g.first * page_bytes) (pages_for (p.registers.x 6 % 2 ^ 64) * page_bytes) c = rw (x1, pre c apart) refl in
+              post c (at_frame c out) ∙ z ∙ rewritten in
+          granted f g.first agrees_f st_f sp_f g.not_zero
+            (subst (λ n. AreFree p.pages g.first (pages_for n)) x1 g.free)
+            (subst (λ n. (page : ℕ) → in_pages g.first (pages_for n) page ≡ true → p.system page ≡ false) x1 g.fresh)
+            (subst (λ n. (g.first + pages_for n) * page_bytes < 2 ^ 47) x1 g.fits) x0_f kin_f mem_f
+        | inr r ↦
+          let fails : eqb (a.registers.x 0 % 2 ^ 64) (2 ^ 64 - 1) ≡ true = rw r.x0 refl in
+          let x0_b : b.registers.x 0 ≡ errno_answer a.errno_at a.bytes = says.1 fails in
+          let errno_a : a.errno_at ≡ p.errno_at = returns.4.3 in
+          let ans : errno_answer a.errno_at a.bytes ≡ 2 ^ 64 - 12 =
+              rw errno_a (errno-answer-same p.errno_at a.bytes (stored 4 p.errno_at 12 q0.bytes) errno_small
+                (λ i small_i. r.errno (p.errno_at + i) (q_frame _ (errno_out i small_i))))
+              ∙ refused-answer p.errno_at q0.bytes errno_small in
+          let x0_f : f.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 12 =
+              ap (λ d. d.registers.x 0 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (restored-other (view b)).0
+              ∙ ap (λ v. v % 2 ^ 64) (x0_b ∙ ans) ∙ omega in
+          let kin0 : f ≡ record q0 {
+              registers = f.registers; bytes = f.bytes; activity = Activity.running;
+              mapped = q0.mapped + bytes_for (Arm64.State.reg q0.registers 1);
+              refused = q0.refused ++ [ Arm64.State.reg q0.registers 1 ];
+            } =
+              kept_f ∙ ap (λ x. running_with x f.registers f.bytes) (kin ∙ ap (λ x. running_with x b.registers b.bytes) r.same) in
+          let kin_f : f ≡ record p {
+              registers = f.registers; bytes = f.bytes; activity = Activity.running;
+              mapped = p.mapped + bytes_for (p.registers.x 6 % 2 ^ 64); refused = p.refused ++ [ (p.registers.x 6 % 2 ^ 64) ];
+            } =
+              subst (λ n. f ≡ record p {
+                  registers = f.registers; bytes = f.bytes; activity = Activity.running;
+                  mapped = p.mapped + bytes_for n; refused = p.refused ++ [ n ];
+                }) x1 kin0 in
+          let mem_f = λ (c : ℕ) (apart : (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
+              (out : in_frame S p.frame_room c ≡ false) (errno : (c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c)).
+              post c (at_frame c out) ∙ r.bytes c (q_frame c out) errno ∙ pre c apart in
+          refused f agrees_f st_f sp_f x0_f kin_f mem_f
+      ])
