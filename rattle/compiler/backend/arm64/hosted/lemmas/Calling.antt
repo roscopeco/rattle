@@ -664,59 +664,44 @@ load-address-sp now = refl
 
 -- ## A request: the save, the arguments, the table's address, and the call
 
-abbrev pub request_words : (distance slot : ℕ) → List ℕ
-request_words distance slot =
-    save_words ++ (argument_words ++ (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance)
-      ++ [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]))
+-- The table's address in R11: a run from the state before it to `loaded`, at `land`, with SP and memory as they were.
+-- `LoadAddress` near (`near-table`), or through a stub when the linker puts the table out of its reach.
+pub record LoadsTable (image : Image) (rights : Rights) (table land : ℕ)
+    (before loaded : Cpu Registers) : Type 0 where
+  pub runs : Runs arm64_chip image rights (λ c. c ≡ loaded) before
+  pub stands : Stands no_hole (set_register R11 table (core_of arm64_chip before)) land loaded
+  pub sp : loaded.registers.sp ≡ before.registers.sp
+  pub bytes : loaded.bytes ≡ before.bytes
 
--- The core where the call is made: memory as the save leaves it, Apple's arguments, and the table in R11.
-abbrev pub calling_core : (core : Core) (now : Cpu Registers) (table : ℕ) → Core
-calling_core core now table = set_register R11 table (with_arguments (record core { bytes = (after_save now).bytes }))
+-- Where the table's load starts: after the save and the moves.
+abbrev pub before_table : Cpu Registers → Cpu Registers
+before_table now = after_arguments (after_save now)
 
--- Where the slot's load starts: after the save, the moves and `LoadAddress`.
-abbrev pub before_slot : Cpu Registers → Cpu Registers
-before_slot now = after_load_address (after_arguments (after_save now))
+-- Where the slot's load starts, once the table is in R11.
+abbrev pub before_slot : (loading : Cpu Registers → Cpu Registers) → Cpu Registers → Cpu Registers
+before_slot loading now = loading (before_table now)
 
 pub request-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core}
-    (distance slot start : ℕ) (now : Cpu Registers)
+    (loading : Cpu Registers → Cpu Registers) (table slot start : ℕ) (now : Cpu Registers)
     → IsSlotLoad slot
-    → HasWords image start (request_words distance slot)
+    → HasWords image start save_words → HasWords image (start + 64) argument_words
+    → HasWords image (start + 104) [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
     → Stands no_hole core start now → start % 4 ≡ 0 → start + 112 < 2 ^ 47
     → 128 ≤ now.registers.sp % 2 ^ 64 → now.registers.sp % 2 ^ 64 < 2 ^ 47
     → ((a : ℕ) → now.registers.sp % 2 ^ 64 - 128 ≤ a → a < now.registers.sp % 2 ^ 64 → writable a ≡ true)
-    → HasImage image (after_save now).bytes → ReadsImage image (plain readable writable)
-    → Allows (plain readable writable)
-        (wanted (some (Access.reads ((displace (start + 104) distance + 8 * slot) % 2 ^ 64) 8)))
-    → (Stands no_hole (calling_core core now (displace (start + 104) distance)) (start + 104) (before_slot now)
-        → Then (after_slot_call slot (before_slot now)))
+    → LoadsTable image (plain readable writable) table (start + 104) (before_table now) (before_slot loading now)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((table + 8 * slot) % 2 ^ 64) 8)))
+    → Then (after_slot_call slot (before_slot loading now))
     → Runs arm64_chip image (plain readable writable) Then now
-request-runs {image} {readable} {writable} {Then} {core} distance slot start now decodes words stands aligned low deep high
-    room has reads allowed done =
-    let (saving, rest0) = split_words save_words words in
-    let (moving, rest1) = split_words argument_words rest0 in
-    let (loading, calling) = split_words (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance)) rest1 in
+request-runs {image} {readable} {writable} {Then} {core} loading table slot start now decodes saving moving calling stands
+    aligned low deep high room loads allowed done =
     let saved = save-stands now stands (omega low) in
     let R = Runs arm64_chip image (plain readable writable) Then in
-    let at_load : HasWords image (start + 84) (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance)) =
-        subst (λ a. HasWords image a (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) distance))) (omega only) loading in
-    let loads : Stands no_hole (with_arguments (record core { bytes = (after_save now).bytes })) (start + 64 + 20)
-        (after_arguments (after_save now)) → R (after_arguments (after_save now)) =
-      λ stands1.
-        let moved = subst (λ a. Stands no_hole (with_arguments (record core { bytes = (after_save now).bytes })) a
-          (after_arguments (after_save now))) (omega only) stands1 in
-        let there0 = load-address-stands distance (start + 84) (after_arguments (after_save now)) at_load has moved (omega low) in
-        let there : Stands no_hole (calling_core core now (displace (start + 104) distance)) (start + 104) (before_slot now) =
-            subst (λ a. Stands no_hole (calling_core core now (displace a distance)) a (before_slot now)) (omega only) there0 in
-        chip-then
-          (load-address-exact {Then = R} distance (start + 84) (after_arguments (after_save now)) at_load reads moved
-            (omega aligned) (omega low)
-            (slot-call-runs slot (start + 104) (before_slot now) decodes
-              (subst (λ a. HasWords image a [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]) (omega only) calling) there
-              (omega aligned) (omega low) allowed (done there)))
-          (λ _ inner. inner) in
+    let L = before_slot loading now in
+    let at_L : R L = slot-call-runs slot (start + 104) L decodes calling loads.stands (omega aligned) (omega low) allowed done in
+    let loaded : R (before_table now) = chip-then loads.runs (λ d is. subst R (sym is) at_L) in
     let moves : R (after_save now) = chip-then
-        (arguments-runs {Then = R} (start + 64) (after_save now)
-          (subst (λ a. HasWords image a argument_words) (omega only) moving) saved (omega aligned) (omega low) loads)
+        (arguments-runs {Then = R} (start + 64) (after_save now) moving saved (omega aligned) (omega low) (λ _. loaded))
         (λ _ inner. inner) in
     chip-then (save-runs {Then = R} start now saving stands.is_at aligned (omega low) deep high room moves) (λ _ inner. inner)
 
@@ -924,13 +909,16 @@ pub restored-flags : (now : Cpu Registers)
 restored-flags now = (refl, refl, refl, refl)
 
 -- Where the request arrives: SP where the save left it, and X30 the address after the call.
-pub request-sp : (slot : ℕ) (now : Cpu Registers)
-    → (after_slot_call slot (before_slot now)).registers.sp ≡ (after_save now).registers.sp
-request-sp slot now = refl
+pub request-sp : {image : Image} {rights : Rights} {table land : ℕ} (loading : Cpu Registers → Cpu Registers) (slot : ℕ)
+    (now : Cpu Registers) → LoadsTable image rights table land (before_table now) (before_slot loading now)
+    → (after_slot_call slot (before_slot loading now)).registers.sp ≡ (after_save now).registers.sp
+request-sp loading slot now loads = loads.sp
 
-pub request-x30 : (slot start : ℕ) (now : Cpu Registers) → now.registers.pc ≡ start → start + 112 < 2 ^ 47
-    → (after_slot_call slot (before_slot now)).registers.x 30 % 2 ^ 64 ≡ start + 112
-request-x30 slot start now at low = omega (at, low)
+pub request-x30 : {image : Image} {rights : Rights} {table : ℕ} (loading : Cpu Registers → Cpu Registers) (slot start : ℕ)
+    (now : Cpu Registers) → LoadsTable image rights table (start + 104) (before_table now) (before_slot loading now)
+    → start + 112 < 2 ^ 47
+    → (after_slot_call slot (before_slot loading now)).registers.x 30 % 2 ^ 64 ≡ start + 112
+request-x30 loading slot start now loads low = omega (loads.stands.is_at, low)
 
 -- ## After the restore
 
@@ -987,11 +975,4 @@ restored-stands {core} {start} now back stands deep high lower kept end finish s
       bytes = refl;
     }
 
--- The table's address in R11: a run from the state before it to `loaded`, at `land`, with SP and memory as they were.
--- `LoadAddress` near (`near-table`), or through a stub when the linker puts the table out of its reach.
-pub record LoadsTable (image : Image) (rights : Rights) (table land : ℕ)
-    (before loaded : Cpu Registers) : Type 0 where
-  pub runs : Runs arm64_chip image rights (λ c. c ≡ loaded) before
-  pub stands : Stands no_hole (set_register R11 table (core_of arm64_chip before)) land loaded
-  pub sp : loaded.registers.sp ≡ before.registers.sp
-  pub bytes : loaded.bytes ≡ before.bytes
+

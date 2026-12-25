@@ -39,9 +39,10 @@ from Arm64.Richer use Place, Richer, Transfer
 from native.Bool use eqb
 from std.Bool use false≢true
 from Rattle.arm64_hosted.specs.Lemmas.Calling use
-    IsSlotLoad, after_restore, after_save, after_slot_call, before_slot, request-sp, request-x30, request_words,
+    IsSlotLoad, after_restore, after_save, after_slot_call, argument_words, before_slot, before_table, request-sp, request-x30,
+    save_words,
     restore-runs, restore_words, restored-sp, restored-stands, returned, save-sp
-from Rattle.arm64_hosted.specs.Lemmas.Request use Arrived, request-arrives
+from Rattle.arm64_hosted.specs.Lemmas.Request use request-arrives
 from Rattle.arm64_hosted.specs.Lemmas.Steps use
     Agrees, ProcRuns, answered, asked, bridge-keeps, system-call, then-runs, view, weaken-runs
 from Rattle.arm64_hosted.specs.Lemmas.Calling use left, runs-word, split
@@ -68,8 +69,9 @@ from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- Where the request arrives, as a process.
-abbrev pub arrival : (slot : ℕ) (p : Process) → Process
-arrival slot p = running_with p (after_slot_call slot (before_slot (view p))).registers (after_slot_call slot (before_slot (view p))).bytes
+abbrev pub arrival : (loading : Cpu Registers → Cpu Registers) (slot : ℕ) (p : Process) → Process
+arrival loading slot p =
+    running_with p (after_slot_call slot (before_slot loading (view p))).registers (after_slot_call slot (before_slot loading (view p))).bytes
 
 -- An answer with no words.
 pub no-answer : {image : Image} {rights : RattleFunction.Processor.Rights} (start S : ℕ) (a : Process)
@@ -341,31 +343,31 @@ Returns image readable writable back S q Did a =
 
 pub call-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (Did Ends : Process → Type 0) (Says : Process → Process → Type 0) (callee : Callee)
-    (len distance slot start function : ℕ) (p : Process)
+    (loading : Cpu Registers → Cpu Registers) (len table slot start function : ℕ) (p : Process)
     → Agrees image (plain readable writable) p
     → IsSlotLoad slot
-    → HasWords image start (request_words distance slot) → HasWords image (start + 112 + len) restore_words
+    → HasWords image start save_words → HasWords image (start + 64) argument_words
+    → HasWords image (start + 104) [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
+    → HasWords image (start + 112 + len) restore_words
     → Stands no_hole core start (view p) → start % 4 ≡ 0 → len % 4 ≡ 0 → start + 176 + len < 2 ^ 47
     → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
     → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
     → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
-    → HasImage image (after_save (view p)).bytes → ReadsImage image (plain readable writable)
-    → Allows (plain readable writable)
-        (wanted (some (Access.reads ((displace (start + 104) distance + 8 * slot) % 2 ^ 64) 8)))
-    → load 8 ((displace (start + 104) distance + 8 * slot) % 2 ^ 64) p.bytes ≡ function → function < 2 ^ 64
-    → ((displace (start + 104) distance + 8 * slot) % 2 ^ 64 + 8 ≤ p.registers.sp % 2 ^ 64 - 128)
-      ⊎ (p.registers.sp % 2 ^ 64 ≤ (displace (start + 104) distance + 8 * slot) % 2 ^ 64)
+    → LoadsTable image (plain readable writable) table (start + 104) (before_table (view p)) (before_slot loading (view p))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((table + 8 * slot) % 2 ^ 64) 8)))
+    → load 8 ((table + 8 * slot) % 2 ^ 64) p.bytes ≡ function → function < 2 ^ 64
+    → ((table + 8 * slot) % 2 ^ 64 + 8 ≤ p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ (table + 8 * slot) % 2 ^ 64)
     → p.bound function ≡ some callee
     -- The callee.
-    → (Agrees image (plain readable writable) (arrival slot p)
-        → (arrival slot p).bound (arrival slot p).registers.pc ≡ some callee
-        → ProcRuns (λ a. Returns image readable writable (start + 112) (p.registers.sp % 2 ^ 64 - 128) (arrival slot p) Did a ⊎ Ends a)
-            (arrival slot p))
+    → (Agrees image (plain readable writable) (arrival loading slot p)
+        → (arrival loading slot p).bound (arrival loading slot p).registers.pc ≡ some callee
+        → ProcRuns (λ a. Returns image readable writable (start + 112) (p.registers.sp % 2 ^ 64 - 128) (arrival loading slot p) Did a ⊎ Ends a)
+            (arrival loading slot p))
     → ((a : Process) → Ends a → ProcRuns P a)
     -- The answer's words, from where the callee returns.
     → ((a : Process) → Agrees image (plain readable writable) a → a.registers.pc ≡ start + 112
         → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
-        → Same (arrival slot p) a → Did a
+        → Same (arrival loading slot p) a → Did a
         → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ start + 112 + len)
             × (b.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128)
             × ((c : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ a.bytes c)
@@ -378,15 +380,15 @@ pub call-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process 
         → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
         → ProcRuns P f)
     → ProcRuns P p
-call-runs {image} {readable} {writable} {P} {core} Did Ends Says callee len distance slot start function p agrees decodes
-    words restoring stands aligned four low deep high room back has reads allowed holds small apart bound calls ended
-    answering done =
-    let q0 = arrival slot p in
+call-runs {image} {readable} {writable} {P} {core} Did Ends Says callee loading len table slot start function p agrees decodes
+    saving moving calling restoring stands aligned four low deep high room back loads allowed holds small apart bound calls
+    ended answering done =
+    let q0 = arrival loading slot p in
     let S = p.registers.sp % 2 ^ 64 - 128 in
     let returned_to : (a : Process) → Returns image readable writable (start + 112) S q0 Did a → ProcRuns P a = λ a back_a.
       let (agrees_a, pc_a, sp_a, kept_a, same_a, did) = back_a in
       let kept : (c : ℕ) → S ≤ c → c < p.registers.sp % 2 ^ 64 → a.bytes c ≡ (after_save (view p)).bytes c =
-          λ c above below. kept_a c above (omega (deep, below)) in
+          λ c above below. kept_a c above (omega (deep, below)) ∙ ap (λ f. f c) loads.bytes in
       then-runs (answering a agrees_a pc_a sp_a same_a did) (λ b answered_b.
         let (agrees_b, pc_b, sp_b, same_b, trace_b, says) = answered_b in
         let kept_b : (c : ℕ) → S ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ (after_save (view p)).bytes c =
@@ -410,10 +412,9 @@ call-runs {image} {readable} {writable} {P} {core} Did Ends Says callee len dist
         | inl back_a ↦ returned_to a back_a
         | inr end_a ↦ ended a end_a
       ]) in
-    request-arrives distance slot start function callee p agrees decodes words stands aligned (omega low) deep high room has
-      reads allowed holds small apart bound
-      (λ q agrees_q arrived kept_q bound_q.
-        let (_, is) = arrived in
+    request-arrives loading table slot start function callee p agrees decodes saving moving calling stands aligned (omega low)
+      deep high room loads allowed holds small apart bound
+      (λ q agrees_q is kept_q bound_q.
         let same : q ≡ q0 = kept_q ∙ ap (λ c. running_with p c.registers c.bytes) is in
         subst (λ x. ProcRuns P x) (sym same)
           (at_q0 (subst (λ x. Agrees image (plain readable writable) x) same agrees_q)
