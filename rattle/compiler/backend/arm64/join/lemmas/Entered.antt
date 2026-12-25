@@ -10,7 +10,10 @@ from Prim.Native.Nat use ℕ
 from Rattle.arm64_join.specs.Lemmas.Relation use Matches
 from Rattle.arm64_join.specs.Lemmas.Stage use Reach, enters-steps, steps-append
 from RattleThreads.Machine use Host as Executable, Label, Phase, Process as Middle, Task, with_task
-from RattleThreads.Runs use is_pinned
+from RattleThreads.Runs use is_being_filled, is_pinned
+from RattleThreads.Kernel use in_lent, in_ranges
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Prim.Native.Nat use ◌<◌
 from RattleThreads.Kernel use Service, Transfer, found_in, transfers
 from RattleThreads.Buffers use seen_by
 from RattleThreads.Runs use IsSound, ProcessSteps
@@ -78,3 +81,23 @@ entered-found {abi} {host} {A} {B} {p} find T sound reach matches at model =
         sym (matches.bytes a may.is_mapped) ∙ sym (ap (λ f. f a) ram)) in
     let same : it ≡ T = some-injective _ _ (sym in_model ∙ model) in
     subst (λ x. find seen ≡ some x) same in_threads
+
+-- Where the call fills, threads' memory holds bytes: threads lets its kernel fill only memory that its thread may write,
+-- which is loaded or mapped, where it agrees with the model's bytes.
+pub entered-fills-bytes : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
+    → Sound host A → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by B.memory 0) ≡ some T
+    → (a : ℕ) → in_ranges T.filled a ≡ true → B.memory.ram a < 256
+entered-fills-bytes {abi} {host} {A} {B} {p} find T sound reach matches at found a inside =
+    let sound_e = entered-sound (Service.finds_transfer find) sound reach matches at in
+    let filled : is_being_filled {processor = processor_of arm64_chip abi}
+        (Task.in_kernel p.registers (found_in (seen_by B.memory 0) (Service.finds_transfer find)) Phase.entered) a ≡ true =
+        cond-split (in_lent T.lent a) (λ lent. rw (found, lent) refl) (λ not_lent. rw (found, not_lent, inside) refl) in
+    let may = sound_e.fills a filled in
+    let loaded : (host.is_loaded a || B.mapped a) ≡ true =
+        cond-split (host.is_loaded_writable a)
+          (λ w. rw (matches.writable_loaded a w) refl)
+          (λ not_w. cond-split (host.is_loaded a) (λ l. rw l refl) (λ not_l. rw not_l (rw not_w at may.is_mapped))) in
+    rw (matches.bytes a loaded) (matches.holds_bytes a)
