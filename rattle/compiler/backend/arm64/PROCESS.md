@@ -529,6 +529,20 @@ Next, in this order:
      keep it. Two ways: give the theory's template lemmas an SP conjunct (each runs with SP as it was), or state
      `KeepsSp image` (no word of the abstract image writes SP) and prove it of what the code generator emits. The
      first follows the proofs that already exist, instruction by instruction, so it is the one planned.
+     Done instead, as directly provable: `KeepsSp image` stated on the model's instructions (only `with_base` writes
+     SP, by writeback loads, stores and moves), an obligation on the code generator like the linker's, which
+     `ordinary-follows` takes. With it, `Matches.stack` (the program's memory apart from `[SP−128−frame_room, SP)`)
+     and `Matches.errno` are kept by every step (a new map is of free pages, which `map-follows`' hypothesis puts
+     apart from the save, the frame and errno). `pieces-apart` gives from them every piece's apartness, so the
+     blocks', the rows' and the report's lemmas no longer take it.
+     The start: `begin-matches` (`lemmas/Parse.antt`) gives `Matches` from threads' `IsStart` and the model's
+     `Starts`, through `start-matches` (`Begin.antt`) and `start-loader`: threads' host loads `loaded_by` and
+     `loaded_writable_by` of the segments after `__PAGEZERO` (`Loaded.antt`: readable, writable, off the system's
+     pages, apart from the stack below SP), and `parse-shape` inverts `executable_of` for the segments' shape and
+     layout. The model gained `Starts.stack_deep` (dyld's stack reaches 64 KiB below the entry's SP; `check.py`
+     tests it: 8369440 bytes on a real process). Left for the start: `ImageLoaded` (the abstract image's code is
+     what dyld loaded, from the linker's `LaidOut`), and the loaded memory's bytes, registers, nothing mapped, no
+     refusals and not set up at threads' first process.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
