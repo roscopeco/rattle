@@ -426,7 +426,11 @@ Next, in this order:
      At the request, threads' `sends` shows `request_for` of the transfer and the model's `calls` shows `request_of`:
      the same name and arguments, and the same sent bytes if the reading's `sent` is the bytes of its `reads` ranges
      (a lemma about `read_all`) and threads' memory holds the process's bytes there (the ranges are readable by the
-     model's `AllReadable`, and in the program's memory by `IsSound`).
+     model's `AllReadable`, and in the program's memory by `IsSound`). Done: `request-same`, from `read_all-sends`
+     and `bytes-at-in`. At the reply, threads' `replies` asks that MIR's row allows the event; the model's
+     `MayReply` says so only where the row accepts what was sent, and allows anything otherwise. So the reply's phase
+     needs `accepts` of the sent bytes, which a sound thread's request should give (MIR's call would be undefined
+     otherwise); and the reply's event is the model's by `Answers.is_its_reply` and `request-same`.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
