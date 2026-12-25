@@ -15,9 +15,12 @@ from Arm64.State use Registers, reg
 from RattleCallTable.Linux.External.Signature use Extent
 from RattleLinux.Translation use Kind
 from RattleMacos.Calls use Row, Test, rows
-from native.Bool use leb, leb-eq-true_iff
+from native.Bool use eqb, leb, leb-eq-true_iff
 from std.Bool use Bool, false, true, ◌&&◌, and-eq-true_iff
-from std.List use List, [], all, ◌∷◌
+from std.List use List, [], all, map, ◌++◌, ◌∷◌
+from Arm64Process.Calls use bytes_at, string_at, with_argument, with_filled, with_sent
+from RattleLinux.Translation use may_be_null
+from std.Bool use cond
 from native.List use length
 from std.Option use Option, none, some, some-injective, none-ne-some
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
@@ -158,3 +161,78 @@ transfer_at-same symbol s s' b regs sp =
       | some r ↦ λ picked. rw (reading-same r s s' b regs sp (row_in-low rows symbol s' b r rows-low picked)) refl
       | none ↦ λ _. refl
     ] refl)
+
+-- ## What a reading sends: the bytes of its ranges
+
+abbrev pub sent_bytes : Bytes → List Arm64Process.Calls.Range → List (List ℕ)
+sent_bytes b ranges = map (λ (r : Arm64Process.Calls.Range). bytes_at r.size r.start b) ranges
+
+-- A reading's `sent` is the bytes of its `reads`, as `with_sent` adds both.
+abbrev pub SendsItsReads : Bytes → Reading → Type 0
+SendsItsReads b it = it.sent ≡ sent_bytes b it.reads
+
+pub map-append : {A B : Type 0} (f : A → B) (xs ys : List A) → map f (xs ++ ys) ≡ map f xs ++ map f ys
+map-append f [] ys = refl
+map-append f (x ∷ xs) ys = ap (λ rest. f x ∷ rest) (map-append f xs ys)
+
+pub sends-argument : (b : Bytes) (w : ℕ) (it : Reading) → SendsItsReads b it → SendsItsReads b (with_argument w it)
+sends-argument b w it sends = sends
+
+pub sends-sent : (b : Bytes) (range : Arm64Process.Calls.Range) (it : Reading) → SendsItsReads b it
+    → SendsItsReads b (with_sent range b it)
+sends-sent b range it sends =
+    ap (λ s. s ++ [ bytes_at range.size range.start b ]) sends
+    ∙ sym (map-append (λ (r : Arm64Process.Calls.Range). bytes_at r.size r.start b) it.reads [ range ])
+
+pub sends-filled : (b : Bytes) (range : Arm64Process.Calls.Range) (it : Reading) → SendsItsReads b it
+    → SendsItsReads b (with_filled range it)
+sends-filled b range it sends = sends
+
+-- What `read_one` shows first, for a kind that may be null.
+pub sends-shown : (kind : Kind) (b : Bytes) (it : Reading) → SendsItsReads b it
+    → SendsItsReads b (cond (may_be_null kind) (with_argument 1 it) it)
+sends-shown kind b it sends = cond-split (may_be_null kind) (λ yes. rw yes sends) (λ no. rw no sends)
+
+pub read_one-sends : (kind : Kind) (word : ℕ) (f : ℕ → ℕ) (b : Bytes) (it next : Reading)
+    → SendsItsReads b it → read_one kind word f b it ≡ some next → SendsItsReads b next
+read_one-sends Kind.narrow word f b it next sends read = rw (sym (some-injective _ _ read)) sends
+read_one-sends Kind.wide word f b it next sends read = rw (sym (some-injective _ _ read)) sends
+read_one-sends Kind.path word f b it next sends read = elim (string_at 4096 word b) as
+    (λ o. elim o [ some string ↦ some (with_sent (record { start = word; size = length string }) b it) | none ↦ none ] ≡ some next
+      → SendsItsReads b next) [
+  | some string ↦ λ is. rw (sym (some-injective _ _ is)) (sends-sent b _ it sends)
+  | none ↦ λ never. absurd (none-ne-some _ never)
+] read
+read_one-sends Kind.unknown word f b it next sends never = absurd (none-ne-some _ never)
+read_one-sends (Kind.input extent counted) word f b it next sends read = cond-split (may_be_null (Kind.input extent counted) && eqb word 0)
+    (λ null. rw (sym (some-injective _ _ (rw null at read))) sends)
+    (λ not_null. elim (size_in extent f) as
+      (λ o. elim o [ some size ↦ some (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next → SendsItsReads b next) [
+      | some size ↦ λ is. rw (sym (some-injective _ _ is)) (sends-sent b (record { start = word; size = size }) (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it) (sends-shown (Kind.input extent counted) b it sends))
+      | none ↦ λ never. absurd (none-ne-some _ never)
+    ] (rw not_null at read))
+read_one-sends (Kind.output extent counted) word f b it next sends read = cond-split (may_be_null (Kind.output extent counted) && eqb word 0)
+    (λ null. rw (sym (some-injective _ _ (rw null at read))) sends)
+    (λ not_null. elim (size_in extent f) as
+      (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (cond (may_be_null (Kind.output extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next → SendsItsReads b next) [
+      | some size ↦ λ is. rw (sym (some-injective _ _ is)) (sends-filled b (record { start = word; size = size }) (cond (may_be_null (Kind.output extent counted)) (with_argument 1 it) it) (sends-shown (Kind.output extent counted) b it sends))
+      | none ↦ λ never. absurd (none-ne-some _ never)
+    ] (rw not_null at read))
+read_one-sends (Kind.updated extent form) word f b it next sends read = cond-split (may_be_null (Kind.updated extent form) && eqb word 0)
+    (λ null. rw (sym (some-injective _ _ (rw null at read))) sends)
+    (λ not_null. elim (size_in extent f) as
+      (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it))) | none ↦ none ] ≡ some next → SendsItsReads b next) [
+      | some size ↦ λ is. rw (sym (some-injective _ _ is)) (sends-filled b (record { start = word; size = size }) (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it)) (sends-sent b (record { start = word; size = size }) (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it) (sends-shown (Kind.updated extent form) b it sends)))
+      | none ↦ λ never. absurd (none-ne-some _ never)
+    ] (rw not_null at read))
+
+pub read_all-sends : (index : ℕ) (kinds : List Kind) (f : ℕ → ℕ) (b : Bytes) (it last : Reading)
+    → SendsItsReads b it → read_all index kinds f b it ≡ some last → SendsItsReads b last
+unfolding read_all
+read_all-sends index [] f b it last sends done = rw (some-injective _ _ done) at sends
+read_all-sends index (kind ∷ kinds) f b it last sends done = elim (read_one kind (f index) f b it) as
+    (λ o. read_one kind (f index) f b it ≡ o
+      → elim o [ some next ↦ read_all (suc index) kinds f b next | none ↦ none ] ≡ some last → SendsItsReads b last) [
+  | some next ↦ λ one rest. read_all-sends (suc index) kinds f b next last (read_one-sends kind (f index) f b it next sends one) rest
+  | none ↦ λ _ never. absurd (none-ne-some _ never)
+] refl done
