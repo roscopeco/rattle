@@ -35,7 +35,9 @@ from Rattle.arm64_hosted.specs.Lemmas.Calling use split_words
 from Rattle.arm64_hosted.specs.Lemmas.Routine use after_three_words, after_two_words, enter_move_words, enter_save_words, leave_words
 from Rattle.assembler.specs.Assembler use Nothing
 from Rattle.object.types use LocalsEnd
-from Rattle.runtime.specs.Macos use ForeignAnswer, ForeignCode
+from Rattle.runtime.specs.Macos use Answers, CallsHost, ForeignAnswer, ForeignCode, ReadsErrorIfFailed, host_kind, host_slot
+from Rattle.runtime.types use macos-Host as Host
+from Rattle.arm64_hosted.specs.Lemmas.Calling use argument_words, restore_words, save_words
 from Rattle.runtime.types use macos-Answer as Answer
 
 -- An instruction of the machine's: its words, and where it ends.
@@ -192,4 +194,70 @@ foreign-layout {image} {at} {slot} {fixed} {answer} {from} {to} code small fragm
       answers = subst (λ x. ForeignAnswer answer at x fragment.rest.rest.rest.middle) e_slot fragment.rest.rest.rest.first;
       leave = w_leave;
       ends = e_leave;
+    }
+
+-- ## A host call's code, as `CallsHost` lays it out
+
+pub record HostLayout (image : Image) (at : Placement) (host : Host) (from to : ℕ) : Type 0 where
+  pub answer_end : ℕ
+  pub saves : HasWords image from save_words
+  pub moves : HasWords image (from + 64) argument_words
+  pub table : RefersToSymbol (RelativeOp.LoadAddress R11) (Symbol.Marker LocalsEnd) at (from + 84) (from + 104)
+  pub slot_words : HasWords image (from + 104) [ 0xF940_0170 + host_slot host * 1024, 0xD63F_0200 ]
+  pub answers : Answers (host_kind host) at (from + 112) answer_end
+  pub restore : HasWords image answer_end restore_words
+  pub ends : to ≡ answer_end + 64
+
+pub host-layout : {image : Image} {at : Placement} {host : Host} {from to : ℕ}
+    → HasCode image at.image → host_slot host < 4096
+    → CallsHost host at from to
+    → HostLayout image at host from to
+host-layout {image} {at} {host} {from} {to} code small fragment =
+    let (w_save, e_save) = words-words {at = at} code (are-words Rattle.runtime.specs.Macos.save refl) fragment.first in
+    let (w_args, e_args) = words-words {at = at} code (are-words Rattle.runtime.specs.Macos.arguments refl) fragment.rest.first in
+    let calls = fragment.rest.rest.first in
+    let (w_slot, e_slot) = words-words {at = at} code
+        (AreWords.and_word (omega small) (AreWords.and_word (omega only) AreWords.no_words)) calls.rest in
+    let (w_restore, e_restore) = words-words {at = at} code (are-words Rattle.runtime.specs.Macos.restore refl)
+        fragment.rest.rest.rest.rest in
+    let m1 : fragment.middle ≡ from + 64 = e_save in
+    let m2 : fragment.rest.middle ≡ from + 84 = e_args ∙ omega m1 in
+    let m3 : calls.middle ≡ from + 104 = calls.first.ends ∙ omega m2 in
+    record {
+      answer_end = fragment.rest.rest.rest.middle;
+      saves = w_save;
+      moves = subst (λ x. HasWords image x argument_words) m1 w_args;
+      table = subst (λ x. RefersToSymbol (RelativeOp.LoadAddress R11) (Symbol.Marker LocalsEnd) at x (from + 104)) m2
+        (subst (λ x. RefersToSymbol (RelativeOp.LoadAddress R11) (Symbol.Marker LocalsEnd) at fragment.rest.middle x) m3 calls.first.code);
+      slot_words = subst (λ x. HasWords image x [ 0xF940_0170 + host_slot host * 1024, 0xD63F_0200 ]) m3 w_slot;
+      answers = subst (λ x. Answers (host_kind host) at x fragment.rest.rest.rest.middle) (e_slot ∙ omega m3) fragment.rest.rest.rest.first;
+      restore = w_restore;
+      ends = e_restore;
+    }
+
+-- `ReadsErrorIfFailed`: `cmn` and `b.ne`, the call of `__error`, and the two words that read `errno`.
+pub record ReadsErrorLayout (image : Image) (at : Placement) (from to : ℕ) : Type 0 where
+  pub test : HasWords image from [ 0xB100_041F, 0x5400_0141 ]
+  pub table : RefersToSymbol (RelativeOp.LoadAddress R11) (Symbol.Marker LocalsEnd) at (from + 8) (from + 28)
+  pub slot_words : HasWords image (from + 28) [ 0xF940_0170 + 0 * 1024, 0xD63F_0200 ]
+  pub read : HasWords image (from + 36) [ 0xB980_0000, 0xCB00_03E0 ]
+  pub ends : to ≡ from + 44
+
+pub reads-error-layout : {image : Image} {at : Placement} {from to : ℕ}
+    → HasCode image at.image → ReadsErrorIfFailed at from to → ReadsErrorLayout image at from to
+reads-error-layout {image} {at} {from} {to} code fragment =
+    let (w_test, e_test) = words-words {at = at} code (are-words [ 0xB100_041F, 0x5400_0141 ] refl) fragment.first in
+    let calls = fragment.rest.first in
+    let (w_slot, e_slot) = words-words {at = at} code (are-words [ 0xF940_0170 + 0 * 1024, 0xD63F_0200 ] refl) calls.rest in
+    let (w_read, e_read) = words-words {at = at} code (are-words [ 0xB980_0000, 0xCB00_03E0 ] refl) fragment.rest.rest in
+    let m1 : fragment.middle ≡ from + 8 = e_test in
+    let m2 : calls.middle ≡ from + 28 = calls.first.ends ∙ omega m1 in
+    let m3 : fragment.rest.middle ≡ from + 36 = e_slot ∙ omega m2 in
+    record {
+      test = w_test;
+      table = subst (λ x. RefersToSymbol (RelativeOp.LoadAddress R11) (Symbol.Marker LocalsEnd) at x (from + 28)) m1
+        (subst (λ x. RefersToSymbol (RelativeOp.LoadAddress R11) (Symbol.Marker LocalsEnd) at fragment.middle x) m2 calls.first.code);
+      slot_words = subst (λ x. HasWords image x [ 0xF940_0170 + 0 * 1024, 0xD63F_0200 ]) m2 w_slot;
+      read = subst (λ x. HasWords image x [ 0xB980_0000, 0xCB00_03E0 ]) m3 w_read;
+      ends = e_read ∙ omega m3;
     }
