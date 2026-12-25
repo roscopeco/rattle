@@ -355,7 +355,13 @@ The pieces:
   only on the registers and those bytes (`same-reads`, `same-writes`), for every instruction of the model.
 - `lemmas/Retire.antt`: an instruction's action, `Permits` from the chip's `Allows`, and `may-retire`:
   `MayRetire` for the model's own `execute`.
-- `lemmas/Relation.antt`: what an access reads or writes, its rights allow (`reads-allowed`, `writes-allowed`).
+- `lemmas/Relation.antt`: what an access reads or writes, its rights allow (`reads-allowed`, `writes-allowed`);
+  `Matches`, the relation between instructions; `fetches`, `reaches` and `only-runs`: where threads' machine may run
+  an instruction, the process's only steps are that instruction's `Step.runs` and the world's kill.
+- `lemmas/Ordinary.antt`: `ordinary-follows`, done: from `Matches p A`, where no service starts and threads' machine
+  is sound at the begun task (`IsSound`, which `FollowsSource.is_sound` gives at every state it reaches), a step of
+  the process is the kill, or a run of threads' machine (`begins`, `retires`, and `flushes` for a store) to a process
+  that `Matches` the next.
 
 Next, in this order:
 
@@ -363,10 +369,7 @@ Next, in this order:
    or the machine has mapped; those addresses are the process's to read (and to write, where writable) and not the
    system's; the image's code is the process's; the same trace; the ledger within `LooksLike`'s bounds; running;
    the task `ready` at the process's registers, or `in_kernel` with the rest of its piece's `ProcRuns`.
-2. An ordinary step: from `IsSound.instruction` (rights and bytes under which the instruction runs alone, within
-   loaded or mapped memory, holding the memory's bytes) the real step is `Step.runs`, not a fault, a stray or an
-   unknown word; and threads' `begins`, `retires` (with `may-retire`) and, for a store, `flushes` reach a process
-   that `Matches` the next one.
+2. An ordinary step: done (above).
 3. The pieces: `enters`, the kernel's steps by phase, and `resumes`, from `routine-runs`, `call-runs` and their
    instances; the panic and overflow stubs as `ends_process`.
 4. The start: `IsStart`, with `Prepares` through `claim_stack`, `getrlimit` and `signal`.
