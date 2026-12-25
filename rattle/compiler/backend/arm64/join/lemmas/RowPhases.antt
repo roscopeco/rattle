@@ -6,7 +6,11 @@
 
 from Arm64.Execute use Bytes
 from Arm64.State use Registers
-from Arm64Process.Calls use Reading, request_of
+from Arm64Process.Calls use Reading, reading_of, request_of
+from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, Process, Step, Writable, row_for
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, asked, asks-cases, then-runs
+from Prim.Native.String use String
+from Prim.Native.Nat use ◌%◌, ◌-◌, ◌^◌
 from Prim.Native.Nat use ℕ
 from Rattle.arm64_join.specs.Kernel use transfer_with
 from Rattle.arm64_join.specs.Lemmas.RowSteps use asking_in, request-steps
@@ -22,7 +26,8 @@ from RattleThreads.Machine use
 from RattleThreads.Runs use ProcessSteps
 from std.List use [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, ◌≡◌, ◌∙◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+from std.List use List
 
 abbrev pub entered_in : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Registers → Transfer
     → Middle (processor_of arm64_chip abi)
@@ -47,3 +52,36 @@ request-phase-steps {abi} {host} A s find r it b ready running service found sen
     let entered : ProcessStep host A 0 (Label.advancing 0) (entered_in A s (transfer_with r it)) = rw found at enter in
     let (rest, trace) = request-steps (entered_in A s (transfer_with r it)) s r it b refl running sends fine in
     (ProcessSteps.then_steps 0 running entered rest, trace)
+
+-- ## The request, in both: the model's run to the arrival, then its `calls`, with threads caught up after it
+
+-- Right after the model's request: the process has asked, and threads' machine has too, with the same trace.
+abbrev pub RowAsked : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Middle (processor_of arm64_chip abi)
+    → Registers → Row → Reading → Process → Process → Type 0
+RowAsked {abi} host A s r it q0 q =
+    (labels : List Label) × ProcessSteps host A labels (asking_in (entered_in A s (transfer_with r it)) s r it)
+    × (q ≡ asked q0 r it) × ((asking_in (entered_in A s (transfer_with r it)) s r it).trace ≡ q.trace)
+
+pub request-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer)
+    (symbol : String) (r : Row) (it : Reading)
+    → ProcRuns (λ q. q ≡ q0) p
+    → q0.activity ≡ Activity.running → q0.bound q0.registers.pc ≡ some (Callee.system symbol)
+    → row_for symbol q0.registers q0.bytes ≡ some r → reading_of r q0.registers q0.bytes ≡ some it
+    → AllReadable q0.pages it.reads → AllWritable q0.pages it.fills
+    → Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room })
+    → A.tasks 0 ≡ Task.ready p.registers → A.ended ≡ none
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by A.memory 0) ≡ some (transfer_with r it)
+    → SendsItsReads q0.bytes it → RangesFine (seen_by A.memory 0) q0.bytes it.reads
+    → A.trace ≡ q0.trace
+    → ProcRuns (RowAsked host A p.registers r it q0) p
+request-phase {abi} {host} A p q0 find symbol r it to_q0 active bound row reading reads fills room ready running service
+    found sends fine trace =
+    let (steps, events) = request-phase-steps {host = host} A p.registers find r it q0.bytes ready running service found sends fine in
+    let leaf : RowAsked host A p.registers r it q0 (asked q0 r it) =
+        (_, steps, refl, events ∙ ap (λ t. t ++ [ Event.requested 0 (request_of r it) ]) trace) in
+    let at_q0 : ProcRuns (RowAsked host A p.registers r it q0) q0 =
+        ProcRuns.advances (asked q0 r it, Step.calls symbol r it active bound row reading reads fills)
+          (λ t step. asks-cases symbol r it active bound row reading reads fills room (ProcRuns.arrives leaf) step) in
+    then-runs to_q0 (λ q is. subst (λ x. ProcRuns (RowAsked host A p.registers r it q0) x) (sym is) at_q0)
