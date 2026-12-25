@@ -698,6 +698,53 @@ wait-at-most-keeps {q} (OwnStep.stops_waiting x0 error _ returned same) =
       ])
 wait-at-most-keeps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
+-- What a map leaves: the pages granted, zeroed, at the address in X0, and counted; or a refusal, ENOMEM in `errno`,
+-- -1 in X0, and counted. Either way the process is kept but for registers, memory, pages and the counts.
+pub record MapGranted (q a : Process) : Type 0 where
+  pub first : ℕ
+  pub not_zero : 0 < first
+  pub free : AreFree q.pages first (pages_for (Arm64.State.reg q.registers 1))
+  pub fresh : (page : ℕ) → in_pages first (pages_for (Arm64.State.reg q.registers 1)) page ≡ true → q.system page ≡ false
+  pub fits : (first + pages_for (Arm64.State.reg q.registers 1)) * page_bytes < 2 ^ 47
+  pub x0 : a.registers.x 0 % 2 ^ 64 ≡ first * page_bytes
+  pub sp : a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64
+  pub bytes : (c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false
+      → a.bytes c ≡ zeroed q.bytes (first * page_bytes) (pages_for (Arm64.State.reg q.registers 1) * page_bytes) c
+  pub same : a ≡ record q {
+      registers = a.registers;
+      bytes = a.bytes;
+      pages = map_pages q.pages first (pages_for (Arm64.State.reg q.registers 1));
+      activity = Activity.running;
+      mapped = q.mapped + bytes_for (Arm64.State.reg q.registers 1);
+    }
+
+pub record MapRefused (q a : Process) : Type 0 where
+  pub x0 : a.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 1
+  pub sp : a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64
+  pub bytes : (c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → (c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c)
+      → a.bytes c ≡ q.bytes c
+  pub errno : (c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → a.bytes c ≡ stored 4 q.errno_at 12 q.bytes c
+  pub same : a ≡ record q {
+      registers = a.registers;
+      bytes = a.bytes;
+      activity = Activity.running;
+      mapped = q.mapped + bytes_for (Arm64.State.reg q.registers 1);
+      refused = q.refused ++ [ Arm64.State.reg q.registers 1 ];
+    }
+
+pub map-keeps : {q a : Process} → OwnStep q Own.map a → MapGranted q a ⊎ MapRefused q a
+map-keeps (OwnStep.maps first _ _ _ _ _ not_zero free fresh fits returned same) =
+    let (keeps, x0, outside, _, _) = returned in
+    inl (record { first = first; not_zero = not_zero; free = free; fresh = fresh; fits = fits; x0 = x0; sp = keeps.stack;
+      bytes = outside; same = same })
+map-keeps {q} (OwnStep.refuses_map _ _ _ _ returned same) =
+    let (keeps, x0, outside, _, _) = returned in
+    inr (record { x0 = x0; sp = keeps.stack;
+      bytes = λ c out apart. outside c out ∙ stored-outside 4 q.errno_at 12 q.bytes c apart;
+      errno = outside; same = same })
+map-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+map-keeps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
 pub handle-keeps : {q a : Process} → OwnStep q Own.handle a
     → (a ≡ record q { registers = a.registers; bytes = a.bytes; ignores_broken_pipes = true; activity = Activity.running })
       × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
