@@ -461,6 +461,28 @@ RowDid q r it a =
 abbrev pub RowEnds : (q : Process) (r : Row) (it : Reading) → Process → Type 0
 RowEnds q r it a = (q.ignores_broken_pipes ≡ false) × (a ≡ with_activity (asked q r it) (Activity.signalled 13))
 
+-- Where the world has answered a row's call, the process returns as a callee does.
+pub row-replied : {image : Image} {readable writable : ℕ → Bool} (r : Row) (it : Reading)
+    (back S : ℕ) (K : ℕ → Bool) (q : Process)
+    → Agrees image (plain readable writable) q
+    → AllWritable q.pages it.fills
+    → Writable q.pages (record { start = q.registers.sp % 2 ^ 64 - q.frame_room; size = q.frame_room })
+    → q.registers.x 30 % 2 ^ 64 ≡ back → q.registers.sp % 2 ^ 64 ≡ S
+    → ((c : ℕ) → K c ≡ true → (in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false) × (writable c ≡ true)
+        × Misses c it.fills × (c < 2 ^ 64))
+    → (reply : Exchange) (registers : Registers) (bytes : Bytes) → MayReply r (asked q r it).trace reply
+    → Answers r it reply q.errno_at q.frame_room q.registers q.bytes registers bytes
+    → Returns image readable writable back S K q (RowDid q r it) (answered q r it reply registers bytes)
+row-replied {image} {readable} {writable} r it back S K q agrees in_fills frame x30 sp keeps reply registers bytes may answers =
+    let agrees_a = answered-agrees r it reply registers bytes agrees frame in_fills answers in
+    let kept : (c : ℕ) → K c ≡ true → bytes c ≡ q.bytes c = λ c k.
+        let (out, w, miss, small) = keeps c k in
+        answers.memory c out
+        ∙ with-error-outside q.errno_at _ answers.filled c (agrees.errno_apart c w)
+        ∙ filled-misses it.fills reply.received q.bytes answers.filled c answers.fills miss small in
+    (agrees_a, answers.keeps.returns_to ∙ x30, answers.keeps.stack ∙ sp, kept,
+      (refl, refl, refl, refl, refl, λ n _. refl), (reply, registers, bytes, refl, may, answers))
+
 pub row-callee : {image : Image} {readable writable : ℕ → Bool} (symbol : String) (r : Row) (it : Reading)
     (back S : ℕ) (K : ℕ → Bool) (q : Process)
     → Agrees image (plain readable writable) q
@@ -478,14 +500,7 @@ row-callee {image} {readable} {writable} symbol r it back S K q agrees active bo
     x30 sp keeps =
     system-call symbol r it active bound row reading in_reads in_fills frame
       (λ reply registers bytes may answers.
-        let agrees_a = answered-agrees r it reply registers bytes agrees frame in_fills answers in
-        let kept : (c : ℕ) → K c ≡ true → bytes c ≡ q.bytes c = λ c k.
-            let (out, w, miss, small) = keeps c k in
-            answers.memory c out
-            ∙ with-error-outside q.errno_at _ answers.filled c (agrees.errno_apart c w)
-            ∙ filled-misses it.fills reply.received q.bytes answers.filled c answers.fills miss small in
-        ProcRuns.arrives (inl (agrees_a, answers.keeps.returns_to ∙ x30, answers.keeps.stack ∙ sp, kept,
-          (refl, refl, refl, refl, refl, λ n _. refl), (reply, registers, bytes, refl, may, answers))))
+        ProcRuns.arrives (inl (row-replied r it back S K q agrees in_fills frame x30 sp keeps reply registers bytes may answers)))
       (λ ignores. ProcRuns.arrives (inr (ignores, refl)))
 
 -- ## The callee: one of the runtime's own functions, that returns as `ReturnsFrom` says or ends
