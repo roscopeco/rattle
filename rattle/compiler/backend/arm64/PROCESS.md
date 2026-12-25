@@ -434,6 +434,14 @@ Next, in this order:
      `MayReply` says so only where the row accepts what was sent, and allows anything otherwise. So the reply's phase
      needs `accepts` of the sent bytes, which a sound thread's request should give (MIR's call would be undefined
      otherwise); and the reply's event is the model's by `Answers.is_its_reply` and `request-same`.
+     Done so far, in `join/lemmas/`: `RowSteps.request-steps` (gathers and sends, with the model's request event);
+     `RowReply.reply-steps` (replies with the model's reply as its event, one store of what the call wanted over its
+     buffers, its flush, and has_copied), with `replied-ram` and `Fills.filled-is`: threads' memory after it is the
+     model's `filled_in`; `Replies.received-fit` and `may-reply-allows`; `Rows.rows-named` and `call-of-row` (every
+     row is one of MIR's calls). The model's `Answers` gained `result_fits` and `received_fit` for this (see the
+     assumptions). Still to do: the resume, from where the function returns to LEAVE's last two words, as `Resumes`
+     (`is_next`, `gives`, `keeps_others`, `keeps_sp`), which needs `routine-runs` cut there; and the piece's whole run
+     as `Catches`, with `Matches` again at its end (memory apart from the frame and `errno`).
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
