@@ -45,11 +45,12 @@ from Rattle.arm64_hosted.specs.Lemmas.Answer use Misses
 from std.Option use some
 from Rattle.arm64_hosted.specs.Lemmas.Calling use IsSlotLoad, after_restore, before_slot
 from Rattle.arm64_hosted.specs.Lemmas.Steps use view
-from Rattle.runtime.types use Exit, Yield
+from Rattle.runtime.types use Exit, Signal, Yield
+from Rattle.assembler.types use Rcx
 from native.Bits use zero-bit_or
 from Arm64Process.Process use with_activity
 from Rattle.assembler.types use Rax
-from Rattle.arm64_hosted.specs.Lemmas.Host use exit-step, exit-steps
+from Rattle.arm64_hosted.specs.Lemmas.Host use exit-step, exit-steps, handle-keeps, handle-step, handle-steps
 from std.Bool use true≢false
 from Arm64Process.Process use Activity, Callee, Own, OwnStep, running_with
 from native.Bool use eqb
@@ -1133,3 +1134,59 @@ exit-call {image} {readable} {writable} {P} {core} at start to function p code f
       let ran : a.activity ≡ Activity.running = returns.3.3 in
       let is_a = exit-exits step in
       absurd (true≢false (sym (ap (λ x. is_exited x.activity) is_a) ∙ ap is_exited ran)))
+
+-- ## `Signal`'s block: `signal(SIGPIPE, SIG_IGN)`
+
+pub table-x1 : (now : Cpu Registers) → (before_table now).registers.x 1 % 2 ^ 64 ≡ now.registers.x 6 % 2 ^ 64
+table-x1 now = ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega
+
+pub signal-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (at : Placement) (start to function : ℕ) (p : Process)
+    → HasCode image at.image → CallsHost Host.Signal at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 176 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 12) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.handle)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 12) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    -- SIGPIPE, and SIG_IGN, as the runtime passes them.
+    → p.registers.x 7 % 2 ^ 64 % 2 ^ 32 ≡ 13 → p.registers.x 6 % 2 ^ 64 ≡ 1
+    → ((f : Process) → Agrees image (plain readable writable) f
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 176) (view f)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        -- The process ignores broken pipes from now on, and is as it was but for registers and memory.
+        → f ≡ record p { registers = f.registers; bytes = f.bytes; ignores_broken_pipes = true; activity = Activity.running }
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false → f.bytes c ≡ p.bytes c)
+        → ProcRuns P f)
+    → ProcRuns P p
+signal-call {image} {readable} {writable} {P} {core} at start to function p code fragment agrees reads stands aligned low
+    deep high room back holds small bound allowed frame pipe ignore done =
+  let lay = host-layout {host = Signal} code (omega only) fragment in
+  let (loading, loads) = host-table p code lay agrees stands (omega low) deep high room reads in
+  let q0 = arrival loading 12 p in
+  let x0 : Arm64.State.reg q0.registers 0 % 2 ^ 32 ≡ 13 =
+      ap (λ v. v % 2 ^ 64 % 2 ^ 32) (slot-call-x 12 (before_slot loading (view p)) 0 refl refl)
+      ∙ ap (λ v. v % 2 ^ 32) (loads.stands.register Rax refl ∙ table-x0 (view p)) ∙ pipe in
+  let x1 : Arm64.State.reg q0.registers 1 ≡ 1 =
+      ap (λ v. v % 2 ^ 64) (slot-call-x 12 (before_slot loading (view p)) 1 refl refl)
+      ∙ loads.stands.register Rcx refl ∙ table-x1 (view p) ∙ ignore in
+  ignored-own-call Never Own.handle Signal loading at start to function p refl (omega only) (λ is. omega (own-apart is))
+    code fragment agrees reads stands aligned low deep high room back holds small bound allowed frame loads
+    (λ agrees_q. handle-step q0 agrees_q.holds_bytes x0 x1) (λ a step. handle-steps step) (λ a never. absurd never)
+    (λ a b f step _ says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
+      let (same_a, sp_q, outside_a) = handle-keeps step in
+      let kin_f : f ≡ record p { registers = f.registers; bytes = f.bytes; ignores_broken_pipes = true; activity = Activity.running } =
+          kept_f ∙ ap (λ x. running_with x f.registers f.bytes)
+            (kin ∙ ap (λ x. running_with x b.registers b.bytes) same_a) in
+      let frame_a : a.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) same_a in
+      let mem_f : (c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+          → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false → f.bytes c ≡ p.bytes c = λ c apart out.
+          post c (subst (λ r. in_frame (p.registers.sp % 2 ^ 64 - 128) r c ≡ false) (sym frame_a) out)
+          ∙ outside_a c (subst (λ v. in_frame v p.frame_room c ≡ false) (sym (sym sp_q ∙ sp_a)) out)
+          ∙ pre c apart in
+      done f agrees_f (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f)) (omega only) st_f)
+        sp_f kin_f mem_f)

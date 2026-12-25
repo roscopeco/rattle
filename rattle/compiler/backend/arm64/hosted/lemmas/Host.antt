@@ -623,6 +623,14 @@ handle-steps {K} {q} {a} (OwnStep.ignores old _ _ returned same) =
 handle-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 handle-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
+pub handle-keeps : {q a : Process} → OwnStep q Own.handle a
+    → (a ≡ record q { registers = a.registers; bytes = a.bytes; ignores_broken_pipes = true; activity = Activity.running })
+      × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+      × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → a.bytes c ≡ q.bytes c)
+handle-keeps (OwnStep.ignores old _ _ returned same) = let (keeps, _, outside, _, _) = returned in (same, keeps.stack, outside)
+handle-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+handle-keeps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
 pub handle-step : (q : Process) → ((a : ℕ) → q.bytes a < 256)
     → Arm64.State.reg q.registers 0 % 2 ^ 32 ≡ 13 → Arm64.State.reg q.registers 1 ≡ 1
     → (after : Process) × OwnStep q Own.handle after
