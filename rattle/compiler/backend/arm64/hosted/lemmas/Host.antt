@@ -25,7 +25,11 @@ from Rattle.arm64_hosted.specs.Lemmas.Steps use errno-read
 from Rattle.assembler.specs.Encoding use words_of
 from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
 from Rattle.assembler.types use R11
-from Arm64Process.Process use Own, OwnStep, ReturnsFrom, with_activity
+from Arm64Process.Process use Own, OwnStep, ReturnsFrom, can_write, with_activity
+from Rattle.arm64_hosted.specs.Lemmas.Answer use image-outside-frame, return-keeps, returning
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use stored-bytes, stored-outside
+from Arm64.Execute use stored, wrap
+from native.Bool use ltb-eq-true_iff
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart, plain-return, returns-agrees, stored-error-outside
 from Rattle.arm64_hosted.specs.Lemmas.Steps use own-call
 from Arm64.Richer use Place, Richer, Transfer
@@ -421,10 +425,54 @@ row-callee {image} {readable} {writable} symbol r it start S q agrees active bou
 
 -- ## The callee: one of the runtime's own functions, that returns as `ReturnsFrom` says or ends
 
-abbrev pub OwnReturns : Process → Process → Type 0
-OwnReturns q a =
-    (x0 : ℕ) × (error : Option ℕ) × ReturnsFrom q q.bytes x0 error a
-    × (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+abbrev pub OwnReturns : (S : ℕ) → Process → Process → Type 0
+OwnReturns S q a =
+    (expected : Bytes) × (x0 : ℕ) × (error : Option ℕ) × ReturnsFrom q expected x0 error a
+    × (a ≡ record q {
+        registers = a.registers; bytes = a.bytes; activity = Activity.running;
+        ignores_broken_pipes = a.ignores_broken_pipes;
+      })
+    -- What it writes, the thread could write, and it leaves the save's bytes.
+    × ((c : ℕ) → c < 2 ^ 64 → can_write q.pages c ≡ false → expected c ≡ q.bytes c)
+    × ((c : ℕ) → S ≤ c → c < S + 128 → expected c ≡ q.bytes c)
+
+-- A return with memory as it was, and only registers and memory changed.
+pub plain-returns : {S x0 : ℕ} {error : Option ℕ} {q a : Process} → ReturnsFrom q q.bytes x0 error a
+    → a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running }
+    → OwnReturns S q a
+plain-returns {S} {x0} {error} {q} {a} returned same =
+    let pipes : a.ignores_broken_pipes ≡ q.ignores_broken_pipes = ap (λ x. x.ignores_broken_pipes) same in
+    (q.bytes, x0, error, returned,
+     same ∙ ap (λ v. record q { registers = a.registers; bytes = a.bytes; activity = Activity.running; ignores_broken_pipes = v })
+       (sym pipes),
+     λ c _ _. refl, λ c _ _. refl)
+
+-- After one of the runtime's own functions returns so, the process agrees.
+pub own-returns-agrees : {image : Image} {rights : RattleFunction.Processor.Rights} {S : ℕ} {q a : Process}
+    → Agrees image rights q
+    → Writable q.pages (record { start = q.registers.sp % 2 ^ 64 - q.frame_room; size = q.frame_room })
+    → OwnReturns S q a → Agrees image rights a
+own-returns-agrees {image} {rights} {S} {q} {a} agrees room back =
+    let (expected, x0, error, returned, same, unwritten, _) = back in
+    let (_, _, outside, _, bytes) = returned in
+    let there : Agrees image rights (record q {
+        registers = a.registers; bytes = a.bytes; activity = Activity.running;
+        ignores_broken_pipes = a.ignores_broken_pipes;
+      }) = record {
+      is_running = refl;
+      holds_bytes = bytes;
+      code = λ c x holds.
+          let (unwritable, small, apart) = agrees.fixed c x holds in
+          ap (λ b. b % 256) (outside c (image-outside-frame c x agrees room holds)
+            ∙ stored-error-outside q.errno_at error expected c apart ∙ unwritten c small unwritable)
+          ∙ agrees.code c x holds;
+      fetch = agrees.fetch;
+      reads = agrees.reads;
+      writes = agrees.writes;
+      fixed = agrees.fixed;
+      errno_apart = agrees.errno_apart;
+    } in
+    subst (Agrees image rights) (sym same) there
 
 pub own-callee : {image : Image} {readable writable : ℕ → Bool} (Ends : Process → Type 0) (which : Own)
     (start S : ℕ) (q : Process)
@@ -434,21 +482,21 @@ pub own-callee : {image : Image} {readable writable : ℕ → Bool} (Ends : Proc
     → (which ≡ Own.write → ⊥)
     -- The model describes a step, and each step that it describes returns or ends.
     → (after : Process) × OwnStep q which after
-    → ((a : Process) → OwnStep q which a → OwnReturns q a ⊎ Ends a)
+    → ((a : Process) → OwnStep q which a → OwnReturns S q a ⊎ Ends a)
     → q.registers.x 30 % 2 ^ 64 ≡ start + 112 → q.registers.sp % 2 ^ 64 ≡ S
     → ((c : ℕ) → S ≤ c → c < S + 128 → writable c ≡ true)
-    → ProcRuns (λ a. Returns image readable writable start S q (OwnReturns q) a ⊎ Ends a) q
+    → ProcRuns (λ a. Returns image readable writable start S q (OwnReturns S q) a ⊎ Ends a) q
 own-callee {image} {readable} {writable} Ends which start S q agrees bound frame not_write some_step classify x30 sp room =
     own-call which agrees.is_running bound frame not_write some_step (λ a step. elim (classify a step) [
       | inl back ↦
-          let (x0, error, returned, same) = back in
+          let (expected, x0, error, returned, same, unwritten, slots) = back in
           let (keeps, _, outside, _, _) = returned in
           let kept : (c : ℕ) → S ≤ c → c < S + 128 → a.bytes c ≡ q.bytes c = λ c above below.
               let out : in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false =
                   rw ((ltb-eq-false_iff _ _).1 (omega (sp, above))) refl in
-              outside c out ∙ stored-error-outside q.errno_at error q.bytes c (agrees.errno_apart c (room c above below)) in
-          ProcRuns.arrives (inl (returns-agrees agrees frame returned same, keeps.returns_to ∙ x30, keeps.stack ∙ sp, kept,
-            (x0, error, returned, same)))
+              outside c out ∙ stored-error-outside q.errno_at error expected c (agrees.errno_apart c (room c above below))
+              ∙ slots c above below in
+          ProcRuns.arrives (inl (own-returns-agrees agrees frame back, keeps.returns_to ∙ x30, keeps.stack ∙ sp, kept, back))
       | inr ends ↦ ProcRuns.arrives (inr ends)
     ])
 
@@ -457,8 +505,8 @@ own-callee {image} {readable} {writable} Ends which start S q agrees bound frame
 abbrev pub Never : Process → Type 0
 Never _ = ⊥
 
-pub yield-steps : {q a : Process} → OwnStep q Own.yield a → OwnReturns q a ⊎ Never a
-yield-steps (OwnStep.yields returned same) = inl (0, none, returned, same)
+pub yield-steps : {S : ℕ} {q a : Process} → OwnStep q Own.yield a → OwnReturns S q a ⊎ Never a
+yield-steps {S} {q} {a} (OwnStep.yields returned same) = inl (plain-returns {S = S} {x0 = 0} {error = none} {q = q} {a = a} returned same)
 yield-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 yield-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 yield-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
@@ -466,39 +514,39 @@ yield-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omeg
 pub yield-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.yield after
 yield-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.yields returned same)
 
-pub wake-one-steps : {q a : Process} → OwnStep q Own.wake_one a → OwnReturns q a ⊎ Never a
-wake-one-steps (OwnStep.wakes x0 error _ returned same) = inl (x0, error, returned, same)
+pub wake-one-steps : {S : ℕ} {q a : Process} → OwnStep q Own.wake_one a → OwnReturns S q a ⊎ Never a
+wake-one-steps {S} {q} {a} (OwnStep.wakes x0 error _ returned same) = inl (plain-returns {S = S} {x0 = x0} {error = error} {q = q} {a = a} returned same)
 wake-one-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 wake-one-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
 pub wake-one-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.wake_one after
 wake-one-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.wakes 0 none (inl refl) returned same)
 
-pub wake-all-steps : {q a : Process} → OwnStep q Own.wake_all a → OwnReturns q a ⊎ Never a
-wake-all-steps (OwnStep.wakes x0 error _ returned same) = inl (x0, error, returned, same)
+pub wake-all-steps : {S : ℕ} {q a : Process} → OwnStep q Own.wake_all a → OwnReturns S q a ⊎ Never a
+wake-all-steps {S} {q} {a} (OwnStep.wakes x0 error _ returned same) = inl (plain-returns {S = S} {x0 = x0} {error = error} {q = q} {a = a} returned same)
 wake-all-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 wake-all-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
 pub wake-all-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.wake_all after
 wake-all-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.wakes 0 none (inr refl) returned same)
 
-pub wait-steps : {q a : Process} → OwnStep q Own.wait a → OwnReturns q a ⊎ (a ≡ with_activity q Activity.stuck)
+pub wait-steps : {S : ℕ} {q a : Process} → OwnStep q Own.wait a → OwnReturns S q a ⊎ (a ≡ with_activity q Activity.stuck)
 wait-steps (OwnStep.waits_on _ _ stuck) = inr stuck
-wait-steps (OwnStep.stops_waiting x0 error _ returned same) = inl (x0, error, returned, same)
+wait-steps {S} {q} {a} (OwnStep.stops_waiting x0 error _ returned same) = inl (plain-returns {S = S} {x0 = x0} {error = error} {q = q} {a = a} returned same)
 wait-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
 pub wait-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.wait after
 wait-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.stops_waiting 0 none (inl refl) returned same)
 
-pub wait-at-most-steps : {q a : Process} → OwnStep q Own.wait_at_most a → OwnReturns q a ⊎ (a ≡ with_activity q Activity.stuck)
+pub wait-at-most-steps : {S : ℕ} {q a : Process} → OwnStep q Own.wait_at_most a → OwnReturns S q a ⊎ (a ≡ with_activity q Activity.stuck)
 wait-at-most-steps (OwnStep.waits_on _ _ stuck) = inr stuck
-wait-at-most-steps (OwnStep.stops_waiting x0 error _ returned same) = inl (x0, error, returned, same)
+wait-at-most-steps {S} {q} {a} (OwnStep.stops_waiting x0 error _ returned same) = inl (plain-returns {S = S} {x0 = x0} {error = error} {q = q} {a = a} returned same)
 wait-at-most-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 
 pub wait-at-most-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.wait_at_most after
 wait-at-most-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.stops_waiting 0 none (inr refl) returned same)
 
-pub exit-steps : {q a : Process} → OwnStep q Own.exit a → OwnReturns q a ⊎ (a ≡ with_activity q (Activity.exited (Arm64.State.reg q.registers 0 % 256)))
+pub exit-steps : {S : ℕ} {q a : Process} → OwnStep q Own.exit a → OwnReturns S q a ⊎ (a ≡ with_activity q (Activity.exited (Arm64.State.reg q.registers 0 % 256)))
 exit-steps (OwnStep.exits) = inr refl
 exit-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 exit-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
@@ -506,3 +554,58 @@ exit-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega
 
 pub exit-step : (q : Process) → (after : Process) × OwnStep q Own.exit after
 exit-step q = (_, OwnStep.exits)
+
+-- `signal(SIGPIPE, SIG_IGN)`: it returns, and the process ignores broken pipes from then on.
+pub handle-steps : {S : ℕ} {q a : Process} → OwnStep q Own.handle a → OwnReturns S q a ⊎ Never a
+handle-steps {S} {q} {a} (OwnStep.ignores old _ _ returned same) =
+    inl (q.bytes, old, none, returned,
+      same ∙ ap (λ v. record q { registers = a.registers; bytes = a.bytes; activity = Activity.running; ignores_broken_pipes = v })
+        (sym (ap (λ x. x.ignores_broken_pipes) same)),
+      λ c _ _. refl, λ c _ _. refl)
+handle-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+handle-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+handle-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub handle-step : (q : Process) → ((a : ℕ) → q.bytes a < 256)
+    → Arm64.State.reg q.registers 0 % 2 ^ 32 ≡ 13 → Arm64.State.reg q.registers 1 ≡ 1
+    → (after : Process) × OwnStep q Own.handle after
+handle-step q bytes is_pipe is_ignore =
+    (record q { registers = returning q.registers 0; activity = Activity.running; ignores_broken_pipes = true },
+     OwnStep.ignores 0 is_pipe is_ignore (return-keeps q.registers 0, refl, λ a _. refl, refl, bytes) refl)
+
+-- `getrlimit(RLIMIT_STACK, limits)`: it writes the 16 bytes at X1, which are writable and apart from the save's.
+pub stack-limit-steps : {S : ℕ} {q a : Process}
+    → Arm64.State.reg q.registers 1 + 16 ≤ 2 ^ 64
+    → (Arm64.State.reg q.registers 1 + 16 ≤ S) ⊎ (S + 128 ≤ Arm64.State.reg q.registers 1)
+    → OwnStep q Own.stack_limit a → OwnReturns S q a ⊎ Never a
+stack-limit-steps {S} {q} {a} fits apart (OwnStep.sizes_stack _ room returned same) =
+    let x1 = Arm64.State.reg q.registers 1 in
+    let outside : (c : ℕ) → (c < x1) ⊎ (x1 + 16 ≤ c)
+        → stored 8 (wrap (x1 + 8)) q.stack_limit.1 (stored 8 x1 q.stack_limit.0 q.bytes) c ≡ q.bytes c = λ c far.
+        stored-outside 8 (wrap (x1 + 8)) _ _ c (omega (far, fits)) ∙ stored-outside 8 x1 _ _ c (omega far) in
+    let pipes : a.ignores_broken_pipes ≡ q.ignores_broken_pipes = ap (λ x. x.ignores_broken_pipes) same in
+    inl (_, 0, none, returned,
+      same ∙ ap (λ v. record q { registers = a.registers; bytes = a.bytes; activity = Activity.running; ignores_broken_pipes = v })
+        (sym pipes),
+      (λ c small unwritable. cond-split (ltb c x1) (λ below. outside c (inl ((ltb-eq-true_iff _ _).0 below)))
+        (λ above. cond-split (ltb c (x1 + 16)) (λ inside.
+            let hits : wrap (x1 + (c - x1)) ≡ c = omega ((ltb-eq-false_iff _ _).0 above, small) in
+            absurd (false≢true (sym unwritable ∙ ap (can_write q.pages) (sym hits)
+              ∙ room (c - x1) (omega ((ltb-eq-false_iff _ _).0 above, (ltb-eq-true_iff _ _).0 inside)))))
+          (λ past. outside c (inr ((ltb-eq-false_iff _ _).0 past))))),
+      (λ c above below. outside c (omega (apart, above, below))))
+stack-limit-steps _ _ (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+stack-limit-steps _ _ (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+stack-limit-steps _ _ (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub stack-limit-step : (q : Process) → ((a : ℕ) → q.bytes a < 256)
+    → Arm64.State.reg q.registers 0 % 2 ^ 32 ≡ 3
+    → Writable q.pages (record { start = Arm64.State.reg q.registers 1; size = 16 })
+    → (after : Process) × OwnStep q Own.stack_limit after
+stack-limit-step q bytes is_stack room =
+    let x1 = Arm64.State.reg q.registers 1 in
+    let written = stored 8 (wrap (x1 + 8)) q.stack_limit.1 (stored 8 x1 q.stack_limit.0 q.bytes) in
+    let all_bytes : (a : ℕ) → written a < 256 = λ a.
+        stored-bytes 8 (wrap (x1 + 8)) _ (stored 8 x1 q.stack_limit.0 q.bytes) a (λ b. stored-bytes 8 x1 _ q.bytes b bytes) in
+    (record q { registers = returning q.registers 0; bytes = written; activity = Activity.running },
+     OwnStep.sizes_stack is_stack room (return-keeps q.registers 0, refl, λ a _. refl, refl, all_bytes) refl)

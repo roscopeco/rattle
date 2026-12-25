@@ -302,23 +302,26 @@ errno-answer-same errno_at f g small same =
     rw (at, e0, e1, e2, e3) refl
 
 -- A return that the model allows: X0 as given, PC from X30, all else kept.
+-- What a return keeps, with X0 as given and PC from X30.
+abbrev pub returning : Registers → ℕ → Registers
+returning s x0 = with_pc (s.x 30 % 2 ^ 64) (with_reg 0 x0 s)
+
+pub return-keeps : (s : Registers) (x0 : ℕ) → KeepsOf s (returning s x0)
+return-keeps s x0 = record {
+  saved = λ n range.
+      let low : 17 < n = (ltb-eq-true_iff 17 n).0 ((and-eq-true_iff (ltb 17 n) (ltb n 30)).0 range).0 in
+      rw ((eqb-eq-false_iff _ _).1 (omega low)) refl;
+  stack = refl;
+  vectors = λ _ _. refl;
+  returns_to = refl;
+}
+
 pub plain-return : (q : Process) (x0 : ℕ) → x0 < 2 ^ 64 → ((a : ℕ) → q.bytes a < 256)
     → (after : Process) × ReturnsFrom q q.bytes x0 none after
       × (after ≡ record q { registers = after.registers; bytes = after.bytes; activity = running })
 plain-return q x0 small bytes =
-    let after0 = record q {
-      registers = with_pc (q.registers.x 30 % 2 ^ 64) (with_reg 0 x0 q.registers);
-      activity = running;
-    } in
-    let keeps : KeepsOf q.registers after0.registers = record {
-      saved = λ n range.
-          let low : 17 < n = (ltb-eq-true_iff 17 n).0 ((and-eq-true_iff (ltb 17 n) (ltb n 30)).0 range).0 in
-          rw ((eqb-eq-false_iff _ _).1 (omega low)) refl;
-      stack = refl;
-      vectors = λ _ _. refl;
-      returns_to = refl;
-    } in
-    (after0, (keeps, omega small, λ a _. refl, refl, bytes), refl)
+    (record q { registers = returning q.registers x0; activity = running },
+     (return-keeps q.registers x0, omega small, λ a _. refl, refl, bytes), refl)
 
 -- Each of the runtime's own functions, by a number, to tell them apart.
 abbrev pub own_code : Own → ℕ
