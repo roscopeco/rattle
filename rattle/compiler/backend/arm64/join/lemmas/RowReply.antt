@@ -14,6 +14,14 @@ from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use fits
 from RattleThreads.Buffers use Action, CanAct, IsWithin, Store, assigned, patched, seen_by
 from Arm64.State use Registers
+from Arm64.Execute use Bytes
+from Arm64Process.Calls use Answers, Reading, in_frame
+from RattleMacos.Calls use Row
+from Rattle.arm64_hosted.specs.Lemmas.Answer use with-errno-outside
+from Rattle.arm64_join.specs.Lemmas.Fills use filled-is
+from Rattle.arm64_join.specs.Kernel use ranged
+from std.Logic use ◌⊎◌
+from Prim.Native.Nat use ◌%◌, ◌^◌
 from RattleThreads.Kernel use Transfer, filled_with, fits_buffers, in_lent, in_ranges, kernel_writes, request_for, transfers
 from RattleThreads.Machine use
     Host as Executable, KernelStep, Label, Phase, Process as Middle, ProcessStep, Task, with_action, with_task
@@ -21,7 +29,7 @@ from RattleThreads.Runs use ProcessSteps
 from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
 from native.List use get_or, length
 from std.Bool use Bool, and-eq-true_iff, cond, false, false≢true, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], all, map, ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, fun_ext, refl, sym, ◌≡◌, ◌∙◌
 
@@ -159,3 +167,30 @@ pub replied-task : {abi : Abi arm64_chip} (A : Middle (processor_of arm64_chip a
     (reply : Exchange) (n : ℕ)
     → (replied_in A s T reply).tasks n ≡ assigned A.tasks 0 (Task.in_kernel s (transfers T) (Phase.answered reply.result)) n
 replied-task A s T reply n = cond-split (eqb n 0) (λ yes. rw yes refl) (λ no. rw no refl)
+
+-- `filled_with` depends on its old memory only at the address it is read at.
+pub filled_with-at : (parts : List Range) (received : List (List ℕ)) (old new : ℕ → ℕ) (a : ℕ) → old a ≡ new a
+    → filled_with parts received old a ≡ filled_with parts received new a
+unfolding filled_with
+filled_with-at [] received old new a same = same
+filled_with-at (p ∷ ps) [] old new a same = same
+filled_with-at (p ∷ ps) (got ∷ rest) old new a same =
+    let o : ℕ → ℕ = λ x. cond (in_range (range p.start (length got)) x) (get_or got (x - p.start) 0) (old x) in
+    let n : ℕ → ℕ = λ x. cond (in_range (range p.start (length got)) x) (get_or got (x - p.start) 0) (new x) in
+    let here : o a ≡ n a = rw same refl in
+    filled_with-at ps rest o n a here
+
+-- Where the world has answered, memory outside the function's frame and `errno` is threads' `filled_with` of what
+-- threads' memory held, where that was the process's before the call.
+pub answer-memory : (r : Row) (it : Reading) (reply : Exchange) (errno_at room : ℕ) (before after : Registers)
+    (bytes now : Bytes) (old : ℕ → ℕ) (c : ℕ)
+    → Answers r it reply errno_at room before bytes after now
+    → in_frame (before.sp % 2 ^ 64) room c ≡ false → (c < errno_at) ⊎ (errno_at + 4 ≤ c)
+    → all it.fills (λ x. leb (x.start + x.size) (2 ^ 64)) ≡ true
+    → bytes c ≡ old c
+    → now c ≡ filled_with (map ranged it.fills) reply.received old c
+answer-memory r it reply errno_at room before after bytes now old c answers out apart low same =
+    let filled_is : answers.filled ≡ filled_with (map ranged it.fills) reply.received bytes =
+        filled-is it.fills reply.received bytes answers.filled answers.received_fit low answers.fills in
+    answers.memory c out ∙ with-errno-outside errno_at answers.errno answers.filled c apart
+    ∙ ap (λ m. m c) filled_is ∙ filled_with-at (map ranged it.fills) reply.received bytes old c same
