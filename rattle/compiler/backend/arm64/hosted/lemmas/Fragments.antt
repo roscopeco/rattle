@@ -20,9 +20,22 @@ from Rattle.assembler.types use R11
 from Rattle.object.types use symbol-Symbol as Symbol
 from RattleFunction.Processor use Cpu, Image, plain
 from Arm64.State use Registers
-from native.List use length
-from std.Bool use Bool
+from native.List use length, length-append
+from Rattle.object.specs.Code use little_endian
+from Rattle.object.specs.Lemmas.Relocate use length-little_endian
+from std.Bool use Bool, and-eq-true_iff, true, ◌&&◌
+from native.Bool use ltb, ltb-eq-true_iff
+from std.List use List, [], ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Bool use cond
+from native.Bool use eqb
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_hosted.specs.Lemmas.Calling use split_words
+from Rattle.arm64_hosted.specs.Lemmas.Routine use after_three_words, after_two_words, enter_move_words, enter_save_words, leave_words
+from Rattle.assembler.specs.Assembler use Nothing
+from Rattle.object.types use LocalsEnd
+from Rattle.runtime.specs.Macos use ForeignAnswer, ForeignCode
+from Rattle.runtime.types use macos-Answer as Answer
 
 -- An instruction of the machine's: its words, and where it ends.
 pub is-words : {image : Image} {i : Instruction} {at : Placement} {from to : ℕ}
@@ -86,3 +99,94 @@ table-of {image} {readable} {writable} {at} {from} {to} {symbol} m code (RefersT
        (ap (λ x. displace x d2) (sym m5) ∙ back)
        (subst (λ x. Rattle.assembler.specs.Loaded.rotate_right (displace (Rattle.assembler.specs.Loaded.rotate_right (displace x loads.low) 31) loads.high) 33 ≡ at.image.address symbol) m1 loads.lands)
        has reads pc a_jump a_la (omega l_jump) (omega (l_back, m4)))
+
+-- Words below 2 ^ 32 are words.
+abbrev pub all_words : List ℕ → Bool
+all_words [] = true
+all_words (w ∷ rest) = ltb w (2 ^ 32) && all_words rest
+
+pub are-words : (ws : List ℕ) → all_words ws ≡ true → AreWords ws
+are-words [] _ = AreWords.no_words
+are-words (w ∷ rest) all =
+    let parts = (and-eq-true_iff _ _).0 all in
+    AreWords.and_word ((ltb-eq-true_iff _ _).0 parts.0) (are-words rest parts.1)
+
+pub code-length : (words : List ℕ) → length (code_bytes words) ≡ 4 * length words
+unfolding code_bytes
+code-length [] = refl
+code-length (word ∷ rest) =
+    omega only (code-length rest, length-append (little_endian 4 word) (code_bytes rest), length-little_endian 4 word)
+
+-- The runtime's raw words: in the chip's image, and the fragment ends after them.
+pub words-words : {image : Image} {ws : List ℕ} {at : Placement} {from to : ℕ}
+    → HasCode image at.image → AreWords ws → Rattle.runtime.specs.Macos.Words ws at from to
+    → HasWords image from ws × (to ≡ from + 4 * length ws)
+unfolding code_bytes
+words-words {image} {ws} {at} {from} code words fragment =
+    let (loaded, ends) = fragment in
+    (has_words image at.image ws from code loaded.has_text words, ends ∙ ap (λ n. from + n) (code-length ws))
+
+-- ## A routine's code, as `ForeignCode` lays it out
+
+abbrev pub AfterWords : Image → (fixed at midlen : ℕ) → Type 0
+AfterWords image fixed at midlen =
+    cond (eqb fixed 2) (HasWords image at after_two_words × (midlen ≡ 8))
+      (cond (eqb fixed 3) (HasWords image at after_three_words × (midlen ≡ 8)) (midlen ≡ 0))
+
+pub record ForeignLayout (image : Image) (at : Placement) (slot fixed : ℕ) (answer : Answer) (from to : ℕ) : Type 0 where
+  pub midlen : ℕ
+  pub land : ℕ
+  pub answer_end : ℕ
+  pub saves : HasWords image from enter_save_words
+  pub moves : HasWords image (from + 32) enter_move_words
+  pub after_fixed : AfterWords image fixed (from + 52) midlen
+  pub table : RefersToSymbol (RelativeOp.LoadAddress R11) (Symbol.Marker LocalsEnd) at (from + 52 + midlen) land
+  pub slot_words : HasWords image land [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
+  pub answers : ForeignAnswer answer at (land + 8) answer_end
+  pub leave : HasWords image answer_end leave_words
+  pub ends : to ≡ answer_end + 40
+
+pub foreign-layout : {image : Image} {at : Placement} {slot fixed : ℕ} {answer : Answer} {from to : ℕ}
+    → HasCode image at.image → slot < 4096
+    → ForeignCode slot fixed answer at from to
+    → ForeignLayout image at slot fixed answer from to
+foreign-layout {image} {at} {slot} {fixed} {answer} {from} {to} code small fragment =
+    let (w_enter, e_enter) = words-words {at = at} code (are-words Rattle.runtime.specs.Macos.enter refl) fragment.first in
+    let (saves, moves) = split_words enter_save_words w_enter in
+    let after = fragment.rest.first in
+    let calls = fragment.rest.rest.first in
+    let (w_slot, e_slot) = words-words {at = at} code
+        (AreWords.and_word (omega small) (AreWords.and_word (omega only) AreWords.no_words)) calls.rest in
+    let (w_leave, e_leave) = words-words {at = at} code (are-words Rattle.runtime.specs.Macos.leave refl) fragment.rest.rest.rest.rest in
+    let m1 : fragment.middle ≡ from + 52 = e_enter in
+    let midlen = fragment.rest.middle - (from + 52) in
+    let laid : AfterWords image fixed (from + 52) midlen × (fragment.rest.middle ≡ from + 52 + midlen) =
+        cond-split (eqb fixed 2)
+          (λ two.
+            let words = subst (λ b. cond b (Rattle.runtime.specs.Macos.Words after_two_words) (cond (eqb fixed 3) (Rattle.runtime.specs.Macos.Words after_three_words) Nothing) at fragment.middle fragment.rest.middle) two after in
+            let (w, e) = words-words {at = at} code (are-words after_two_words refl) words in
+            (rw two (subst (λ x. HasWords image x after_two_words) m1 w, omega (e, m1)), omega (e, m1)))
+          (λ other. cond-split (eqb fixed 3)
+            (λ three.
+              let words = subst (λ b. cond b (Rattle.runtime.specs.Macos.Words after_three_words) Nothing at fragment.middle fragment.rest.middle) three
+                  (subst (λ b. cond b (Rattle.runtime.specs.Macos.Words after_two_words) (cond (eqb fixed 3) (Rattle.runtime.specs.Macos.Words after_three_words) Nothing) at fragment.middle fragment.rest.middle) other after) in
+              let (w, e) = words-words {at = at} code (are-words after_three_words refl) words in
+              (rw (other, three) (subst (λ x. HasWords image x after_three_words) m1 w, omega (e, m1)), omega (e, m1)))
+            (λ none_of.
+              let nothing : fragment.rest.middle ≡ fragment.middle =
+                  subst (λ b. cond b (Rattle.runtime.specs.Macos.Words after_three_words) Nothing at fragment.middle fragment.rest.middle) none_of
+                    (subst (λ b. cond b (Rattle.runtime.specs.Macos.Words after_two_words) (cond (eqb fixed 3) (Rattle.runtime.specs.Macos.Words after_three_words) Nothing) at fragment.middle fragment.rest.middle) other after) in
+              (rw (other, none_of) (omega (nothing, m1)), omega (nothing, m1)))) in
+    record {
+      midlen = midlen;
+      land = calls.middle;
+      answer_end = fragment.rest.rest.rest.middle;
+      saves = saves;
+      moves = subst (λ x. HasWords image x enter_move_words) (omega only) moves;
+      after_fixed = laid.0;
+      table = subst (λ x. RefersToSymbol (RelativeOp.LoadAddress R11) (Symbol.Marker LocalsEnd) at x calls.middle) laid.1 calls.first;
+      slot_words = w_slot;
+      answers = subst (λ x. ForeignAnswer answer at x fragment.rest.rest.rest.middle) e_slot fragment.rest.rest.rest.first;
+      leave = w_leave;
+      ends = e_leave;
+    }

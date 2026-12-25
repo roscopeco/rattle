@@ -12,6 +12,7 @@ rattle_library(
     deps = [
         "//compiler/backend/arm64/theory:arm64_theory",
         "//compiler/backend/x86/assembler",
+        "//compiler/backend/runtime",
         "//compiler/lemmas/goals:goal_lemmas",
         "//compiler/lemmas/std:std_lemmas",
         "//library/std",
