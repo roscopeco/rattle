@@ -218,10 +218,20 @@ Found and fixed in the model: errno is on a page of the system's (dyld's `__DATA
 and the system's pages were no page of the thread's, so the runtime's read of errno would have been undefined. A read
 within errno's four bytes is now allowed (`reads_errno`, `may_reach`).
 
-Next of 1: for each own function, the step that classifies its `OwnStep`s for `own-callee` (`map` and `unmap` change
-pages, so `Agrees` after them needs its own lemma); each row's reading from the argument registers; and, for the join,
-`Agrees` at the start from `Starts` (`fixed`, `errno_apart`, errno an address apart from the frame), and that the
-table's slots keep dyld's binds.
+The own functions, each by its steps (that the model describes one, and that each returns as `OwnReturns` says, with
+`Same` of the process, or ends): `__error`, `yield`, `wake_one`, `wake_all`, `wait`, `wait_at_most` (which may stay
+stuck), `exit`, `signal` (`handle`), `getrlimit` (`stack_limit`) and `mmap` (fresh, zeroed pages, or ENOMEM).
+
+Also fixed in the model: `getrlimit`'s step said only that the pages were kept, so the bound functions, the system's
+pages, errno and the rest could have been anything after it. It now pins them as every other step does.
+
+Not covered, by the model's choice: `pthread_create`, `pthread_detach` and `pthread_exit` have no step, so a program
+that calls them is undefined; the first theorem is for one thread (see Threads).
+
+Next of 1: `munmap`. It removes pages, so `Agrees` after it holds only where the range misses the code, the image and
+what the chip's rights reach; as those rights are fixed for a run, this waits on how the routines' proofs let rights
+follow the heap. Then each row's reading from the argument registers; and, for the join, `Agrees` at the start from
+`Starts` and that the table's slots keep dyld's binds.
 
 Then the join (3e) puts `mac-image`, `elf-entry` and these together into `IsCompiledFrom` for macOS.
 
