@@ -422,7 +422,11 @@ Next, in this order:
      model's reading at the real arrival. The two register files differ in X11, X16, X30 and PC, and `row_for` and
      `reading_of` read registers only through `argument`: X0 to X7, and stack words at SP. So it needs every index that
      a row uses, in its test and its kinds' extents, to be below 8, which a check over `rows` gives by computation
-     (done: `lemmas/Rows.antt`).
+     (done: `lemmas/Rows.antt`). The words up to the arrival are `routine-arrives` (done, `hosted/lemmas/Routine.antt`).
+     At the request, threads' `sends` shows `request_for` of the transfer and the model's `calls` shows `request_of`:
+     the same name and arguments, and the same sent bytes if the reading's `sent` is the bytes of its `reads` ranges
+     (a lemma about `read_all`) and threads' memory holds the process's bytes there (the ranges are readable by the
+     model's `AllReadable`, and in the program's memory by `IsSound`).
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
