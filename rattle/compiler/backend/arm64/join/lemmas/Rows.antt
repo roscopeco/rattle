@@ -11,7 +11,9 @@ from RattleMacos.SystemCalls use same_name
 from Prim.Native.String use String
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, max
 from Arm64.Execute use Bytes, wrap
-from RattleThreads.Kernel use bytes_in
+from RattleThreads.Kernel use bytes_in, request_for, sent_from
+from Arm64Process.Calls use request_of
+from Rattle.arm64_join.specs.Kernel use ranged
 from Prim.Native.Nat use ◌%◌, ◌^◌
 from std.Path use subst
 from Arm64.State use Registers, reg
@@ -272,3 +274,23 @@ bytes_in-same f g start (suc size) same =
         let ak : suc start + k ≡ start + suc k = omega in
         ap f ak ∙ same (suc k) omega ∙ ap g (sym ak)) in
     rw (here, rest) refl
+
+-- ## The request, in both machines
+
+-- Each range that a reading reads holds the same bytes in threads' memory, bytes, and doesn't wrap.
+abbrev pub RangesFine : (ram b : ℕ → ℕ) → List Arm64Process.Calls.Range → Type 0
+RangesFine ram b [] = Unit
+RangesFine ram b (r ∷ rs) =
+    ((k : ℕ) → k < r.size → ram (r.start + k) ≡ b (r.start + k)) × ((k : ℕ) → k < r.size → b (r.start + k) < 256)
+    × (r.start + r.size ≤ 2 ^ 64) × RangesFine ram b rs
+
+pub sent-ranges : (ram b : ℕ → ℕ) (rs : List Arm64Process.Calls.Range) → RangesFine ram b rs
+    → map (λ (part : RattleLanguage.Bytes.Range). bytes_in ram part.start part.size) (map ranged rs) ≡ sent_bytes b rs
+sent-ranges ram b [] _ = refl
+sent-ranges ram b (r ∷ rs) (same, small, fits, rest) =
+    rw (bytes_in-same ram b r.start r.size same, sym (bytes-at-in b r.start r.size small fits), sent-ranges ram b rs rest) refl
+
+-- threads' request for a row's transfer is the model's.
+pub request-same : (ram b : ℕ → ℕ) (r : Row) (it : Reading) → SendsItsReads b it → RangesFine ram b it.reads
+    → request_for (transfer_with r it) (sent_from ram (transfer_with r it)) ≡ request_of r it
+request-same ram b r it sends fine = rw (sent-ranges ram b it.reads fine ∙ sym sends) refl
