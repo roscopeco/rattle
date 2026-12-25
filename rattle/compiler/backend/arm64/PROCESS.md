@@ -211,12 +211,14 @@ Done of it, in `hosted/` (the crate `arm64_hosted`):
 - Found on the way: `call_slot` found the table with `adrp`, whose page is known only at link time, so its decoding
   would have been a proof of its own. It now uses the machine's `LoadAddress` into R11, which a call may change.
 - **Assumed**, in the model: memory holds bytes where it comes from outside, at the start and after a call
-  (`Starts.holds_bytes`, `ReturnsFrom`, `Answers.are_bytes`); and the world's reply is one a machine gives, a result
-  of the function's C type (`long`, `int` or `unsigned int`, `fits_answer`; an `int` row's answer sign-extends the low
-  32 bits, so threads' `Gives` needs it), and a failure's `errno` a positive `int` (the answer loads it sign-extended
-  and negates it) and received lists of bytes that fit the buffers (`Answers.result_fits`,
-  `Answers.received_fit`), as threads' `replies` asks and MIR's events can hold. `fills` already assumed each list's
-  length.
+  (`Starts.holds_bytes`, `ReturnsFrom`, `Answers.are_bytes`); and the world's received lists are bytes that fit the
+  buffers (`Answers.received_fit`), as threads' `replies` asks (`fills` already assumed each list's length).
+- A call's result, in MIR's terms, is what the program reads of the function's X0 and `errno` (`result_of`): minus
+  `errno` on C's -1, X0's value otherwise. `errno`'s four bytes are the function's to set on any call
+  (`Answers.errno`). So a negative success, as `lseek`'s on a device, and a success that sets `errno`, as
+  `proc_pidpath`'s can, are described as they run (the review of a428abbde..66e4c3371, which found that the bounds
+  that this replaced left both out). The join proves the answer's words compute it (`Resume.long-gives`,
+  `int-gives`, `unsigned-gives`), and that it fits in 64 bits (`result-fits`).
 - The slot's word decodes by `refl` where the slot is a number, as at each call site; over a variable slot `grind_qf`
   runs out of steps, so the lemmas take it as `IsSlotLoad`.
 

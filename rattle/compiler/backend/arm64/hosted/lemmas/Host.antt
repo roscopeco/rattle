@@ -16,7 +16,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from Prim.Native.String use String
 from Rattle.arm64_hosted.specs.Lemmas.Answer use
     Misses, agrees-has-image, answered-agrees, checked, checked-fails, checked-passes, error-call, errno_answer,
-    errno-answer-same, filled-misses, read-errno-x0, read_errno, stands-self, with-error-outside
+    errno-answer-same, filled-misses, read-errno-x0, read_errno, stands-self, with-errno-outside
 from Rattle.arm64_hosted.specs.Lemmas.Calling use
     save-outside, restored-bytes,
     LoadsTable, after_load_address, chip-then, load-address-exact, load-address-stands, slot-call-pc, slot-call-runs, slot-call-x30,
@@ -478,7 +478,7 @@ row-replied {image} {readable} {writable} r it back S K q agrees in_fills frame 
     let kept : (c : ℕ) → K c ≡ true → bytes c ≡ q.bytes c = λ c k.
         let (out, w, miss, small) = keeps c k in
         answers.memory c out
-        ∙ with-error-outside q.errno_at _ answers.filled c (agrees.errno_apart c w)
+        ∙ with-errno-outside q.errno_at answers.errno answers.filled c (agrees.errno_apart c w)
         ∙ filled-misses it.fills reply.received q.bytes answers.filled c answers.fills miss small in
     (agrees_a, answers.keeps.returns_to ∙ x30, answers.keeps.stack ∙ sp, kept,
       (refl, refl, refl, refl, refl, λ n _. refl), (reply, registers, bytes, refl, may, answers))
@@ -911,7 +911,7 @@ write-callee {image} {readable} {writable} it back S K q agrees bound two readin
         let kept : (c : ℕ) → K c ≡ true → bytes c ≡ q.bytes c = λ c k.
             let (out, w, miss, small) = keeps c k in
             answers.memory c out
-            ∙ with-error-outside q.errno_at _ answers.filled c (agrees.errno_apart c w)
+            ∙ with-errno-outside q.errno_at answers.errno answers.filled c (agrees.errno_apart c w)
             ∙ filled-misses it.fills reply.received q.bytes answers.filled c answers.fills miss small in
         ProcRuns.arrives (inl (agrees_a, answers.keeps.returns_to ∙ x30, answers.keeps.stack ∙ sp, kept,
           (refl, refl, refl, refl, refl, λ n _. refl), (reply, registers, bytes, refl, may, answers))))

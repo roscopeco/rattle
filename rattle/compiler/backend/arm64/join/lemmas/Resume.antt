@@ -25,54 +25,99 @@ from Prim.Native.String use String
 from std.Bool use and-eq-true_iff, ◌&&◌, ◌||◌
 from std.Logic use ◌≢◌
 from std.Path use subst, sym
-from Arm64Process.Calls use Returns, fits_answer
+from Arm64Process.Calls use result_of
 from Arm64Process.Calls use Answer as ModelAnswer
-from RattleIntegers.Integer use negsuc, pos, ℤ
-from RattleLanguage.Syntax use i64
+from RattleIntegers.Integer use neg_ℤ, negative, negsuc, pos, ℤ
+from RattleLanguage.Syntax use i32, i64
 from RattleLanguage.Value use fits, from_bits
 from Rattle.arm64_join.specs.Lemmas.Replies use pos-fits, negsuc-fits
 from std.Bool use false, true
 
--- A failure's answer: minus the `errno` that the world set, a positive `int`.
-pub errno-answer-of : (e v : ℕ) (b : ℕ → ℕ) → e < 2 ^ 64 → 0 < v → v < 2 ^ 31
-    → errno_answer e (stored 4 e v b) ≡ 2 ^ 64 - v
+-- `signed`, below and above the sign bit.
+pub signed-low : (n : ℕ) → n % 2 ^ 32 < 2 ^ 31 → signed 32 n ≡ n % 2 ^ 32
+signed-low n low = let t : ltb (n % 2 ^ 32) (2 ^ (32 - 1)) ≡ true = (ltb-eq-true_iff _ _).1 (omega low) in rw t refl
+
+pub signed-high : (n : ℕ) → 2 ^ 31 ≤ n % 2 ^ 32 → signed 32 n ≡ n % 2 ^ 32 + (2 ^ 64 - 2 ^ 32)
+signed-high n high = let t : ltb (n % 2 ^ 32) (2 ^ (32 - 1)) ≡ false = (ltb-eq-false_iff _ _).1 (omega high) in rw t refl
+
+-- The answer on C's -1: minus `errno`, loaded sign-extended from its 4 bytes.
+pub errno-answer-of : (e v : ℕ) (b : ℕ → ℕ) → e < 2 ^ 64
+    → errno_answer e (stored 4 e v b) ≡ (2 ^ 64 - signed 32 (v % 2 ^ 32)) % 2 ^ 64
 unfolding Arm64.RicherRuns.load_bytes
-errno-answer-of e v b small pos_v low_v =
+errno-answer-of e v b small =
     let at : (e % 2 ^ 64 + 0) % 2 ^ 64 ≡ e = omega small in
     let s0 : stored 4 e v b e ≡ v % 256 = ap (stored 4 e v b) omega ∙ stored-at 4 e v 0 b omega ∙ omega in
     let s1 : stored 4 e v b (e + 1) ≡ v / 256 % 256 = stored-at 4 e v 1 b omega ∙ omega in
     let s2 : stored 4 e v b (e + 1 + 1) ≡ v / 65536 % 256 = ap (stored 4 e v b) omega ∙ stored-at 4 e v 2 b omega ∙ omega in
     let s3 : stored 4 e v b (e + 1 + 1 + 1) ≡ v / 16777216 % 256 = ap (stored 4 e v b) omega ∙ stored-at 4 e v 3 b omega ∙ omega in
-    let whole : v % 256 % 256 + 256 * (v / 256 % 256 % 256 + 256 * (v / 65536 % 256 % 256 + 256 * (v / 16777216 % 256 % 256 + 0))) ≡ v =
-        omega low_v in
-    let sign : leb 2147483648 v ≡ false = (leb-eq-false_iff _ _).1 (omega low_v) in
-    let last : (0 + (18446744073709551615 - v % 18446744073709551616) + 1) % 18446744073709551616 ≡ 18446744073709551616 - v =
-        omega (pos_v, low_v) in
-    rw (at, s0, s1, s2, s3, whole, sign) last
+    let whole : v % 256 % 256 + 256 * (v / 256 % 256 % 256 + 256 * (v / 65536 % 256 % 256 + 256 * (v / 16777216 % 256 % 256 + 0))) ≡ v % 2 ^ 32 =
+        omega in
+    cond-split (ltb (v % 2 ^ 32) (2 ^ 31))
+      (λ low_b.
+        let low : v % 2 ^ 32 < 2 ^ 31 = (ltb-eq-true_iff _ _).0 low_b in
+        let loaded : leb 2147483648 (v % 2 ^ 32) ≡ false = (leb-eq-false_iff _ _).1 (omega low) in
+        let sign : signed 32 (v % 2 ^ 32) ≡ v % 2 ^ 32 = signed-low (v % 2 ^ 32) (omega low) ∙ omega in
+        let last : (0 + (18446744073709551615 - v % 2 ^ 32 % 18446744073709551616) + 1) % 18446744073709551616 ≡ (2 ^ 64 - v % 2 ^ 32) % 2 ^ 64 =
+            omega low in
+        rw (at, s0, s1, s2, s3, whole, loaded, sign) last)
+      (λ high_b.
+        let high : 2 ^ 31 ≤ v % 2 ^ 32 = (ltb-eq-false_iff _ _).0 high_b in
+        let loaded : leb 2147483648 (v % 2 ^ 32) ≡ true = (leb-eq-true_iff _ _).1 (omega high) in
+        let sign : signed 32 (v % 2 ^ 32) ≡ v % 2 ^ 32 + (2 ^ 64 - 2 ^ 32) = signed-high (v % 2 ^ 32) (omega high) ∙ omega in
+        let last : (0 + (18446744073709551615 - (v % 2 ^ 32 + 18446744069414584320) % 18446744073709551616) + 1) % 18446744073709551616
+            ≡ (2 ^ 64 - (v % 2 ^ 32 + (2 ^ 64 - 2 ^ 32))) % 2 ^ 64 = omega high in
+        rw (at, s0, s1, s2, s3, whole, loaded, sign) last)
 
--- ## What a row gives: X0, as MIR reads a 64-bit result, is the world's
+-- ## Words as MIR reads them
 
-pub wide-gives : (r : ℤ) (x0_a x0_g errno_at : ℕ) (bytes : ℕ → ℕ)
-    → Returns ModelAnswer.long r x0_a → fits_answer ModelAnswer.long r ≡ true
-    → (eqb (x0_a % 2 ^ 64) (2 ^ 64 - 1) ≡ false → x0_g ≡ x0_a)
-    → (eqb (x0_a % 2 ^ 64) (2 ^ 64 - 1) ≡ true → x0_g ≡ errno_answer errno_at bytes)
-    → ((e : ℕ) → r ≡ negsuc e → errno_answer errno_at bytes ≡ 2 ^ 64 - suc e)
-    → from_bits i64 (x0_g % 2 ^ 64) ≡ r
-wide-gives (pos n) x0_a x0_g errno_at bytes returns fit plain failed errno =
-    let small : n < 2 ^ 63 = (ltb-eq-true_iff _ _).0 fit in
-    let is : x0_a ≡ n = returns ∙ omega small in
-    let not_all : eqb (x0_a % 2 ^ 64) (2 ^ 64 - 1) ≡ false = (eqb-eq-false_iff _ _).1 (omega (is, small)) in
-    let g : x0_g % 2 ^ 64 ≡ n = ap (λ v. v % 2 ^ 64) (plain not_all ∙ is) ∙ omega small in
-    rw (g, pos-fits n small) refl
-wide-gives (negsuc e) x0_a x0_g errno_at bytes returns fit plain failed errno =
-    let small : suc e < 2 ^ 31 = (ltb-eq-true_iff _ _).0 fit in
-    let all_ones : eqb (x0_a % 2 ^ 64) (2 ^ 64 - 1) ≡ true = (eqb-eq-true_iff _ _).1 (omega returns) in
-    let g : x0_g % 2 ^ 64 ≡ 2 ^ 64 - suc e = ap (λ v. v % 2 ^ 64) (failed all_ones ∙ errno e refl) ∙ omega small in
-    let low : leb 0 (2 ^ 64 - suc e + 9223372036854775808) ≡ true = (leb-eq-true_iff _ _).1 omega in
-    let big : leb (2 ^ 64 - suc e + 0) 9223372036854775807 ≡ false = (leb-eq-false_iff _ _).1 (omega small) in
-    let neg : leb (2 ^ 64) (2 ^ 64 - suc e) ≡ false = (leb-eq-false_iff _ _).1 omega in
-    let back : 2 ^ 64 - suc (2 ^ 64 - suc e) ≡ e = omega small in
-    rw (g, low, big, neg, back) refl
+pub i64-pos : (b : ℕ) → b < 2 ^ 63 → from_bits i64 b ≡ pos b
+i64-pos b small = rw (pos-fits b small) refl
+
+pub i64-neg : (b : ℕ) → 2 ^ 63 ≤ b → b < 2 ^ 64 → from_bits i64 b ≡ negsuc (2 ^ 64 - suc b)
+i64-neg b big small =
+    let a : leb 0 (b + 9223372036854775808) ≡ true = (leb-eq-true_iff _ _).1 omega in
+    let c : leb (b + 0) 9223372036854775807 ≡ false = (leb-eq-false_iff _ _).1 (omega big) in
+    let d : leb 18446744073709551616 b ≡ false = (leb-eq-false_iff _ _).1 (omega small) in
+    rw (a, c, d) refl
+
+pub i32-pos : (b : ℕ) → b < 2 ^ 31 → from_bits i32 b ≡ pos b
+i32-pos b small =
+    let a : leb 0 (b + 2147483648) ≡ true = (leb-eq-true_iff _ _).1 omega in
+    let c : leb (b + 0) 2147483647 ≡ true = (leb-eq-true_iff _ _).1 (omega small) in
+    rw (a, c) refl
+
+pub i32-neg : (b : ℕ) → 2 ^ 31 ≤ b → b < 2 ^ 32 → from_bits i32 b ≡ negsuc (2 ^ 32 - suc b)
+i32-neg b big small =
+    let a : leb 0 (b + 2147483648) ≡ true = (leb-eq-true_iff _ _).1 omega in
+    let c : leb (b + 0) 2147483647 ≡ false = (leb-eq-false_iff _ _).1 (omega big) in
+    let d : leb 4294967296 b ≡ false = (leb-eq-false_iff _ _).1 (omega small) in
+    rw (a, c, d) refl
+
+-- Any word, read as MIR reads a 64-bit result, fits in 64 bits.
+pub i64-fits : (b : ℕ) → b < 2 ^ 64 → fits i64 (from_bits i64 b) ≡ true
+i64-fits b small = cond-split (ltb b (2 ^ 63))
+    (λ low. rw (i64-pos b ((ltb-eq-true_iff _ _).0 low)) (pos-fits b ((ltb-eq-true_iff _ _).0 low)))
+    (λ high.
+      let big : 2 ^ 63 ≤ b = (ltb-eq-false_iff _ _).0 high in
+      let bound : suc (2 ^ 64 - suc b) ≤ 2 ^ 63 = omega (big, small) in
+      rw (i64-neg b big small) (negsuc-fits (2 ^ 64 - suc b) bound))
+
+-- Minus `errno`: the word that the answer's load and negation leave, read as 64 bits, is minus the `int`.
+pub minus-errno : (w : ℕ) → w < 2 ^ 32 → from_bits i64 ((2 ^ 64 - signed 32 w) % 2 ^ 64) ≡ neg_ℤ (from_bits i32 w)
+minus-errno w small = cond-split (ltb w (2 ^ 31))
+    (λ low_b.
+      let low : w < 2 ^ 31 = (ltb-eq-true_iff _ _).0 low_b in
+      let sign : signed 32 w ≡ w = signed-low w (omega (low, small)) ∙ omega small in
+      rw (sign, i32-pos w low) (elim w as (λ v. v < 2 ^ 31 → from_bits i64 ((2 ^ 64 - v) % 2 ^ 64) ≡ negative v) [
+        | zero ↦ λ _. rw (i64-pos 0 omega) refl
+        | suc n ↦ λ below. let word : (2 ^ 64 - suc n) % 2 ^ 64 ≡ 2 ^ 64 - suc n = omega below in
+            rw (word, i64-neg (2 ^ 64 - suc n) (omega below) omega) (ap negsuc (omega below))
+      ] low))
+    (λ high_b.
+      let high : 2 ^ 31 ≤ w = (ltb-eq-false_iff _ _).0 high_b in
+      let sign : signed 32 w ≡ w + (2 ^ 64 - 2 ^ 32) = signed-high w (omega (high, small)) ∙ omega small in
+      let word : (2 ^ 64 - (w + (2 ^ 64 - 2 ^ 32))) % 2 ^ 64 ≡ 2 ^ 32 - w = omega (high, small) in
+      rw (sign, word, i64-pos (2 ^ 32 - w) (omega high), i32-neg w high small) (ap pos (omega small)))
 
 -- ## The extensions in `int`'s and `unsigned int`'s answers
 
@@ -82,38 +127,83 @@ zero-x0 c = zero-bit_or _ ∙ omega
 pub sign-x0 : (c : Cpu Registers) → (left (Instr.sbfm 0 0 31) c).registers.x 0 ≡ signed 32 (c.registers.x 0 % 2 ^ 64)
 sign-x0 c = refl
 
--- An `int`'s result, sign-extended, is a `long`'s.
-pub narrow-returns : (r : ℤ) (x0 : ℕ) → Returns ModelAnswer.int r x0 → fits_answer ModelAnswer.int r ≡ true
-    → Returns ModelAnswer.long r (signed 32 (x0 % 2 ^ 64)) × (fits_answer ModelAnswer.long r ≡ true)
-narrow-returns (pos n) x0 low fit =
-    let small : n < 2 ^ 31 = (ltb-eq-true_iff _ _).0 fit in
-    let cut : x0 % 2 ^ 64 % 2 ^ 32 ≡ n = omega (low, small) in
-    let below : ltb (x0 % 2 ^ 64 % 2 ^ 32) (2 ^ 31) ≡ true = (ltb-eq-true_iff _ _).1 (omega (cut, small)) in
-    (rw below (cut ∙ omega small), (ltb-eq-true_iff _ _).1 (omega small))
-narrow-returns (negsuc e) x0 low fit =
-    let cut : x0 % 2 ^ 64 % 2 ^ 32 ≡ 2 ^ 32 - 1 = omega low in
-    let above : ltb (x0 % 2 ^ 64 % 2 ^ 32) (2 ^ 31) ≡ false = (ltb-eq-false_iff _ _).1 (omega cut) in
-    (rw above (omega cut), fit)
+-- An `int`, sign-extended, read as 64 bits, is the `int`.
+pub sign-word : (v : ℕ) → from_bits i64 (signed 32 (v % 2 ^ 64) % 2 ^ 64) ≡ from_bits i32 (v % 2 ^ 32)
+sign-word v = cond-split (ltb (v % 2 ^ 32) (2 ^ 31))
+    (λ low_b.
+      let low : v % 2 ^ 32 < 2 ^ 31 = (ltb-eq-true_iff _ _).0 low_b in
+      let sign : signed 32 (v % 2 ^ 64) % 2 ^ 64 ≡ v % 2 ^ 32 =
+          ap (λ x. x % 2 ^ 64) (signed-low (v % 2 ^ 64) (omega low)) ∙ omega low in
+      rw (sign, i64-pos (v % 2 ^ 32) (omega low), i32-pos (v % 2 ^ 32) low) refl)
+    (λ high_b.
+      let high : 2 ^ 31 ≤ v % 2 ^ 32 = (ltb-eq-false_iff _ _).0 high_b in
+      let sign : signed 32 (v % 2 ^ 64) % 2 ^ 64 ≡ v % 2 ^ 32 + (2 ^ 64 - 2 ^ 32) =
+          ap (λ x. x % 2 ^ 64) (signed-high (v % 2 ^ 64) (omega high)) ∙ omega high in
+      rw (sign, i64-neg (v % 2 ^ 32 + (2 ^ 64 - 2 ^ 32)) (omega high) (omega high), i32-neg (v % 2 ^ 32) high (omega high))
+        (ap negsuc (omega high)))
 
-pub narrow-gives : (r : ℤ) (x0_a x0_g errno_at : ℕ) (bytes : ℕ → ℕ)
-    → Returns ModelAnswer.int r x0_a → fits_answer ModelAnswer.int r ≡ true
+-- Its test: an `int`'s -1, sign-extended, is all ones, and nothing else is.
+pub sign-sentinel : (v : ℕ) → eqb (signed 32 (v % 2 ^ 64) % 2 ^ 64) (2 ^ 64 - 1) ≡ eqb (v % 2 ^ 32) (2 ^ 32 - 1)
+sign-sentinel v = cond-split (ltb (v % 2 ^ 32) (2 ^ 31))
+    (λ low_b.
+      let low : v % 2 ^ 32 < 2 ^ 31 = (ltb-eq-true_iff _ _).0 low_b in
+      let sign : signed 32 (v % 2 ^ 64) % 2 ^ 64 ≡ v % 2 ^ 32 =
+          ap (λ x. x % 2 ^ 64) (signed-low (v % 2 ^ 64) (omega low)) ∙ omega low in
+      let a : eqb (v % 2 ^ 32) (2 ^ 64 - 1) ≡ false = (eqb-eq-false_iff _ _).1 (omega low) in
+      let b : eqb (v % 2 ^ 32) (2 ^ 32 - 1) ≡ false = (eqb-eq-false_iff _ _).1 (omega low) in
+      rw (sign, a, b) refl)
+    (λ high_b.
+      let high : 2 ^ 31 ≤ v % 2 ^ 32 = (ltb-eq-false_iff _ _).0 high_b in
+      let sign : signed 32 (v % 2 ^ 64) % 2 ^ 64 ≡ v % 2 ^ 32 + (2 ^ 64 - 2 ^ 32) =
+          ap (λ x. x % 2 ^ 64) (signed-high (v % 2 ^ 64) (omega high)) ∙ omega high in
+      cond-split (eqb (v % 2 ^ 32) (2 ^ 32 - 1))
+        (λ all_b. let all : v % 2 ^ 32 ≡ 2 ^ 32 - 1 = (eqb-eq-true_iff _ _).0 all_b in
+          let e1 : eqb (v % 2 ^ 32 + (2 ^ 64 - 2 ^ 32)) (2 ^ 64 - 1) ≡ true = (eqb-eq-true_iff _ _).1 (omega all) in
+          rw (sign, all_b, e1) refl)
+        (λ not_b. let not : v % 2 ^ 32 ≢ 2 ^ 32 - 1 = (eqb-eq-false_iff _ _).0 not_b in
+          let e1 : eqb (v % 2 ^ 32 + (2 ^ 64 - 2 ^ 32)) (2 ^ 64 - 1) ≡ false = (eqb-eq-false_iff _ _).1 (omega (not, high)) in
+          rw (sign, not_b, e1) refl))
+
+-- A `long`'s answer: X0 if it isn't C's -1, and minus `errno` if it is.
+pub long-gives : (x0_a x0_g errno errno_at : ℕ) (bytes : ℕ → ℕ)
+    → (eqb (x0_a % 2 ^ 64) (2 ^ 64 - 1) ≡ false → x0_g ≡ x0_a)
+    → (eqb (x0_a % 2 ^ 64) (2 ^ 64 - 1) ≡ true → x0_g ≡ errno_answer errno_at bytes)
+    → errno_answer errno_at bytes ≡ (2 ^ 64 - signed 32 (errno % 2 ^ 32)) % 2 ^ 64
+    → from_bits i64 (x0_g % 2 ^ 64) ≡ result_of ModelAnswer.long x0_a errno
+long-gives x0_a x0_g errno errno_at bytes plain failed word = cond-split (eqb (x0_a % 2 ^ 64) (2 ^ 64 - 1))
+    (λ all. let g : x0_g % 2 ^ 64 ≡ (2 ^ 64 - signed 32 (errno % 2 ^ 32)) % 2 ^ 64 = ap (λ v. v % 2 ^ 64) (failed all ∙ word) ∙ omega in
+      rw (all, g) (minus-errno (errno % 2 ^ 32) omega))
+    (λ not. rw (not, plain not) refl)
+
+-- An `int`'s: X0 sign-extended, then the same.
+pub int-gives : (x0_a x0_g errno errno_at : ℕ) (bytes : ℕ → ℕ)
     → (eqb (signed 32 (x0_a % 2 ^ 64) % 2 ^ 64) (2 ^ 64 - 1) ≡ false → x0_g ≡ signed 32 (x0_a % 2 ^ 64))
     → (eqb (signed 32 (x0_a % 2 ^ 64) % 2 ^ 64) (2 ^ 64 - 1) ≡ true → x0_g ≡ errno_answer errno_at bytes)
-    → ((e : ℕ) → r ≡ negsuc e → errno_answer errno_at bytes ≡ 2 ^ 64 - suc e)
-    → from_bits i64 (x0_g % 2 ^ 64) ≡ r
-narrow-gives r x0_a x0_g errno_at bytes returns fit plain failed errno =
-    let (wide, wide_fit) = narrow-returns r x0_a returns fit in
-    wide-gives r (signed 32 (x0_a % 2 ^ 64)) x0_g errno_at bytes wide wide_fit plain failed errno
+    → errno_answer errno_at bytes ≡ (2 ^ 64 - signed 32 (errno % 2 ^ 32)) % 2 ^ 64
+    → from_bits i64 (x0_g % 2 ^ 64) ≡ result_of ModelAnswer.int x0_a errno
+int-gives x0_a x0_g errno errno_at bytes plain failed word = cond-split (eqb (x0_a % 2 ^ 32) (2 ^ 32 - 1))
+    (λ all.
+      let g : x0_g % 2 ^ 64 ≡ (2 ^ 64 - signed 32 (errno % 2 ^ 32)) % 2 ^ 64 =
+          ap (λ v. v % 2 ^ 64) (failed (sign-sentinel x0_a ∙ all) ∙ word) ∙ omega in
+      rw (all, g) (minus-errno (errno % 2 ^ 32) omega))
+    (λ not. rw (not, plain (sign-sentinel x0_a ∙ not)) (sign-word x0_a))
 
-pub unsigned-gives : (r : ℤ) (x0_a x0_g : ℕ)
-    → Returns ModelAnswer.unsigned r x0_a → fits_answer ModelAnswer.unsigned r ≡ true
-    → x0_g ≡ x0_a % 2 ^ 32
-    → from_bits i64 (x0_g % 2 ^ 64) ≡ r
-unsigned-gives (pos n) x0_a x0_g low fit is =
-    let small : n < 2 ^ 32 = (ltb-eq-true_iff _ _).0 fit in
-    let g : x0_g % 2 ^ 64 ≡ n = ap (λ v. v % 2 ^ 64) is ∙ omega (low, small) in
-    rw (g, pos-fits n (omega small)) refl
-unsigned-gives (negsuc e) x0_a x0_g never fit is = absurd never
+-- An `unsigned int`'s: X0's low half.
+pub unsigned-gives : (x0_a x0_g errno : ℕ) → x0_g ≡ x0_a % 2 ^ 32
+    → from_bits i64 (x0_g % 2 ^ 64) ≡ result_of ModelAnswer.unsigned x0_a errno
+unsigned-gives x0_a x0_g errno is =
+    let g : x0_g % 2 ^ 64 ≡ x0_a % 2 ^ 32 = ap (λ v. v % 2 ^ 64) is ∙ omega in
+    rw g (i64-pos (x0_a % 2 ^ 32) omega)
+
+-- So what the program reads fits in 64 bits, as threads' `replies` asks.
+pub result-fits : (a : ModelAnswer) (x0 errno : ℕ) → fits i64 (result_of a x0 errno) ≡ true
+result-fits ModelAnswer.long x0 errno = cond-split (eqb (x0 % 2 ^ 64) (2 ^ 64 - 1))
+    (λ all. rw (all, sym (minus-errno (errno % 2 ^ 32) omega)) (i64-fits ((2 ^ 64 - signed 32 (errno % 2 ^ 32)) % 2 ^ 64) omega))
+    (λ not. rw not (i64-fits (x0 % 2 ^ 64) omega))
+result-fits ModelAnswer.int x0 errno = cond-split (eqb (x0 % 2 ^ 32) (2 ^ 32 - 1))
+    (λ all. rw (all, sym (minus-errno (errno % 2 ^ 32) omega)) (i64-fits ((2 ^ 64 - signed 32 (errno % 2 ^ 32)) % 2 ^ 64) omega))
+    (λ not. rw (not, sym (sign-word x0)) (i64-fits (signed 32 (x0 % 2 ^ 64) % 2 ^ 64) omega))
+result-fits ModelAnswer.unsigned x0 errno = pos-fits (x0 % 2 ^ 32) omega
 
 -- ## Where the piece ends, and what it keeps
 

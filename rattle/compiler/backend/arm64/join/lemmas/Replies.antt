@@ -3,7 +3,7 @@
 
 -- A row's reply in threads' machine: what its `replies` asks, from the model's `replies` step.
 
-from Arm64Process.Calls use Answer, Range as ModelRange, fits_answer, received_fit
+from Arm64Process.Calls use Answer, Range as ModelRange, received_fit
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use fits
@@ -55,11 +55,3 @@ negsuc-fits e small =
     let a : leb (0 + suc e) 9223372036854775808 ≡ true = (leb-eq-true_iff _ _).1 (omega small) in
     let b : leb 0 (9223372036854775807 + suc e) ≡ true = (leb-eq-true_iff _ _).1 omega in
     rw (a, b) refl
-
-pub answer-fits : (a : Answer) (r : ℤ) → fits_answer a r ≡ true → fits i64 r ≡ true
-answer-fits Answer.long (pos n) h = pos-fits n ((ltb-eq-true_iff _ _).0 h)
-answer-fits Answer.int (pos n) h = pos-fits n (omega ((ltb-eq-true_iff _ _).0 h))
-answer-fits Answer.unsigned (pos n) h = pos-fits n (omega ((ltb-eq-true_iff _ _).0 h))
-answer-fits Answer.long (negsuc e) h = negsuc-fits e (omega ((ltb-eq-true_iff _ _).0 h))
-answer-fits Answer.int (negsuc e) h = negsuc-fits e (omega ((ltb-eq-true_iff _ _).0 h))
-answer-fits Answer.unsigned (negsuc e) h = absurd (false≢true h)

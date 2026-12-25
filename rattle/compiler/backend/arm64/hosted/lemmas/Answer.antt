@@ -5,7 +5,7 @@
 -- byte that the thread can't write, outside the call's frame and `errno`, is as it was.
 
 from Arm64.Execute use Bytes, stored, wrap
-from Arm64Process.Calls use Answers, Range, Reading, error_of, filled_in, in_frame, with_error, written
+from Arm64Process.Calls use Answers, Range, Reading, filled_in, in_frame, with_errno, written
 from Arm64Process.Process use Callee, KeepsOf, Own, OwnStep, Process, ReturnsFrom, running
 from Arm64.State use with_pc, with_reg
 from Arm64.Decode use Instr, Sum
@@ -90,11 +90,10 @@ filled-outside {pages} (range ∷ ranges) (got ∷ more) bytes filled a is (AllW
         ∙ written-outside got range.start bytes a small (λ j short hits.
             false≢true (sym fixed ∙ ap (can_write pages) (sym hits) ∙ room j (omega ((ltb-eq-false_iff _ _).0 fits, short)))))
 
--- `errno`'s four bytes, on a failure, and no others.
-pub with-error-outside : (errno_at : ℕ) (error : Option ℕ) (bytes : Bytes) (a : ℕ)
-    → (a < errno_at) ⊎ (errno_at + 4 ≤ a) → with_error errno_at error bytes a ≡ bytes a
-with-error-outside errno_at (some e) bytes a apart = stored-outside 4 errno_at e bytes a apart
-with-error-outside errno_at none bytes a _ = refl
+-- `errno`'s four bytes, and no others.
+pub with-errno-outside : (errno_at errno : ℕ) (bytes : Bytes) (a : ℕ)
+    → (a < errno_at) ⊎ (errno_at + 4 ≤ a) → with_errno errno_at errno bytes a ≡ bytes a
+with-errno-outside errno_at errno bytes a apart = stored-outside 4 errno_at errno bytes a apart
 
 -- An image byte isn't in a function's frame, whose pages the thread may write.
 pub image-outside-frame : {image : Image} {rights : Rights} {p : Process} (a x : ℕ)
@@ -133,7 +132,7 @@ answered-agrees {image} {rights} {p} r it reply registers bytes agrees room fill
       let (unwritable, small, apart, _) = agrees.fixed a x holds in
       let sp = p.registers.sp % 2 ^ 64 in
       let outside : in_frame sp p.frame_room a ≡ false → bytes a ≡ p.bytes a = λ out.
-          answers.memory a out ∙ with-error-outside p.errno_at (error_of reply.result) answers.filled a apart
+          answers.memory a out ∙ with-errno-outside p.errno_at answers.errno answers.filled a apart
           ∙ filled-outside it.fills reply.received p.bytes answers.filled a answers.fills fills unwritable small in
       let inside : ltb a sp ≡ true → ltb a (sp - p.frame_room) ≡ false → ⊥ = λ below above.
           let at : a ≡ wrap (sp - p.frame_room + (a - (sp - p.frame_room))) =
