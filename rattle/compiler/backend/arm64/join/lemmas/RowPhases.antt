@@ -14,7 +14,7 @@ from Rattle.arm64_join.specs.Lemmas.Resume use row-keeps
 from Rattle.arm64_join.specs.Lemmas.RowReply use answer-memory, filled_with-outside
 from Rattle.arm64_join.specs.Kernel use Piece, Resumes, piece_length
 from Rattle.arm64_hosted.specs.Lemmas.Routine use ServedDone
-from Rattle.arm64_hosted.specs.Lemmas.Host use RowDid
+from Rattle.arm64_hosted.specs.Lemmas.Host use Returns, RowDid
 from Rattle.runtime.types use macos-Answer as RuntimeAnswer
 from RattleFunction.Processor use Image
 from Rattle.assembler.specs.Machine use Core
@@ -287,3 +287,24 @@ row-done {abi} {host} {image} {readable} {writable} {core} A C p q0 t symbol fix
       (trace ∙ sym (ap (λ x. x.trace) kin_f ∙ ap (λ x. x.trace) kin_b ∙ ap (λ x. x.trace) a_t)) in
   ProcRuns.arrives (Label.other_step ∷ [], with_task C 0 (Task.ready f.registers),
     ProcessSteps.then_steps 0 (ended ∙ matches.running.0) step ProcessSteps.stays, inl matched)
+
+-- The answer phase: given the routine from where its function returns (`foreign-*-call-returns`, with `Extra` being
+-- the answered process `t`), and what follows it (`row-done`), every way of the process from `t` ends with threads'
+-- thread resumed and the two matching.
+pub answer-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {image : Image} {readable writable : ℕ → Bool} {core : Core}
+    (C : Middle (processor_of arm64_chip abi)) (p q0 : Process) (r : Row) (it : Reading) (reply : Exchange)
+    (registers : Registers) (bytes : Bytes) (Says : Process → Process → Type 0) (Pre : Type 0) (land len S : ℕ) (K : ℕ → Bool)
+    → (ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host C} {core = core}
+          (λ a. RowDid q0 r it a × (a ≡ answered q0 r it reply registers bytes)) Says Pre land len p
+        → (a : Process) → Returns image readable writable (land + 8) S K q0
+            (λ a. RowDid q0 r it a × (a ≡ answered q0 r it reply registers bytes)) a
+        → ProcRuns (Catches host C) a)
+    → ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host C} {core = core}
+        (λ a. RowDid q0 r it a × (a ≡ answered q0 r it reply registers bytes)) Says Pre land len p
+    → Returns image readable writable (land + 8) S K q0 (RowDid q0 r it) (answered q0 r it reply registers bytes)
+    → ProcRuns (Catches host C) (answered q0 r it reply registers bytes)
+answer-phase {abi} {host} {image} {readable} {writable} {core} C p q0 r it reply registers bytes Says Pre land len S K
+    returned done back =
+    let (agrees_t, pc_t, sp_t, kept_t, same_t, did_t) = back in
+    returned done (answered q0 r it reply registers bytes) (agrees_t, pc_t, sp_t, kept_t, same_t, (did_t, refl))
