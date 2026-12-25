@@ -11,6 +11,7 @@ from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayRep
 from Arm64Process.Process use Own
 from Arm64.State use reg
 from Rattle.arm64_join.specs.Lemmas.Relation use Matches, pieces-apart
+from Rattle.arm64_join.specs.Lemmas.Stage use Done, Stage, phased-from
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
 from Rattle.arm64_join.specs.Lemmas.Resume use long-row-gives, row-keeps
 from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
@@ -438,3 +439,24 @@ report-done {abi} {host} {image} {readable} {writable} A C p q0 t it reply servi
       (ap (λ x. x.errno_at) kin_f ∙ ap (λ x. x.errno_at) kin_b ∙ ap (λ x. x.errno_at) a_t ∙ ap (λ x. x.errno_at) t_is ∙ ap (λ x. x.errno_at) q0_kin) in
   ProcRuns.arrives (Label.other_step ∷ [], with_task C 0 (Task.ready f.registers),
     ProcessSteps.then_steps 0 (ended ∙ matches.running.0) step ProcessSteps.stays, inl matched)
+
+-- ## A row's start, as a piece of three phases
+
+-- The request's leaf is the asked process, which isn't the running one where the row starts.
+pub asked-not-root : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {s : Registers} {r : Row} {it : Reading} {q0 p : Process}
+    → p.activity ≡ Activity.running → RowAsked host A s r it q0 p → ⊥
+asked-not-root {r = r} {it = it} {p = p} running (_, _, is, _) =
+    let calling : p.activity ≡ Activity.calling r it = ap (λ x. x.activity) is in
+    false≢true (ap (λ a. elim a [ Activity.running ↦ true | _ ↦ false ]) (sym calling ∙ running))
+
+-- So a step from a matched process at a row's start, given its later phases from each request's leaf.
+pub row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q q0 : Process} {r : Row} {it : Reading}
+    → Matches host p B
+    → ProcRuns (RowAsked host B p.registers r it q0) p
+    → ((t : Process) → RowAsked host B p.registers r it q0 t → ProcRuns (λ u. ProcRuns (Done host A) u) t)
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+row-from {abi} {host} {A} {B} {p} {q} {q0} {r} {it} matches request later step =
+    phased-from (RowAsked host B p.registers r it q0) request later
+      (asked-not-root {host = host} {A = B} {s = p.registers} {r = r} {it = it} {q0 = q0} matches.running.1) matches.alive step
