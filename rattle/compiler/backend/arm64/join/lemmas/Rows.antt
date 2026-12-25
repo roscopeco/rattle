@@ -328,14 +328,17 @@ row_in-named (first ∷ rest) symbol s b r named picked =
       (λ no. row_in-named rest symbol s b r others (rw no at picked))
 
 -- So the call that the row names, which MIR's table has.
-pub call-of-row : (symbol : String) (s : Registers) (b : Bytes) (r : Row) → row_for symbol s b ≡ some r
-    → (call : SystemCall) × (macos_calls r.name ≡ some call)
-call-of-row symbol s b r picked =
-    let named = row_in-named rows symbol s b r rows-named picked in
+-- A named row's call.
+pub named-call : (r : Row) → is_named r ≡ true → (call : SystemCall) × (macos_calls r.name ≡ some call)
+named-call r named =
     elim (macos_calls r.name) as (λ o. elim o [ some _ ↦ true | none ↦ false ] ≡ true → (call : SystemCall) × (o ≡ some call)) [
       | some call ↦ λ _. (call, refl)
       | none ↦ λ never. absurd (false≢true never)
     ] named
+
+pub call-of-row : (symbol : String) (s : Registers) (b : Bytes) (r : Row) → row_for symbol s b ≡ some r
+    → (call : SystemCall) × (macos_calls r.name ≡ some call)
+call-of-row symbol s b r picked = named-call r (row_in-named rows symbol s b r rows-named picked)
 
 -- ## A row reads of the stack only the words that the routine stores there
 
