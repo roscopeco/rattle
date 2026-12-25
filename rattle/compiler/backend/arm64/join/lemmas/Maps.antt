@@ -1,0 +1,42 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A map in both machines: threads' 4 KiB pages of a region lie within the model's 16 KiB ones, and a refusal counts
+-- alike in both ledgers.
+
+from Arm64Process.Process use AreFree, Pages, count_of, in_pages, page_bytes, pages_for
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from RattleBehavior.Budget use bytes_for
+from RattleLanguage.Bytes use end_of, in_range, range
+from RattleThreads.Kernel use whole_pages
+from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, false≢true
+from std.Bool use and-eq-true_iff
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+-- A refusal appended to the list counts as threads' `refuses_pages` counts it.
+pub count-snoc : (has_size : ℕ → Bool) (sizes : List ℕ) (size : ℕ)
+    → count_of has_size (sizes ++ [ size ])
+      ≡ count_of has_size sizes + cond (ltb 0 (bytes_for size) && has_size (bytes_for size)) 1 0
+unfolding count_of
+count-snoc has_size [] size = omega
+count-snoc has_size (first ∷ rest) size = rw (count-snoc has_size rest size) omega
+
+-- An address in threads' whole pages of a region that the model maps from page `first` is in the model's pages.
+pub in-new-pages : (first size c : ℕ) → in_range (whole_pages (range (first * page_bytes) size)) c ≡ true
+    → in_pages first (pages_for size) (c / page_bytes) ≡ true
+in-new-pages first size c inside =
+    let (low, high) = (and-eq-true_iff _ _).0 inside in
+    let lo : first * page_bytes ≤ c = (leb-eq-true_iff _ _).0 low in
+    let hi : c < first * page_bytes + (size + 4095) / 4096 * 4096 = (ltb-eq-true_iff _ _).0 high in
+    let above : ltb (c / page_bytes) first ≡ false = (ltb-eq-false_iff _ _).1 (omega lo) in
+    let within : ltb (c / page_bytes) (first + pages_for size) ≡ true = (ltb-eq-true_iff _ _).1 (omega (lo, hi)) in
+    rw (above, within) refl
+
+-- So it was free.
+pub new-free : {pages : Pages} {first size c : ℕ} → AreFree pages first (pages_for size)
+    → in_range (whole_pages (range (first * page_bytes) size)) c ≡ true → pages (c / page_bytes) ≡ none
+new-free {pages} {first} {size} {c} free inside = free (c / page_bytes) (in-new-pages first size c inside)
