@@ -1,0 +1,79 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The table's address through a stub, as the linker makes `LoadAddress` where its target is out of reach: a jump
+-- to the stub, which loads the address in four parts and jumps back. Each word runs on the chip with its state
+-- known exactly, so SP and memory are seen to be kept.
+
+from Arm64.Decode use Instr, Sum, decode
+from Arm64.Execute use Access, access_of, execute, load, signed, wrap
+from Arm64.State use Registers, reg
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Calling use left, runs-word, split
+from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Lemmas.Control use may_read_word, reads_word
+from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, word_at
+from Rattle.assembler.specs.Encoding use words_of
+from Rattle.assembler.specs.Follows use Allows, HasImage, ReadsImage, Runs
+from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
+from Rattle.assembler.specs.Loaded use displace, sign_extend
+from RattleFunction.Processor use Cpu, Image, plain
+from RattleLanguage.Bytes use range
+from std.Option use some
+from std.Bool use Bool
+from std.Path use ap, refl, subst⁻¹, ◌∙◌, ◌≡◌
+
+sign-same : (n : ℕ) → signed 32 n ≡ sign_extend 32 n
+unfolding sign_extend
+sign-same n = grind_qf only
+
+-- ## A jump: `adr x16`, `ldrsw x17` of the distance, `add x16, x16, x17`, `br x16`
+
+abbrev pub jumped : Cpu Registers → Cpu Registers
+jumped now = left (Instr.br 16) (left (Instr.sum Sum.add 16 16 17) (left (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now)))
+
+pub jump-exact : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0}
+    (distance pc : ℕ) (now : Cpu Registers)
+    → HasWords image pc (words_of (Instruction.Relative RelativeOp.Jump distance))
+    → ReadsImage image (plain readable writable)
+    → now.registers.pc ≡ pc → pc % 4 ≡ 0 → pc + 20 < 2 ^ 47
+    → Then (jumped now)
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+jump-exact {image} {readable} {writable} {Then} distance pc now words reads at aligned low done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let w2 = split w1.1 in
+    let w3 = split w2.1 in
+    let w4 = split w3.1 in
+    let place : wrap (wrap (now.registers.pc + 4) + signed 21 (4 * 3)) ≡ pc + 16 = grind_qf only (at, low) in
+    let fine : Allows (plain readable writable) (wanted (access_of (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now).registers)) =
+        subst⁻¹ (λ a. Allows (plain readable writable) (some (RattleFunction.Processor.Access.reads (range a 4)))) place
+          (may_read_word readable writable reads (omega low) (word_at (omega (at, low)) w4.0)) in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.adr 16 20) (word_at at w0.0) (omega (at, aligned)) refl refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.adr 16 20) now) (Instr.ldrsw_literal 17 3)
+        (word_at (omega (at, low)) w1.0) (omega (at, aligned, low)) refl refl fine
+        (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now))
+          (Instr.sum Sum.add 16 16 17) (word_at (omega (at, low)) w2.0) (omega (at, aligned, low)) refl refl tt
+          (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then}
+            (left (Instr.sum Sum.add 16 16 17) (left (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now))) (Instr.br 16)
+            (word_at (omega (at, low)) w3.0) (omega (at, aligned, low)) refl refl tt (Runs.arrives done))))
+
+-- It goes where the distance says, and leaves SP, memory and every register but X16 and X17.
+pub jumped-pc : {image : Image} (distance pc : ℕ) (now : Cpu Registers)
+    → HasWords image pc (words_of (Instruction.Relative RelativeOp.Jump distance))
+    → HasImage image now.bytes
+    → now.registers.pc ≡ pc → pc + 20 < 2 ^ 47
+    → (jumped now).registers.pc ≡ displace (pc + 20) distance
+jumped-pc {image} distance pc now words has at low =
+    let w4 = split (split (split (split (split words).1).1).1).1 in
+    let place : wrap (wrap (now.registers.pc + 4) + signed 21 (4 * 3)) ≡ pc + 16 = grind_qf only (at, low) in
+    let word : load 4 (wrap (wrap (now.registers.pc + 4) + signed 21 (4 * 3))) now.bytes ≡ distance =
+        rw place (reads_word now.bytes has (word_at (omega (at, low)) w4.0)) in
+    let base : wrap (now.registers.pc + signed 21 20) % 2 ^ 64 ≡ pc + 20 = grind_qf only (at, low) in
+    rw (base, word, sign-same distance) (omega only)
+
+pub jumped-keeps : (now : Cpu Registers)
+    → ((jumped now).registers.sp ≡ now.registers.sp) × ((jumped now).bytes ≡ now.bytes)
+      × ((jumped now).registers.q ≡ now.registers.q)
+jumped-keeps now = (refl, refl, refl)
