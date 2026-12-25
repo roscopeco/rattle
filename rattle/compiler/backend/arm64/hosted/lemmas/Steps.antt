@@ -23,7 +23,9 @@ from std.Path use subst⁻¹
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use keeps-bytes, access-has_bytes, cond-split, has_bytes, set_bytes-outside
 from std.Option use Option, none, none-ne-some, some, some-injective, some-ne-none
 from Prim.Native.String use String
-from Arm64Process.Process use AllReadable, AllWritable, MayReply, row_for, with_activity
+from Arm64Process.Process use AllReadable, AllWritable, MayReply, report_reading, report_row, row_for, with_activity
+from Arm64.State use reg
+from native.Bool use eqb
 from Arm64Process.Calls use Answers, Reading, reading_of, request_of
 from RattleDenotation.Platform use Event, Exchange
 from RattleMacos.Calls use Row
@@ -540,3 +542,68 @@ system-call {P} {p} symbol r it active bound row reading reads fills room rest p
           (λ t step. answers-cases r it refl rest pipe step) in
     ProcRuns.advances (q, Step.calls symbol r it active bound row reading reads fills)
       (λ t step. asks-cases symbol r it active bound row reading reads fills room waits step)
+
+-- ## A panic's message: `write$NOCANCEL`, which the model has as a report to the standard error
+
+abbrev pub own_index : Own → ℕ
+own_index Own.write = 1
+own_index _ = 0
+
+-- The model describes no step of `write` but the report.
+pub no-write-step : {p a : Process} → OwnStep p Own.write a → ⊥
+no-write-step (OwnStep.waits_on which _ _) =
+    elim which [ inl is ↦ false≢true (sym (ap (λ w. eqb (own_index w) 1) is)) | inr is ↦ false≢true (sym (ap (λ w. eqb (own_index w) 1) is)) ]
+no-write-step (OwnStep.stops_waiting _ _ which _ _) =
+    elim which [ inl is ↦ false≢true (sym (ap (λ w. eqb (own_index w) 1) is)) | inr is ↦ false≢true (sym (ap (λ w. eqb (own_index w) 1) is)) ]
+no-write-step (OwnStep.wakes _ _ which _ _) =
+    elim which [ inl is ↦ false≢true (sym (ap (λ w. eqb (own_index w) 1) is)) | inr is ↦ false≢true (sym (ap (λ w. eqb (own_index w) 1) is)) ]
+
+pub reports-cases : {P : Process → Type 0} {p q : Process} (it : Reading)
+    → p.activity ≡ running → p.bound p.registers.pc ≡ some (Callee.own Own.write)
+    → reg p.registers 0 % 2 ^ 32 ≡ 2 → report_reading p.registers p.bytes ≡ some it
+    → AllReadable p.pages it.reads
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
+    → ProcRuns P (asked p report_row it)
+    → Step p q → ProcRuns P q
+reports-cases {P} {p} it active bound two reading _ _ rest (Step.reports it' _ _ _ reading' _) =
+    let same : it' ≡ it = some-injective _ _ (sym reading' ∙ reading) in
+    subst (λ x. ProcRuns P (asked p report_row x)) (sym same) rest
+reports-cases it _ _ two reading reads _ _ (Step.reports_badly _ _ bad) = absurd (bad it two reading reads)
+reports-cases _ _ bound _ _ _ _ _ (Step.calls_unknown w _ bound' not_write _) =
+    absurd (not_write (some-injective _ _ (ap (λ o. elim o [ some c ↦ own_of c | none ↦ none ]) (sym bound' ∙ bound))))
+reports-cases _ _ bound _ _ _ _ _ (Step.calls_own w after _ bound' step) =
+    let same : w ≡ Own.write = some-injective _ _ (ap (λ o. elim o [ some c ↦ own_of c | none ↦ none ]) (sym bound' ∙ bound)) in
+    absurd (no-write-step (subst (λ x. OwnStep _ x after) same step))
+reports-cases _ _ _ _ _ _ room _ (Step.lacks_room _ _ _ no_room) = absurd (no_room room)
+reports-cases _ _ bound _ _ _ _ _ (Step.calls s _ _ _ bound' _ _ _ _) = absurd (some-ne-none s (ap system_of (sym bound' ∙ bound)))
+reports-cases _ _ bound _ _ _ _ _ (Step.calls_badly s _ _ bound' _ _) = absurd (some-ne-none s (ap system_of (sym bound' ∙ bound)))
+reports-cases _ _ bound _ _ _ _ _ (Step.calls_unlisted s _ bound' _) = absurd (some-ne-none s (ap system_of (sym bound' ∙ bound)))
+reports-cases _ _ bound _ _ _ _ _ (Step.runs _ _ unbound _ _ _ _) = absurd (none-ne-some _ (sym unbound ∙ bound))
+reports-cases _ _ bound _ _ _ _ _ (Step.panics _ unbound _ _) = absurd (none-ne-some _ (sym unbound ∙ bound))
+reports-cases _ _ bound _ _ _ _ _ (Step.overflows _ unbound _ _) = absurd (none-ne-some _ (sym unbound ∙ bound))
+reports-cases _ _ bound _ _ _ _ _ (Step.strays _ unbound _) = absurd (none-ne-some _ (sym unbound ∙ bound))
+reports-cases _ _ bound _ _ _ _ _ (Step.faults _ unbound _ _ _) = absurd (none-ne-some _ (sym unbound ∙ bound))
+reports-cases _ _ bound _ _ _ _ _ (Step.is_unknown _ unbound _ _) = absurd (none-ne-some _ (sym unbound ∙ bound))
+reports-cases _ active _ _ _ _ _ _ (Step.replies _ _ _ _ _ is _ _) = absurd (not-running (sym is ∙ active))
+reports-cases _ active _ _ _ _ _ _ (Step.breaks_pipe _ _ is _) = absurd (not-running (sym is ∙ active))
+reports-cases _ _ _ _ _ _ _ _ (Step.is_killed _) = ProcRuns.killed refl
+
+-- Where PC is `write`, with X0 the standard error, a message it can read and room for its frame, the process asks, and
+-- the world answers as `report_row` may, or the pipe breaks, or it kills the process.
+pub report-call : {P : Process → Type 0} {p : Process} (it : Reading)
+    → p.activity ≡ running → p.bound p.registers.pc ≡ some (Callee.own Own.write)
+    → reg p.registers 0 % 2 ^ 32 ≡ 2 → report_reading p.registers p.bytes ≡ some it
+    → AllReadable p.pages it.reads
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
+    → ((reply : Exchange) (registers : Registers) (bytes : Bytes) → MayReply report_row (asked p report_row it).trace reply
+        → Answers report_row it reply p.errno_at p.frame_room p.registers p.bytes registers bytes
+        → ProcRuns P (answered p report_row it reply registers bytes))
+    → (p.ignores_broken_pipes ≡ false → ProcRuns P (with_activity (asked p report_row it) (Activity.signalled 13)))
+    → ProcRuns P p
+report-call {P} {p} it active bound two reading reads room rest pipe =
+    let q = asked p report_row it in
+    let waits : ProcRuns P q =
+        ProcRuns.advances (record q { activity = Activity.signalled 9; killed = true }, Step.is_killed (inr (inl (report_row, it, refl))))
+          (λ t step. answers-cases report_row it refl rest pipe step) in
+    ProcRuns.advances (q, Step.reports it active bound two reading reads)
+      (λ t step. reports-cases it active bound two reading reads room waits step)

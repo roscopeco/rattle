@@ -33,7 +33,8 @@ from Rattle.arm64_hosted.specs.Lemmas.Bridge use stored-bytes, stored-outside
 from Arm64.Execute use stored, wrap
 from native.Bool use ltb-eq-true_iff
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart, plain-return, returns-agrees, stored-error-outside
-from Rattle.arm64_hosted.specs.Lemmas.Steps use own-call
+from Rattle.arm64_hosted.specs.Lemmas.Steps use own-call, report-call
+from Arm64Process.Process use report_reading, report_row
 from Arm64.Richer use Place, Richer, Transfer
 from native.Bool use eqb
 from std.Bool use false≢true
@@ -705,3 +706,31 @@ map-step q bytes protection flags descriptor offset =
      OwnStep.refuses_map protection flags descriptor offset
        (return-keeps q.registers (2 ^ 64 - 1), omega, λ a _. refl, refl, λ a. stored-bytes 4 q.errno_at 12 q.bytes a bytes)
        refl)
+
+-- ## The callee: `write`, a panic's message, as the model's report
+
+pub write-callee : {image : Image} {readable writable : ℕ → Bool} (it : Reading) (start S : ℕ) (q : Process)
+    → Agrees image (plain readable writable) q
+    → q.bound q.registers.pc ≡ some (Callee.own Own.write)
+    → Arm64.State.reg q.registers 0 % 2 ^ 32 ≡ 2 → report_reading q.registers q.bytes ≡ some it
+    → AllReadable q.pages it.reads → AllWritable q.pages it.fills
+    → Writable q.pages (record { start = q.registers.sp % 2 ^ 64 - q.frame_room; size = q.frame_room })
+    → q.registers.x 30 % 2 ^ 64 ≡ start + 112 → q.registers.sp % 2 ^ 64 ≡ S → S + 128 < 2 ^ 64
+    → ((c : ℕ) → S ≤ c → c < S + 128 → writable c ≡ true)
+    → ((c : ℕ) → S ≤ c → c < S + 128 → Misses c it.fills)
+    → ProcRuns (λ a. Returns image readable writable start S q (RowDid q report_row it) a ⊎ RowEnds q report_row it a) q
+write-callee {image} {readable} {writable} it start S q agrees bound two reading in_reads in_fills frame x30 sp small room
+    misses =
+    report-call it agrees.is_running bound two reading in_reads frame
+      (λ reply registers bytes may answers.
+        let agrees_a = answered-agrees report_row it reply registers bytes agrees frame in_fills answers in
+        let kept : (c : ℕ) → S ≤ c → c < S + 128 → bytes c ≡ q.bytes c = λ c above below.
+            let out : in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false =
+                rw ((ltb-eq-false_iff _ _).1 (omega (sp, above))) refl in
+            answers.memory c out
+            ∙ with-error-outside q.errno_at _ answers.filled c (agrees.errno_apart c (room c above below))
+            ∙ filled-misses it.fills reply.received q.bytes answers.filled c answers.fills (misses c above below)
+                (omega (small, below)) in
+        ProcRuns.arrives (inl (agrees_a, answers.keeps.returns_to ∙ x30, answers.keeps.stack ∙ sp, kept,
+          (refl, refl, refl, refl, refl, λ n _. refl), (reply, registers, bytes, refl, may, answers))))
+      (λ ignores. ProcRuns.arrives (inr (ignores, refl)))
