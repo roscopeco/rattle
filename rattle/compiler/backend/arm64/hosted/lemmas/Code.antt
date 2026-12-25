@@ -45,7 +45,12 @@ from Rattle.arm64_hosted.specs.Lemmas.Answer use Misses
 from std.Option use some
 from Rattle.arm64_hosted.specs.Lemmas.Calling use IsSlotLoad, after_restore, before_slot
 from Rattle.arm64_hosted.specs.Lemmas.Steps use view
-from Rattle.runtime.types use Yield
+from Rattle.runtime.types use Exit, Yield
+from native.Bits use zero-bit_or
+from Arm64Process.Process use with_activity
+from Rattle.assembler.types use Rax
+from Rattle.arm64_hosted.specs.Lemmas.Host use exit-step, exit-steps
+from std.Bool use true≢false
 from Arm64Process.Process use Activity, Callee, Own, OwnStep, running_with
 from native.Bool use eqb
 from Arm64Process.Calls use in_frame
@@ -1077,3 +1082,53 @@ arrival-arguments {image} {rights} {core} {table} {land} fixed slot start midlen
     ap (λ v. v % 2 ^ 64) (slot-call-x slot (loading M) (number r) ((eqb-eq-false_iff _ _).1 (omega ours))
       ((eqb-eq-false_iff _ _).1 (omega ours)))
     ∙ at_L ∙ ap (λ f. f (number r) % 2 ^ 64) midrun.keeps_x ∙ st_c0.register r ((eqb-eq-false_iff _ _).1 (omega ours))
+
+-- ## `Exit`'s block: `_exit(rdi)`, which ends the process
+
+-- The arguments put `rdi` in X0, and nothing before the table changes it.
+pub table-x0 : (now : Cpu Registers) → (before_table now).registers.x 0 % 2 ^ 64 ≡ now.registers.x 7 % 2 ^ 64
+table-x0 now = ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega
+
+pub exit-exits : {q a : Process} → OwnStep q Own.exit a
+    → a ≡ with_activity q (Activity.exited (Arm64.State.reg q.registers 0 % 256))
+exit-exits (OwnStep.exits) = refl
+exit-exits (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+exit-exits (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+abbrev pub is_exited : Activity → Bool
+is_exited (Activity.exited _) = true
+is_exited _ = false
+
+pub exit-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (at : Placement) (start to function : ℕ) (p : Process)
+    → HasCode image at.image → CallsHost Host.Exit at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 176 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 8) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.exit)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 8) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    -- The process exits with `rdi`'s low byte, its trace and the world's kill as they were.
+    → ((a : Process) → a.activity ≡ Activity.exited (p.registers.x 7 % 2 ^ 64 % 256) → a.trace ≡ p.trace
+        → a.killed ≡ p.killed → ProcRuns P a)
+    → ProcRuns P p
+exit-call {image} {readable} {writable} {P} {core} at start to function p code fragment agrees reads stands aligned low
+    deep high room back holds small bound allowed frame exited =
+  let lay = host-layout {host = Exit} code (omega only) fragment in
+  let (loading, loads) = host-table p code lay agrees stands (omega low) deep high room reads in
+  let q0 = arrival loading 8 p in
+  let x0 : Arm64.State.reg q0.registers 0 % 256 ≡ p.registers.x 7 % 2 ^ 64 % 256 =
+      ap (λ v. v % 2 ^ 64 % 256) (slot-call-x 8 (before_slot loading (view p)) 0 refl refl)
+      ∙ ap (λ v. v % 256) (loads.stands.register Rax refl ∙ table-x0 (view p)) in
+  ignored-own-call (λ a. a ≡ with_activity q0 (Activity.exited (Arm64.State.reg q0.registers 0 % 256))) Own.exit Exit
+    loading at start to function p refl (omega only) (λ is. omega (own-apart is)) code fragment agrees reads stands aligned
+    low deep high room back holds small bound allowed frame loads (λ _. exit-step q0) (λ a step. exit-steps step)
+    (λ a is_a. exited a (ap (λ x. x.activity) is_a ∙ ap Activity.exited x0) (ap (λ x. x.trace) is_a)
+      (ap (λ x. x.killed) is_a))
+    (λ a b f step returns _ _ _ _ _ _ _ _ _ _.
+      let ran : a.activity ≡ Activity.running = returns.3.3 in
+      let is_a = exit-exits step in
+      absurd (true≢false (sym (ap (λ x. is_exited x.activity) is_a) ∙ ap is_exited ran)))
