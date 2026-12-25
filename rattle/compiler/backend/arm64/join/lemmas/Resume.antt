@@ -4,12 +4,25 @@
 -- Where a row's service ends: threads' `Resumes` for its piece, from the model's reply and the routine's run.
 
 from Arm64.Execute use stored
+from Arm64.Decode use Instr
+from Arm64.State use Registers
+from RattleFunction.Processor use Cpu
+from Rattle.arm64_hosted.specs.Lemmas.Routine use zero_extend
+from Rattle.arm64_hosted.specs.Lemmas.Calling use left
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.arm64_hosted.specs.Lemmas.Answer use errno_answer
 from Rattle.arm64_hosted.specs.Lemmas.Memory use stored-at
 from std.Path use ap, refl, ◌≡◌, ◌∙◌
-from native.Bool use leb, leb-eq-false_iff
-from std.Bool use false
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Bits use zero-bit_or
+from Arm64.Execute use signed
+from Arm64Process.Calls use Returns, fits_answer
+from Arm64Process.Calls use Answer as ModelAnswer
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Syntax use i64
+from RattleLanguage.Value use fits, from_bits
+from Rattle.arm64_join.specs.Lemmas.Replies use pos-fits, negsuc-fits
+from std.Bool use false, true
 
 -- A failure's answer: minus the `errno` that the world set, a positive `int`.
 pub errno-answer-of : (e v : ℕ) (b : ℕ → ℕ) → e < 2 ^ 64 → 0 < v → v < 2 ^ 31
@@ -27,3 +40,68 @@ errno-answer-of e v b small pos_v low_v =
     let last : (0 + (18446744073709551615 - v % 18446744073709551616) + 1) % 18446744073709551616 ≡ 18446744073709551616 - v =
         omega (pos_v, low_v) in
     rw (at, s0, s1, s2, s3, whole, sign) last
+
+-- ## What a row gives: X0, as MIR reads a 64-bit result, is the world's
+
+pub wide-gives : (r : ℤ) (x0_a x0_g errno_at : ℕ) (bytes : ℕ → ℕ)
+    → Returns ModelAnswer.long r x0_a → fits_answer ModelAnswer.long r ≡ true
+    → (eqb (x0_a % 2 ^ 64) (2 ^ 64 - 1) ≡ false → x0_g ≡ x0_a)
+    → (eqb (x0_a % 2 ^ 64) (2 ^ 64 - 1) ≡ true → x0_g ≡ errno_answer errno_at bytes)
+    → ((e : ℕ) → r ≡ negsuc e → errno_answer errno_at bytes ≡ 2 ^ 64 - suc e)
+    → from_bits i64 (x0_g % 2 ^ 64) ≡ r
+wide-gives (pos n) x0_a x0_g errno_at bytes returns fit plain failed errno =
+    let small : n < 2 ^ 63 = (ltb-eq-true_iff _ _).0 fit in
+    let is : x0_a ≡ n = returns ∙ omega small in
+    let not_all : eqb (x0_a % 2 ^ 64) (2 ^ 64 - 1) ≡ false = (eqb-eq-false_iff _ _).1 (omega (is, small)) in
+    let g : x0_g % 2 ^ 64 ≡ n = ap (λ v. v % 2 ^ 64) (plain not_all ∙ is) ∙ omega small in
+    rw (g, pos-fits n small) refl
+wide-gives (negsuc e) x0_a x0_g errno_at bytes returns fit plain failed errno =
+    let small : suc e < 2 ^ 31 = (ltb-eq-true_iff _ _).0 fit in
+    let all_ones : eqb (x0_a % 2 ^ 64) (2 ^ 64 - 1) ≡ true = (eqb-eq-true_iff _ _).1 (omega returns) in
+    let g : x0_g % 2 ^ 64 ≡ 2 ^ 64 - suc e = ap (λ v. v % 2 ^ 64) (failed all_ones ∙ errno e refl) ∙ omega small in
+    let low : leb 0 (2 ^ 64 - suc e + 9223372036854775808) ≡ true = (leb-eq-true_iff _ _).1 omega in
+    let big : leb (2 ^ 64 - suc e + 0) 9223372036854775807 ≡ false = (leb-eq-false_iff _ _).1 (omega small) in
+    let neg : leb (2 ^ 64) (2 ^ 64 - suc e) ≡ false = (leb-eq-false_iff _ _).1 omega in
+    let back : 2 ^ 64 - suc (2 ^ 64 - suc e) ≡ e = omega small in
+    rw (g, low, big, neg, back) refl
+
+-- ## The extensions in `int`'s and `unsigned int`'s answers
+
+pub zero-x0 : (c : Cpu Registers) → (left zero_extend c).registers.x 0 ≡ c.registers.x 0 % 2 ^ 32
+zero-x0 c = zero-bit_or _ ∙ omega
+
+pub sign-x0 : (c : Cpu Registers) → (left (Instr.sbfm 0 0 31) c).registers.x 0 ≡ signed 32 (c.registers.x 0 % 2 ^ 64)
+sign-x0 c = refl
+
+-- An `int`'s result, sign-extended, is a `long`'s.
+pub narrow-returns : (r : ℤ) (x0 : ℕ) → Returns ModelAnswer.int r x0 → fits_answer ModelAnswer.int r ≡ true
+    → Returns ModelAnswer.long r (signed 32 (x0 % 2 ^ 64)) × (fits_answer ModelAnswer.long r ≡ true)
+narrow-returns (pos n) x0 low fit =
+    let small : n < 2 ^ 31 = (ltb-eq-true_iff _ _).0 fit in
+    let cut : x0 % 2 ^ 64 % 2 ^ 32 ≡ n = omega (low, small) in
+    let below : ltb (x0 % 2 ^ 64 % 2 ^ 32) (2 ^ 31) ≡ true = (ltb-eq-true_iff _ _).1 (omega (cut, small)) in
+    (rw below (cut ∙ omega small), (ltb-eq-true_iff _ _).1 (omega small))
+narrow-returns (negsuc e) x0 low fit =
+    let cut : x0 % 2 ^ 64 % 2 ^ 32 ≡ 2 ^ 32 - 1 = omega low in
+    let above : ltb (x0 % 2 ^ 64 % 2 ^ 32) (2 ^ 31) ≡ false = (ltb-eq-false_iff _ _).1 (omega cut) in
+    (rw above (omega cut), fit)
+
+pub narrow-gives : (r : ℤ) (x0_a x0_g errno_at : ℕ) (bytes : ℕ → ℕ)
+    → Returns ModelAnswer.int r x0_a → fits_answer ModelAnswer.int r ≡ true
+    → (eqb (signed 32 (x0_a % 2 ^ 64) % 2 ^ 64) (2 ^ 64 - 1) ≡ false → x0_g ≡ signed 32 (x0_a % 2 ^ 64))
+    → (eqb (signed 32 (x0_a % 2 ^ 64) % 2 ^ 64) (2 ^ 64 - 1) ≡ true → x0_g ≡ errno_answer errno_at bytes)
+    → ((e : ℕ) → r ≡ negsuc e → errno_answer errno_at bytes ≡ 2 ^ 64 - suc e)
+    → from_bits i64 (x0_g % 2 ^ 64) ≡ r
+narrow-gives r x0_a x0_g errno_at bytes returns fit plain failed errno =
+    let (wide, wide_fit) = narrow-returns r x0_a returns fit in
+    wide-gives r (signed 32 (x0_a % 2 ^ 64)) x0_g errno_at bytes wide wide_fit plain failed errno
+
+pub unsigned-gives : (r : ℤ) (x0_a x0_g : ℕ)
+    → Returns ModelAnswer.unsigned r x0_a → fits_answer ModelAnswer.unsigned r ≡ true
+    → x0_g ≡ x0_a % 2 ^ 32
+    → from_bits i64 (x0_g % 2 ^ 64) ≡ r
+unsigned-gives (pos n) x0_a x0_g low fit is =
+    let small : n < 2 ^ 32 = (ltb-eq-true_iff _ _).0 fit in
+    let g : x0_g % 2 ^ 64 ≡ n = ap (λ v. v % 2 ^ 64) is ∙ omega (low, small) in
+    rw (g, pos-fits n (omega small)) refl
+unsigned-gives (negsuc e) x0_a x0_g never fit is = absurd never
