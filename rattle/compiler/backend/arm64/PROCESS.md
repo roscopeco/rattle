@@ -294,27 +294,41 @@ the abstract image, and `Stubs.do_routines` that each of the runtime's routines 
 returns as MIR's call does (`threads/src/Stubs.antt`). `../refinement/linux` then shows that a Linux process follows
 that machine (`Follows/`), and `IsLinkedAt` is what is left for the linker.
 
-On macOS, each routine is one service, from its entry to its return, as Linux's `overflow` and `panic` entries are
-(`do_overflow`, `do_panic`), and as its vDSO clock is foreign code run over many steps (`linux/specs/Lemmas/Clock.antt`,
-`linux/lemmas/Follows/Vdso`).
+On macOS, a service is each piece of the runtime that runs on dyld's stack: a `macos::call` block (`CallsHost`: the
+save, the arguments, the slot's call, the restore), and a routine for a row (`ForeignCode`: from ENTER to LEAVE's
+`ret`), which is a whole routine. Linux's `syscall` instruction and its vDSO clock are its counterparts: the vDSO is
+foreign code run over many steps (`linux/specs/Lemmas/Clock.antt`, `linux/lemmas/Follows/Vdso`).
 
-This is sound because of where a routine runs. `claim_stack` maps a new region for the program's stack (`rsp`, X4,
-`over/compiler/backend/runtime/src/launch.rt`), and SP stays on the stack that dyld gave. Every routine's room,
-`macos::call`'s saves, and libSystem's frames are on dyld's stack, and the program never addresses it. So the abstract
-machine's memory is the program's: its image and what it maps. dyld's stack, `errno` and libSystem's pages are outside
-it. A routine then writes nothing of the program's but a row's filled buffers (`kernel_fills`). Only `transfers` may
-lend stack in threads' machine (`Transfer.lent`), and here none needs to.
+This is sound because of where these pieces run. `claim_stack` maps a new region for the program's stack (`rsp`, X4,
+`over/compiler/backend/runtime/src/launch.rt`), and SP stays on the stack that dyld gave. Every room, save and libSystem
+frame is on dyld's stack, and nothing else of the program or the runtime addresses it (the `macos::raw` words in
+`thread.rt` use X0 to X13 only). So the abstract machine's memory is the program's: its image and what it maps. dyld's
+stack, `errno` and libSystem's pages are outside it. A service then writes nothing of the program's but a row's filled
+buffers (`kernel_fills`), and none needs to lend stack, which only `transfers` may (`Transfer.lent`).
+
+Why not a larger or smaller piece:
+
+- A whole routine of the runtime's own, such as `map_pages`, can't be one service. `Stubs.DoesMap` asks it to
+  release cached regions after a refusal, by atomic instructions that the abstract machine runs after the service
+  (`MakesRoom`, `Takes`). The words around a block are ordinary code, and may write only the routine's scratch, the
+  program's stack below its frame (`Stubs.RunsWithin`, `scratch_of`). They don't touch dyld's stack.
+- The libSystem function alone can't be one either: the save and ENTER write dyld's stack, which the abstract machine
+  doesn't have, and the answer, with `errno`, is known only after `__error`.
 
 The pieces:
 
-- **The abstract image** holds the program's code and none of the routines', so `are_not_run` holds at their entries.
-- **`service_at`**: at a routine's entry, the service that its row or own function names, from C's arguments in the
-  registers that the chip keeps for x86's (`rdi` in X7, and so on; `arrival-arguments` has them in X0 to X5 where the
-  request arrives). A row is `finds_transfer` (`DoesTransfer`, no lent stack), `exit` is `ends_process`, `yield`
-  `yields`, the futex pair `waits` and `wakes`, `map` `maps`, and so on.
-- **`Resumes`**: what `routine-runs` gives at the end: PC the return address, `rsp` 8 higher, rbx, rbp and r12 to r15
-  kept, SP as it was, X0 the answer by its kind (`foreign-unsigned-call`, `foreign-long-call`, `foreign-int-call` and
-  the own calls). So `do_routines` is `Requests` with no step before the service, and `ReturnsValue` from `Resumes`.
+- **The abstract image** holds the program's code and the runtime's, without the services' words, so `are_not_run`
+  holds at each service's start.
+- **`service_at`**: at a block's or a row's routine's start, the service that its host or row names, from the
+  registers that the chip keeps for x86's (`rdi` in X7, and so on; `arrival-arguments` has C's in X0 to X5 where the
+  request arrives). A row is `finds_transfer` (`DoesTransfer`, no lent stack), `Exit` is `ends_process`, `Yield`
+  `yields`, the futex hosts `waits` and `wakes`, `Map` `maps`, `Unmap` `unmaps`, `Limit` `reads_size`, and so on.
+- **`Resumes`**: what the piece leaves. For a block, `call-runs`' end: PC after the block, the program's registers as
+  `returned` says, X0 the answer by the host's kind (`narrow-own-call` and its kin). For a row's routine,
+  `routine-runs`' end: PC the return address, `rsp` 8 higher, rbx, rbp and r12 to r15 kept, X0 the answer by its kind
+  (`foreign-unsigned-call`, `foreign-long-call`, `foreign-int-call`). Both keep SP. So `do_routines` for a row is
+  `Requests` with no step before the service, and `ReturnsValue` from `Resumes`; for the runtime's own routines it is
+  their words around the blocks, on the abstract machine, as upstream's are around `syscall`.
 - **The simulation**, a counterpart of `linux/lemmas/Follows` for one thread and no store buffers: an ordinary step is
   the chip's step (the bridge, `lemmas/Steps.antt`); while a routine runs, the abstract thread is `in_kernel`, and the
   relation carries the rest of the routine's `ProcRuns`, so each step of the process consumes one `advances`; the
