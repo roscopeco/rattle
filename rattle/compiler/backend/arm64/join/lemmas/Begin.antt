@@ -1,0 +1,107 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The two machines match at the start: the model's process as dyld leaves it (`Starts`), and threads' first process.
+
+from Arm64Process.Loading use Starts
+from Arm64Process.Process use Activity, Process, can_execute, can_read, can_write, ledger_of, page_bytes
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.arm64_join.specs.Lemmas.Relation use LedgerWithin, Matches
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleBehavior.Budget use Resource
+from RattleLanguage.Options use is_some
+from RattleThreads.Machine use Host as Executable, Process as Middle, Task, code_bytes
+from std.Bool use Bool, false, false≢true, true, ◌||◌
+from std.List use []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
+
+-- What the loader gives of threads' host against the model's process: the loaded memory is the process's to read,
+-- write where loaded writable, and run where code, off the system's pages, with the image's bytes.
+pub record LoaderAgrees {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (p : Process) : Type 0 where
+  pub readable : (a : ℕ) → host.is_loaded a ≡ true → can_read p.pages a ≡ true
+  pub writable : (a : ℕ) → host.is_loaded_writable a ≡ true → can_write p.pages a ≡ true
+  pub apart : (a : ℕ) → host.is_loaded a ≡ true → p.system (a / page_bytes) ≡ false
+  pub code : (a : ℕ) (n : ℕ) → code_bytes host.image a ≡ some n
+      → (can_execute p.pages a ≡ true) × (p.bytes a ≡ n) × (p.system (a / page_bytes) ≡ false)
+  pub unbound : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → p.bound a ≡ none
+  pub code_low : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → a < 2 ^ 47
+  pub writable_loaded : (a : ℕ) → host.is_loaded_writable a ≡ true → host.is_loaded a ≡ true
+  pub code_fixed : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded_writable a ≡ false
+  pub code_loaded : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true
+  -- The loaded memory is apart from dyld's stack below SP, where the pieces work.
+  pub stack : (a : ℕ) → host.is_loaded a ≡ true
+      → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
+
+pub or-false-true : (b : Bool) → (b || false) ≡ true → b ≡ true
+or-false-true true _ = refl
+or-false-true false never = never
+
+-- `errno`'s four bytes are on one page, a system one, which no loaded byte is on.
+pub errno-apart : (p : Process) (a : ℕ) → p.errno_at % 4 ≡ 0 → p.system (p.errno_at / page_bytes) ≡ true
+    → p.system (a / page_bytes) ≡ false → (a < p.errno_at) ⊎ (p.errno_at + 4 ≤ a)
+errno-apart p a aligned errno_system off = cond-split (ltb a p.errno_at)
+    (λ below. inl ((ltb-eq-true_iff _ _).0 below))
+    (λ not_below. cond-split (ltb a (p.errno_at + 4))
+      (λ inside.
+        let lo : p.errno_at ≤ a = (ltb-eq-false_iff _ _).0 not_below in
+        let hi : a < p.errno_at + 4 = (ltb-eq-true_iff _ _).0 inside in
+        let same : a / page_bytes ≡ p.errno_at / page_bytes = omega (lo, hi, aligned) in
+        absurd (false≢true (sym off ∙ ap p.system same ∙ errno_system)))
+      (λ above. inr ((ltb-eq-false_iff _ _).0 above)))
+
+-- At the start, where threads' first process is new, ready at the process's registers, with nothing mapped, the same
+-- memory where loaded, and not yet set up.
+pub start-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ}
+    (p : Process) (A : Middle (processor_of arm64_chip abi))
+    → Starts file launch room p
+    → LoaderAgrees host p
+    → A.tasks 0 ≡ Task.ready p.registers → ((n : ℕ) → A.tasks (suc n) ≡ Task.absent) → A.memory.buffers 0 ≡ []
+    → ((a : ℕ) → A.mapped a ≡ false)
+    → ((a : ℕ) → host.is_loaded a ≡ true → A.memory.ram a ≡ p.bytes a)
+    → A.trace ≡ [] → A.ended ≡ none → ((r : Resource) → A.ledger.asked r ≡ 0)
+    → ((h : ℕ → Bool) → A.ledger.refused_maps h ≡ 0) → A.ledger.refused_threads ≡ 0
+    → ((a : ℕ) → A.leaving a ≡ false) → A.is_set_up ≡ false
+    → Matches host p A
+start-matches {abi} {host} p A starts loader ready others drained unmapped memory trace ended asked refused_maps
+    refused_threads leaving set_up =
+  let (running, killed, trace_p, ignores, mapped_p, unmappings_p, refused_p) = starts.is_new in
+  let loaded = λ (a : ℕ) (mem : (host.is_loaded a || A.mapped a) ≡ true). or-false-true _ (rw (unmapped a) at mem) in
+  let loaded_w = λ (a : ℕ) (mem : (host.is_loaded_writable a || A.mapped a) ≡ true). or-false-true _ (rw (unmapped a) at mem) in
+  record {
+    alone = others;
+    ready = ready;
+    drained = drained;
+    bytes = λ a mem. memory a (loaded a mem);
+    readable = λ a mem. loader.readable a (loaded a mem);
+    writable = λ a mem. loader.writable a (loaded_w a mem);
+    apart = λ a mem. loader.apart a (loaded a mem);
+    code = loader.code;
+    unbound = loader.unbound;
+    code_low = loader.code_low;
+    writable_loaded = loader.writable_loaded;
+    code_fixed = λ a is_code. rw (loader.code_fixed a is_code, unmapped a) refl;
+    holds_bytes = starts.holds_bytes;
+    code_loaded = loader.code_loaded;
+    trace = trace ∙ sym trace_p;
+    running = (ended, running);
+    ledger = record {
+      asked = λ r. rw (asked r) (elim r as (λ r. (ledger_of p).asked r ≤ 0) [
+        | Resource.mapped_bytes ↦ rw mapped_p (omega)
+        | Resource.unmappings ↦ rw unmappings_p (omega)
+        | Resource.new_threads ↦ omega
+      ]);
+      refused_maps = λ h. rw (refused_maps h) omega;
+      refused_threads = rw refused_threads omega;
+    };
+    quiet = leaving;
+    alive = killed;
+    pipes = λ set. absurd (false≢true (sym set_up ∙ set));
+    stack = λ a mem. loader.stack a (loaded a mem);
+    errno = λ a mem. errno-apart p a starts.errno_word.0 starts.errno_apart (loader.apart a (loaded a mem));
+  }
