@@ -20,7 +20,7 @@ from Rattle.arm64_join.specs.Kernel use Piece, Resumes
 from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
 from Rattle.arm64_join.specs.Lemmas.Maps use
     count-snoc, in-new-pages, map-read, map-write, map-execute, new-free, not-free, off-pages, zeroed-inside, zeroed-outside
-from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
+from Rattle.arm64_join.specs.Lemmas.Pieces use CatchesFrom, Catches
 from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, LedgerWithin, Matches
 from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
 from Rattle.assembler.specs.Assembler use Placement
@@ -87,13 +87,13 @@ pub map-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     -- PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, no file and no offset, as the runtime passes them.
     → p.registers.x 2 % 2 ^ 64 ≡ 3 → p.registers.x 10 % 2 ^ 64 ≡ 0x1002 → p.registers.x 8 % 2 ^ 64 % 2 ^ 32 ≡ 2 ^ 32 - 1
     → p.registers.x 9 % 2 ^ 64 ≡ 0
-    → ProcRuns (Catches host (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered))) p
+    → ProcRuns (CatchesFrom host (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered)) p) p
 map-follows {abi} {host} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here 
  free_apart code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
  allowed0 frame errno_small errno_out prot flags descriptor offset =
     let apart = pieces-apart 128 omega matches in
     let A1 = (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered)) in
-    map-call {P = Catches host A1} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
+    map-call {P = CatchesFrom host A1 p} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
       allowed0 frame errno_small errno_out prot flags descriptor offset
       (λ f first agrees_f st_f sp_f not_zero free fresh fits_hi x0_f kin_f mem_f.
@@ -205,7 +205,7 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
             (λ inside. let (_, _, fa2) = free_apart c (new-free free inside) in fa2)
             (λ outside. matches.errno c (old c outside mem)));
         } in
-        ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
+        ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
       (λ f agrees_f st_f sp_f x0_f kin_f mem_f.
         let pages : f.pages ≡ p.pages = ap (λ x. x.pages) kin_f in
         let system : f.system ≡ p.system = ap (λ x. x.system) kin_f in
@@ -273,4 +273,4 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
-        ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
+        ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
