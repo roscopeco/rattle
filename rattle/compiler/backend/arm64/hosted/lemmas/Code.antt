@@ -14,12 +14,19 @@ from Rattle.arm64_hosted.specs.Lemmas.Host use
     KeepsPages, NarrowSays, Never, RowDid, RowEnds, WideSays, no-answer, wide-answer, write-callee, OwnReturns, Same, above-frame, arrival, call-runs, of-window, window, kept-write, mapped-write, narrow-answer, own-callee,
     sign_extended, yield-keeps, yield-step, yield-steps
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
-from Rattle.arm64_hosted.specs.Lemmas.Fragments use are-words, host-layout, reads-error-layout, words-words
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use AfterWords, are-words, host-layout, reads-error-layout, words-words
+from Rattle.arm64_hosted.specs.Lemmas.Routine use after_three, after_three_words, after_two, after_two_words, after-three-runs, after-two-runs
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use richer-stored-outside
+from Rattle.arm64_hosted.specs.Lemmas.Calling use left
+from Arm64.Richer use Place, Richer, Transfer
+from Arm64.State use base
+from Arm64.Decode use Instr
+from std.Bool use cond
 from Rattle.arm64_hosted.specs.Lemmas.Calling use after_slot_call, restored-other, request-sp, request-x30, restore_words, returned, save-sp
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
 from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords
 from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
-from Rattle.assembler.specs.Follows use Allows, core_of
+from Rattle.assembler.specs.Follows use Allows, Runs, core_of
 from Rattle.runtime.specs.Macos use Answers, CallsHost, ReadsErrorIfFailed, host_kind, host_slot
 from Rattle.runtime.types use Ignored, Narrow, Wide, Write
 from Arm64Process.Process use AllReadable, AllWritable, report_reading, report_row
@@ -573,3 +580,68 @@ yield-call {image} {readable} {writable} {P} {core} at start to function efun p 
           kept_f ∙ ap (λ x. running_with x f.registers f.bytes)
             (kin ∙ ap (λ x. running_with x b.registers b.bytes) same_a) in
       done f agrees_f st_f sp_f x0_f kin_f)
+
+-- ## A routine's words between ENTER and the call: the variadic stores, or none
+
+pub record MidRun (image : Image) (rights : RattleFunction.Processor.Rights) (c0 : Cpu Registers) (pos midlen : ℕ)
+    (mid : Cpu Registers → Cpu Registers) : Type 0 where
+  pub runs : Runs arm64_chip image rights (λ d. d ≡ mid c0) c0
+  pub pc : (mid c0).registers.pc ≡ pos + midlen
+  pub sp : (mid c0).registers.sp ≡ c0.registers.sp
+  pub bytes : (c : ℕ) → (c < c0.registers.sp % 2 ^ 64) ⊎ (c0.registers.sp % 2 ^ 64 + 16 ≤ c) → (mid c0).bytes c ≡ c0.bytes c
+
+abbrev pub mid_of : ℕ → Cpu Registers → Cpu Registers
+mid_of fixed c = cond (eqb fixed 2) (after_two c) (cond (eqb fixed 3) (after_three c) c)
+
+pub two-bytes : (c : Cpu Registers) (a : ℕ) → c.registers.sp % 2 ^ 64 + 16 < 2 ^ 64
+    → (a < c.registers.sp % 2 ^ 64) ⊎ (c.registers.sp % 2 ^ 64 + 16 ≤ a)
+    → (after_two c).bytes a ≡ c.bytes a
+two-bytes c a small apart =
+    let same : (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 2)) c).registers.sp ≡ c.registers.sp = refl in
+    richer-stored-outside 8 ((base (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 2)) c).registers 31 + 8) % 2 ^ 64) _ _ a (omega (apart, same, small))
+    ∙ richer-stored-outside 8 ((base c.registers 31 + 0) % 2 ^ 64) _ _ a (omega (apart, small))
+
+pub three-bytes : (c : Cpu Registers) (a : ℕ) → c.registers.sp % 2 ^ 64 + 16 < 2 ^ 64
+    → (a < c.registers.sp % 2 ^ 64) ⊎ (c.registers.sp % 2 ^ 64 + 16 ≤ a)
+    → (after_three c).bytes a ≡ c.bytes a
+three-bytes c a small apart =
+    let same : (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 3)) c).registers.sp ≡ c.registers.sp = refl in
+    richer-stored-outside 8 ((base (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 3)) c).registers 31 + 8) % 2 ^ 64) _ _ a (omega (apart, same, small))
+    ∙ richer-stored-outside 8 ((base c.registers 31 + 0) % 2 ^ 64) _ _ a (omega (apart, small))
+
+pub after-fixed : {image : Image} {readable writable : ℕ → Bool} (fixed pos midlen : ℕ) (c0 : Cpu Registers)
+    → AfterWords image fixed pos midlen → c0.registers.pc ≡ pos → pos % 4 ≡ 0 → pos + 8 < 2 ^ 47
+    → c0.registers.sp % 2 ^ 64 + 16 < 2 ^ 47
+    → ((a : ℕ) → c0.registers.sp % 2 ^ 64 ≤ a → a < c0.registers.sp % 2 ^ 64 + 16 → writable a ≡ true)
+    → MidRun image (plain readable writable) c0 pos midlen (mid_of fixed)
+after-fixed {image} {readable} {writable} fixed pos midlen c0 words at aligned low high room = cond-split (eqb fixed 2)
+    (λ two.
+      let (w, eight) = subst (λ b. cond b (HasWords image pos after_two_words × (midlen ≡ 8))
+          (cond (eqb fixed 3) (HasWords image pos after_three_words × (midlen ≡ 8)) (midlen ≡ 0))) two words in
+      record {
+        runs = rw two (after-two-runs {Then = λ d. d ≡ after_two c0} pos c0 w at aligned low high room refl);
+        pc = rw two (omega (at, low, eight));
+        sp = rw two refl;
+        bytes = λ c apart. rw two (two-bytes c0 c (omega high) apart);
+      })
+    (λ other. cond-split (eqb fixed 3)
+      (λ three.
+        let (w, eight) = subst (λ b. cond b (HasWords image pos after_three_words × (midlen ≡ 8)) (midlen ≡ 0)) three
+            (subst (λ b. cond b (HasWords image pos after_two_words × (midlen ≡ 8))
+              (cond (eqb fixed 3) (HasWords image pos after_three_words × (midlen ≡ 8)) (midlen ≡ 0))) other words) in
+        record {
+          runs = rw (other, three) (after-three-runs {Then = λ d. d ≡ after_three c0} pos c0 w at aligned low high room refl);
+          pc = rw (other, three) (omega (at, low, eight));
+          sp = rw (other, three) refl;
+          bytes = λ c apart. rw (other, three) (three-bytes c0 c (omega high) apart);
+        })
+      (λ neither.
+        let zero = subst (λ b. cond b (HasWords image pos after_three_words × (midlen ≡ 8)) (midlen ≡ 0)) neither
+            (subst (λ b. cond b (HasWords image pos after_two_words × (midlen ≡ 8))
+              (cond (eqb fixed 3) (HasWords image pos after_three_words × (midlen ≡ 8)) (midlen ≡ 0))) other words) in
+        record {
+          runs = rw (other, neither) (Runs.arrives refl);
+          pc = rw (other, neither) (omega (at, zero));
+          sp = rw (other, neither) refl;
+          bytes = λ c apart. rw (other, neither) refl;
+        }))
