@@ -900,7 +900,7 @@ UnsignedSays a b = b.registers.x 0 ≡ (left zero_extend (view a)).registers.x 0
 -- From where the function returns, as `foreign-unsigned-call-serves` runs it.
 pub foreign-unsigned-call-returns : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
-    (slot fixed start to function : ℕ) (p : Process)
+    (slot fixed start to function : ℕ) (p : Process) (Extra : Process → Type 0)
     → HasCode image at.image → (lay : ForeignLayout image at slot fixed Answer.Unsigned start to) → IsSlotLoad slot
     → Agrees image (plain readable writable) p
     → Stands no_hole core start (view p) → start % 4 ≡ 0 → lay.answer_end + 40 < 2 ^ 47
@@ -923,13 +923,13 @@ pub foreign-unsigned-call-returns : {image : Image} {readable writable : ℕ →
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
     → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
         × Misses c it.fills × (c < 2 ^ 64))
-    → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) UnsignedSays
+    → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) UnsignedSays
         ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
             → (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
         lay.land 4 p
-    → (a : Process) → Returns image readable writable (lay.land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) a
+    → (a : Process) → Returns image readable writable (lay.land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) a
     → ProcRuns P a
-foreign-unsigned-call-returns {image} {readable} {writable} {P} {core} symbol r it loading K at slot fixed start to function p code lay
+foreign-unsigned-call-returns {image} {readable} {writable} {P} {core} symbol r it loading K at slot fixed start to function p Extra code lay
     decodes agrees stands aligned low deep high room back loads allowed holds small bound in_K stack_top stack ret_apart ret_K
     ret_frame row reading in_reads in_fills frame keeps done =
   let R = plain readable writable in
@@ -945,12 +945,13 @@ foreign-unsigned-call-returns {image} {readable} {writable} {P} {core} symbol r 
   let x30 : (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers.x 30 % 2 ^ 64 ≡ land + 8 = omega (pc_L, lay.lands, e_ans, low) in
   let sp_A : (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers.sp % 2 ^ 64 ≡ S = ap (λ v. v % 2 ^ 64) (loads.sp ∙ midrun.sp) ∙ c0_sp in
   let answering = λ (a : Process) (agrees_a : Agrees image R a) (pc_a : a.registers.pc ≡ land + 8)
-      (sp_a : a.registers.sp % 2 ^ 64 ≡ S) (same_a : Same (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) a) (did : RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a).
+      (sp_a : a.registers.sp % 2 ^ 64 ≡ S) (same_a : Same (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) a) (did_x : RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a).
+    let did = did_x.0 in
     weaken-runs (λ b finished. let (agrees_b, pc_b, sp_b, bytes_b, kin_b, says) = finished in
         (agrees_b, pc_b, sp_b, (λ c _. bytes_b c), kin_b, says))
       (unsigned-answer {readable = readable} {writable = writable} (land + 8) S a agrees_a w_ans pc_a
         (omega (lay.lands, aligned, midrun.length)) (omega (e_ans, low)) sp_a) in
-  foreign-call-returns (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) (RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) UnsignedSays (Callee.system symbol) loading K at slot fixed Answer.Unsigned 4
+  foreign-call-returns (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) (RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) UnsignedSays (Callee.system symbol) loading K at slot fixed Answer.Unsigned 4
     start to function p lay decodes e_ans refl midrun agrees stands aligned low deep high room back loads allowed holds small
     bound in_K stack_top stack ret_apart ret_K ret_frame answering done
 
@@ -1008,9 +1009,12 @@ foreign-unsigned-call-serves {image} {readable} {writable} {P} {core} symbol r i
   foreign-call-serves (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) (RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) UnsignedSays (Callee.system symbol) loading K at slot fixed Answer.Unsigned 4
     start to function p lay decodes e_ans refl midrun agrees stands aligned low deep high room back loads allowed holds small
     bound in_K stack_top stack ret_apart ret_K ret_frame calls ended
-    (foreign-unsigned-call-returns {image = image} {readable = readable} {writable = writable} {P = P} {core = core} symbol r it loading K at slot fixed start to function p code lay
+    (λ a_r returned_r.
+      let (agrees_a, pc_a, sp_a, kept_a, same_a, did_a) = returned_r in
+      foreign-unsigned-call-returns {image = image} {readable = readable} {writable = writable} {P = P} {core = core} symbol r it loading K at slot fixed start to function p (λ _. Unit) code lay
     decodes agrees stands aligned low deep high room back loads allowed holds small bound in_K stack_top stack ret_apart ret_K
-    ret_frame row reading in_reads in_fills frame keeps done)
+    ret_frame row reading in_reads in_fills frame keeps
+        (λ w al lo a' b f did'. done w al lo a' b f did'.0) a_r (agrees_a, pc_a, sp_a, kept_a, same_a, (did_a, tt)))
 
 pub foreign-unsigned-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
@@ -1071,7 +1075,7 @@ foreign-unsigned-call {image} {readable} {writable} {P} {core} symbol r it loadi
 -- From where the function returns, as `foreign-long-call-serves` runs it.
 pub foreign-long-call-returns : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
-    (slot fixed start to function efun : ℕ) (p : Process)
+    (slot fixed start to function efun : ℕ) (p : Process) (Extra : Process → Type 0)
     → HasCode image at.image → (lay : ForeignLayout image at slot fixed Answer.Long start to) → IsSlotLoad slot
     → Agrees image (plain readable writable) p
     → Stands no_hole core start (view p) → start % 4 ≡ 0 → lay.answer_end + 40 < 2 ^ 47 → 104 ≤ lay.land
@@ -1101,13 +1105,13 @@ pub foreign-long-call-returns : {image : Image} {readable writable : ℕ → Boo
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
     → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
         × Misses c it.fills × (c < 2 ^ 64))
-    → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) WideSays
+    → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) WideSays
         ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
             → (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
         lay.land 44 p
-    → (a : Process) → Returns image readable writable (lay.land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) a
+    → (a : Process) → Returns image readable writable (lay.land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) a
     → ProcRuns P a
-foreign-long-call-returns {image} {readable} {writable} {P} {core} symbol r it loading K at slot fixed start to function efun p code lay
+foreign-long-call-returns {image} {readable} {writable} {P} {core} symbol r it loading K at slot fixed start to function efun p Extra code lay
     decodes agrees stands aligned low past deep high room back loads allowed holds small bound reads holds0 small0 bound0
     allowed0 errno_small errno_out in_K stack_top stack ret_apart ret_K ret_frame row reading in_reads in_fills frame keeps
     done =
@@ -1128,7 +1132,8 @@ foreign-long-call-returns {image} {readable} {writable} {P} {core} symbol r it l
   let base = land - 104 in
   let answering = λ (a : Process) (agrees_a : Agrees image R a) (pc_a : a.registers.pc ≡ land + 8)
       (sp_a : a.registers.sp % 2 ^ 64 ≡ S) (same_a : Same (arrival_at slot (loading (mid_of fixed c0)) p) a)
-      (did : RowDid (arrival_at slot (loading (mid_of fixed c0)) p) r it a).
+      (did_x : RowDid (arrival_at slot (loading (mid_of fixed c0)) p) r it a × Extra a).
+    let did = did_x.0 in
     let (_, _, bound_a, errno_a, room_a, keep_a) = same_a in
     weaken-runs (λ b finished. let (agrees_b, pc_b, sp_b, bytes_b, kin_b, says) = finished in
         (agrees_b, omega (pc_b, past), sp_b, bytes_b, kin_b, says))
@@ -1147,7 +1152,7 @@ foreign-long-call-returns {image} {readable} {writable} {P} {core} symbol r it l
         (omega (errno_a, errno_small))
         (λ i small_i. subst (λ e. in_frame S a.frame_room (e + i) ≡ false) (sym errno_a)
           (subst (λ q. in_frame S q (p.errno_at + i) ≡ false) (sym room_a) (errno_out i small_i)))) in
-  foreign-call-returns (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) (RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) WideSays (Callee.system symbol) loading K at slot fixed Answer.Long 44
+  foreign-call-returns (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) (RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) WideSays (Callee.system symbol) loading K at slot fixed Answer.Long 44
     start to function p lay decodes e_ans refl midrun agrees stands aligned low deep high room back loads allowed holds small
     bound in_K stack_top stack ret_apart ret_K ret_frame answering done
 
@@ -1215,10 +1220,13 @@ foreign-long-call-serves {image} {readable} {writable} {P} {core} symbol r it lo
   foreign-call-serves (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) (RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) WideSays (Callee.system symbol) loading K at slot fixed Answer.Long 44
     start to function p lay decodes e_ans refl midrun agrees stands aligned low deep high room back loads allowed holds small
     bound in_K stack_top stack ret_apart ret_K ret_frame calls ended
-    (foreign-long-call-returns {image = image} {readable = readable} {writable = writable} {P = P} {core = core} symbol r it loading K at slot fixed start to function efun p code lay
+    (λ a_r returned_r.
+      let (agrees_a, pc_a, sp_a, kept_a, same_a, did_a) = returned_r in
+      foreign-long-call-returns {image = image} {readable = readable} {writable = writable} {P = P} {core = core} symbol r it loading K at slot fixed start to function efun p (λ _. Unit) code lay
     decodes agrees stands aligned low past deep high room back loads allowed holds small bound reads holds0 small0 bound0
     allowed0 errno_small errno_out in_K stack_top stack ret_apart ret_K ret_frame row reading in_reads in_fills frame keeps
-    done)
+   
+        (λ w al lo a' b f did'. done w al lo a' b f did'.0) a_r (agrees_a, pc_a, sp_a, kept_a, same_a, (did_a, tt)))
 
 pub foreign-long-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
@@ -1288,7 +1296,7 @@ foreign-long-call {image} {readable} {writable} {P} {core} symbol r it loading K
 -- From where the function returns, as `foreign-int-call-serves` runs it.
 pub foreign-int-call-returns : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
-    (slot fixed start to function efun : ℕ) (p : Process)
+    (slot fixed start to function efun : ℕ) (p : Process) (Extra : Process → Type 0)
     → HasCode image at.image → (lay : ForeignLayout image at slot fixed Answer.Int start to) → IsSlotLoad slot
     → Agrees image (plain readable writable) p
     → Stands no_hole core start (view p) → start % 4 ≡ 0 → lay.answer_end + 40 < 2 ^ 47 → 104 ≤ lay.land
@@ -1318,13 +1326,13 @@ pub foreign-int-call-returns : {image : Image} {readable writable : ℕ → Bool
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
     → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
         × Misses c it.fills × (c < 2 ^ 64))
-    → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) NarrowSays
+    → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) NarrowSays
         ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
             → (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
         lay.land 48 p
-    → (a : Process) → Returns image readable writable (lay.land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) a
+    → (a : Process) → Returns image readable writable (lay.land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) a
     → ProcRuns P a
-foreign-int-call-returns {image} {readable} {writable} {P} {core} symbol r it loading K at slot fixed start to function efun p code lay
+foreign-int-call-returns {image} {readable} {writable} {P} {core} symbol r it loading K at slot fixed start to function efun p Extra code lay
     decodes agrees stands aligned low past deep high room back loads allowed holds small bound reads holds0 small0 bound0
     allowed0 errno_small errno_out in_K stack_top stack ret_apart ret_K ret_frame row reading in_reads in_fills frame keeps
     done =
@@ -1346,7 +1354,8 @@ foreign-int-call-returns {image} {readable} {writable} {P} {core} symbol r it lo
   let base = land - 104 in
   let answering = λ (a : Process) (agrees_a : Agrees image R a) (pc_a : a.registers.pc ≡ land + 8)
       (sp_a : a.registers.sp % 2 ^ 64 ≡ S) (same_a : Same (arrival_at slot (loading (mid_of fixed c0)) p) a)
-      (did : RowDid (arrival_at slot (loading (mid_of fixed c0)) p) r it a).
+      (did_x : RowDid (arrival_at slot (loading (mid_of fixed c0)) p) r it a × Extra a).
+    let did = did_x.0 in
     let (_, _, bound_a, errno_a, room_a, keep_a) = same_a in
     weaken-runs (λ b finished. let (agrees_b, pc_b, sp_b, bytes_b, kin_b, says) = finished in
         (agrees_b, omega (pc_b, past), sp_b, bytes_b, kin_b, says))
@@ -1366,7 +1375,7 @@ foreign-int-call-returns {image} {readable} {writable} {P} {core} symbol r it lo
         (omega (errno_a, errno_small))
         (λ i small_i. subst (λ e. in_frame S a.frame_room (e + i) ≡ false) (sym errno_a)
           (subst (λ q. in_frame S q (p.errno_at + i) ≡ false) (sym room_a) (errno_out i small_i)))) in
-  foreign-call-returns (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) (RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) NarrowSays (Callee.system symbol) loading K at slot fixed Answer.Int 48
+  foreign-call-returns (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) (RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) NarrowSays (Callee.system symbol) loading K at slot fixed Answer.Int 48
     start to function p lay decodes e_ans refl midrun agrees stands aligned low deep high room back loads allowed holds small
     bound in_K stack_top stack ret_apart ret_K ret_frame answering done
 
@@ -1435,10 +1444,13 @@ foreign-int-call-serves {image} {readable} {writable} {P} {core} symbol r it loa
   foreign-call-serves (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) (RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) NarrowSays (Callee.system symbol) loading K at slot fixed Answer.Int 48
     start to function p lay decodes e_ans refl midrun agrees stands aligned low deep high room back loads allowed holds small
     bound in_K stack_top stack ret_apart ret_K ret_frame calls ended
-    (foreign-int-call-returns {image = image} {readable = readable} {writable = writable} {P = P} {core = core} symbol r it loading K at slot fixed start to function efun p code lay
+    (λ a_r returned_r.
+      let (agrees_a, pc_a, sp_a, kept_a, same_a, did_a) = returned_r in
+      foreign-int-call-returns {image = image} {readable = readable} {writable = writable} {P = P} {core = core} symbol r it loading K at slot fixed start to function efun p (λ _. Unit) code lay
     decodes agrees stands aligned low past deep high room back loads allowed holds small bound reads holds0 small0 bound0
     allowed0 errno_small errno_out in_K stack_top stack ret_apart ret_K ret_frame row reading in_reads in_fills frame keeps
-    done)
+   
+        (λ w al lo a' b f did'. done w al lo a' b f did'.0) a_r (agrees_a, pc_a, sp_a, kept_a, same_a, (did_a, tt)))
 
 pub foreign-int-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
