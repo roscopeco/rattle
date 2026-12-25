@@ -16,7 +16,8 @@ from std.Logic use inl, inr
 from Prim.Native.Nat use ◌*◌, ◌-◌, ◌<◌, ◌^◌
 from Arm64.State use Registers
 from Rattle.arm64_join.specs.Kernel use arrival_of, transfer_of
-from Rattle.arm64_join.specs.Services use transfer_with
+from Rattle.arm64_join.specs.Services use c_registers, report_transfer, transfer_with
+from Arm64Process.Process use report_reading, report_row
 from Arm64Process.Process use row_for
 from RattleMacos.Calls use rows
 from RattleMacos.SystemCalls use same_name
@@ -377,3 +378,20 @@ enters-transfer symbol fixed s pb seen q r it regs sp row reading fixed_is fits 
     let chosen_T : row_for symbol T.registers T.bytes ≡ some r = subst (λ x. row_for symbol x T.bytes ≡ some r) same_regs chosen in
     let read_TT : reading_of r T.registers T.bytes ≡ some it = subst (λ x. reading_of r x T.bytes ≡ some it) same_regs read_T in
     rw (chosen_T, read_TT) refl
+
+-- ## The report's transfer
+
+-- Where the arguments that the report reads agree, and the memories on its buffer, threads' kernel finds the model's
+-- report from the block's start.
+pub report-transfer-found : (s q : Registers) (pb seen : Bytes) (it : Reading)
+    → ArgsBelow 3 (argument none q pb) (argument none (c_registers s) pb)
+    → report_reading q pb ≡ some it → AgreesOn it.reads pb seen
+    → report_transfer s seen ≡ some (transfer_with report_row it)
+unfolding kinds_end
+report-transfer-found s q pb seen it args read agree =
+    let moved : report_reading (c_registers s) pb ≡ some it =
+        sym (read_all-same 1 report_row.kinds (argument none q pb) (argument none (c_registers s) pb) pb nothing_read args
+          omega omega) ∙ read in
+    let found : report_reading (c_registers s) seen ≡ some it =
+        read_all-agrees 1 report_row.kinds (argument none (c_registers s) seen) pb seen nothing_read it moved agree in
+    rw found refl
