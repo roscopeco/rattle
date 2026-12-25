@@ -57,6 +57,8 @@ from Rattle.runtime.types use Limit, Wait
 from Rattle.assembler.types use Rdx
 from Rattle.arm64_hosted.specs.Lemmas.Host use wait-cases, wait-keeps, wait-step
 from Arm64.Execute use stored
+from Rattle.arm64_hosted.specs.Lemmas.Memory use stored-at
+from Rattle.arm64_hosted.specs.Lemmas.Answer use errno_answer
 from std.Bool use true≢false
 from Arm64Process.Process use Activity, Callee, Own, OwnStep, running_with
 from native.Bool use eqb
@@ -1425,3 +1427,14 @@ table-x4 now = ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega
 
 pub table-x5 : (now : Cpu Registers) → (before_table now).registers.x 5 % 2 ^ 64 ≡ now.registers.x 9 % 2 ^ 64
 table-x5 now = ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega
+
+-- A refusal's answer: minus ENOMEM, 12.
+pub refused-answer : (e : ℕ) (b : ℕ → ℕ) → e < 2 ^ 64 → errno_answer e (stored 4 e 12 b) ≡ 2 ^ 64 - 12
+unfolding Arm64.RicherRuns.load_bytes
+refused-answer e b small =
+    let at : (e % 2 ^ 64 + 0) % 2 ^ 64 ≡ e = omega small in
+    let s0 : stored 4 e 12 b e ≡ 12 = ap (stored 4 e 12 b) omega ∙ stored-at 4 e 12 0 b omega in
+    let s1 : stored 4 e 12 b (e + 1) ≡ 0 = stored-at 4 e 12 1 b omega in
+    let s2 : stored 4 e 12 b (e + 1 + 1) ≡ 0 = ap (stored 4 e 12 b) omega ∙ stored-at 4 e 12 2 b omega in
+    let s3 : stored 4 e 12 b (e + 1 + 1 + 1) ≡ 0 = ap (stored 4 e 12 b) omega ∙ stored-at 4 e 12 3 b omega in
+    rw (at, s0, s1, s2, s3) refl
