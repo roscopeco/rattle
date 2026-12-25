@@ -959,14 +959,7 @@ pub write-callee : {image : Image} {readable writable : ℕ → Bool} (it : Read
 write-callee {image} {readable} {writable} it back S K q agrees bound two reading in_reads in_fills frame x30 sp keeps =
     report-call it agrees.is_running bound two reading in_reads frame
       (λ reply registers bytes may answers.
-        let agrees_a = answered-agrees report_row it reply registers bytes agrees frame in_fills answers in
-        let kept : (c : ℕ) → K c ≡ true → bytes c ≡ q.bytes c = λ c k.
-            let (out, w, miss, small) = keeps c k in
-            answers.memory c out
-            ∙ with-errno-outside q.errno_at answers.errno answers.filled c (agrees.errno_apart c w)
-            ∙ filled-misses it.fills reply.received q.bytes answers.filled c answers.fills miss small in
-        ProcRuns.arrives (inl (agrees_a, answers.keeps.returns_to ∙ x30, answers.keeps.stack ∙ sp, kept,
-          (refl, refl, refl, refl, refl, λ n _. refl), (reply, registers, bytes, refl, may, answers))))
+        ProcRuns.arrives (inl (row-replied report_row it back S K q agrees in_fills frame x30 sp keeps reply registers bytes may answers)))
       (λ ignores. ProcRuns.arrives (inr (ignores, refl)))
 
 -- What `sched_yield` does, from its step: it returns 0 and keeps the process but for registers and memory.
