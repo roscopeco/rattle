@@ -409,6 +409,11 @@ Next, in this order:
      pages. The difference is the tail of the same map's last 16 KiB page, which threads never mapped. So the second
      invariant has to say that threads' mapped memory from maps lies in 16 KiB pages that no other region shares.
      Each map starts at a fresh 16 KiB page, and the main stack is dyld's, apart from them.
+   - A row: `routine-runs`' tree hides the request and the reply inside `system-call`. So the row is simulated in
+     phases, from hosted's parts. The words up to the arrival (`request-arrives`) are invisible. At the arrival, the
+     model's `calls` appends the request, and threads' `gathers` and `sends` do the same. While `calling`, the
+     process may be killed, break a pipe, or be answered (`replies`, then threads' `replies`, `copies` and
+     `has_copied`). The answer's words and LEAVE are invisible again, to `resumes`.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
