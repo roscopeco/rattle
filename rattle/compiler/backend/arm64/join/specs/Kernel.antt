@@ -81,6 +81,10 @@ keeps (row _ _ _) n = eqb n 3 || eqb n 4 || eqb n 5 || (leb 12 n && leb n 15)
 keeps (trap _) _ = false
 keeps (claim _ _ _ _) n = cond (eqb n 0 || eqb n 1 || eqb n 11 || eqb n 7 || eqb n 6 || eqb n 4 || eqb n 13) false true
 
+abbrev pub gives_by : Kind → (result : ℤ) (after : Registers) → Type 0
+gives_by Ignored _ _ = Unit
+gives_by _ result after = from_bits i64 (after.x 0 % 2 ^ 64) ≡ result
+
 -- What a piece answers with: X0, or for the claim, which macOS can't refuse, as it maps the whole of dyld's stack before
 -- the process starts, the grant (`Prepares.asks_for_stack`), with the probe in `rsi` and `r13` and the stack's end in
 -- `rsp`.
@@ -91,6 +95,9 @@ Gives (claim probe top _ true) result after =
     (result ≡ negsuc 21) × (after.x 6 % 2 ^ 64 ≡ probe) × (after.x 13 % 2 ^ 64 ≡ probe) × (after.x 4 % 2 ^ 64 ≡ top)
 -- A trap never resumes.
 Gives (trap _) _ _ = ⊥
+-- A block whose answer is ignored (`Exit`, `EndThread`, `Signal`) leaves libSystem's result in X0, and the runtime
+-- doesn't read it.
+Gives (block h) result after = gives_by (host_kind h) result after
 Gives _ result after = from_bits i64 (after.x 0 % 2 ^ 64) ≡ result
 
 pub record Resumes (piece : Piece) (before : Registers) (result : ℤ) (after : Registers) : Type 0 where
