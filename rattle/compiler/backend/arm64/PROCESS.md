@@ -228,6 +228,14 @@ pages, errno and the rest could have been anything after it. It now pins them as
 Not covered, by the model's choice: `pthread_create`, `pthread_detach` and `pthread_exit` have no step, so a program
 that calls them is undefined; the first theorem is for one thread (see Threads).
 
+From the second review of PR #1, fixed: errno is a 4-aligned word below 2^47 (`Starts.errno_word`), every bound
+address is on a system page (`bound_system`), the first stack is readable (`stack_readable`), all three checked by
+`tests/start/check.py` on a real process; and `call-runs` passes the answer's words where the callee returned, with
+`Same` and `Did`, and ties the result to the answer's (`view f ≡ after_restore (view b)`). Still to do from it: a
+normal reply exists for each row (`row-callee` covers every reply the model allows, but its progress is the kill);
+`Host::Write` by `Step.reports`, not `own-callee`; the join needs the save's slots readable and room for 128 bytes and
+the callee's frame; the trace through the answer; and the link-time reach of `LoadAddress`'s 32-bit distance.
+
 Next of 1: `munmap`. It removes pages, so `Agrees` after it holds only where the range misses the code, the image and
 what the chip's rights reach; as those rights are fixed for a run, this waits on how the routines' proofs let rights
 follow the heap. Then each row's reading from the argument registers; and, for the join, `Agrees` at the start from
