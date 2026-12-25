@@ -382,8 +382,11 @@ The pieces:
   deadlocked in both: `StuckAs`), `timed-wait-follows` (`yields`), and `map-follows` (`lemmas/MapBlock.antt`, with
   `lemmas/Maps.antt`): granted, `reserves_pages` and `grants_pages` at the first page's address (threads' 4 KiB pages
   of the region lie in the model's 16 KiB ones, which were free, and nothing is leaving), with zeros in both and both
-  ledgers counting the bytes asked; refused, `refuses_pages`, -12, both counting the refused size alike. Their
-  hypotheses are still
+  ledgers counting the bytes asked; refused, `refuses_pages`, -12, both counting the refused size alike.
+- `lemmas/Rows.antt`: `rows-low` (every row of the table reads among the first 8 arguments, by computation), and
+  `transfer_at-same`: two register files that agree on X0 to X7 and SP give the same row, reading and transfer. So a
+  row's request that threads' kernel finds at the routine's start is the model's at the arrival.
+- The blocks' hypotheses are still
   `yield-call`'s, and two of the join's: the kernel's `Resumes` there is the block's, and the program's memory is apart
   from the save and libSystem's frame. They come from the load's layout next.
 
@@ -418,7 +421,8 @@ Next, in this order:
      transfer that threads' kernel finds at the routine's start (`Kernel.transfer_of`, from `arrival_of`) is the
      model's reading at the real arrival. The two register files differ in X11, X16, X30 and PC, and `row_for` and
      `reading_of` read registers only through `argument`: X0 to X7, and stack words at SP. So it needs every index that
-     a row uses, in its test and its kinds' extents, to be below 8, which a check over `rows` gives by computation.
+     a row uses, in its test and its kinds' extents, to be below 8, which a check over `rows` gives by computation
+     (done: `lemmas/Rows.antt`).
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
