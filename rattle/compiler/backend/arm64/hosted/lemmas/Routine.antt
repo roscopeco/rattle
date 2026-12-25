@@ -14,7 +14,8 @@ from Rattle.arm64_hosted.specs.Lemmas.Calling use
     IsSlotLoad, LoadsTable, after_load_address, after_slot_call, chip-then, left, load-address-exact, load-address-stands, runs-word,
     slot-call-pc, slot-call-runs, split, split_words, store-same, store-other
 from Rattle.arm64_hosted.specs.Lemmas.Answer use stands-self
-from Rattle.arm64_hosted.specs.Lemmas.Host use Returns, Same
+from Rattle.arm64_hosted.specs.Lemmas.Host use Returns, Same, above-frame
+from Arm64Process.Calls use in_frame
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load8-same, richer-load8
 from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, bridge-keeps, then-runs, view, weaken-runs
 from Arm64Process.Process use Callee, Process, running_with
@@ -488,7 +489,7 @@ pub routine-runs : {image : Image} {readable writable : ℕ → Bool} {P : Proce
         → Same (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) a → Did a
         → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ land + 8 + len)
             × (b.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96)
-            × ((c : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ a.bytes c)
+            × ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → b.bytes c ≡ a.bytes c)
             × (b ≡ running_with a b.registers b.bytes) × Says a b) a)
     → ((a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
         → Agrees image (plain readable writable) f
@@ -542,7 +543,7 @@ routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid l
     then-runs (answering a agrees_a pc_a sp_a same_a did) (λ b answered_b.
       let (agrees_b, pc_b, sp_b, bytes_b, trace_b, says) = answered_b in
       let kept : (c : ℕ) → S + 32 ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ (after_enter_saves (view p)).bytes c =
-          λ c above below. bytes_b c (omega above) below ∙ kept_a c (omega above) (omega (deep, below))
+          λ c above below. bytes_b c (above-frame S a.frame_room c (omega above)) ∙ kept_a c (omega above) (omega (deep, below))
             ∙ ap (λ f. f c) loads.bytes ∙ mid_bytes c above below in
       let slot_of : (o : ℕ) → 32 ≤ o → o + 8 ≤ 96 → leave_slot (view b) o ≡ load 8 (p.registers.sp % 2 ^ 64 - 96 + o) (after_enter_saves (view p)).bytes =
           λ o low_o high_o.

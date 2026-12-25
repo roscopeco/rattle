@@ -77,9 +77,9 @@ arrival loading slot p =
 pub no-answer : {image : Image} {rights : RattleFunction.Processor.Rights} (start S : ℕ) (a : Process)
     → Agrees image rights a → a.registers.pc ≡ start + 112 → a.registers.sp % 2 ^ 64 ≡ S
     → ProcRuns (λ b. Agrees image rights b × (b.registers.pc ≡ start + 112 + 0) × (b.registers.sp % 2 ^ 64 ≡ S)
-        × ((c : ℕ) → S ≤ c → c < S + 128 → b.bytes c ≡ a.bytes c) × (b ≡ running_with a b.registers b.bytes) × (b ≡ a)) a
+        × ((c : ℕ) → in_frame S a.frame_room c ≡ false → b.bytes c ≡ a.bytes c) × (b ≡ running_with a b.registers b.bytes) × (b ≡ a)) a
 no-answer start S a agrees pc sp =
-    ProcRuns.arrives (agrees, omega pc, sp, λ c _ _. refl, ap (λ x. record a { activity = x }) agrees.is_running, refl)
+    ProcRuns.arrives (agrees, omega pc, sp, λ c _. refl, ap (λ x. record a { activity = x }) agrees.is_running, refl)
 
 -- `Status`'s: `sxtw x0, w0; neg x0, x0`, a status that is 0 or an error number, as minus it.
 abbrev pub negated : Cpu Registers → Cpu Registers
@@ -90,7 +90,7 @@ pub status-answer : {image : Image} {readable writable : ℕ → Bool} (start S 
     → HasWords image (start + 112) [ 0x9340_7C00, 0xCB00_03E0 ]
     → a.registers.pc ≡ start + 112 → start % 4 ≡ 0 → start + 120 < 2 ^ 47 → a.registers.sp % 2 ^ 64 ≡ S
     → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ start + 112 + 8)
-        × (b.registers.sp % 2 ^ 64 ≡ S) × ((c : ℕ) → S ≤ c → c < S + 128 → b.bytes c ≡ a.bytes c) × (b ≡ running_with a b.registers b.bytes)
+        × (b.registers.sp % 2 ^ 64 ≡ S) × ((c : ℕ) → in_frame S a.frame_room c ≡ false → b.bytes c ≡ a.bytes c) × (b ≡ running_with a b.registers b.bytes)
         × (b.registers.x 0 ≡ (negated (view a)).registers.x 0)) a
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
 status-answer {image} {readable} {writable} start S a agrees words pc aligned low sp =
@@ -105,7 +105,7 @@ status-answer {image} {readable} {writable} start S a agrees words pc aligned lo
     weaken-runs (λ b arrived.
         let (agrees_b, is, kept) = arrived in
         (agrees_b, ap (λ c. c.registers.pc) is ∙ omega (pc, low), ap (λ c. c.registers.sp % 2 ^ 64) is ∙ sp,
-         λ c _ _. ap (λ d. d.bytes c) is, kept, ap (λ d. d.registers.x 0) is))
+         λ c _. ap (λ d. d.bytes c) is, kept, ap (λ d. d.registers.x 0) is))
       (bridge-keeps (view a) runs a refl agrees)
 
 -- ## `Wide`'s answer: the result, or minus `errno` where it is -1
@@ -139,7 +139,7 @@ pub wide-answer : {image : Image} {readable writable : ℕ → Bool} (table star
     → a.errno_at < 2 ^ 64
     → ((i : ℕ) → i < 4 → in_frame S a.frame_room (a.errno_at + i) ≡ false)
     → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ start + 112 + 44)
-        × (b.registers.sp % 2 ^ 64 ≡ S) × ((c : ℕ) → S ≤ c → c < S + 128 → b.bytes c ≡ a.bytes c) × (b ≡ running_with a b.registers b.bytes) × WideSays a b) a
+        × (b.registers.sp % 2 ^ 64 ≡ S) × ((c : ℕ) → in_frame S a.frame_room c ≡ false → b.bytes c ≡ a.bytes c) × (b ≡ running_with a b.registers b.bytes) × WideSays a b) a
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
 wide-answer {image} {readable} {writable} table start S function a agrees testing tables call_at read_at at aligned low sp reads
     allowed holds small bound room errno_small errno_out =
@@ -223,8 +223,8 @@ wide-answer {image} {readable} {writable} table start S function a agrees testin
                 let (agrees_b, is3, kept3) = arrived3 in
                 let pc_b : b.registers.pc ≡ start + 112 + 44 = ap (λ d. d.registers.pc) is3 ∙ omega (pc_h, low) in
                 let sp_b : b.registers.sp % 2 ^ 64 ≡ S = ap (λ d. d.registers.sp % 2 ^ 64) is3 ∙ keeps_g.stack ∙ sp_e in
-                let bytes_b : (c : ℕ) → S ≤ c → c < S + 128 → b.bytes c ≡ a.bytes c = λ c above below.
-                    ap (λ d. d.bytes c) is3 ∙ kept_e c (rw ((ltb-eq-false_iff _ _).1 (omega above)) refl) in
+                let bytes_b : (c : ℕ) → in_frame S a.frame_room c ≡ false → b.bytes c ≡ a.bytes c = λ c out.
+                    ap (λ d. d.bytes c) is3 ∙ kept_e c out in
                 let x0_b : b.registers.x 0 ≡ errno_answer a.errno_at a.bytes =
                     ap (λ d. d.registers.x 0) is3 ∙ read-errno-x0 (view g) g.errno_at (omega x0_errno)
                     ∙ ap (λ v. errno_answer v g.bytes) errno_g
@@ -237,7 +237,7 @@ wide-answer {image} {readable} {writable} table start S function a agrees testin
                   (λ passes. absurd (false≢true (sym passes ∙ failed)), λ _. x0_b)))))))
       (λ passes. ProcRuns.arrives (agrees1,
         ap (λ d. d.registers.pc) is1 ∙ checked-passes (view a) (start + 112) at (omega low) passes,
-        sp_1, (λ c _ _. ap (λ f. f c) bytes_1), kept1,
+        sp_1, (λ c _. ap (λ f. f c) bytes_1), kept1,
         (λ _. x0_1, λ fails. absurd (false≢true (sym passes ∙ fails))))))
 
 -- ## `Narrow`'s answer: `sxtw x0, w0`, then `Wide`'s
@@ -266,7 +266,7 @@ pub narrow-answer : {image : Image} {readable writable : ℕ → Bool} (table st
     → a.errno_at < 2 ^ 64
     → ((i : ℕ) → i < 4 → in_frame S a.frame_room (a.errno_at + i) ≡ false)
     → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ start + 112 + 48)
-        × (b.registers.sp % 2 ^ 64 ≡ S) × ((c : ℕ) → S ≤ c → c < S + 128 → b.bytes c ≡ a.bytes c) × (b ≡ running_with a b.registers b.bytes) × NarrowSays a b) a
+        × (b.registers.sp % 2 ^ 64 ≡ S) × ((c : ℕ) → in_frame S a.frame_room c ≡ false → b.bytes c ≡ a.bytes c) × (b ≡ running_with a b.registers b.bytes) × NarrowSays a b) a
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
 narrow-answer {image} {readable} {writable} table start S function a agrees words testing tables call_at read_at at aligned low sp reads allowed holds
     small bound room errno_small errno_out =
@@ -294,7 +294,7 @@ narrow-answer {image} {readable} {writable} table start S function a agrees word
     weaken-runs (λ b finished.
         let (agrees_b, pc_b, sp_b, bytes_b, trace_b, says) = finished in
         let says_a : NarrowSays a b = subst (λ x. WideSays x b) same says in
-        (agrees_b, omega pc_b, sp_b, (λ c above below. bytes_b c above below ∙ ap (λ f. f c) bytes_1),
+        (agrees_b, omega pc_b, sp_b, (λ c out. bytes_b c (subst (λ r. in_frame S r c ≡ false) (sym (ap (λ x. x.frame_room) kept1)) out) ∙ ap (λ f. f c) bytes_1),
          trace_b ∙ ap (λ x. running_with x b.registers b.bytes) kept1, says_a))
       wide)
 
@@ -333,6 +333,10 @@ kept-write keep address mapped = ap (λ o. elim o as (λ _. Bool) [ some it ↦ 
 pub kept-execute : {old new : Pages} → KeepsPages old new → (address : ℕ) → (old (address / page_bytes) ≡ none → ⊥)
     → can_execute new address ≡ can_execute old address
 kept-execute keep address mapped = ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.execute | none ↦ false ]) (keep _ mapped)
+
+-- An address at S or above isn't in a frame below S.
+pub above-frame : (S room c : ℕ) → S ≤ c → in_frame S room c ≡ false
+above-frame S room c above = rw ((ltb-eq-false_iff _ _).1 (omega above)) refl
 
 -- ## A call, for any callee
 
@@ -373,7 +377,7 @@ pub call-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process 
         → Same (arrival loading slot p) a → Did a
         → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ start + 112 + len)
             × (b.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128)
-            × ((c : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ a.bytes c)
+            × ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 128) a.frame_room c ≡ false → b.bytes c ≡ a.bytes c)
             × (b ≡ running_with a b.registers b.bytes) × Says a b) a)
     → ((a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
         → Agrees image (plain readable writable) f
@@ -395,7 +399,7 @@ call-runs {image} {readable} {writable} {P} {core} Did Ends Says callee loading 
       then-runs (answering a agrees_a pc_a sp_a same_a did) (λ b answered_b.
         let (agrees_b, pc_b, sp_b, same_b, trace_b, says) = answered_b in
         let kept_b : (c : ℕ) → S ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ (after_save (view p)).bytes c =
-            λ c above below. same_b c above below ∙ kept c above below in
+            λ c above below. same_b c (above-frame S a.frame_room c above) ∙ kept c above below in
         let runs = restore-runs {Then = λ c. c ≡ after_restore (view b)} (start + 112 + len) (view b) restoring pc_b
             (omega (aligned, four)) (omega low) (omega (sp_b, deep, high))
             (λ c above below. back c (omega (sp_b, above)) (omega (sp_b, deep, below))) refl in

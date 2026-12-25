@@ -203,7 +203,7 @@ yield-call {image} {readable} {writable} {P} {core} at start to function efun p 
     let (_, _, bound_a, errno_a, room_a, keep_a) = same_a in
     weaken-runs (λ b finished.
         let (agrees_b, pc_b, sp_b, bytes_b, trace_b, says) = finished in
-        (agrees_b, pc_b, sp_b, (λ c above below. bytes_b c above (omega (deep, below))), trace_b, says))
+        (agrees_b, pc_b, sp_b, bytes_b, trace_b, says))
       (narrow-answer {readable = readable} {writable = writable} T start S efun a agrees_a w_sx
         (subst (λ x. HasWords image x [ 0xB100_041F, 0x5400_0141 ]) (omega only) lay_e.test)
         (λ c pc has.
