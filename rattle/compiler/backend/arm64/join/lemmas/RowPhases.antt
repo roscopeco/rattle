@@ -60,13 +60,13 @@ from Prim.Native.Nat use ◌%◌, ◌-◌, ◌<◌, ◌^◌
 from Prim.Native.Nat use ℕ
 from Rattle.arm64_join.specs.Services use transfer_with
 from Rattle.arm64_join.specs.Lemmas.RowSteps use asking_in, request-steps
-from Rattle.arm64_join.specs.Lemmas.Rows use RangesFine, SendsItsReads
+from Rattle.arm64_join.specs.Lemmas.Rows use RangesFine, SendsItsReads, request-same
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleDenotation.Platform use Event
 from RattleMacos.Calls use Row
 from RattleThreads.Buffers use seen_by
-from RattleThreads.Kernel use Service, Transfer, fits_buffers, found_in, in_ranges, request_for, transfers
+from RattleThreads.Kernel use Service, Transfer, fits_buffers, found_in, in_ranges, request_for, sent_from, transfers
 from RattleThreads.Machine use
     Host as Executable, Label, Phase, Process as Middle, ProcessStep, Task, UserStep, with_task
 from RattleThreads.Runs use ProcessSteps
@@ -495,3 +495,27 @@ row-later {abi} {host} {A} {Bask} reach replying answering =
         weaken-runs (λ f caught.
             let (more, D, steps, how) = caught in (D, reach-more reach_C steps, how)) tree)
       replying
+
+-- ## From the request's leaf to the reply's tree
+
+-- At a leaf of the request's tree, the reply's tree, from threads' machine after `sends`. What is left to give is
+-- that MIR's call accepts what was sent, that threads' memory holds bytes where the call fills, and that the process
+-- was set up (so ignores SIGPIPE).
+pub row-replies : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {B : Middle (processor_of arm64_chip abi)} {p q0 t : Process} {r : Row} {it : Reading} (call : SystemCall)
+    → Matches host p B
+    → host.system_calls r.name ≡ some call → macos_calls r.name ≡ some call
+    → call.accepts (request_of r it).sent ≡ true
+    → SendsItsReads q0.bytes it → RangesFine (seen_by B.memory 0) q0.bytes it.reads
+    → ((a : ℕ) → in_ranges (map ranged it.fills) a ≡ true → B.memory.ram a < 256)
+    → B.is_set_up ≡ true → q0.ignores_broken_pipes ≡ p.ignores_broken_pipes
+    → RowAsked host B p.registers r it q0 t
+    → ProcRuns (RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0)
+        (asked q0 r it)
+row-replies {abi} {host} {B} {p} {q0} {t} {r} {it} call matches named calls accepted sends fine small set_up pipes leaf =
+    let (labels, steps, is_t, trace_t) = leaf in
+    let T = transfer_with r it in
+    let sent = sent_from (seen_by B.memory 0) T in
+    reply-phase {host = host} (asking_in (entered_in B p.registers T) p.registers r it) p.registers sent q0 r it call
+      refl matches.running.0 matches.drained named calls accepted (request-same (seen_by B.memory 0) q0.bytes r it sends fine)
+      small (trace_t ∙ ap (λ x. x.trace) is_t) (pipes ∙ matches.pipes set_up)
