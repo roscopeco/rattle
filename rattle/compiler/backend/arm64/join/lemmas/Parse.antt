@@ -1,0 +1,52 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the model's parse of the executable gives, where it succeeds: the segments' shape that the start needs.
+
+from Arm64Process.Loading use Executable, File, Segment, are_laid_out, are_segments, binds_of, commands_here, entries_in, executable_of, fixups_in, libraries_in, second, segments_in, the_one, u32_at
+from native.List use drop
+from Prim.Native.Nat use ℕ
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub cond-none : {A : Type 0} (b : Bool) (y : Option A) (e : A) → cond b none y ≡ some e → (b ≡ false) × (y ≡ some e)
+cond-none true y e never = absurd (none-ne-some e never)
+cond-none false y e is = (refl, is)
+
+pub opt-bind : {A B : Type 0} {f : A → Option B} (o : Option A) (e : B)
+    → elim o [ some x ↦ f x | none ↦ none ] ≡ some e → (x : A) × (o ≡ some x) × (f x ≡ some e)
+opt-bind (some x) e is = (x, refl, is)
+opt-bind none e never = absurd (none-ne-some e never)
+
+pub not-false : (b : Bool) → not b ≡ false → b ≡ true
+not-false true _ = refl
+not-false false never = sym never
+
+pub or3-false : (a b c : Bool) → (a || b || c) ≡ false → (a ≡ false) × (b ≡ false) × (c ≡ false)
+or3-false false false false _ = (refl, refl, refl)
+or3-false true _ _ never = absurd (false≢true (sym never))
+or3-false false true _ never = absurd (false≢true (sym never))
+or3-false false false true never = absurd (false≢true (sym never))
+
+-- Where the parse succeeds, its segments pass `are_segments`, its base is the second segment's address.
+pub parse-segments : (file : File) (exe : Executable) → executable_of file ≡ some exe
+    → (are_segments file exe.segments ≡ true) × ((first : Segment) × (second exe.segments ≡ some first) × (exe.base ≡ first.address))
+parse-segments file exe parsed =
+    let (_, after_header) = cond-none _ _ exe parsed in
+    let (commands, _, after_commands) = opt-bind (commands_here (u32_at file 16) (drop 32 file)) exe after_header in
+    let (bad, after_checks) = cond-none _ _ exe after_commands in
+    let (_, bad_segments, _) = or3-false _ _ _ bad in
+    let segments_ok : are_segments file (segments_in commands) ≡ true = not-false _ bad_segments in
+    let (entry, _, after_entry) = opt-bind (the_one (entries_in commands)) exe after_checks in
+    let (fixups, _, after_fixups) = opt-bind (the_one (fixups_in commands)) exe after_entry in
+    let (path, _, after_path) = opt-bind (the_one (libraries_in commands)) exe after_fixups in
+    let (first, second_is, after_second) = opt-bind (second (segments_in commands)) exe after_path in
+    let (_, after_library) = cond-none _ _ exe after_second in
+    let (binds, _, made) = opt-bind (binds_of file first.address (segments_in commands) fixups.0 fixups.1) exe after_library in
+    let exe_is : record { segments = segments_in commands; base = first.address; entry = entry; binds = binds } ≡ exe =
+        some-injective _ _ made in
+    (subst (λ e. are_segments file e.segments ≡ true) exe_is segments_ok,
+      (first, subst (λ e. second e.segments ≡ some first) exe_is second_is, subst (λ e. e.base ≡ first.address) exe_is refl))
