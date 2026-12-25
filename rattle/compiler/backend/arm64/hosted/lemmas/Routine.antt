@@ -656,6 +656,19 @@ leave-tail-done {image} {readable} {writable} {P} {core} Did Says Pre land len p
 -- From where the slot's function returns, the answer's words and `LEAVE` but its last two words, as `routine-serves`
 -- runs them. A row's simulation takes the request and the reply, which the process shows, between `routine-arrives`
 -- and this.
+-- Where a routine arrives at its function: the slot's load and call jump to the function that the slot holds.
+pub arrival-pc : {image : Image} {rights : RattleFunction.Processor.Rights} (table land slot function : ℕ)
+    (m L : Cpu Registers)
+    → LoadsTable image rights table land m L
+    → load 8 ((table + 8 * slot) % 2 ^ 64) m.bytes ≡ function → function < 2 ^ 64
+    → (after_slot_call slot L).registers.pc ≡ function
+arrival-pc table land slot function m L loads holds small =
+  let r11 : L.registers.x 11 % 2 ^ 64 ≡ table = loads.stands.register R11 refl in
+  let slot_at = (table + 8 * slot) % 2 ^ 64 in
+  slot-call-pc slot L
+  ∙ ap (λ v. Arm64.RicherRuns.load_bytes 8 ((v + 8 * slot) % 2 ^ 64) L.bytes % 2 ^ 64) r11
+  ∙ ap (λ v. v % 2 ^ 64) (richer-load8 slot_at L.bytes ∙ ap (λ f. load 8 slot_at f) loads.bytes ∙ holds) ∙ omega small
+
 pub routine-returns : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (Did Ends : Process → Type 0) (Says : Process → Process → Type 0) (callee : Callee)
     (mid loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (midlen len table land slot start function : ℕ) (p : Process)
