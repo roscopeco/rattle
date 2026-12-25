@@ -1,0 +1,59 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The lemmas about calls, applied to the code that the runtime's spec names: the table's load where a host call
+-- makes it, from the spec's fragment.
+
+from Arm64.Execute use wrap
+from Arm64Process.Process use Process
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_save, before_table, save-outside
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use HostLayout, table-of
+from Rattle.arm64_hosted.specs.Lemmas.Answer use agrees-has-image
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, view
+from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
+from Rattle.assembler.specs.Assembler use Placement
+from Rattle.assembler.specs.Follows use HasCode, HasImage, ReadsImage
+from Rattle.assembler.specs.Machine use Core
+from Rattle.object.types use LocalsEnd, symbol-Symbol as Symbol
+from Rattle.runtime.types use macos-Host as Host
+from RattleFunction.Processor use Cpu, Image, plain
+from Arm64.State use Registers
+from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from std.Bool use Bool, false, false≢true, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none-ne-some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The save writes only the 128 bytes below SP, which the thread may write, so none of the image's.
+pub save-keeps-image : {image : Image} {readable writable : ℕ → Bool} {p : Process}
+    → Agrees image (plain readable writable) p
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → HasImage image (after_save (view p)).bytes
+save-keeps-image {image} {readable} {writable} {p} agrees deep high room a n holds =
+    let sp = p.registers.sp % 2 ^ 64 in
+    let outside : (a < sp - 128) ⊎ (sp ≤ a) = cond-split (ltb a (sp - 128))
+        (λ below. inl ((ltb-eq-true_iff _ _).0 below))
+        (λ above. cond-split (ltb a sp)
+          (λ inside. absurd (none-ne-some n (sym ((agrees.writes a
+              (room a ((ltb-eq-false_iff _ _).0 above) ((ltb-eq-true_iff _ _).0 inside))).3) ∙ holds)))
+          (λ past. inr ((ltb-eq-false_iff _ _).0 past))) in
+    save-outside (view p) a deep high outside ∙ agrees-has-image agrees a n holds
+
+-- Where a host call loads the table: after the save and the moves, 84 bytes in.
+pub host-table : {image : Image} {readable writable : ℕ → Bool} {at : Placement} {host : Host} {start to : ℕ} {core : Core}
+    (p : Process)
+    → HasCode image at.image → HostLayout image at host start to
+    → Agrees image (plain readable writable) p
+    → Stands no_hole core start (view p) → start + 112 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ReadsImage image (plain readable writable)
+    → (loading : Cpu Registers → Cpu Registers)
+      × LoadsTable image (plain readable writable) (at.image.address (Symbol.Marker LocalsEnd)) (start + 104)
+          (before_table (view p)) (loading (before_table (view p)))
+host-table {image} {readable} {writable} {at} {host} {start} {to} {core} p code lay agrees stands low deep high room reads =
+    table-of {readable = readable} {writable = writable} (before_table (view p)) code lay.table
+      (save-keeps-image agrees deep high room) reads (omega (stands.is_at, low))
