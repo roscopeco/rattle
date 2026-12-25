@@ -4,7 +4,8 @@
 -- What dyld loads, as threads' host has it: the segments that may be read, slid, and the rights the model gives
 -- their pages (`Starts.places`).
 
-from Arm64Process.Loading use Places, PlacesAll, Segment, are_laid_out, end_of, rights_of
+from Arm64Process.Loading use Places, PlacesAll, Segment, Starts, are_laid_out, end_of, first_stack_room, rights_of
+from Arm64Process.Theorem use frame_room_bound
 from Arm64Process.Process use Process, can_read, can_write, can_execute, page_bytes
 from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
@@ -173,3 +174,12 @@ loaded-stack slide size after it rest p a laid loaded apart below_top top deep =
       | inl image_below ↦ inl (omega (hi, image_below, deep, sp_small))
       | inr image_above ↦ inr (omega (lo, image_above, below_top, sp_small))
     ]
+
+-- At the start, dyld's stack reaches below SP past where the pieces work, for any frame room the theorem allows.
+pub start-deep : {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
+    → Starts file launch room p → room ≤ frame_room_bound
+    → p.stack_top - p.stack_bytes ≤ p.registers.sp - 128 - p.frame_room
+start-deep p starts small =
+    let deep : p.stack_top - p.stack_bytes + first_stack_room ≤ p.registers.sp = starts.stack_deep in
+    let room_is : p.frame_room ≡ _ = starts.has_room in
+    omega (deep, room_is, small)

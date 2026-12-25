@@ -460,6 +460,8 @@ pub record Starts (file : File) (launch : Launch) (frame_room : ℕ) (p : Proces
   pub dyld_stack : (p.stack_top % page_bytes ≡ 0) × (p.stack_bytes % page_bytes ≡ 0)
       × (p.stack_bytes ≤ p.stack_top) × (p.registers.sp < p.stack_top) × (p.stack_top - p.stack_bytes < p.registers.sp)
       × (p.stack_top ≤ 2 ^ 47)
+  -- dyld's stack reaches the first stack's room below SP, where the pieces work before the start claims the program's.
+  pub stack_deep : p.stack_top - p.stack_bytes + first_stack_room ≤ p.registers.sp
   pub stack_writable : Writable p.pages (record { start = p.stack_top - p.stack_bytes; size = p.stack_bytes })
   pub stack_readable_all : Readable p.pages (record { start = p.stack_top - p.stack_bytes; size = p.stack_bytes })
   -- and it is apart from the image.

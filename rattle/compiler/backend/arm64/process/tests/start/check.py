@@ -202,6 +202,7 @@ check(stack.IsReadable() and stack.IsWritable(), f"dyld's stack, [{top - size:#x
 check(top % PAGE == 0 and size % PAGE == 0 and size <= top and top - size < sp < top and top <= 2**47,
       "its end and size are whole pages, SP is in it, and it ends at or below 2^47")
 check(not region(top - size - 1).IsReadable(), "nothing readable is just below it")
+check(top - size + 65536 <= sp, f"it reaches the first stack's room, 65536 bytes, below SP (`stack_deep`): {sp - (top - size)} bytes")
 check(after + slide <= top - size or top <= base + slide, "it is apart from the image")
 limit = __import__("resource").getrlimit(__import__("resource").RLIMIT_STACK)[0]
 check(size == limit, f"its size is the soft RLIMIT_STACK, {limit} bytes, as measured")
