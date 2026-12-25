@@ -406,9 +406,10 @@ Next, in this order:
    that threads' maps lie in distinct 16 KiB pages), the claim, the report and the rows (visible requests and
    replies), and `Spawn`, `Detach` and `EndThread`, which the model has no step for.
    - `Unmap`: threads' `removes_pages` unmaps `whole_pages` of the range, in 4 KiB pages; macOS unmaps whole 16 KiB
-     pages. The difference is the tail of the same map's last 16 KiB page, which threads never mapped. So the second
-     invariant has to say that threads' mapped memory from maps lies in 16 KiB pages that no other region shares.
-     Each map starts at a fresh 16 KiB page, and the main stack is dyld's, apart from them.
+     pages. Distinct 16 KiB pages per map aren't enough (the review of 289d9cb83..eecaab8f4): map 8192 bytes at S and
+     unmap `range S 4096`, and threads keeps `[S+4096, S+8192)` while macOS removes its page. And threads' service takes
+     a 4 KiB-aligned start that the model's `unmaps` refuses. So the second invariant carries each live map's extent,
+     and an unmap is shown to remove a whole map, from its start, or a rounded tail with none of the program's bytes.
    - A row: `routine-runs`' tree hides the request and the reply inside `system-call`. So the row is simulated in
      phases, from hosted's parts. The words up to the arrival (`request-arrives`) are invisible. At the arrival, the
      model's `calls` appends the request, and threads' `gathers` and `sends` do the same. While `calling`, the
@@ -419,7 +420,12 @@ Next, in this order:
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
      the pthread functions and the words between.
 3b. Beside `Matches`, a second invariant that every step keeps: `ignores_broken_pipes` with `is_set_up`, the private
-   code and slots, the bindings, and SP and the frames apart from the program's memory. `IsSound` is taken at each
+   code and slots, the bindings, SP and the frames apart from the program's memory, and each live map's extent. It
+   rides in `Catches`' successful branch, or each piece's continuation is strengthened to keep it: `Signal`'s sets both
+   flags, but `Matches` alone doesn't pass that on. Found by the same review: `Starts` left `pthread_self`'s handle and
+   the launch's stack limits unbounded, which made the claim undefined and the limits' words differ from the
+   theorem's numbers; `self_word` and `limits_words` bound them, and `check.py` tests both. `EndsAs` now excludes a
+   kill, which shows as running. `IsSound` is taken at each
    reachable kernel phase, with the run's prefix kept alongside.
 4. The start: `IsStart`, with `Prepares` through `claim_stack`, `getrlimit` and `signal`.
 5. `RunsAs` from `FollowsSource`: reachable states, fair runs, `Defined`.

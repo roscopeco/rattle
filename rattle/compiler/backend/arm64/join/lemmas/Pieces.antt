@@ -26,10 +26,13 @@ has_ended (Activity.exited _) = true
 has_ended (Activity.signalled _) = true
 has_ended _ = false
 
--- threads' machine has ended as the process has, by a defined ending: with the status that its snapshot shows, and
--- the same trace.
+-- threads' machine has ended as the process has, by a defined ending that isn't the world's kill (a killed process
+-- shows as running, which threads' machine is while it hasn't ended): with the status that its snapshot shows, and the
+-- same trace.
 abbrev pub EndsAs : {abi : Abi arm64_chip} → Process → Middle (processor_of arm64_chip abi) → Type 0
-EndsAs f B = (has_ended f.activity ≡ true) × (B.ended ≡ some (status_of f)) × (B.trace ≡ f.trace) × LedgerWithin f B
+EndsAs f B =
+    (has_ended f.activity ≡ true) × (f.killed ≡ false) × (B.ended ≡ some (status_of f)) × (B.trace ≡ f.trace)
+    × LedgerWithin f B
 
 -- threads' machine is stuck as the process is, which shows as deadlocked: its every task asleep for good (or absent),
 -- not ended, with the same trace and the ledger within.

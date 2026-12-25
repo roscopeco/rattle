@@ -220,6 +220,7 @@ ordinary-follows {abi} {host} {p} {q} {A} matches quiet sound step =
                 refused_threads = rw settled.ledger matches.ledger.refused_threads;
               };
               quiet = λ a. ap (λ l. l a) settled.leaving ∙ matches.quiet a;
+              alive = matches.alive;
             } in
           inr (Label.other_step ∷ Label.advancing 0 ∷ labels, Y, steps, subst (λ x. Matches host x Y) (sym is_q) matched)
     ]

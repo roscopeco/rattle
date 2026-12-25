@@ -189,6 +189,7 @@ yield-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
             refused_threads = matches.ledger.refused_threads;
           };
           quiet = matches.quiet;
+          alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
 
@@ -226,7 +227,7 @@ exit-follows {abi} {host} {A} {image} {readable} {writable} at start to function
           refused_maps = λ h. rw refused (matches.ledger.refused_maps h);
           refused_threads = matches.ledger.refused_threads;
         } in
-        ProcRuns.arrives (Label.other_step ∷ [], B, steps, inr (inl (rw is_exited refl, ap some (sym shown), matches.trace ∙ sym trace, within))))
+        ProcRuns.arrives (Label.other_step ∷ [], B, steps, inr (inl (rw is_exited refl, killed ∙ matches.alive, ap some (sym shown), matches.trace ∙ sym trace, within))))
 
 -- ## `Signal`'s block
 
@@ -306,6 +307,7 @@ signal-follows {abi} {host} {A} {image} {readable} {writable} at start to functi
             refused_threads = matches.ledger.refused_threads;
           };
           quiet = matches.quiet;
+          alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
 
@@ -406,6 +408,7 @@ wake-follows {abi} {host} {A} {image} {readable} {writable} which h address coun
             refused_threads = matches.ledger.refused_threads;
           };
           quiet = matches.quiet;
+          alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
 
@@ -505,6 +508,7 @@ timed-wait-follows {abi} {host} {A} {image} {readable} {writable} which h at sta
             refused_threads = matches.ledger.refused_threads;
           };
           quiet = matches.quiet;
+          alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
 
@@ -643,6 +647,7 @@ limit-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
             refused_threads = matches.ledger.refused_threads;
           };
           quiet = matches.quiet;
+          alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ Label.landing 0 ∷ Label.other_step ∷ Label.other_step ∷ [],
           B, steps, inl matched))
@@ -735,6 +740,7 @@ wait-follows {abi} {host} {A} {image} {readable} {writable} at start to function
             refused_threads = matches.ledger.refused_threads;
           };
           quiet = matches.quiet;
+          alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
       (λ a stuck_a trace killed counts read.

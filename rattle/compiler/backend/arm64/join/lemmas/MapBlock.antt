@@ -188,6 +188,7 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
             refused_threads = matches.ledger.refused_threads;
           };
           quiet = matches.quiet;
+          alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
       (λ f agrees_f st_f sp_f x0_f kin_f mem_f.
@@ -252,5 +253,6 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
             refused_threads = matches.ledger.refused_threads;
           };
           quiet = matches.quiet;
+          alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))

@@ -210,6 +210,9 @@ def call(expression):
     return v.GetValueAsUnsigned() if v.GetError().Success() else None
 me = call("(unsigned long)((void*(*)(void))pthread_self)()")
 check(me is not None, "pthread_self() can be called at the entry")
+check(me is None or me < 2**64, "the thread's handle is a word (`self_word`)")
+soft, hard = __import__("resource").getrlimit(__import__("resource").RLIMIT_STACK)
+check(soft < 2**64 and hard < 2**64, f"RLIMIT_STACK's limits are words, {soft} and {hard} (`limits_words`)")
 if me is not None:
     given_top = call(f"(unsigned long)((void*(*)(void*))pthread_get_stackaddr_np)((void*){me})")
     given_size = call(f"(unsigned long)((unsigned long(*)(void*))pthread_get_stacksize_np)((void*){me})")

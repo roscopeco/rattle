@@ -473,5 +473,8 @@ pub record Starts (file : File) (launch : Launch) (frame_room : ℕ) (p : Proces
   pub errno_word : (p.errno_at % 4 ≡ 0) × (p.errno_at + 4 ≤ 2 ^ 47)
   pub has_room : p.frame_room ≡ frame_room
   pub has_limit : p.stack_limit ≡ launch.stack_limit
+  -- An `rlim_t` is a word, and so is a thread's handle.
+  pub limits_words : (launch.stack_limit.0 < 2 ^ 64) × (launch.stack_limit.1 < 2 ^ 64)
+  pub self_word : p.thread_self < 2 ^ 64
   pub is_new : (p.activity ≡ Activity.running) × (p.killed ≡ false) × (p.trace ≡ []) × (p.ignores_broken_pipes ≡ false)
       × (p.mapped ≡ 0) × (p.unmappings ≡ 0) × (p.refused ≡ [])

@@ -108,6 +108,8 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   pub ledger : LedgerWithin p A
   -- Nothing is leaving: macOS discards no pages (`discards`), so none waits to be unmapped.
   pub quiet : (a : ℕ) → A.leaving a ≡ false
+  -- Nor has the world killed the process.
+  pub alive : p.killed ≡ false
 
 -- ## Where threads' machine runs an instruction, the process can fetch it
 
