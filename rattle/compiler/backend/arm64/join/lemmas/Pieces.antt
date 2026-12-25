@@ -1,0 +1,82 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- While a piece of the runtime runs, threads' task waits in the kernel. The process's every way through the piece is a
+-- `ProcRuns` whose end threads' machine catches up with: it answers, resumes, and matches the process again.
+
+from Arm64Process.Process use Activity, Process, Step, status_of
+from std.Bool use Bool, false, false≢true
+from std.Option use some
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns
+from Rattle.arm64_join.specs.Lemmas.Relation use LedgerWithin, Matches
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleThreads.Machine use Host as Executable, Label, Process as Middle
+from RattleThreads.Runs use ProcessSteps, is_stuck
+from std.Option use none
+from Prim.Native.Nat use ℕ
+from std.Bool use true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+-- The model's defined endings: an exit, or a signal.
+abbrev pub has_ended : Activity → Bool
+has_ended (Activity.exited _) = true
+has_ended (Activity.signalled _) = true
+has_ended _ = false
+
+-- threads' machine has ended as the process has, by a defined ending that isn't the world's kill (a killed process
+-- shows as running, which threads' machine is while it hasn't ended): with the status that its snapshot shows, and the
+-- same trace.
+abbrev pub EndsAs : {abi : Abi arm64_chip} → Process → Middle (processor_of arm64_chip abi) → Type 0
+EndsAs f B =
+    (has_ended f.activity ≡ true) × (f.killed ≡ false) × (B.ended ≡ some (status_of f)) × (B.trace ≡ f.trace)
+    × LedgerWithin f B
+
+-- threads' machine is stuck as the process is, which shows as deadlocked: its every task asleep for good (or absent),
+-- not ended, with the same trace and the ledger within.
+abbrev pub StuckAs : {abi : Abi arm64_chip} → Process → Middle (processor_of arm64_chip abi) → Type 0
+StuckAs f B =
+    (f.activity ≡ Activity.stuck) × (B.ended ≡ none) × ((id : ℕ) → is_stuck (B.tasks id) ≡ true) × (B.trace ≡ f.trace)
+    × LedgerWithin f B
+
+-- threads' machine can go from `A` to a process that matches `f`, that has ended as `f` has, or that is stuck as `f`.
+abbrev pub Catches : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Catches {abi} host A f =
+    (labels : List Label) × (B : Middle (processor_of arm64_chip abi)) × ProcessSteps host A labels B
+    × (Matches host f B ⊎ EndsAs f B ⊎ StuckAs f B)
+
+-- Where a piece's run is, after a step of the process: at its end, which threads' machine catches up with; killed;
+-- or still on its way.
+pub piece-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {p q : Process}
+    → ProcRuns (Catches host A) p → Step p q
+    → Catches host A p ⊎ (p.killed ≡ true) ⊎ ProcRuns (Catches host A) q
+piece-step (ProcRuns.arrives caught) _ = inl caught
+piece-step (ProcRuns.killed dead) _ = inr (inl dead)
+piece-step (ProcRuns.advances _ next) step = inr (inr (next _ step))
+
+-- A leaf past its root: at another address, or no longer running. A piece's tree has none at its root.
+abbrev pub Past : Process → Process → Type 0
+Past p f = (f.registers.pc ≡ p.registers.pc → ⊥) ⊎ (f.activity ≡ Activity.running → ⊥)
+
+abbrev pub CatchesFrom : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Process → Type 0
+CatchesFrom {abi} host A p f = Catches host A f × Past p f
+
+pub not-at-root : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} (p : Process) → p.activity ≡ Activity.running → CatchesFrom host A p p → ⊥
+not-at-root p running (_, inl other) = other refl
+not-at-root p running (_, inr stopped) = stopped running
+
+-- An ending is no longer running.
+pub ended-stopped : (a : Activity) → has_ended a ≡ true → a ≡ Activity.running → ⊥
+ended-stopped a ended run = false≢true (rw run at ended)
+
+pub absurd-activity : Activity.stuck ≡ Activity.running → ⊥
+absurd-activity never = false≢true (ap (λ a. elim a [ Activity.running ↦ true | _ ↦ false ]) never)
+
+pub stuck-stopped : (a : Activity) → a ≡ Activity.stuck → a ≡ Activity.running → ⊥
+stuck-stopped a stuck run = absurd-activity (sym stuck ∙ run)

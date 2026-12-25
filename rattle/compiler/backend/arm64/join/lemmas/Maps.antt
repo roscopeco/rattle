@@ -1,0 +1,115 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A map in both machines: threads' 4 KiB pages of a region lie within the model's 16 KiB ones, and a refusal counts
+-- alike in both ledgers.
+
+from Arm64Process.Process use AreFree, Pages, can_execute, can_read, can_write, count_of, in_pages, map_pages, page_bytes, pages_for, zeroed
+from Rattle.arm64_hosted.specs.Lemmas.Host use mapped-read
+from std.Logic use inl, inr, ◌⊎◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from RattleBehavior.Budget use bytes_for
+from RattleLanguage.Bytes use end_of, in_range, range
+from RattleThreads.Kernel use whole_pages
+from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, false≢true
+from std.Bool use and-eq-true_iff
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+-- A refusal appended to the list counts as threads' `refuses_pages` counts it.
+pub count-snoc : (has_size : ℕ → Bool) (sizes : List ℕ) (size : ℕ)
+    → count_of has_size (sizes ++ [ size ])
+      ≡ count_of has_size sizes + cond (ltb 0 (bytes_for size) && has_size (bytes_for size)) 1 0
+unfolding count_of
+count-snoc has_size [] size = omega
+count-snoc has_size (first ∷ rest) size = rw (count-snoc has_size rest size) omega
+
+-- An address in threads' whole pages of a region that the model maps from page `first` is in the model's pages.
+pub in-new-pages : (first size c : ℕ) → in_range (whole_pages (range (first * page_bytes) size)) c ≡ true
+    → in_pages first (pages_for size) (c / page_bytes) ≡ true
+in-new-pages first size c inside =
+    let (low, high) = (and-eq-true_iff _ _).0 inside in
+    let lo : first * page_bytes ≤ c = (leb-eq-true_iff _ _).0 low in
+    let hi : c < first * page_bytes + (size + 4095) / 4096 * 4096 = (ltb-eq-true_iff _ _).0 high in
+    let above : ltb (c / page_bytes) first ≡ false = (ltb-eq-false_iff _ _).1 (omega lo) in
+    let within : ltb (c / page_bytes) (first + pages_for size) ≡ true = (ltb-eq-true_iff _ _).1 (omega (lo, hi)) in
+    rw (above, within) refl
+
+-- So it was free.
+pub new-free : {pages : Pages} {first size c : ℕ} → AreFree pages first (pages_for size)
+    → in_range (whole_pages (range (first * page_bytes) size)) c ≡ true → pages (c / page_bytes) ≡ none
+new-free {pages} {first} {size} {c} free inside = free (c / page_bytes) (in-new-pages first size c inside)
+
+-- ## The model's pages after a map
+
+pub map-read : (pages : Pages) (first count c : ℕ)
+    → (in_pages first count (c / page_bytes) ≡ true) ⊎ (can_read pages c ≡ true)
+    → can_read (map_pages pages first count) c ≡ true
+map-read pages first count c either = cond-split (in_pages first count (c / page_bytes))
+    (λ new. rw new refl)
+    (λ old. rw old (elim either [ inl is ↦ absurd (false≢true (sym old ∙ is)) | inr can ↦ can ]))
+
+pub map-write : (pages : Pages) (first count c : ℕ)
+    → (in_pages first count (c / page_bytes) ≡ true) ⊎ (can_write pages c ≡ true)
+    → can_write (map_pages pages first count) c ≡ true
+map-write pages first count c either = cond-split (in_pages first count (c / page_bytes))
+    (λ new. rw new refl)
+    (λ old. rw old (elim either [ inl is ↦ absurd (false≢true (sym old ∙ is)) | inr can ↦ can ]))
+
+pub map-execute : (pages : Pages) (first count c : ℕ) → in_pages first count (c / page_bytes) ≡ false
+    → can_execute (map_pages pages first count) c ≡ can_execute pages c
+map-execute pages first count c old = rw old refl
+
+-- A readable address is on no free page.
+pub map-write-old : (pages : Pages) (first count c : ℕ) → in_pages first count (c / page_bytes) ≡ false
+    → can_write (map_pages pages first count) c ≡ can_write pages c
+map-write-old pages first count c old = rw old refl
+
+pub map-read-old : (pages : Pages) (first count c : ℕ) → in_pages first count (c / page_bytes) ≡ false
+    → can_read (map_pages pages first count) c ≡ can_read pages c
+map-read-old pages first count c old = rw old refl
+
+-- A page that can be run, or written, isn't free.
+pub not-free-execute : {pages : Pages} {first count : ℕ} (c : ℕ) → AreFree pages first count → can_execute pages c ≡ true
+    → in_pages first count (c / page_bytes) ≡ false
+not-free-execute {pages} {first} {count} c free can = cond-split (in_pages first count (c / page_bytes))
+    (λ new. absurd (false≢true (sym (rw (free (c / page_bytes) new) refl) ∙ can)))
+    (λ old. old)
+
+pub not-free-write : {pages : Pages} {first count : ℕ} (c : ℕ) → AreFree pages first count → can_write pages c ≡ true
+    → in_pages first count (c / page_bytes) ≡ false
+not-free-write {pages} {first} {count} c free can = cond-split (in_pages first count (c / page_bytes))
+    (λ new. absurd (false≢true (sym (rw (free (c / page_bytes) new) refl) ∙ can)))
+    (λ old. old)
+
+pub not-free : {pages : Pages} {first count : ℕ} (c : ℕ) → AreFree pages first count → can_read pages c ≡ true
+    → in_pages first count (c / page_bytes) ≡ false
+not-free {pages} {first} {count} c free can = cond-split (in_pages first count (c / page_bytes))
+    (λ new. absurd (mapped-read pages c can (free (c / page_bytes) new)))
+    (λ old. old)
+
+-- Off the model's new pages, an address is below or above the region.
+pub off-pages : (first count c : ℕ) → in_pages first count (c / page_bytes) ≡ false
+    → (c < first * page_bytes) ⊎ (first * page_bytes + count * page_bytes ≤ c)
+off-pages first count c off = cond-split (ltb (c / page_bytes) first)
+    (λ below. inl (omega ((ltb-eq-true_iff _ _).0 below)))
+    (λ above.
+      let past : ltb (c / page_bytes) (first + count) ≡ false = cond-split (ltb (c / page_bytes) (first + count))
+          (λ within. absurd (false≢true (sym off ∙ rw (above, within) refl)))
+          (λ no. no) in
+      inr (omega ((ltb-eq-false_iff _ _).0 past)))
+
+pub zeroed-inside : (b : ℕ → ℕ) (start size c : ℕ) → start ≤ c → c < start + size → zeroed b start size c ≡ 0
+zeroed-inside b start size c low high =
+    rw ((ltb-eq-false_iff _ _).1 (omega low), (ltb-eq-true_iff _ _).1 high) refl
+
+pub zeroed-outside : (b : ℕ → ℕ) (start size c : ℕ) → (c < start) ⊎ (start + size ≤ c) → zeroed b start size c ≡ b c
+zeroed-outside b start size c far = elim far [
+  | inl below ↦ rw ((ltb-eq-true_iff _ _).1 below) refl
+  | inr above ↦ cond-split (ltb c start)
+      (λ below. rw below refl)
+      (λ not_below. rw (not_below, (ltb-eq-false_iff c (start + size)).1 (omega above)) refl)
+]

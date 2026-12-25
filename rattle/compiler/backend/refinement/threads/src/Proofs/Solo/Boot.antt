@@ -325,6 +325,8 @@ mod _ {processor : Processor} {host : Host processor} (boot : MayBoot host) wher
             (rw ((is_quiet id).fills_loaded address filled));
       is_found = λ _ _ _ never.
           absurd ((is_quiet id).transfers_nothing (ap (λ it. is_transfer (service_of it)) never));
+      accepted = λ _ _ _ never.
+          absurd ((is_quiet id).transfers_nothing (ap (λ it. is_transfer (service_of it)) never));
       lends = λ _ _ never.
           absurd ((is_quiet id).transfers_nothing (ap (λ it. is_transfer (service_of it)) never));
       gathered = λ _ _ _ never.

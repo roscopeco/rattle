@@ -1,0 +1,400 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How a process of the model and one of threads' machine stand for each other, and what threads' soundness says of an
+-- instruction that the model's process runs.
+
+from Arm64.Decode use Instr
+from Arm64.Execute use Bytes, set_registers
+from RattleFunction.Processor use Image
+from Arm64.Execute use Access, access_of
+from Arm64.State use Registers
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Arm64Process.Process use
+    SIGKILL, Callee, Step, machine_of, overflow_word, panic_word, may_reach, reads_errno, running_with,
+    Activity, CanFetch, Process, Readable, Writable, can_execute, can_read, can_write, in_system, may_access, page_bytes,
+    touches_system, word_at
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use access-has_bytes, cond-split, has_bytes
+from Arm64.Decode use decode
+from Arm64.Execute use execute, is_predictable
+from std.Option use some-injective, none-ne-some
+from std.Logic use inl, inr, ◌⊎◌
+from Rattle.arm64_hosted.specs.Lemmas.Steps use and-false
+from Rattle.arm64_join.specs.Lemmas.Frame use of-reads
+from Arm64.Execute use load, wrap
+from Rattle.arm64_theory.specs.Chip use HasWord, IsNext
+from std.List use []
+from Rattle.assembler.specs.Running use Abi, processor_of
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from RattleThreads.Machine use Host as Executable, Process as Middle, Task, code_bytes
+from RattleLanguage.Options use is_some
+from RattleBehavior.Budget use Resource
+from Arm64Process.Process use ledger_of
+from Rattle.assembler.specs.Instructions use Register
+from Rattle.assembler.specs.Encoding use number
+from Rattle.assembler.types use R10, R11, R12, R13, R14, R15, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Rsi, Rsp
+from Rattle.arm64_join.specs.Lemmas.Frame use in-reads, reads_at, writes_at
+from Rattle.arm64_theory.specs.Chip use wanted
+from Rattle.assembler.specs.Follows use AllPass, Allows
+from RattleFunction.Processor use Rights, atomic, plain
+from RattleLanguage.Bytes use in_range, range
+from RattleThreads.Buffers use lets_read, lets_write
+from native.Bool use leb, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌, false≢true, true≢false
+from Arm64Process.Calls use Reading, in_frame
+from RattleMacos.Calls use Row
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- What an access reads, its rights let it read; and what it writes, write.
+pub reads-allowed : (rights : Rights) (made : Option Access) (c : ℕ)
+    → Allows rights (wanted made) → reads_at made c ≡ true → lets_read rights c ≡ true
+reads-allowed (plain readable writable) (some (Access.reads start size)) c pass inside =
+    let (low, high) = in-reads start size c inside in pass.each c low high
+reads-allowed (plain readable writable) (some (Access.updates start size)) c never _ = absurd never
+reads-allowed (plain readable writable) (some (Access.writes start size)) c _ never = absurd (false≢true never)
+reads-allowed (plain readable writable) none c _ never = absurd (false≢true never)
+reads-allowed (atomic only) none c never _ = absurd never
+reads-allowed (atomic only) (some (Access.reads start size)) c allowed inside =
+    subst (λ o. lets_read (atomic o) c ≡ true) allowed.0 inside
+reads-allowed (atomic only) (some (Access.updates start size)) c allowed inside =
+    subst (λ o. lets_read (atomic o) c ≡ true) allowed.0 inside
+reads-allowed (atomic only) (some (Access.writes start size)) c _ never = absurd (false≢true never)
+
+pub writes-allowed : (rights : Rights) (made : Option Access) (c : ℕ)
+    → Allows rights (wanted made) → writes_at made c ≡ true → lets_write rights c ≡ true
+writes-allowed (plain readable writable) (some (Access.writes start size)) c pass inside =
+    let (low, high) = in-reads start size c inside in pass.each c low high
+writes-allowed (plain readable writable) (some (Access.updates start size)) c never _ = absurd never
+writes-allowed (plain readable writable) (some (Access.reads start size)) c _ never = absurd (false≢true never)
+writes-allowed (plain readable writable) none c _ never = absurd (false≢true never)
+writes-allowed (atomic only) none c never _ = absurd never
+writes-allowed (atomic only) (some (Access.writes start size)) c allowed inside =
+    subst (λ o. lets_write (atomic o) c ≡ true) allowed.0 inside
+writes-allowed (atomic only) (some (Access.updates start size)) c allowed inside =
+    subst (λ o. lets_write (atomic o) c ≡ true) allowed.0 inside
+writes-allowed (atomic only) (some (Access.reads start size)) c _ never = absurd (false≢true never)
+
+-- ## The relation
+
+-- The process's ledger is within threads' as `LooksLike` asks: no more asked, no fewer refused.
+pub record LedgerWithin {abi : Abi arm64_chip} (p : Process) (A : Middle (processor_of arm64_chip abi)) : Type 0 where
+  pub asked : (resource : Resource) → (ledger_of p).asked resource ≤ A.ledger.asked resource
+  pub refused_maps : (has_size : ℕ → Bool) → A.ledger.refused_maps has_size ≤ (ledger_of p).refused_maps has_size
+  pub refused_threads : A.ledger.refused_threads ≤ (ledger_of p).refused_threads
+
+-- A process of the model and one of threads' machine, between instructions: one thread, ready at the same registers,
+-- with nothing in its buffer; the same bytes, trace and ending where the program's memory is; and that memory is the
+-- process's to read, to write where it may be written, and to run where it is code, apart from the system's pages.
+pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (p : Process)
+    (A : Middle (processor_of arm64_chip abi)) : Type 0 where
+  pub alone : (n : ℕ) → A.tasks (suc n) ≡ Task.absent
+  pub ready : A.tasks 0 ≡ Task.ready p.registers
+  pub drained : A.memory.buffers 0 ≡ []
+  pub bytes : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → A.memory.ram a ≡ p.bytes a
+  pub readable : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → can_read p.pages a ≡ true
+  pub writable : (a : ℕ) → (host.is_loaded_writable a || A.mapped a) ≡ true → can_write p.pages a ≡ true
+  pub apart : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → p.system (a / page_bytes) ≡ false
+  pub code : (a : ℕ) (n : ℕ) → code_bytes host.image a ≡ some n
+      → (can_execute p.pages a ≡ true) × (p.bytes a ≡ n) × (p.system (a / page_bytes) ≡ false)
+  pub unbound : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → p.bound a ≡ none
+  pub code_low : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → a < 2 ^ 47
+  pub writable_loaded : (a : ℕ) → host.is_loaded_writable a ≡ true → host.is_loaded a ≡ true
+  -- Code is never written.
+  pub code_fixed : (a : ℕ) → is_some (code_bytes host.image a) ≡ true
+      → (host.is_loaded_writable a || A.mapped a) ≡ false
+  pub holds_bytes : (a : ℕ) → p.bytes a < 256
+  pub code_loaded : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true
+  pub trace : A.trace ≡ p.trace
+  pub running : (A.ended ≡ none) × (p.activity ≡ Activity.running)
+  pub ledger : LedgerWithin p A
+  -- Nothing is leaving: macOS discards no pages (`discards`), so none waits to be unmapped.
+  pub quiet : (a : ℕ) → A.leaving a ≡ false
+  -- Nor has the world killed the process.
+  pub alive : p.killed ≡ false
+  -- The second invariant (3b), kept by every step: once threads' machine is set up, the process ignores SIGPIPE.
+  pub pipes : A.is_set_up ≡ true → p.ignores_broken_pipes ≡ true
+  -- And the program's memory is apart from dyld's stack below SP, where the pieces save, call and keep their frames.
+  pub stack : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true
+      → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
+  -- And from `errno`'s four bytes, which libSystem keeps.
+  pub errno : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → (a < p.errno_at) ⊎ (p.errno_at + 4 ≤ a)
+  -- The room below SP where the pieces work is the process's to read and write, off the system's pages.
+  pub room : (a : ℕ) → p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a → a < p.registers.sp % 2 ^ 64
+      → (can_write p.pages a ≡ true) × (can_read p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (a < 2 ^ 47)
+  -- The image's code, the pieces' words with it, may be run, off the system's pages, unbound, below 2^47.
+  pub fetch : (a : ℕ) → in_range host.image.code a ≡ true
+      → (can_execute p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (p.bound a ≡ none) × (a < 2 ^ 47)
+  -- The program's memory is below 2^47.
+  pub low : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → a < 2 ^ 47
+  -- `errno` is an `int` on a system page.
+  pub errno_word : (p.errno_at % 4 ≡ 0) × (p.system (p.errno_at / page_bytes) ≡ true) × (p.errno_at + 4 ≤ 2 ^ 47)
+  -- SP has the room below it, and is below 2^47.
+  pub deep : (128 + p.frame_room ≤ p.registers.sp % 2 ^ 64) × (p.registers.sp % 2 ^ 64 < 2 ^ 47)
+  -- The image's bytes, constants with the code, are the process's, loaded, never written, and below 2^47.
+  pub image : (a x : ℕ) → host.image.bytes a ≡ some x
+      → (p.bytes a ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true)
+        × ((host.is_loaded_writable a || A.mapped a) ≡ false) × (a < 2 ^ 47)
+
+-- What the code generator is to give of the abstract image: no instruction of it writes SP, which only the pieces,
+-- whose words the abstract image doesn't have, move. **An obligation**, like the linker's.
+abbrev pub KeepsSp : Image → Type 0
+KeepsSp image = (a w : ℕ) (i : Instr) → HasWord image a w → decode w ≡ some i
+    → (b : Bytes) (r : Registers) → (set_registers i b r).sp ≡ r.sp
+
+-- ## Where threads' machine runs an instruction, the process can fetch it
+
+pub fetches-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+    {A : Middle (processor_of arm64_chip abi)} (w : ℕ)
+    → Matches host p A → HasWord host.image p.registers.pc w → p.registers.pc % 4 ≡ 0
+    → CanFetch p × (word_at p ≡ w) × (p.bound p.registers.pc ≡ none)
+      × ((in_system p p.registers.pc || in_system p (wrap (p.registers.pc + 3))) ≡ false)
+unfolding load
+fetches-at {abi} {host} {p} {A} w matches hw aligned =
+    let pc = p.registers.pc in
+    let code_at : (k : ℕ) → k < 4 → code_bytes host.image (pc + k) ≡ some (w / 256 ^ k % 256) = λ k small.
+        rw (hw.is_code k small) (hw.byte k small) in
+    let some_at : (k : ℕ) → k < 4 → is_some (code_bytes host.image (pc + k)) ≡ true = λ k small. rw (code_at k small) refl in
+    let facts = λ (k : ℕ) (small : k < 4). matches.code (pc + k) _ (code_at k small) in
+    let low : pc + 3 < 2 ^ 47 = matches.code_low (pc + 3) (some_at 3 omega) in
+    let fetch : CanFetch p = (aligned, λ k small.
+        subst (λ a. can_execute p.pages a ≡ true) (omega (low, small)) (facts k small).0) in
+    let b0 : p.bytes pc ≡ w / 256 ^ 0 % 256 = ap p.bytes (omega) ∙ (facts 0 omega).1 in
+    let b1 : p.bytes (pc + 1) ≡ w / 256 ^ 1 % 256 = (facts 1 omega).1 in
+    let b2 : p.bytes (pc + 1 + 1) ≡ w / 256 ^ 2 % 256 = ap p.bytes (omega) ∙ (facts 2 omega).1 in
+    let b3 : p.bytes (pc + 1 + 1 + 1) ≡ w / 256 ^ 3 % 256 = ap p.bytes (omega) ∙ (facts 3 omega).1 in
+    let word : word_at p ≡ w = omega (b0, b1, b2, b3, hw.is_word) in
+    let bound : p.bound pc ≡ none = ap p.bound (omega) ∙ matches.unbound (pc + 0) (some_at 0 omega) in
+    let s0 : in_system p pc ≡ false = ap (λ a. p.system (a / page_bytes)) (omega) ∙ (facts 0 omega).2 in
+    let s3 : in_system p (wrap (pc + 3)) ≡ false = ap (λ a. p.system (a / page_bytes)) (omega low) ∙ (facts 3 omega).2 in
+    (fetch, word, bound, rw (s0, s3) refl)
+
+pub fetches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+    {A : Middle (processor_of arm64_chip abi)} {i : Instr}
+    → Matches host p A → (next : IsNext host.image p.registers i)
+    → CanFetch p × (word_at p ≡ next.word) × (p.bound p.registers.pc ≡ none)
+      × ((in_system p p.registers.pc || in_system p (wrap (p.registers.pc + 3))) ≡ false)
+fetches matches next = fetches-at next.word matches next.has_word next.is_aligned
+
+-- ## Its access is the program's
+
+-- An access that rights allow ends below 2^47.
+abbrev pub access_end : Access → ℕ
+access_end (Access.reads start size) = start + size
+access_end (Access.writes start size) = start + size
+access_end (Access.updates start size) = start + size
+
+pub allows-low : (rights : Rights) (made : Access) → Allows rights (wanted (some made)) → access_end made < 2 ^ 47
+allows-low (plain readable writable) (Access.reads start size) pass = pass.is_low
+allows-low (plain readable writable) (Access.writes start size) pass = pass.is_low
+allows-low (plain readable writable) (Access.updates start size) never = absurd never
+allows-low (atomic only) (Access.reads start size) allowed = allowed.2
+allows-low (atomic only) (Access.writes start size) allowed = allowed.2
+allows-low (atomic only) (Access.updates start size) allowed = allowed.2
+
+pub or-within : (one other wider : ℕ → Bool) (a : ℕ) → ((x : ℕ) → other x ≡ true → wider x ≡ true)
+    → one a || other a ≡ true → one a || wider a ≡ true
+or-within one other wider a within holds = cond-split (one a)
+    (λ yes_one. rw yes_one refl)
+    (λ no_one. rw (no_one, within a (rw no_one at holds)) refl)
+
+pub reaches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+    {A : Middle (processor_of arm64_chip abi)} {rights : Rights} {stable : ℕ → Bool} (made : Option Access)
+    → Matches host p A
+    → ((a : ℕ) → stable a ≡ true → A.mapped a ≡ true)
+    → ((a : ℕ) → lets_read rights a ≡ true → host.is_loaded a || stable a ≡ true)
+    → ((a : ℕ) → lets_write rights a ≡ true → host.is_loaded_writable a || stable a ≡ true)
+    → Allows rights (wanted made) → has_bytes made
+    → may_access p.pages made × (touches_system p made ≡ false)
+reaches {abi} {host} {p} {A} {rights} {stable} made matches within reading writing allows some_bytes =
+    let mem_r : (c : ℕ) → reads_at made c ≡ true → host.is_loaded c || A.mapped c ≡ true = λ c inside.
+        or-within host.is_loaded stable A.mapped c within (reading c (reads-allowed rights made c allows inside)) in
+    let mem_w : (c : ℕ) → writes_at made c ≡ true → host.is_loaded_writable c || A.mapped c ≡ true = λ c inside.
+        or-within host.is_loaded_writable stable A.mapped c within (writing c (writes-allowed rights made c allows inside)) in
+    let loaded_w : (c : ℕ) → host.is_loaded_writable c || A.mapped c ≡ true → host.is_loaded c || A.mapped c ≡ true =
+        λ c holds. or-within' c holds in
+    by_access made allows some_bytes mem_r mem_w
+  where
+    or-within' : (c : ℕ) → host.is_loaded_writable c || A.mapped c ≡ true → host.is_loaded c || A.mapped c ≡ true
+    or-within' c holds = cond-split (host.is_loaded_writable c)
+        (λ yes_w. rw (matches.writable_loaded c yes_w) refl)
+        (λ no_w. cond-split (host.is_loaded c) (λ yes_l. rw yes_l refl) (λ no_l. rw (no_l, rw no_w at holds) refl))
+    by_access : (made : Option Access) → Allows rights (wanted made) → has_bytes made
+        → ((c : ℕ) → reads_at made c ≡ true → host.is_loaded c || A.mapped c ≡ true)
+        → ((c : ℕ) → writes_at made c ≡ true → host.is_loaded_writable c || A.mapped c ≡ true)
+        → may_access p.pages made × (touches_system p made ≡ false)
+    by_access none _ _ _ _ = (tt, refl)
+    by_access (some (Access.reads start size)) allows some_bytes mem_r _ =
+        let low = allows-low rights (Access.reads start size) allows in
+        let at = λ (k : ℕ) (small : k < size). mem_r (start + k) (of-reads start size (start + k) omega omega) in
+        let read : Readable p.pages (record { start = start; size = size }) = λ k small.
+            subst (λ a. can_read p.pages a ≡ true) (omega (low, small)) (matches.readable (start + k) (at k small)) in
+        let first : in_system p start ≡ false = ap (λ a. p.system (a / page_bytes)) (omega) ∙ matches.apart (start + 0) (at 0 omega) in
+        let last : in_system p (wrap (start + size - 1)) ≡ false =
+            ap (λ a. p.system (a / page_bytes)) (omega (low, some_bytes)) ∙ matches.apart (start + (size - 1)) (at (size - 1) omega) in
+        (read, rw (first, last) (and-false _))
+    by_access (some (Access.writes start size)) allows some_bytes _ mem_w =
+        let low = allows-low rights (Access.writes start size) allows in
+        let at = λ (k : ℕ) (small : k < size). mem_w (start + k) (of-reads start size (start + k) omega omega) in
+        let write : Writable p.pages (record { start = start; size = size }) = λ k small.
+            subst (λ a. can_write p.pages a ≡ true) (omega (low, small)) (matches.writable (start + k) (at k small)) in
+        let first : in_system p start ≡ false =
+            ap (λ a. p.system (a / page_bytes)) (omega) ∙ matches.apart (start + 0) (or-within' _ (at 0 omega)) in
+        let last : in_system p (wrap (start + size - 1)) ≡ false =
+            ap (λ a. p.system (a / page_bytes)) (omega (low, some_bytes))
+            ∙ matches.apart (start + (size - 1)) (or-within' _ (at (size - 1) omega)) in
+        (write, rw (first, last) refl)
+    by_access (some (Access.updates start size)) allows some_bytes mem_r mem_w =
+        let low = allows-low rights (Access.updates start size) allows in
+        let at_r = λ (k : ℕ) (small : k < size). mem_r (start + k) (of-reads start size (start + k) omega omega) in
+        let at_w = λ (k : ℕ) (small : k < size). mem_w (start + k) (of-reads start size (start + k) omega omega) in
+        let read : Readable p.pages (record { start = start; size = size }) = λ k small.
+            subst (λ a. can_read p.pages a ≡ true) (omega (low, small)) (matches.readable (start + k) (at_r k small)) in
+        let write : Writable p.pages (record { start = start; size = size }) = λ k small.
+            subst (λ a. can_write p.pages a ≡ true) (omega (low, small)) (matches.writable (start + k) (at_w k small)) in
+        let first : in_system p start ≡ false = ap (λ a. p.system (a / page_bytes)) (omega) ∙ matches.apart (start + 0) (at_r 0 omega) in
+        let last : in_system p (wrap (start + size - 1)) ≡ false =
+            ap (λ a. p.system (a / page_bytes)) (omega (low, some_bytes)) ∙ matches.apart (start + (size - 1)) (at_r (size - 1) omega) in
+        ((read, write), rw (first, last) refl)
+
+-- ## The process's next step is the instruction's, or the world kills it
+
+-- The traps' words decode to nothing.
+pub panic-unknown : decode panic_word ≡ none
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+panic-unknown = refl
+
+pub overflow-unknown : decode overflow_word ≡ none
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+overflow-unknown = refl
+
+abbrev pub is_running : Activity → Bool
+is_running Activity.running = true
+is_running _ = false
+
+pub running≢calling : {r : Row} {it : Reading} → Activity.running ≡ Activity.calling r it → ⊥
+running≢calling same = true≢false (ap is_running same)
+
+abbrev pub killed_at : Process → Process
+killed_at p = record p { activity = Activity.signalled SIGKILL; killed = true }
+
+pub only-runs : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p q : Process}
+    {A : Middle (processor_of arm64_chip abi)} {rights : Rights} {stable : ℕ → Bool} {i : Instr}
+    → Matches host p A → IsNext host.image p.registers i
+    → ((a : ℕ) → stable a ≡ true → A.mapped a ≡ true)
+    → ((a : ℕ) → lets_read rights a ≡ true → host.is_loaded a || stable a ≡ true)
+    → ((a : ℕ) → lets_write rights a ≡ true → host.is_loaded_writable a || stable a ≡ true)
+    → Allows rights (wanted (access_of i p.registers))
+    → Step p q
+    → (q ≡ running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes) ⊎ (q ≡ killed_at p)
+only-runs {abi} {host} {p} {q} {A} {rights} {stable} {i} matches next within reading writing allows step =
+    let (fetch, word, bound, fetched_apart) = fetches matches next in
+    let means : decode (word_at p) ≡ some i = ap decode word ∙ next.means in
+    let (reach, quiet) = reaches (access_of i p.registers) matches within reading writing allows (access-has_bytes i p.registers) in
+    let may : may_reach p (access_of i p.registers) =
+        cond-split (reads_errno p (access_of i p.registers)) (λ yes_e. rw yes_e tt) (λ no_e. rw no_e reach) in
+    let running = matches.running.1 in
+    let unbound : (callee : Callee) → p.bound p.registers.pc ≡ some callee → ⊥ = λ callee is.
+        none-ne-some _ (sym bound ∙ is) in
+    by_step step means may
+  where
+    by_step : {q : Process} → Step p q → decode (word_at p) ≡ some i → may_reach p (access_of i p.registers)
+        → (q ≡ running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes) ⊎ (q ≡ killed_at p)
+    by_step (Step.runs j _ _ _ means_j _ _) means _ =
+        let same : j ≡ i = some-injective _ _ (sym means_j ∙ means) in
+        inl (rw same refl)
+    by_step (Step.panics _ _ _ is_zero) means _ = absurd (none-ne-some _ (sym panic-unknown ∙ sym (ap decode is_zero) ∙ means))
+    by_step (Step.overflows _ _ _ trap) means _ = absurd (none-ne-some _ (sym overflow-unknown ∙ sym (ap decode trap) ∙ means))
+    by_step (Step.strays _ _ strays) means _ = absurd (elim strays [
+      | inl fetching ↦ false≢true (sym (fetches matches next).3 ∙ fetching)
+      | inr (j, means_j, touching) ↦
+          let same : j ≡ i = some-injective _ _ (sym means_j ∙ means) in
+          false≢true (sym (reaches (access_of i p.registers) matches within reading writing allows
+            (access-has_bytes i p.registers)).1 ∙ subst (λ k. touches_system p (access_of k p.registers) ≡ true) same touching)
+    ])
+    by_step (Step.faults _ _ _ cannot _) means may = absurd (cannot i (fetches matches next).0 means may)
+    by_step (Step.is_unknown _ _ _ unknown) means _ = absurd (elim unknown [
+      | inl (none_here, _, _) ↦ none-ne-some _ (sym none_here ∙ means)
+      | inr (j, means_j, unpredictable) ↦
+          let same : j ≡ i = some-injective _ _ (sym means_j ∙ means) in
+          false≢true (sym (subst (λ k. is_predictable k ≡ false) same unpredictable) ∙ next.is_predictable)
+    ])
+    by_step (Step.calls symbol _ _ _ is _ _ _ _) _ _ = absurd (none-ne-some _ (sym (fetches matches next).2 ∙ is))
+    by_step (Step.calls_badly symbol _ _ is _ _) _ _ = absurd (none-ne-some _ (sym (fetches matches next).2 ∙ is))
+    by_step (Step.replies _ _ _ _ _ calling _ _) _ _ =
+        absurd (running≢calling (sym matches.running.1 ∙ calling))
+    by_step (Step.calls_unlisted symbol _ is _) _ _ = absurd (none-ne-some _ (sym (fetches matches next).2 ∙ is))
+    by_step (Step.calls_own which _ _ is _) _ _ = absurd (none-ne-some _ (sym (fetches matches next).2 ∙ is))
+    by_step (Step.lacks_room which _ is _) _ _ = absurd (none-ne-some _ (sym (fetches matches next).2 ∙ is))
+    by_step (Step.breaks_pipe _ _ calling _) _ _ = absurd (running≢calling (sym matches.running.1 ∙ calling))
+    by_step (Step.reports _ _ is _ _ _) _ _ = absurd (none-ne-some _ (sym (fetches matches next).2 ∙ is))
+    by_step (Step.reports_badly _ is _) _ _ = absurd (none-ne-some _ (sym (fetches matches next).2 ∙ is))
+    by_step (Step.calls_unknown which _ is _ _) _ _ = absurd (none-ne-some _ (sym (fetches matches next).2 ∙ is))
+    by_step (Step.is_killed _) _ _ = inr refl
+
+-- ## x86's registers by their numbers
+
+abbrev pub register_of : ℕ → Register
+register_of zero = Rax
+register_of (suc zero) = Rcx
+register_of (suc (suc zero)) = Rdx
+register_of (suc (suc (suc zero))) = Rbx
+register_of (suc (suc (suc (suc zero)))) = Rsp
+register_of (suc (suc (suc (suc (suc zero))))) = Rbp
+register_of (suc (suc (suc (suc (suc (suc zero)))))) = Rsi
+register_of (suc (suc (suc (suc (suc (suc (suc zero))))))) = Rdi
+register_of (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) = R8
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) = R9
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) = R10
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) = R11
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) = R12
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) = R13
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) = R14
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) = R15
+register_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))))))))) = Rax
+
+pub number-of : (n : ℕ) → n < 16 → number (register_of n) ≡ n
+number-of zero _ = refl
+number-of (suc zero) _ = refl
+number-of (suc (suc zero)) _ = refl
+number-of (suc (suc (suc zero))) _ = refl
+number-of (suc (suc (suc (suc zero)))) _ = refl
+number-of (suc (suc (suc (suc (suc zero))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc zero)))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) _ = refl
+number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))))))))) small = absurd (omega small)
+
+-- ## What the pieces ask of the program's memory, from the second invariant
+
+-- Apart from a save of `d` bytes below SP, `d` at most 128, from libSystem's frame below it, and from `errno`.
+pub pieces-apart : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+    {A : Middle (processor_of arm64_chip abi)} (d : ℕ) → d ≤ 128 → Matches host p A
+    → (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
+    → ((c < p.registers.sp % 2 ^ 64 - d) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
+      × (in_frame (p.registers.sp % 2 ^ 64 - d) p.frame_room c ≡ false)
+      × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
+pieces-apart {abi} {host} {p} {A} d small matches c mem =
+    let S = p.registers.sp % 2 ^ 64 in
+    elim (matches.stack c mem) as (λ _. ((c < S - d) ⊎ (S ≤ c)) × (in_frame (S - d) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))) [
+      | inl below ↦
+          let low : ltb c (S - d - p.frame_room) ≡ true = (ltb-eq-true_iff _ _).1 (omega (below, small)) in
+          (inl (omega (below, small)), rw low (and-false _), matches.errno c mem)
+      | inr above ↦
+          let high : ltb c (S - d) ≡ false = (ltb-eq-false_iff _ _).1 (omega above) in
+          (inr above, rw high refl, matches.errno c mem)
+    ]
+
+-- The image's code is of its bytes.
+pub code-image : (image : Image) (c n : ℕ) → code_bytes image c ≡ some n → image.bytes c ≡ some n
+code-image image c n has = cond-split (in_range image.code c)
+    (λ inside. rw inside at has)
+    (λ outside. absurd (none-ne-some _ (rw outside at has)))

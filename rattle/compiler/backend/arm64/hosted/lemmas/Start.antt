@@ -1,0 +1,127 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Where the program starts, the process agrees with the chip's rights that its own pages give: the thread may read
+-- what its pages let it read and write what they let it write, but neither in the system's pages, and it doesn't
+-- write the image. All of `Agrees` but what the image's own segments give follows from `Starts`.
+
+from Arm64.Execute use wrap
+from Arm64Process.Loading use File, Launch, Starts
+from Rattle.arm64_hosted.specs.Lemmas.Host use mapped-execute, mapped-read
+from Arm64Process.Process use Process, can_execute, can_read, can_write, in_system, page_bytes
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees
+from Rattle.assembler.specs.Follows use HasImage
+from RattleFunction.Processor use Image, plain
+from RattleLanguage.Bytes use in_range
+from native.Bool use ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from std.Bool use Bool, and-eq-true_iff, false, false≢true, not, true, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub is_none : Option ℕ → Bool
+is_none none = true
+is_none (some _) = false
+
+-- Outside the system's pages, at an address and where it wraps to.
+abbrev pub own_place : Process → ℕ → Bool
+own_place p a = not (in_system p a) && not (in_system p (wrap a))
+
+abbrev pub start_readable : Process → ℕ → Bool
+start_readable p a = can_read p.pages (wrap a) && own_place p a
+
+abbrev pub start_writable : Image → Process → ℕ → Bool
+start_writable image p a = can_write p.pages (wrap a) && own_place p a && is_none (image.bytes a)
+
+pub not-true : (b : Bool) → not b ≡ true → b ≡ false
+not-true true wrong = absurd (false≢true wrong)
+not-true false _ = refl
+
+pub none-of : (o : Option ℕ) → is_none o ≡ true → o ≡ none
+none-of none _ = refl
+none-of (some _) wrong = absurd (false≢true wrong)
+
+pub none-if : {A : Type 0} (o : Option A) → ((c : A) → o ≡ some c → ⊥) → o ≡ none
+none-if none _ = refl
+none-if (some c) other = absurd (other c refl)
+
+mod _ {file : File} {launch : Launch} {room : ℕ} {p : Process} (starts : Starts file launch room p) where
+  -- A system page is none of the thread's, so what its pages allow isn't the system's.
+  pub read-own : (a : ℕ) → can_read p.pages a ≡ true → in_system p a ≡ false
+  read-own a can = cond-split (in_system p a) (λ system. absurd (mapped-read p.pages a can (starts.system_apart _ system))) (λ own. own)
+
+  pub execute-own : (a : ℕ) → can_execute p.pages a ≡ true → in_system p a ≡ false
+  execute-own a can =
+      cond-split (in_system p a) (λ system. absurd (mapped-execute p.pages a can (starts.system_apart _ system))) (λ own. own)
+
+  -- errno's four bytes are on its system page, so an address that isn't the system's is apart from them.
+  pub apart-from-errno : (a : ℕ) → in_system p a ≡ false → (a < p.errno_at) ⊎ (p.errno_at + 4 ≤ a)
+  apart-from-errno a own = cond-split (ltb a p.errno_at)
+      (λ below. inl ((ltb-eq-true_iff _ _).0 below))
+      (λ above. cond-split (ltb a (p.errno_at + 4))
+        (λ inside.
+          let page : a / page_bytes ≡ p.errno_at / page_bytes =
+              omega (starts.errno_word, (ltb-eq-false_iff _ _).0 above, (ltb-eq-true_iff _ _).0 inside) in
+          absurd (false≢true (sym own ∙ ap p.system page ∙ starts.errno_apart)))
+        (λ past. inr ((ltb-eq-false_iff _ _).0 past)))
+
+  pub own-of : (a : ℕ) → own_place p a ≡ true → (in_system p a ≡ false) × (in_system p (wrap a) ≡ false)
+  own-of a is =
+      let parts = (and-eq-true_iff _ _).0 is in
+      (not-true _ parts.0, not-true _ parts.1)
+
+  -- Where the program starts, the process agrees with the start's rights, given the image's segments: the image is
+  -- in memory, its code may be executed, and its bytes may be read and not written.
+  pub start-agrees : (image : Image)
+      → HasImage image p.bytes
+      → ((a : ℕ) → in_range image.code a ≡ true → (can_execute p.pages (wrap a) ≡ true) × (a < 2 ^ 47))
+      → ((a x : ℕ) → image.bytes a ≡ some x → (can_write p.pages a ≡ false) × (can_read p.pages a ≡ true) × (a < 2 ^ 64))
+      → Agrees image (plain (start_readable p) (start_writable image p)) p
+  start-agrees image has codes bytes = record {
+    is_running = starts.is_new.0;
+    holds_bytes = starts.holds_bytes;
+    code = λ a x holds. omega (has a x holds, starts.holds_bytes a);
+    fetch = λ a inside.
+        let (ex, small) = codes a inside in
+        let wrapped : in_system p (wrap a) ≡ false = execute-own (wrap a) ex in
+        let same : wrap a ≡ a = omega small in
+        let own : in_system p a ≡ false = subst (λ b. in_system p b ≡ false) same wrapped in
+        let unbound : p.bound a ≡ none = none-if (p.bound a) (λ c bound.
+            false≢true (sym own ∙ starts.bound_system a c bound)) in
+        (ex, own, wrapped, unbound, small);
+    reads = λ a may.
+        let parts = (and-eq-true_iff _ _).0 may in
+        let (s0, s1) = own-of a parts.1 in
+        (parts.0, s0, s1);
+    writes = λ a may.
+        let outer = (and-eq-true_iff _ _).0 may in
+        let inner = (and-eq-true_iff _ _).0 outer.0 in
+        let (s0, s1) = own-of a inner.1 in
+        (inner.0, s0, s1, none-of _ outer.1);
+    fixed = λ a x holds.
+        let (unwritable, readable, small) = bytes a x holds in
+        (unwritable, small, apart-from-errno a (read-own a readable), readable);
+    errno_apart = λ a may.
+        let outer = (and-eq-true_iff _ _).0 may in
+        let inner = (and-eq-true_iff _ _).0 outer.0 in
+        apart-from-errno a (own-of a inner.1).0;
+  }
+
+-- Fewer rights agree too: `Agrees` reads the rights only as what the thread may do.
+pub fewer-rights : {image : Image} {p : Process} {readable writable fewer_read fewer_write : ℕ → Bool}
+    → Agrees image (plain readable writable) p
+    → ((a : ℕ) → fewer_read a ≡ true → readable a ≡ true)
+    → ((a : ℕ) → fewer_write a ≡ true → writable a ≡ true)
+    → Agrees image (plain fewer_read fewer_write) p
+fewer-rights agrees reads writes = record {
+  is_running = agrees.is_running;
+  holds_bytes = agrees.holds_bytes;
+  code = agrees.code;
+  fetch = agrees.fetch;
+  reads = λ a may. agrees.reads a (reads a may);
+  writes = λ a may. agrees.writes a (writes a may);
+  fixed = agrees.fixed;
+  errno_apart = λ a may. agrees.errno_apart a (writes a may);
+}

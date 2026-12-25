@@ -1,0 +1,581 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The simulation's relation: where a process of the model is, against threads' machine from its first process. Either
+-- matched, by a state that threads' machine reaches (`Done`), or inside a piece's tree, whose leaves are, after its
+-- visible steps, of the next phase. A row's piece has three phases, so three levels.
+
+from Arm64Process.Process use Activity, Process, Step, running_with, snapshot, status_of
+from Arm64.State use Registers
+from Arm64.Execute use Bytes
+from RattleBehavior.Behavior use Status
+from RattleThreads.Runs use HasStatus, LooksLike
+from Rattle.arm64_join.specs.Lemmas.Pieces use ended-stopped, has_ended, stuck-stopped
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from native.Bool use eqb
+from std.Bool use Bool, false, false≢true
+from std.Option use none, some
+from Arm64Process.Runs use Path, Reachable
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
+from Rattle.arm64_join.specs.Lemmas.Pieces use Catches, CatchesFrom, EndsAs, StuckAs, not-at-root
+from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, LedgerWithin, Matches
+from RattleMacos.Calls use Row
+from Arm64Process.Calls use Reading
+from Rattle.arm64_join.specs.Lemmas.Traps use ended_at, trap-steps, traps-follow
+from Arm64Process.Process use SIGILL, SIGTRAP, ledger_of, overflow_word, panic_word, with_activity
+from Rattle.arm64_theory.specs.Chip use HasWord
+from Arm64.Decode use decode
+from RattleThreads.Kernel use ends_process
+from Rattle.arm64_join.specs.Kernel use Piece, Pieces, Resumes, macos_kernel, service_of
+from RattleIntegers.Integer use ℤ
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees
+from Rattle.arm64_join.specs.Lemmas.Begin use errno-apart
+from Arm64.Execute use wrap
+from std.Path use subst
+from RattleFunction.Processor use plain
+from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from Arm64Process.Process use Writable
+from Arm64Process.Calls use in_frame
+from std.Bool use and-eq-true_iff, not, ◌&&◌, ◌||◌
+from Prim.Native.Nat use ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.arm64_join.specs.Lemmas.Ordinary use begun, ordinary-follows
+from RattleThreads.Runs use IsSound
+from std.Path use ap, sym, ◌∙◌
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleThreads.Machine use Host as Executable, Label, Phase, Process as Middle, ProcessStep, Task, UserStep, with_task
+from RattleThreads.Kernel use Service, found_in
+from RattleThreads.Buffers use seen_by
+from RattleThreads.Runs use ProcessSteps
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, ◌≡◌
+
+-- threads' machine goes from one process to another.
+abbrev pub Reach : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Middle (processor_of arm64_chip abi) → Type 0
+Reach {abi} host A B = (labels : List Label) × ProcessSteps host A labels B
+
+pub steps-append : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B C : Middle (processor_of arm64_chip abi)} {first second : List Label}
+    → ProcessSteps host A first B → ProcessSteps host B second C → ProcessSteps host A (first ++ second) C
+steps-append ProcessSteps.stays rest = rest
+steps-append (ProcessSteps.then_steps id running step more) rest = ProcessSteps.then_steps id running step (steps-append more rest)
+
+pub reach-more : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B C : Middle (processor_of arm64_chip abi)} {labels : List Label}
+    → Reach host A B → ProcessSteps host B labels C → Reach host A C
+reach-more (first, steps) more = (_, steps-append steps more)
+
+-- Matched: threads' machine reaches a state that matches the process, has ended as it has, or is stuck as it is.
+abbrev pub Done : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Done {abi} host A q =
+    (B : Middle (processor_of arm64_chip abi)) × Reach host A B × (Matches host q B ⊎ EndsAs q B ⊎ StuckAs q B)
+
+abbrev pub Level1 : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Level1 {abi} host A q = Done host A q ⊎ ProcRuns (Done host A) q
+
+abbrev pub Level2 : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Level2 {abi} host A q = Done host A q ⊎ ProcRuns (Level1 host A) q
+
+-- The relation: matched, or in a tree of up to three phases.
+abbrev pub Stage : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Stage {abi} host A q = Done host A q ⊎ ProcRuns (Level2 host A) q
+
+-- What a step from a matched process gives, which the pieces' lemmas are to: the world's kill, or the relation again.
+abbrev pub FromDone : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Type 0
+FromDone {abi} host A = (p q : Process) → Done host A p → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+
+-- A step down a tree: at its leaf already, the world's kill, or on its way.
+pub tree-step : {P : Process → Type 0} {p q : Process} → ProcRuns P p → Step p q → P p ⊎ (p.killed ≡ true) ⊎ ProcRuns P q
+tree-step (ProcRuns.arrives here) _ = inl here
+tree-step (ProcRuns.killed dead) _ = inr (inl dead)
+tree-step (ProcRuns.advances _ next) step = inr (inr (next _ step))
+
+pub done-to-level1 : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → Done host A q → Level1 host A q
+done-to-level1 q d = inl d
+
+pub level1-to-level2 : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → Level1 host A q → Level2 host A q
+level1-to-level2 q (inl d) = inl d
+level1-to-level2 q (inr t) = inr (weaken-runs done-to-level1 t)
+
+pub done-to-level2 : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → Done host A q → Level2 host A q
+done-to-level2 q d = inl d
+
+-- A step from a matched process, put among the others.
+pub inr' : {X Y Z : Type 0} → Y ⊎ Z → X ⊎ Y ⊎ Z
+inr' (inl y) = inr (inl y)
+inr' (inr z) = inr (inr z)
+
+-- So a step of the process keeps the relation, but for the world's kill.
+pub level1-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {p q : Process}
+    → FromDone host A → Level1 host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
+level1-step {abi} {host} {A} {p} {q} from (inl done) step = inr' (from p q done step)
+level1-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
+  | inl done ↦ inr' (from p q done step)
+  | inr (inl dead) ↦ inl dead
+  | inr (inr later) ↦ inr (inr (inr (weaken-runs done-to-level2 later)))
+]
+
+pub level2-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {p q : Process}
+    → FromDone host A → Level2 host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
+level2-step {abi} {host} {A} {p} {q} from (inl done) step = inr' (from p q done step)
+level2-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
+  | inl level ↦ level1-step from level step
+  | inr (inl dead) ↦ inl dead
+  | inr (inr later) ↦ inr (inr (inr (weaken-runs level1-to-level2 later)))
+]
+
+pub stage-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {p q : Process}
+    → FromDone host A → Stage host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
+stage-step {abi} {host} {A} {p} {q} from (inl done) step = inr' (from p q done step)
+stage-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
+  | inl level ↦ level2-step from level step
+  | inr (inl dead) ↦ inl dead
+  | inr (inr later) ↦ inr (inr (inr later))
+]
+
+-- ## Along a path
+
+-- Every state that the process reaches is in the relation, unless the world killed it on the way.
+pub stage-path : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {start : Process}
+    → FromDone host A → Stage host A start
+    → (n : ℕ) (now : Process) → Path n start now
+    → ((q : Process) × Reachable start q × (q.killed ≡ true)) ⊎ Stage host A now
+stage-path from first zero now Path.here = inr first
+stage-path {start = start} from first (suc n) now (Path.further {q = q} path step) =
+    elim (stage-path from first n q path) [
+      | inl killed ↦ inl killed
+      | inr at_q ↦ elim (stage-step from at_q step) [
+          | inl dead ↦ inl (q, (n, path), dead)
+          | inr (inl dead_now) ↦ inl (now, (suc n, Path.further path step), dead_now)
+          | inr (inr at_now) ↦ inr at_now
+        ]
+    ]
+
+-- ## What threads' machine shows of a matched process
+
+abbrev pub is_final : Status → Bool
+is_final Status.running = false
+is_final Status.deadlocked = false
+is_final Status.panicked = true
+is_final Status.overflowed = true
+is_final (Status.exited _) = true
+is_final Status.crashed = true
+
+pub ended-status : {abi : Abi arm64_chip}
+    (B : Middle (processor_of arm64_chip abi)) (s : Status) → is_final s ≡ true → B.ended ≡ some s
+    → HasStatus {processor = processor_of arm64_chip abi} B s
+ended-status B Status.running never _ = absurd (false≢true never)
+ended-status B Status.deadlocked never _ = absurd (false≢true never)
+ended-status B Status.panicked _ e = e
+ended-status B Status.overflowed _ e = e
+ended-status B (Status.exited c) _ e = e
+ended-status B Status.crashed _ e = e
+
+-- A defined ending that the world didn't cause is a final status.
+pub ended-final : (q : Process) → has_ended q.activity ≡ true → q.killed ≡ false → is_final (status_of q) ≡ true
+ended-final q ended killed = elim q.activity as (λ a. q.activity ≡ a → has_ended a ≡ true → is_final (status_of q) ≡ true) [
+  | Activity.running ↦ λ _ never. absurd (false≢true never)
+  | Activity.calling _ _ ↦ λ _ never. absurd (false≢true never)
+  | Activity.stuck ↦ λ _ never. absurd (false≢true never)
+  | Activity.undefined ↦ λ _ never. absurd (false≢true never)
+  | Activity.exited code ↦ λ is _. rw is refl
+  | Activity.signalled signal ↦ λ is _. rw (is, killed) (cond-split (eqb signal 4)
+      (λ ill. rw ill refl)
+      (λ not_ill. rw not_ill (cond-split (eqb signal 5) (λ trap. rw trap refl) (λ not_trap. rw not_trap refl))))
+] refl ended
+
+pub done-looks : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → Done host A q
+    → (B : Middle (processor_of arm64_chip abi)) × Reach host A B × LooksLike {processor = processor_of arm64_chip abi} B (snapshot q)
+done-looks q (B, reach, inl matches) = (B, reach, record {
+    status = rw matches.running.1 matches.running.0;
+    trace = matches.trace;
+    asked = matches.ledger.asked;
+    refused_maps = matches.ledger.refused_maps;
+    refused_threads = matches.ledger.refused_threads;
+  })
+done-looks q (B, reach, inr (inl (ended, killed, at_end, trace, ledger))) = (B, reach, record {
+    status = ended-status B (status_of q) (ended-final q ended killed) at_end;
+    trace = trace;
+    asked = ledger.asked;
+    refused_maps = ledger.refused_maps;
+    refused_threads = ledger.refused_threads;
+  })
+done-looks q (B, reach, inr (inr (stuck, running, all_stuck, trace, ledger))) = (B, reach, record {
+    status = rw stuck (running, all_stuck);
+    trace = trace;
+    asked = ledger.asked;
+    refused_maps = ledger.refused_maps;
+    refused_threads = ledger.refused_threads;
+  })
+
+-- ## Trees whose steps nothing sees
+
+-- A tree of the process's runs in which every step either keeps what the process shows (its snapshot) or reaches a
+-- leaf, where threads' machine catches up. So every node shows what its root does.
+pub data QuietRuns (P : Process → Type 0) : Process → Type 0 where
+  arrives : {p : Process} → P p → QuietRuns P p
+  killed : {p : Process} → p.killed ≡ true → QuietRuns P p
+  advances : {p : Process} → ((q : Process) × Step p q)
+      → ((q : Process) → Step p q → P q ⊎ (snapshot q ≡ snapshot p))
+      → ((q : Process) → Step p q → QuietRuns P q)
+      → QuietRuns P p
+
+-- A step down it: at its leaf already, the world's kill, or on its way, at a leaf or with the same snapshot.
+pub quiet-step : {P : Process → Type 0} {p q : Process} → QuietRuns P p → Step p q
+    → P p ⊎ (p.killed ≡ true) ⊎ ((P q ⊎ (snapshot q ≡ snapshot p)) × QuietRuns P q)
+quiet-step (QuietRuns.arrives here) _ = inl here
+quiet-step (QuietRuns.killed dead) _ = inr (inl dead)
+quiet-step (QuietRuns.advances _ shown next) step = inr (inr (shown _ step, next _ step))
+
+-- An instruction's step keeps what the process shows: the trace, status and ledger are its own.
+pub runs-quiet : (p : Process) (registers : Registers) (bytes : Bytes) → p.activity ≡ Activity.running
+    → snapshot (running_with p registers bytes) ≡ snapshot p
+runs-quiet p registers bytes running = rw running refl
+
+-- ## A step from a matched process, by the ordinary step
+
+-- At a matched process where no service starts, threads' thread runs the same instruction: the relation again, or
+-- the world's kill.
+pub ordinary-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
+    → Reach host A B → Matches host p B → host.kernel.service_at p.registers ≡ none
+    → IsSound host (begun B p.registers) 0 → KeepsSp host.image
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+ordinary-from {abi} {host} {A} {B} {p} {q} reach matches quiet sound keeps step =
+    elim (ordinary-follows matches quiet sound keeps step) [
+      | inl is_killed ↦ inl (ap (λ x. x.killed) is_killed)
+      | inr (labels, C, steps, matched) ↦ inr (inl (C, reach-more reach steps, inl matched))
+    ]
+
+-- ## A step from a matched process, by a piece
+
+-- Where threads' thread has entered a piece (B to B'), whose tree from the process has no leaf at its root, the
+-- process's first step goes down the tree.
+pub piece-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B B' : Middle (processor_of arm64_chip abi)} {p q : Process} {labels : List Label}
+    → Reach host A B → ProcessSteps host B labels B'
+    → ProcRuns (CatchesFrom host B' p) p → p.activity ≡ Activity.running → p.killed ≡ false
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+piece-from {abi} {host} {A} {B} {B'} {p} {q} reach entering tree running alive step =
+    let reach' = reach-more reach entering in
+    let to_done : (f : Process) → CatchesFrom host B' p f → Done host A f = λ f caught.
+        let ((more, C, steps, how), _) = caught in (C, reach-more reach' steps, how) in
+    elim (tree-step tree step) [
+      | inl at_root ↦ absurd (not-at-root p running at_root)
+      | inr (inl dead) ↦ absurd (false≢true (sym alive ∙ dead))
+      | inr (inr later) ↦ inr (inr (weaken-runs (λ f caught. inl (to_done f caught)) later))
+    ]
+
+-- threads' thread enters the service that starts at the process's registers.
+pub enters-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {B : Middle (processor_of arm64_chip abi)} (service : Service)
+    → Matches host p B → host.kernel.service_at p.registers ≡ some service
+    → ProcessSteps host B (Label.advancing 0 ∷ [])
+        (with_task B 0 (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered))
+enters-steps service matches at =
+    ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_user matches.ready (UserStep.enters at)) ProcessSteps.stays
+
+-- So a step from a matched process at the start of a piece, given the piece's tree from threads' entered state.
+pub block-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q : Process} (service : Service)
+    → Reach host A B → Matches host p B → host.kernel.service_at p.registers ≡ some service
+    → ProcRuns (CatchesFrom host (with_task B 0 (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered)) p) p
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+block-from service reach matches at tree step =
+    piece-from reach (enters-steps service matches at) tree matches.running.1 matches.alive step
+
+-- ## A step from a matched process at a row's start
+
+-- A piece of three phases: a tree of trees of trees, the last ending matched. Its first step goes down it, where
+-- its root isn't a leaf of the first.
+pub phased-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {p q : Process} (Leaf1 : Process → Type 0)
+    → ProcRuns Leaf1 p
+    → ((t : Process) → Leaf1 t → ProcRuns (λ u. ProcRuns (Done host A) u) t)
+    → (Leaf1 p → ⊥) → p.killed ≡ false
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+phased-from {abi} {host} {A} {p} {q} Leaf1 tree next not_root alive step =
+    let lift : (t : Process) → Leaf1 t → Level2 host A t = λ t leaf.
+        inr (weaken-runs (λ u answer. inr answer) (next t leaf)) in
+    elim (tree-step tree step) [
+      | inl at_root ↦ absurd (not_root at_root)
+      | inr (inl dead) ↦ absurd (false≢true (sym alive ∙ dead))
+      | inr (inr later) ↦ inr (inr (weaken-runs lift later))
+    ]
+
+-- ## What the pieces' lemmas ask of the process, from Matches
+
+-- The room below SP where the pieces work.
+abbrev pub in_room : Process → (a : ℕ) → Bool
+in_room p a = leb (p.registers.sp % 2 ^ 64 - 128 - p.frame_room) a && ltb a (p.registers.sp % 2 ^ 64)
+
+-- The rights the pieces run with: the program's memory, which threads' machine has, and the room below SP.
+abbrev pub piece_readable : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → (a : ℕ) → Bool
+piece_readable host A p a = host.is_loaded a || A.mapped a || in_room p a
+
+abbrev pub piece_writable : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → (a : ℕ) → Bool
+piece_writable host A p a = host.is_loaded_writable a || A.mapped a || in_room p a
+
+pub in-room : (p : Process) (a : ℕ) → in_room p a ≡ true
+    → (p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a) × (a < p.registers.sp % 2 ^ 64)
+in-room p a inside = let (lo, hi) = (and-eq-true_iff _ _).0 inside in ((leb-eq-true_iff _ _).0 lo, (ltb-eq-true_iff _ _).0 hi)
+
+pub or-false-right : (a : Bool) → (a || false) ≡ a
+or-false-right true = refl
+or-false-right false = refl
+
+pub or-false-right' : (a : Bool) → (a || true) ≡ true
+or-false-right' true = refl
+or-false-right' false = refl
+
+-- Three-way: the program's memory, or the room.
+pub or3-cases : (a b c : Bool) → (a || b || c) ≡ true → ((a || b) ≡ true) ⊎ (c ≡ true)
+or3-cases a b true _ = inr refl
+or3-cases a b false holds = inl (rw (or-false-right (a || b)) at holds)
+
+pub matches-agrees : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)}
+    → Matches host p A → Agrees host.image (plain (piece_readable host A p) (piece_writable host A p)) p
+matches-agrees {abi} {host} {p} {A} matches =
+  let low_wrap : (a : ℕ) → a < 2 ^ 47 → wrap a ≡ a = λ a lw. omega lw in
+  let to_mem : (a : ℕ) → (host.is_loaded_writable a || A.mapped a) ≡ true → (host.is_loaded a || A.mapped a) ≡ true =
+      λ a w. cond-split (host.is_loaded_writable a)
+        (λ is_w. rw (matches.writable_loaded a is_w) refl)
+        (λ not_w. let m : A.mapped a ≡ true = rw not_w at w in rw m (or-false-right' (host.is_loaded a))) in
+  record {
+    is_running = matches.running.1;
+    holds_bytes = matches.holds_bytes;
+    code = λ a x has.
+      let (byte, _, _, _, _) = matches.image a x has in
+      let small : x < 256 = subst (λ v. v < 256) byte (matches.holds_bytes a) in
+      ap (λ v. v % 256) byte ∙ omega small;
+    fetch = λ a inside.
+      let (e, sys, unb, lw) = matches.fetch a inside in
+      let w = low_wrap a lw in
+      (rw w e, sys, rw w sys, unb, lw);
+    reads = λ a may. elim (or3-cases (host.is_loaded a) (A.mapped a) (in_room p a) may) [
+      | inl mem ↦
+          let w = low_wrap a (matches.low a mem) in
+          (rw w (matches.readable a mem), matches.apart a mem, rw w (matches.apart a mem))
+      | inr room ↦
+          let (lo, hi) = in-room p a room in
+          let (_, r, sys, lw) = matches.room a lo hi in
+          let w = low_wrap a lw in
+          (rw w r, sys, rw w sys)
+    ];
+    writes = λ a may. elim (or3-cases (host.is_loaded_writable a) (A.mapped a) (in_room p a) may) [
+      | inl memw ↦
+          let mem = to_mem a memw in
+          let w = low_wrap a (matches.low a mem) in
+          let unfixed : host.image.bytes a ≡ none = elim (host.image.bytes a) as (λ o. host.image.bytes a ≡ o → o ≡ none) [
+            | some x ↦ λ has. let (_, _, _, fixed, _) = matches.image a x has in absurd (false≢true (sym fixed ∙ memw))
+            | none ↦ λ _. refl
+          ] refl in
+          (rw w (matches.writable a memw), matches.apart a mem, rw w (matches.apart a mem), unfixed)
+      | inr room ↦
+          let (lo, hi) = in-room p a room in
+          let (wr, _, sys, lw) = matches.room a lo hi in
+          let w = low_wrap a lw in
+          let unfixed : host.image.bytes a ≡ none = elim (host.image.bytes a) as (λ o. host.image.bytes a ≡ o → o ≡ none) [
+            | some x ↦ λ has.
+                let (_, _, loaded, _, _) = matches.image a x has in
+                let apart = matches.stack a (rw loaded refl) in
+                elim apart [ inl below ↦ absurd (omega (below, lo)) | inr above ↦ absurd (omega (above, hi)) ]
+            | none ↦ λ _. refl
+          ] refl in
+          (rw w wr, sys, rw w sys, unfixed)
+    ];
+    fixed = λ a x has.
+      let (_, unwritten, loaded, _, lw) = matches.image a x has in
+      let mem : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
+      (unwritten, omega lw, matches.errno a mem, matches.readable a mem);
+    errno_apart = λ a may. elim (or3-cases (host.is_loaded_writable a) (A.mapped a) (in_room p a) may) [
+      | inl memw ↦ matches.errno a (to_mem a memw)
+      | inr room ↦
+          let (lo, hi) = in-room p a room in
+          let (_, _, sys, _) = matches.room a lo hi in
+          let (aligned_e, system_e, _) = matches.errno_word in
+          errno-apart p a aligned_e system_e sys
+    ];
+  }
+
+
+pub not-true : (b : Bool) → not b ≡ true → b ≡ false
+not-true true never = absurd (false≢true never)
+not-true false _ = refl
+
+-- ## What a block's lemma asks of the process's stack, from Matches
+
+-- The save's `d` bytes below SP are under the pieces' rights, libSystem's frame below them is writable, and errno is
+-- outside that frame, for any save of at most 128 bytes (a block's 128, a row's 96).
+pub room-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)} (d : ℕ) → d ≤ 128 → Matches host p A
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - d ≤ a → a < p.registers.sp % 2 ^ 64 → piece_writable host A p a ≡ true)
+      × ((a : ℕ) → p.registers.sp % 2 ^ 64 - d ≤ a → a < p.registers.sp % 2 ^ 64 → piece_readable host A p a ≡ true)
+room-at {abi} {host} {p} {A} d small matches =
+    let inside : (a : ℕ) → p.registers.sp % 2 ^ 64 - d ≤ a → a < p.registers.sp % 2 ^ 64 → in_room p a ≡ true =
+        λ a lo hi. (and-eq-true_iff _ _).1 ((leb-eq-true_iff _ _).1 (omega (lo, small)), (ltb-eq-true_iff _ _).1 hi) in
+    (λ a lo hi. rw (inside a lo hi) (or-false-right' _), λ a lo hi. rw (inside a lo hi) (or-false-right' _))
+
+pub frame-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)} (d : ℕ) → d ≤ 128 → Matches host p A
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - d - p.frame_room; size = p.frame_room })
+frame-at {abi} {host} {p} {A} d small matches i below =
+    let a = p.registers.sp % 2 ^ 64 - d - p.frame_room + i in
+    let (w, _, _, lw) = matches.room a (omega (below, small)) (omega (below, small, matches.deep.0)) in
+    let at : wrap a ≡ a = omega lw in
+    rw at w
+
+pub errno-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)} (d : ℕ) → d ≤ 128 → Matches host p A
+    → (i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - d) p.frame_room (p.errno_at + i) ≡ false
+errno-at {abi} {host} {p} {A} d small matches i four =
+    let (aligned_e, system_e, _) = matches.errno_word in
+    cond-split (in_frame (p.registers.sp % 2 ^ 64 - d) p.frame_room (p.errno_at + i))
+      (λ inside.
+        let (below, not_lower) = (and-eq-true_iff _ _).0 inside in
+        let hi : p.errno_at + i < p.registers.sp % 2 ^ 64 - d = (ltb-eq-true_iff _ _).0 below in
+        let lo : p.registers.sp % 2 ^ 64 - d - p.frame_room ≤ p.errno_at + i =
+            (ltb-eq-false_iff _ _).0 (not-true _ not_lower) in
+        let (_, _, sys, _) = matches.room (p.errno_at + i) (omega (lo, small)) (omega (hi, small)) in
+        elim (errno-apart p (p.errno_at + i) aligned_e system_e sys) [
+          | inl before ↦ absurd (omega before)
+          | inr after ↦ absurd (omega (after, four))
+        ])
+      (λ outside. outside)
+
+pub block-room : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)} → Matches host p A
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → piece_writable host A p a ≡ true)
+      × ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → piece_readable host A p a ≡ true)
+block-room matches = room-at 128 (omega tt) matches
+
+pub block-frame : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)} → Matches host p A
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+block-frame matches = frame-at 128 (omega tt) matches
+
+pub block-errno : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)} → Matches host p A
+    → (i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false
+block-errno matches = errno-at 128 (omega tt) matches
+
+-- ## The kernel at a piece
+
+-- Where a piece starts, the macOS kernel's `Resumes` is the piece's.
+pub resumes-at : {abi : Abi arm64_chip} (pieces : Pieces) (s : Registers) (piece : Piece) (result : ℤ) (after : Registers)
+    → pieces.at s.pc ≡ some piece → Resumes piece s result after
+    → (macos_kernel {abi = abi} pieces).Resumes s result after
+resumes-at pieces s piece result after at resumed = rw at resumed
+
+-- And its service is the piece's.
+pub service-at : {abi : Abi arm64_chip} (pieces : Pieces) (s : Registers) (piece : Piece)
+    → pieces.at s.pc ≡ some piece → (macos_kernel {abi = abi} pieces).service_at s ≡ service_of piece s
+service-at pieces s piece at = rw at refl
+
+-- ## A trap as a case of the simulation's step
+
+-- At a matched process on a trap's word, its step ends it as threads' kernel ends threads' machine, with the status
+-- that the trap's piece names, or it is the world's kill.
+pub trap-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q : Process} (w : ℕ) (status : Status)
+    → Reach host A B → Matches host p B
+    → HasWord host.image p.registers.pc w → p.registers.pc % 4 ≡ 0 → decode w ≡ none
+    → (w ≡ panic_word) ⊎ (w ≡ overflow_word)
+    → host.kernel.service_at p.registers ≡ some (ends_process status)
+    → (w ≡ panic_word → status ≡ Status.panicked) → (w ≡ overflow_word → status ≡ Status.overflowed)
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+trap-from {abi} {host} {A} {B} {p} {q} w status reach matches hw aligned unknown trap service panic_status overflow_status step =
+    let C = ended_at B p.registers status in
+    let reach_C = reach-more reach (traps-follow status matches service) in
+    let ledger : LedgerWithin q C → LedgerWithin q C = λ l. l in
+    let ends : (signal : ℕ) → q ≡ with_activity p (Activity.signalled signal) → status_of q ≡ status
+        → (q.killed ≡ true) ⊎ Stage host A q = λ signal is_q shown.
+        let killed_q : q.killed ≡ false = ap (λ x. x.killed) is_q ∙ matches.alive in
+        let ended_q : has_ended q.activity ≡ true = rw (ap (λ x. x.activity) is_q) refl in
+        let trace_q : C.trace ≡ q.trace = matches.trace ∙ sym (ap (λ x. x.trace) is_q) in
+        let within : LedgerWithin q C = record {
+          asked = λ r. subst (λ L. L.asked r ≤ C.ledger.asked r) (sym (ap ledger_of is_q)) (matches.ledger.asked r);
+          refused_maps = λ h. subst (λ L. C.ledger.refused_maps h ≤ L.refused_maps h) (sym (ap ledger_of is_q))
+            (matches.ledger.refused_maps h);
+          refused_threads = subst (λ L. C.ledger.refused_threads ≤ L.refused_threads) (sym (ap ledger_of is_q))
+            matches.ledger.refused_threads;
+        } in
+        inr (inl (C, reach_C, inr (inl (ended_q, killed_q, ap some (sym shown), trace_q, within)))) in
+    elim (trap-steps w matches hw aligned unknown trap step) [
+      | inl (panics, is_q) ↦ ends SIGILL is_q (rw (is_q, matches.alive) (sym (panic_status panics)))
+      | inr (inl (overflows, is_q)) ↦ ends SIGTRAP is_q (rw (is_q, matches.alive) (sym (overflow_status overflows)))
+      | inr (inr is_killed) ↦ inl (ap (λ x. x.killed) is_killed)
+    ]
+
+-- ## Steps from a process that has stopped
+
+-- Every step starts from a running or calling process, but for the world's kill of a stuck one.
+pub step-activity : {p q : Process} → Step p q
+    → (p.activity ≡ Activity.running) ⊎ ((r : Row) × (it : Reading) × (p.activity ≡ Activity.calling r it))
+      ⊎ ((p.activity ≡ Activity.stuck) × (q.killed ≡ true))
+step-activity (Step.runs _ run _ _ _ _ _) = inl run
+step-activity (Step.panics run _ _ _) = inl run
+step-activity (Step.overflows run _ _ _) = inl run
+step-activity (Step.strays run _ _) = inl run
+step-activity (Step.faults run _ _ _ _) = inl run
+step-activity (Step.is_unknown run _ _ _) = inl run
+step-activity (Step.calls _ _ _ run _ _ _ _ _) = inl run
+step-activity (Step.calls_badly _ _ run _ _ _) = inl run
+step-activity (Step.replies r it _ _ _ calling _ _) = inr (inl (r, it, calling))
+step-activity (Step.calls_unlisted _ run _ _) = inl run
+step-activity (Step.calls_own _ _ run _ _) = inl run
+step-activity (Step.lacks_room _ run _ _) = inl run
+step-activity (Step.breaks_pipe r it calling _) = inr (inl (r, it, calling))
+step-activity (Step.reports _ run _ _ _ _) = inl run
+step-activity (Step.reports_badly run _ _) = inl run
+step-activity (Step.calls_unknown _ run _ _ _) = inl run
+step-activity (Step.is_killed (inl run)) = inl run
+step-activity (Step.is_killed (inr (inl (r, it, calling)))) = inr (inl (r, it, calling))
+step-activity (Step.is_killed (inr (inr stuck))) = inr (inr (stuck, refl))
+
+-- A process that has ended takes no step.
+pub ended-no-step : {p q : Process} → has_ended p.activity ≡ true → Step p q → ⊥
+ended-no-step {p} ended step = elim (step-activity step) [
+  | inl run ↦ ended-stopped p.activity ended run
+  | inr (inl (r, it, calling)) ↦ false≢true (rw calling at ended)
+  | inr (inr (stuck, _)) ↦ false≢true (rw stuck at ended)
+]
+
+-- A stuck one only the world's kill.
+pub stuck-step : {p q : Process} → p.activity ≡ Activity.stuck → Step p q → q.killed ≡ true
+stuck-step {p} stuck step = elim (step-activity step) [
+  | inl run ↦ absurd (stuck-stopped p.activity stuck run)
+  | inr (inl (r, it, calling)) ↦
+      absurd (false≢true (ap (λ a. elim a [ Activity.stuck ↦ true | _ ↦ false ]) (sym calling ∙ stuck)))
+  | inr (inr (_, dead)) ↦ dead
+]
+
+-- So of `FromDone`, what is left is the matched case.
+pub from-matched : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)}
+    → ((p q : Process) (B : Middle (processor_of arm64_chip abi)) → Reach host A B → Matches host p B → Step p q
+        → (q.killed ≡ true) ⊎ Stage host A q)
+    → FromDone host A
+from-matched matched p q (B, reach, inl matches) step = matched p q B reach matches step
+from-matched matched p q (B, reach, inr (inl (ended, _, _, _, _))) step = absurd (ended-no-step ended step)
+from-matched matched p q (B, reach, inr (inr (stuck, _, _, _, _))) step = inl (stuck-step stuck step)

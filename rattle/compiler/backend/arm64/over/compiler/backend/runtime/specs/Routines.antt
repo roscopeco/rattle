@@ -420,5 +420,5 @@ SpawnCode reserve = WithLabel λ child. WithLabel λ spawn_failed. WithLabel λ 
     ▹ Is (Mov Rax (Imm (pos 0)))
     ▹ Is Ret
     ▹ Binds child
-    ▹ Words [ 0xA940_2009, 0xA941_1802 ]
+    ▹ Words [ 0xF940_0009, 0xF940_0408, 0xF940_0802, 0xF940_0C06 ]
     ▹ RunsChild reserve

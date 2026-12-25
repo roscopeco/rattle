@@ -7,43 +7,44 @@ from Prim.Native.String use String
 from RattleCallTable.Linux.External.Signature use Result, unsigned, wide
 from RattleLemmas.Text use codes
 from RattleMacos.Calls use Row, every_row
-from Rattle.assembler.specs.Assembler use Contains, Fragment, Nothing, ◌▹◌
+from Rattle.assembler.specs.Assembler use Contains, Fragment, Nothing, Placement, RefersToSymbol, ◌▹◌
+from Rattle.assembler.types use LoadAddress, R11
 from Rattle.assembler.specs.Encoding use code_bytes
 from Rattle.object.specs.Code use Code
 from Rattle.object.types use LocalsEnd, PageHigh, PageLow, symbol-Symbol as Symbols
 from Rattle.runtime.types use
     Detach, EndThread, Exit, Ignored, Limit, Map, Narrow, Signal, Spawn, Status, Unmap, Wait,
-    WaitAtMost, WakeAll, WakeOne, Wide, Write, Yield, macos-Answer as Answer, macos-Host as Host,
+    WaitAtMost, WakeAll, WakeOne, Wide, Write, Yield, ThreadSelf, StackTop, StackSize, macos-Answer as Answer,
+    macos-Host as Host,
     macos-Kind as Kind, Long, Int, Unsigned
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
+from native.List use length
+from std.Path use ◌≡◌
 from std.Option use Option, none, some
 
 -- Words that refer to nothing.
 abbrev pub words : List ℕ → Code
 words list = record { bytes = code_bytes list; relocations = [] }
 
+-- A fragment that ends `size` bytes after it starts.
+pub record Sized (size : ℕ) (fragment : Fragment) (at : Placement) (from to : ℕ) : Type 0 where
+  pub code : fragment at from to
+  pub ends : to ≡ from + size
+
+-- The words, loaded where the fragment starts, and it ends after them.
 abbrev pub Words : List ℕ → Fragment
-Words list = Contains (words list)
+Words list at from to = Contains (words list) at from to × (to ≡ from + length (code_bytes list))
 
--- `adrp x16, table; add x16, x16, table; ldr x16, [x16, #8 * slot]; blr x16`, where the table is at `LocalsEnd`.
-abbrev pub table_call : (slot : ℕ) → Code
-table_call slot = record {
-  bytes = code_bytes [ 0x9000_0010, 0x9100_0210, 0xF940_0210 + slot * 1024, 0xD63F_0200 ];
-  relocations = [
-    record { offset = 0; field = PageHigh 16; target = Symbols.Marker LocalsEnd },
-    record { offset = 4; field = PageLow 16; target = Symbols.Marker LocalsEnd }
-  ];
-}
-
+-- The table's address in R11, by the machine's `LoadAddress`; the slot's pointer in X16; and a call of it.
 abbrev pub CallsSlot : (slot : ℕ) → Fragment
-CallsSlot slot = Contains (table_call slot)
+CallsSlot slot = Sized 20 (RefersToSymbol (LoadAddress R11) (Symbols.Marker LocalsEnd)) ▹ Words [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
 
 abbrev pub save : List ℕ
 save = [
-  0xD102_03FF, 0xA900_0FE2, 0xA901_17E4, 0xA902_1FE6, 0xA903_27E8, 0xA904_33EA, 0xA905_3BED, 0xA906_7BEF,
-  0xD53B_4210, 0xF900_3BF0
+  0xF818_0FE2, 0xF900_07E3, 0xF900_0BE4, 0xF900_0FE5, 0xF900_13E6, 0xF900_17E7, 0xF900_1BE8, 0xF900_1FE9,
+  0xF900_23EA, 0xF900_27EC, 0xF900_2BED, 0xF900_2FEE, 0xF900_33EF, 0xF900_37FE, 0xD53B_4210, 0xF900_3BF0
 ]
 
 abbrev pub arguments : List ℕ
@@ -51,14 +52,14 @@ arguments = [ 0xAA07_03E0, 0xAA06_03E1, 0xAA0A_03E3, 0xAA08_03E4, 0xAA09_03E5 ]
 
 abbrev pub restore : List ℕ
 restore = [
-  0xF940_3BF0, 0xD51B_4210, 0xA940_0FE2, 0xA941_17E4, 0xA942_1FE6, 0xA943_27E8, 0xA944_33EA, 0xA945_3BED,
-  0xA946_7BEF, 0x9102_03FF
+  0xF940_3BF0, 0xD51B_4210, 0xF940_07E3, 0xF940_0BE4, 0xF940_0FE5, 0xF940_13E6, 0xF940_17E7, 0xF940_1BE8,
+  0xF940_1FE9, 0xF940_23EA, 0xF940_27EC, 0xF940_2BED, 0xF940_2FEE, 0xF940_33EF, 0xF940_37FE, 0xF848_07E2
 ]
 
 -- `cmn x0, #1` and `b.ne` past the rest; `__error`, in slot 0; `ldrsw x0, [x0]` and `neg x0, x0`.
 abbrev pub ReadsErrorIfFailed : Fragment
 ReadsErrorIfFailed =
-    Words [ 0xB100_041F, 0x5400_00E1 ] ▹ CallsSlot 0 ▹ Words [ 0xB980_0000, 0xCB00_03E0 ]
+    Words [ 0xB100_041F, 0x5400_0141 ] ▹ CallsSlot 0 ▹ Words [ 0xB980_0000, 0xCB00_03E0 ]
 
 abbrev pub Answers : Kind → Fragment
 Answers Wide = ReadsErrorIfFailed
@@ -81,6 +82,9 @@ host_slot EndThread = 11
 host_slot Signal = 12
 host_slot Write = 13
 host_slot Limit = 14
+host_slot ThreadSelf = 15
+host_slot StackTop = 16
+host_slot StackSize = 17
 
 abbrev pub host_kind : Host → Kind
 host_kind Map = Wide
@@ -97,6 +101,9 @@ host_kind EndThread = Ignored
 host_kind Signal = Ignored
 host_kind Write = Wide
 host_kind Limit = Narrow
+host_kind ThreadSelf = Ignored
+host_kind StackTop = Ignored
+host_kind StackSize = Ignored
 
 -- What `macos::call` writes: it keeps what the runtime keeps, moves Linux's arguments to Apple's, calls, turns a
 -- failure into minus an error number, and restores.
@@ -108,16 +115,19 @@ CallsHost host =
 
 abbrev pub enter : List ℕ
 enter = [
-  0xD101_83FF, 0xA902_13E3, 0xA903_33E5, 0xA904_3BED, 0xF900_2BEF, 0xAA01_03E3, 0xAA07_03E0, 0xAA06_03E1,
-  0xAA08_03E4, 0xAA09_03E5
+  0xF81A_0FF0, 0xF900_13E3, 0xF900_17E4, 0xF900_1BE5, 0xF900_1FEC, 0xF900_23ED, 0xF900_27EE, 0xF900_2BEF,
+  0xAA01_03E3, 0xAA07_03E0, 0xAA06_03E1, 0xAA08_03E4, 0xAA09_03E5
 ]
 
 abbrev pub leave : List ℕ
-leave = [ 0xA942_13E3, 0xA943_33E5, 0xA944_3BED, 0xF940_2BEF, 0x9101_83FF, 0xF840_849E, 0xD65F_03C0 ]
+leave = [
+  0xF940_13E3, 0xF940_17E4, 0xF940_1BE5, 0xF940_1FEC, 0xF940_23ED, 0xF940_27EE, 0xF940_2BEF, 0xF846_07F0,
+  0xF840_849E, 0xD65F_03C0
+]
 
 abbrev pub AfterFixed : (fixed : ℕ) → Fragment
 AfterFixed fixed =
-    cond (eqb fixed 2) (Words [ 0xA900_0FE2 ]) (cond (eqb fixed 3) (Words [ 0xA900_13E3 ]) Nothing)
+    cond (eqb fixed 2) (Words [ 0xF900_03E2, 0xF900_07E3 ]) (cond (eqb fixed 3) (Words [ 0xF900_03E3, 0xF900_07E4 ]) Nothing)
 
 abbrev pub ForeignAnswer : Answer → Fragment
 ForeignAnswer Long = ReadsErrorIfFailed
@@ -135,7 +145,8 @@ abbrev pub runtime_imports : List String
 runtime_imports = [
   "__error", "mmap", "munmap", "os_sync_wait_on_address", "os_sync_wait_on_address_with_timeout",
   "os_sync_wake_by_address_any", "os_sync_wake_by_address_all", "sched_yield", "_exit", "pthread_create",
-  "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit"
+  "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit", "pthread_self", "pthread_get_stackaddr_np",
+  "pthread_get_stacksize_np"
 ]
 
 abbrev pub same : List ℕ → List ℕ → Bool

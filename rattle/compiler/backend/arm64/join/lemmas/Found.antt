@@ -1,0 +1,564 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A row's reading depends on memory only where it reads: the bytes that it sends. So the transfer that threads' kernel
+-- finds from its own memory is the model's where the two agree there, as threads' `IsFound` asks.
+
+from Arm64.Execute use Bytes, stored, wrap
+from Arm64Process.Calls use Range, Reading, argument, nothing_read, reading_of, bytes_at, read_all, read_one, size_in, string_at, with_argument, with_filled, with_sent
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from RattleLinux.Translation use Kind, may_be_null
+from native.Bool use eqb, leb, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from Rattle.arm64_hosted.specs.Lemmas.Memory use richer-stored-at
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use richer-stored-outside
+from std.Logic use inl, inr
+from Prim.Native.Nat use ◌*◌, ◌-◌, ◌<◌, ◌^◌
+from Arm64.State use Registers
+from Rattle.arm64_join.specs.Kernel use arrival_of, transfer_of
+from Rattle.arm64_join.specs.Services use c_registers, report_transfer, transfer_with
+from Arm64Process.Process use report_reading, report_row
+from Arm64Process.Process use row_for
+from RattleMacos.Calls use rows
+from RattleMacos.SystemCalls use same_name
+from Prim.Native.String use String
+from Arm64.State use reg
+from RattleFunction.Processor use Image, Rights
+from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_slot_call, before_slot, before_table, slot-call-x
+from Rattle.arm64_hosted.specs.Lemmas.Code use table-x0, table-x1, table-x2
+from Rattle.arm64_join.specs.Lemmas.Relation use number-of, register_of
+from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
+from Rattle.arm64_theory.specs.Lemmas.Steps use no_hole
+from Rattle.assembler.specs.Encoding use number
+from native.Bool use eqb-eq-false_iff
+from std.List use all
+from std.Bool use Bool, and-eq-true_iff
+from Rattle.arm64_hosted.specs.Lemmas.Memory use load8
+from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter_saves, after_three, after_two
+from Rattle.arm64_hosted.specs.Lemmas.Memory use load8-same
+from RattleFunction.Processor use Cpu
+from RattleMacos.Calls use Row
+from Rattle.arm64_join.specs.Lemmas.Rows use ArgsBelow, reading-same, row-named-symbol, row_for-same, row_in-bytes, row_in-low, row_in-stored, rows-low, rows-stored, stored_end, kinds_end, read_all-same, row-kinds, row-kinds-end, row_end
+from Prim.Native.Nat use ◌≤◌
+from native.List use length
+from std.Bool use cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- Two memories agree on `count` bytes from `address`, as `bytes_at` and `string_at` step through them.
+abbrev pub AgreesAt : (count address : ℕ) → Bytes → Bytes → Type 0
+AgreesAt zero _ _ _ = Unit
+AgreesAt (suc count) address b c = (b address ≡ c address) × AgreesAt count (wrap (address + 1)) b c
+
+abbrev pub AgreesOn : List Range → Bytes → Bytes → Type 0
+AgreesOn [] _ _ = Unit
+AgreesOn (r ∷ rs) b c = AgreesAt r.size r.start b c × AgreesOn rs b c
+
+pub agrees-on-front : (xs ys : List Range) (b c : Bytes) → AgreesOn (xs ++ ys) b c → AgreesOn xs b c
+agrees-on-front [] ys b c _ = tt
+agrees-on-front (x ∷ xs) ys b c (here, rest) = (here, agrees-on-front xs ys b c rest)
+
+pub agrees-on-back : (xs ys : List Range) (b c : Bytes) → AgreesOn (xs ++ ys) b c → AgreesOn ys b c
+agrees-on-back [] ys b c all = all
+agrees-on-back (x ∷ xs) ys b c (_, rest) = agrees-on-back xs ys b c rest
+
+pub bytes_at-agrees : (count address : ℕ) (b c : Bytes) → AgreesAt count address b c → bytes_at count address b ≡ bytes_at count address c
+unfolding bytes_at
+bytes_at-agrees zero address b c _ = refl
+bytes_at-agrees (suc count) address b c (here, rest) = rw (here, bytes_at-agrees count (wrap (address + 1)) b c rest) refl
+
+pub string_at-agrees : (room address : ℕ) (b c : Bytes) (s : List ℕ) → string_at room address b ≡ some s
+    → AgreesAt (length s) address b c → string_at room address c ≡ some s
+unfolding string_at
+string_at-agrees zero address b c s never _ = absurd (none-ne-some _ never)
+string_at-agrees (suc room) address b c s found agree = cond-split (eqb (b address % 256) 0)
+    (λ zero_b.
+      let is : s ≡ [ 0 ] = sym (some-injective _ _ (rw zero_b at found)) in
+      let here : b address ≡ c address = (rw is at agree).0 in
+      rw (string_at, sym here, zero_b, is) refl)
+    (λ other.
+      elim (string_at room (wrap (address + 1)) b) as
+        (λ o. string_at room (wrap (address + 1)) b ≡ o
+          → elim o [ some rest ↦ some (b address % 256 ∷ rest) | none ↦ none ] ≡ some s
+          → string_at (suc room) address c ≡ some s) [
+        | some rest ↦ λ inner is_s.
+            let is : s ≡ b address % 256 ∷ rest = sym (some-injective _ _ is_s) in
+            let (here, more) = rw is at agree in
+            rw (string_at, sym here, other, string_at-agrees room (wrap (address + 1)) b c rest inner more, is) refl
+        | none ↦ λ _ never. absurd (none-ne-some _ never)
+      ] refl (rw other at found))
+
+-- ## A reading, where the memories agree on what it reads
+
+pub sent-agrees : (range : Range) (b c : Bytes) (it : Reading) → AgreesOn (it.reads ++ [ range ]) b c
+    → with_sent range c it ≡ with_sent range b it
+sent-agrees range b c it all =
+    let (here, _) = agrees-on-back it.reads [ range ] b c all in
+    rw (bytes_at-agrees range.size range.start b c here) refl
+
+pub read_one-agrees : (kind : Kind) (word : ℕ) (f : ℕ → ℕ) (b c : Bytes) (it next : Reading)
+    → read_one kind word f b it ≡ some next → AgreesOn next.reads b c → read_one kind word f c it ≡ some next
+read_one-agrees Kind.narrow word f b c it next read _ = read
+read_one-agrees Kind.wide word f b c it next read _ = read
+read_one-agrees Kind.unknown word f b c it next never _ = absurd (none-ne-some _ never)
+read_one-agrees Kind.path word f b c it next read all = elim (string_at 4096 word b) as
+    (λ o. string_at 4096 word b ≡ o
+      → elim o [ some string ↦ some (with_sent (record { start = word; size = length string }) b it) | none ↦ none ] ≡ some next
+      → read_one Kind.path word f c it ≡ some next) [
+  | some string ↦ λ found is.
+      let next_is : with_sent (record { start = word; size = length string }) b it ≡ next = some-injective _ _ is in
+      let all' : AgreesOn (it.reads ++ [ record { start = word; size = length string } ]) b c = subst (λ n. AgreesOn n.reads b c) (sym next_is) all in
+      let (here, _) = agrees-on-back it.reads [ record { start = word; size = length string } ] b c all' in
+      rw (string_at-agrees 4096 word b c string found here, sent-agrees (record { start = word; size = length string }) b c it all')
+        (ap some next_is)
+  | none ↦ λ _ never. absurd (none-ne-some _ never)
+] refl read
+read_one-agrees (Kind.input extent counted) word f b c it next read all =
+    cond-split (may_be_null (Kind.input extent counted) && eqb word 0)
+    (λ null. rw null (rw null at read))
+    (λ not_null. rw not_null (elim (size_in extent f) as
+      (λ o. elim o [ some size ↦ some (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+        → elim o [ some size ↦ some (with_sent (record { start = word; size = size }) c (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next) [
+      | some size ↦ λ is.
+          let next_is = some-injective _ _ is in
+          let all' : AgreesOn ((cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it).reads ++ [ record { start = word; size = size } ]) b c =
+              subst (λ n. AgreesOn n.reads b c) (sym next_is) all in
+          rw (sent-agrees (record { start = word; size = size }) b c (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it) all') is
+      | none ↦ λ never. absurd (none-ne-some _ never)
+    ] (rw not_null at read)))
+read_one-agrees (Kind.output extent counted) word f b c it next read all = read
+read_one-agrees (Kind.updated extent form) word f b c it next read all =
+    cond-split (may_be_null (Kind.updated extent form) && eqb word 0)
+    (λ null. rw null (rw null at read))
+    (λ not_null. rw not_null (elim (size_in extent f) as
+      (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it))) | none ↦ none ] ≡ some next
+        → elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (with_sent (record { start = word; size = size }) c (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it))) | none ↦ none ] ≡ some next) [
+      | some size ↦ λ is.
+          let next_is = some-injective _ _ is in
+          let all' : AgreesOn ((cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it).reads ++ [ record { start = word; size = size } ]) b c =
+              subst (λ n. AgreesOn n.reads b c) (sym next_is) all in
+          ap (λ x. some (with_filled (record { start = word; size = size }) x))
+            (sent-agrees (record { start = word; size = size }) b c (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it) all') ∙ is
+      | none ↦ λ never. absurd (none-ne-some _ never)
+    ] (rw not_null at read)))
+
+-- A reading's ranges only grow.
+pub shown-reads : (kind : Kind) (it : Reading) (b c : Bytes) → AgreesOn (cond (may_be_null kind) (with_argument 1 it) it).reads b c
+    → AgreesOn it.reads b c
+shown-reads kind it b c all = cond-split (may_be_null kind) (λ y. rw y at all) (λ n. rw n at all)
+
+pub read_one-shrinks : (kind : Kind) (word : ℕ) (f : ℕ → ℕ) (b c : Bytes) (it next : Reading)
+    → read_one kind word f b it ≡ some next → AgreesOn next.reads b c → AgreesOn it.reads b c
+read_one-shrinks Kind.narrow word f b c it next read all = rw (sym (some-injective _ _ read)) at all
+read_one-shrinks Kind.wide word f b c it next read all = rw (sym (some-injective _ _ read)) at all
+read_one-shrinks Kind.unknown word f b c it next never _ = absurd (none-ne-some _ never)
+read_one-shrinks Kind.path word f b c it next read all = elim (string_at 4096 word b) as
+    (λ o. elim o [ some string ↦ some (with_sent (record { start = word; size = length string }) b it) | none ↦ none ] ≡ some next
+      → AgreesOn it.reads b c) [
+  | some string ↦ λ is. agrees-on-front it.reads _ b c (subst (λ n. AgreesOn n.reads b c) (sym (some-injective _ _ is)) all)
+  | none ↦ λ never. absurd (none-ne-some _ never)
+] read
+read_one-shrinks (Kind.input extent counted) word f b c it next read all =
+    cond-split (may_be_null (Kind.input extent counted) && eqb word 0)
+      (λ null. rw (sym (some-injective _ _ (rw null at read))) at all)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+          → AgreesOn it.reads b c) [
+        | some size ↦ λ is. shown-reads (Kind.input extent counted) it b c
+            (agrees-on-front _ _ b c (subst (λ n. AgreesOn n.reads b c) (sym (some-injective _ _ is)) all))
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+read_one-shrinks (Kind.output extent counted) word f b c it next read all =
+    cond-split (may_be_null (Kind.output extent counted) && eqb word 0)
+      (λ null. rw (sym (some-injective _ _ (rw null at read))) at all)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (cond (may_be_null (Kind.output extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+          → AgreesOn it.reads b c) [
+        | some size ↦ λ is. shown-reads (Kind.output extent counted) it b c
+            (subst (λ n. AgreesOn n.reads b c) (sym (some-injective _ _ is)) all)
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+read_one-shrinks (Kind.updated extent form) word f b c it next read all =
+    cond-split (may_be_null (Kind.updated extent form) && eqb word 0)
+      (λ null. rw (sym (some-injective _ _ (rw null at read))) at all)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it))) | none ↦ none ] ≡ some next
+          → AgreesOn it.reads b c) [
+        | some size ↦ λ is. shown-reads (Kind.updated extent form) it b c
+            (agrees-on-front _ _ b c (subst (λ n. AgreesOn n.reads b c) (sym (some-injective _ _ is)) all))
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+
+pub read_all-shrinks : (index : ℕ) (kinds : List Kind) (f : ℕ → ℕ) (b c : Bytes) (it last : Reading)
+    → read_all index kinds f b it ≡ some last → AgreesOn last.reads b c → AgreesOn it.reads b c
+unfolding read_all
+read_all-shrinks index [] f b c it last done all = rw (some-injective _ _ done) all
+read_all-shrinks index (kind ∷ kinds) f b c it last done all = elim (read_one kind (f index) f b it) as
+    (λ o. read_one kind (f index) f b it ≡ o
+      → elim o [ some next ↦ read_all (suc index) kinds f b next | none ↦ none ] ≡ some last
+      → AgreesOn it.reads b c) [
+  | some next ↦ λ one rest. read_one-shrinks kind (f index) f b c it next one (read_all-shrinks (suc index) kinds f b c next last rest all)
+  | none ↦ λ _ never. absurd (none-ne-some _ never)
+] refl done
+
+pub read_all-agrees : (index : ℕ) (kinds : List Kind) (f : ℕ → ℕ) (b c : Bytes) (it last : Reading)
+    → read_all index kinds f b it ≡ some last → AgreesOn last.reads b c → read_all index kinds f c it ≡ some last
+unfolding read_all
+read_all-agrees index [] f b c it last done _ = done
+read_all-agrees index (kind ∷ kinds) f b c it last done all = elim (read_one kind (f index) f b it) as
+    (λ o. read_one kind (f index) f b it ≡ o
+      → elim o [ some next ↦ read_all (suc index) kinds f b next | none ↦ none ] ≡ some last
+      → read_all index (kind ∷ kinds) f c it ≡ some last) [
+  | some next ↦ λ one rest.
+      let later = read_all-agrees (suc index) kinds f b c next last rest all in
+      let first = read_one-agrees kind (f index) f b c it next one (read_all-shrinks (suc index) kinds f b c next last rest all) in
+      rw (read_all, first) later
+  | none ↦ λ _ never. absurd (none-ne-some _ never)
+] refl done
+
+-- ## The whole reading
+
+-- Where the memories agree on the argument words that the row reads, and on what the reading reads, it is the same.
+pub reading-agrees : (r : Row) (s : Registers) (b c : Bytes) (it : Reading)
+    → ArgsBelow (row_end r) (argument r.fixed s b) (argument r.fixed s c)
+    → reading_of r s b ≡ some it → AgreesOn it.reads b c → reading_of r s c ≡ some it
+reading-agrees r s b c it args read all =
+    let moved : read_all 0 r.kinds (argument r.fixed s c) b nothing_read ≡ some it =
+        sym (read_all-same 0 r.kinds (argument r.fixed s b) (argument r.fixed s c) b nothing_read args (row-kinds r) (row-kinds-end r))
+        ∙ read in
+    read_all-agrees 0 r.kinds (argument r.fixed s c) b c nothing_read it moved all
+
+-- ## The arrival's memory, from the memory it starts with
+
+-- At each address, it depends on the memory it started with only there: ENTER's saves and the variadic stores write
+-- what the registers hold.
+pub arrival-bytes : (fixed : ℕ) (s : Registers) (b c : Bytes) (a : ℕ) → b a ≡ c a
+    → (arrival_of fixed s b).bytes a ≡ (arrival_of fixed s c).bytes a
+unfolding stored Arm64.RicherRuns.stored
+arrival-bytes fixed s b c a same = cond-split (eqb fixed 2)
+    (λ two. rw (two, same) refl)
+    (λ not_two. cond-split (eqb fixed 3) (λ three. rw (not_two, three, same) refl) (λ not_three. rw (not_two, not_three, same) refl))
+
+-- The words that `after_two` stores at SP are what the registers hold, whatever memory held there.
+pub two-stored : (Y Z : Cpu Registers) (k : ℕ)
+    → Z.registers.sp ≡ Y.registers.sp → Z.registers.x 2 ≡ Y.registers.x 2 → Z.registers.x 3 ≡ Y.registers.x 3
+    → k < 16 → Y.registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
+    → (after_two Y).bytes (Y.registers.sp % 2 ^ 64 + k) ≡ (after_two Z).bytes (Y.registers.sp % 2 ^ 64 + k)
+two-stored Y Z k sp_z lo_z hi_z small fits =
+    let S = Y.registers.sp % 2 ^ 64 in
+    let wl = Y.registers.x 2 % 2 ^ 64 in
+    let wh = Y.registers.x 3 % 2 ^ 64 in
+    let inner = λ (m : Bytes). Arm64.RicherRuns.stored 8 ((S + 0) % 2 ^ 64) wl m in
+    let outer = λ (m : Bytes). Arm64.RicherRuns.stored 8 ((S + 8) % 2 ^ 64) wh (inner m) in
+    let goal_is : (outer Y.bytes (S + k) ≡ outer Z.bytes (S + k)) → (after_two Y).bytes (S + k) ≡ (after_two Z).bytes (S + k) =
+        λ h. rw (sp_z, lo_z, hi_z) h in
+    goal_is (cond-split (ltb k 8)
+      (λ low_b.
+        let low : k < 8 = (ltb-eq-true_iff _ _).0 low_b in
+        let at : S + k ≡ (S + 0) % 2 ^ 64 + k = omega fits in
+        let side = λ (m : Bytes).
+            richer-stored-outside 8 ((S + 8) % 2 ^ 64) wh (inner m) (S + k) (inl (omega (low, fits)))
+            ∙ ap (inner m) at ∙ richer-stored-at 8 ((S + 0) % 2 ^ 64) wl k m low in
+        side Y.bytes ∙ sym (side Z.bytes))
+      (λ high_b.
+        let high : 8 ≤ k = (ltb-eq-false_iff _ _).0 high_b in
+        let at : S + k ≡ (S + 8) % 2 ^ 64 + (k - 8) = omega (high, small, fits) in
+        let side = λ (m : Bytes). ap (outer m) at ∙ richer-stored-at 8 ((S + 8) % 2 ^ 64) wh (k - 8) (inner m) (omega small) in
+        side Y.bytes ∙ sym (side Z.bytes)))
+
+-- The words that `after_three` stores at SP are what the registers hold, whatever memory held there.
+pub three-stored : (Y Z : Cpu Registers) (k : ℕ)
+    → Z.registers.sp ≡ Y.registers.sp → Z.registers.x 3 ≡ Y.registers.x 3 → Z.registers.x 4 ≡ Y.registers.x 4
+    → k < 16 → Y.registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
+    → (after_three Y).bytes (Y.registers.sp % 2 ^ 64 + k) ≡ (after_three Z).bytes (Y.registers.sp % 2 ^ 64 + k)
+three-stored Y Z k sp_z lo_z hi_z small fits =
+    let S = Y.registers.sp % 2 ^ 64 in
+    let wl = Y.registers.x 3 % 2 ^ 64 in
+    let wh = Y.registers.x 4 % 2 ^ 64 in
+    let inner = λ (m : Bytes). Arm64.RicherRuns.stored 8 ((S + 0) % 2 ^ 64) wl m in
+    let outer = λ (m : Bytes). Arm64.RicherRuns.stored 8 ((S + 8) % 2 ^ 64) wh (inner m) in
+    let goal_is : (outer Y.bytes (S + k) ≡ outer Z.bytes (S + k)) → (after_three Y).bytes (S + k) ≡ (after_three Z).bytes (S + k) =
+        λ h. rw (sp_z, lo_z, hi_z) h in
+    goal_is (cond-split (ltb k 8)
+      (λ low_b.
+        let low : k < 8 = (ltb-eq-true_iff _ _).0 low_b in
+        let at : S + k ≡ (S + 0) % 2 ^ 64 + k = omega fits in
+        let side = λ (m : Bytes).
+            richer-stored-outside 8 ((S + 8) % 2 ^ 64) wh (inner m) (S + k) (inl (omega (low, fits)))
+            ∙ ap (inner m) at ∙ richer-stored-at 8 ((S + 0) % 2 ^ 64) wl k m low in
+        side Y.bytes ∙ sym (side Z.bytes))
+      (λ high_b.
+        let high : 8 ≤ k = (ltb-eq-false_iff _ _).0 high_b in
+        let at : S + k ≡ (S + 8) % 2 ^ 64 + (k - 8) = omega (high, small, fits) in
+        let side = λ (m : Bytes). ap (outer m) at ∙ richer-stored-at 8 ((S + 8) % 2 ^ 64) wh (k - 8) (inner m) (omega small) in
+        side Y.bytes ∙ sym (side Z.bytes)))
+
+-- ## The argument words, in two arrivals
+
+abbrev pub entered_with : Registers → Bytes → Cpu Registers
+entered_with s m = after_enter_moves (after_enter_saves (record { registers = s; bytes = m }))
+
+-- Below the row's bound, which the variadic stores cover (`rows-stored`), the arguments that a row reads at two
+-- arrivals agree: those in registers are the same, and those at SP are the words that the stores put there.
+pub arrival-args : (fx : Option ℕ) (n fixed : ℕ) (s s' : Registers) (b c : Bytes)
+    → ((count : ℕ) → fx ≡ some count → count ≡ fixed) → leb n (stored_end fx) ≡ true
+    → s'.sp % 2 ^ 64 ≡ (entered_with s b).registers.sp % 2 ^ 64
+    → (entered_with s b).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
+    → ArgsBelow n (argument fx s' (arrival_of fixed s b).bytes) (argument fx s' (arrival_of fixed s c).bytes)
+arrival-args none n fixed s s' b c _ _ _ _ i _ = refl
+arrival-args (some count) n fixed s s' b c fixed_is low sp fits i below =
+    let is_fixed : count ≡ fixed = fixed_is count refl in
+    let bound : n ≤ stored_end (some count) = (leb-eq-true_iff _ _).0 low in
+    let S = (entered_with s b).registers.sp % 2 ^ 64 in
+    cond-split (ltb i count) (λ lt. rw lt refl) (λ ge_b.
+      let ge : count ≤ i = (ltb-eq-false_iff _ _).0 ge_b in
+      cond-split (eqb count 2 || eqb count 3)
+        (λ varies.
+          let wide : stored_end (some count) ≡ count + 2 = rw varies refl in
+          let j_small : i - count < 2 = omega (bound, wide, below, ge) in
+          let at : wrap (s'.sp + 8 * (i - count)) ≡ S + 8 * (i - count) = omega (sp, fits, j_small) in
+          let stack : ((k : ℕ) → k < 16 → (arrival_of fixed s b).bytes (S + k) ≡ (arrival_of fixed s c).bytes (S + k))
+              → argument (some count) s' (arrival_of fixed s b).bytes i ≡ argument (some count) s' (arrival_of fixed s c).bytes i =
+            λ stored_ok. rw (ge_b, at) (load8-same (S + 8 * (i - count)) _ _ (λ a above under.
+                let k = a - S in
+                let a_is : a ≡ S + k = omega above in
+                ap (arrival_of fixed s b).bytes a_is ∙ stored_ok k (omega (under, j_small)) ∙ ap (arrival_of fixed s c).bytes (sym a_is))) in
+          cond-split (eqb count 2)
+            (λ two. stack (λ k small.
+              rw (sym is_fixed, two) (two-stored (entered_with s b) (entered_with s c) k refl refl refl small fits)))
+            (λ not_two.
+              let three : eqb count 3 ≡ true = rw not_two at varies in
+              stack (λ k small.
+                rw (sym is_fixed, not_two, three) (three-stored (entered_with s b) (entered_with s c) k refl refl refl small fits))))
+        (λ fixed_only.
+          let narrow : stored_end (some count) ≡ count = rw fixed_only refl in
+          absurd (omega (bound, narrow, below, ge))))
+
+-- ## The transfer that threads' kernel finds, at the routine's start
+
+pub agrees-at-map : (n address : ℕ) (b c f g : Bytes) → ((a : ℕ) → b a ≡ c a → f a ≡ g a)
+    → AgreesAt n address b c → AgreesAt n address f g
+agrees-at-map zero address b c f g step _ = tt
+agrees-at-map (suc n) address b c f g step (here, rest) =
+    (step address here, agrees-at-map n (wrap (address + 1)) b c f g step rest)
+
+pub agrees-on-map : (ranges : List Range) (b c f g : Bytes) → ((a : ℕ) → b a ≡ c a → f a ≡ g a)
+    → AgreesOn ranges b c → AgreesOn ranges f g
+agrees-on-map [] b c f g step _ = tt
+agrees-on-map (r ∷ rs) b c f g step (here, rest) =
+    (agrees-at-map r.size r.start b c f g step here, agrees-on-map rs b c f g step rest)
+
+-- The variadic stores keep SP.
+pub arrival-sp : (fixed : ℕ) (s : Registers) (m : Bytes)
+    → (arrival_of fixed s m).registers.sp ≡ (entered_with s m).registers.sp
+arrival-sp fixed s m = cond-split (eqb fixed 2) (λ two. rw two refl)
+    (λ not_two. cond-split (eqb fixed 3) (λ three. rw (not_two, three) refl) (λ not_three. rw (not_two, not_three) refl))
+
+-- The arrival's registers don't depend on memory.
+pub arrival-registers : (fixed : ℕ) (s : Registers) (b c : Bytes)
+    → (arrival_of fixed s b).registers ≡ (arrival_of fixed s c).registers
+arrival-registers fixed s b c = cond-split (eqb fixed 2) (λ two. rw two refl)
+    (λ not_two. cond-split (eqb fixed 3) (λ three. rw (not_two, three) refl) (λ not_three. rw (not_two, not_three) refl))
+
+-- Where the model's request arrives with memory `pb`, and threads' memory `seen` agrees with it on what the
+-- request reads, threads' kernel finds the model's transfer from the routine's start.
+pub enters-transfer : (symbol : String) (fixed : ℕ) (s : Registers) (pb seen : Bytes) (q : Registers) (r : Row) (it : Reading)
+    → ((i : ℕ) → i < 8 → reg q i ≡ reg (arrival_of fixed s pb).registers i) → q.sp ≡ (arrival_of fixed s pb).registers.sp
+    → row_for symbol q (arrival_of fixed s pb).bytes ≡ some r → reading_of r q (arrival_of fixed s pb).bytes ≡ some it
+    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → (entered_with s pb).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
+    → AgreesOn it.reads pb seen
+    → transfer_of symbol fixed s seen ≡ some (transfer_with r it)
+enters-transfer symbol fixed s pb seen q r it regs sp row reading fixed_is fits agree =
+    let P = arrival_of fixed s pb in
+    let T = arrival_of fixed s seen in
+    let sp_P : P.registers.sp % 2 ^ 64 ≡ (entered_with s pb).registers.sp % 2 ^ 64 = ap (λ v. v % 2 ^ 64) (arrival-sp fixed s pb) in
+    let args = λ (r' : Row) (named : same_name r'.symbol symbol ≡ true) (low : leb (row_end r') (stored_end r'.fixed) ≡ true).
+        arrival-args r'.fixed (row_end r') fixed s P.registers pb seen (fixed_is r' named) low sp_P fits in
+    let chosen : row_for symbol P.registers T.bytes ≡ some r =
+        sym (row_in-bytes rows symbol P.registers P.bytes T.bytes rows-stored args)
+        ∙ sym (row_for-same symbol q P.registers P.bytes regs sp) ∙ row in
+    let read_P : reading_of r P.registers P.bytes ≡ some it = sym (reading-same r q P.registers P.bytes regs sp (row_in-low rows symbol q P.bytes r rows-low row)) ∙ reading in
+    let low_r : leb (row_end r) (stored_end r.fixed) ≡ true = row_in-stored rows symbol P.registers T.bytes r rows-stored chosen in
+    let read_T : reading_of r P.registers T.bytes ≡ some it =
+        reading-agrees r P.registers P.bytes T.bytes it
+          (arrival-args r.fixed (row_end r) fixed s P.registers pb seen (fixed_is r (row-named-symbol rows symbol P.registers T.bytes r chosen)) low_r sp_P fits)
+          read_P (agrees-on-map it.reads pb seen P.bytes T.bytes (arrival-bytes fixed s pb seen) agree) in
+    let same_regs : P.registers ≡ T.registers = arrival-registers fixed s pb seen in
+    let chosen_T : row_for symbol T.registers T.bytes ≡ some r = subst (λ x. row_for symbol x T.bytes ≡ some r) same_regs chosen in
+    let read_TT : reading_of r T.registers T.bytes ≡ some it = subst (λ x. reading_of r x T.bytes ≡ some it) same_regs read_T in
+    rw (chosen_T, read_TT) refl
+
+-- ## The report's transfer
+
+-- Where the arguments that the report reads agree, and the memories on its buffer, threads' kernel finds the model's
+-- report from the block's start.
+pub report-transfer-found : (s q : Registers) (pb seen : Bytes) (it : Reading)
+    → ArgsBelow 3 (argument none q pb) (argument none (c_registers s) pb)
+    → report_reading q pb ≡ some it → AgreesOn it.reads pb seen
+    → report_transfer s seen ≡ some (transfer_with report_row it)
+unfolding kinds_end
+report-transfer-found s q pb seen it args read agree =
+    let moved : report_reading (c_registers s) pb ≡ some it =
+        sym (read_all-same 1 report_row.kinds (argument none q pb) (argument none (c_registers s) pb) pb nothing_read args
+          omega omega) ∙ read in
+    let found : report_reading (c_registers s) seen ≡ some it =
+        read_all-agrees 1 report_row.kinds (argument none (c_registers s) seen) pb seen nothing_read it moved agree in
+    rw found refl
+
+-- ## The arrival that hosted's routine reaches
+
+-- The table's address and the slot's call change only X11, X16, X30 and PC, so at hosted's arrival the arguments in
+-- X0 to X7 are those after the moves and the variadic stores.
+pub slot-arrival-regs : {image : Image} {rights : Rights} {table land : ℕ} (slot : ℕ) (M L : Cpu Registers)
+    → LoadsTable image rights table land M L
+    → (i : ℕ) → i < 8 → reg (after_slot_call slot L).registers i ≡ reg M.registers i
+slot-arrival-regs slot M L loads i small =
+    let r = register_of i in
+    let num : number r ≡ i = number-of i (omega small) in
+    let not_hole : eqb (number r) no_hole ≡ false = (eqb-eq-false_iff _ _).1 (omega (number-lt r)) in
+    let n11 : eqb (number r) 11 ≡ false = (eqb-eq-false_iff _ _).1 (omega (num, small)) in
+    let at_L : L.registers.x (number r) % 2 ^ 64 ≡ M.registers.x (number r) % 2 ^ 64 =
+        loads.stands.register r not_hole ∙ rw n11 refl in
+    let at_X : (after_slot_call slot L).registers.x i ≡ L.registers.x i =
+        slot-call-x slot L i ((eqb-eq-false_iff _ _).1 (omega small)) ((eqb-eq-false_iff _ _).1 (omega small)) in
+    let n31 : eqb i 31 ≡ false = (eqb-eq-false_iff _ _).1 (omega small) in
+    rw n31 (ap (λ v. v % 2 ^ 64) at_X ∙ subst (λ k. L.registers.x k % 2 ^ 64 ≡ M.registers.x k % 2 ^ 64) num at_L)
+
+pub agrees-on-same : (ranges : List Range) (b : Bytes) → AgreesOn ranges b b
+agrees-on-same [] b = tt
+agrees-on-same (r ∷ rs) b = (agrees-at-same r.size r.start b, agrees-on-same rs b)
+  where
+    agrees-at-same : (n a : ℕ) (b : Bytes) → AgreesAt n a b b
+    agrees-at-same zero a b = tt
+    agrees-at-same (suc n) a b = (refl, agrees-at-same n (wrap (a + 1)) b)
+
+-- The transfer of a row's piece in the model's memory, from the row and the reading at hosted's arrival: the
+-- arrival's arguments are the moves' and stores', and its memory theirs.
+pub row-transfer : {image : Image} {rights : Rights} {table land : ℕ}
+    (symbol : String) (fixed slot : ℕ) (s : Registers) (b : Bytes) (loading : Cpu Registers → Cpu Registers)
+    (r : Row) (it : Reading)
+    → LoadsTable image rights table land (arrival_of fixed s b) (loading (arrival_of fixed s b))
+    → row_for symbol (after_slot_call slot (loading (arrival_of fixed s b))).registers (after_slot_call slot (loading (arrival_of fixed s b))).bytes ≡ some r
+    → reading_of r (after_slot_call slot (loading (arrival_of fixed s b))).registers (after_slot_call slot (loading (arrival_of fixed s b))).bytes ≡ some it
+    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → (entered_with s b).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
+    → transfer_of symbol fixed s b ≡ some (transfer_with r it)
+row-transfer symbol fixed slot s b loading r it loads row reading fixed_is fits =
+    let M = arrival_of fixed s b in
+    let X = after_slot_call slot (loading M) in
+    let bytes_X : X.bytes ≡ M.bytes = loads.bytes in
+    enters-transfer symbol fixed s b b X.registers r it (slot-arrival-regs slot M (loading M) loads) loads.sp
+      (subst (λ m. row_for symbol X.registers m ≡ some r) bytes_X row)
+      (subst (λ m. reading_of r X.registers m ≡ some it) bytes_X reading)
+      fixed_is fits (agrees-on-same it.reads b)
+
+-- ## The model's fills start below 2^64
+
+-- A reading's fills each start below 2^64.
+abbrev pub StartsLow : Reading → Type 0
+StartsLow it = all it.fills (λ x. ltb x.start (2 ^ 64)) ≡ true
+
+pub all-snoc : (xs : List Range) (x : Range) (f : Range → Bool) → all xs f ≡ true → f x ≡ true → all (xs ++ [ x ]) f ≡ true
+unfolding all
+all-snoc [] x f _ fx = rw fx refl
+all-snoc (y ∷ ys) x f both fx =
+    let (fy, rest) = (and-eq-true_iff _ _).0 both in (and-eq-true_iff _ _).1 (fy, all-snoc ys x f rest fx)
+
+pub shown-starts : (kind : Kind) (it : Reading) → StartsLow it → StartsLow (cond (may_be_null kind) (with_argument 1 it) it)
+shown-starts kind it ok = cond-split (may_be_null kind) (λ y. rw y ok) (λ n. rw n ok)
+
+pub filled-starts : (word size : ℕ) (it : Reading) → word < 2 ^ 64 → StartsLow it
+    → StartsLow (with_filled (record { start = word; size = size }) it)
+filled-starts word size it small ok = all-snoc it.fills (record { start = word; size = size }) (λ x. ltb x.start (2 ^ 64)) ok
+    ((ltb-eq-true_iff _ _).1 small)
+
+pub read_one-starts : (kind : Kind) (word : ℕ) (f : ℕ → ℕ) (b : Bytes) (it next : Reading)
+    → word < 2 ^ 64 → read_one kind word f b it ≡ some next → StartsLow it → StartsLow next
+read_one-starts Kind.narrow word f b it next small read ok = subst StartsLow (some-injective _ _ read) ok
+read_one-starts Kind.wide word f b it next small read ok = subst StartsLow (some-injective _ _ read) ok
+read_one-starts Kind.unknown word f b it next small never _ = absurd (none-ne-some _ never)
+read_one-starts Kind.path word f b it next small read ok = elim (string_at 4096 word b) as
+    (λ o. elim o [ some string ↦ some (with_sent (record { start = word; size = length string }) b it) | none ↦ none ] ≡ some next
+      → StartsLow next) [
+  | some string ↦ λ is. subst StartsLow (some-injective _ _ is) ok
+  | none ↦ λ never. absurd (none-ne-some _ never)
+] read
+read_one-starts (Kind.input extent counted) word f b it next small read ok =
+    cond-split (may_be_null (Kind.input extent counted) && eqb word 0)
+      (λ null. subst StartsLow (some-injective _ _ (rw null at read)) ok)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+          → StartsLow next) [
+        | some size ↦ λ is. subst StartsLow (some-injective _ _ is) (shown-starts (Kind.input extent counted) it ok)
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+read_one-starts (Kind.output extent counted) word f b it next small read ok =
+    cond-split (may_be_null (Kind.output extent counted) && eqb word 0)
+      (λ null. subst StartsLow (some-injective _ _ (rw null at read)) ok)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (cond (may_be_null (Kind.output extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+          → StartsLow next) [
+        | some size ↦ λ is. subst StartsLow (some-injective _ _ is)
+            (filled-starts word size (cond (may_be_null (Kind.output extent counted)) (with_argument 1 it) it) small
+              (shown-starts (Kind.output extent counted) it ok))
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+read_one-starts (Kind.updated extent form) word f b it next small read ok =
+    cond-split (may_be_null (Kind.updated extent form) && eqb word 0)
+      (λ null. subst StartsLow (some-injective _ _ (rw null at read)) ok)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it))) | none ↦ none ] ≡ some next
+          → StartsLow next) [
+        | some size ↦ λ is. subst StartsLow (some-injective _ _ is)
+            (filled-starts word size (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it)) small
+              (shown-starts (Kind.updated extent form) it ok))
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+
+pub read_all-starts : (index : ℕ) (kinds : List Kind) (f : ℕ → ℕ) (b : Bytes) (it last : Reading)
+    → ((i : ℕ) → f i < 2 ^ 64) → read_all index kinds f b it ≡ some last → StartsLow it → StartsLow last
+unfolding read_all
+read_all-starts index [] f b it last small done ok = subst StartsLow (some-injective _ _ done) ok
+read_all-starts index (kind ∷ kinds) f b it last small done ok = elim (read_one kind (f index) f b it) as
+    (λ o. read_one kind (f index) f b it ≡ o
+      → elim o [ some next ↦ read_all (suc index) kinds f b next | none ↦ none ] ≡ some last
+      → StartsLow last) [
+  | some next ↦ λ one rest.
+      read_all-starts (suc index) kinds f b next last small rest (read_one-starts kind (f index) f b it next (small index) one ok)
+  | none ↦ λ _ never. absurd (none-ne-some _ never)
+] refl done
+
+-- Every argument is a 64-bit word.
+pub argument-small : (fixed : Option ℕ) (s : Registers) (b : Bytes) (i : ℕ) → argument fixed s b i < 2 ^ 64
+argument-small none s b i = cond-split (eqb i 31) (λ y. rw y (omega tt)) (λ n. rw n (omega tt))
+argument-small (some count) s b i = cond-split (ltb i count)
+    (λ y. rw y (cond-split (eqb i 31) (λ y31. rw y31 (omega tt)) (λ n31. rw n31 (omega tt))))
+    (λ n. rw n (omega (load8 (wrap (s.sp + 8 * (i - count))) b)))
+
+pub reading-starts : (r : Row) (s : Registers) (b : Bytes) (it : Reading) → reading_of r s b ≡ some it → StartsLow it
+unfolding all
+reading-starts r s b it read = read_all-starts 0 r.kinds (argument r.fixed s b) b nothing_read it (argument-small r.fixed s b) read refl
+
+pub report-starts : (s : Registers) (b : Bytes) (it : Reading) → report_reading s b ≡ some it → StartsLow it
+unfolding all
+report-starts s b it read = read_all-starts 1 report_row.kinds (argument none s b) b nothing_read it (argument-small none s b) read refl
+
+-- ## The report's arrival
+
+-- Where the report's block arrives at `write`, X0 to X2 are `rdi`, `rsi` and `rdx` as they were: what `c_registers`
+-- says.
+pub report-args : {image : Image} {rights : Rights} {table land : ℕ} (loading : Cpu Registers → Cpu Registers)
+    (now : Cpu Registers) (b c : Bytes)
+    → LoadsTable image rights table land (before_table now) (before_slot loading now)
+    → ArgsBelow 3 (argument none (after_slot_call 13 (before_slot loading now)).registers b)
+        (argument none (c_registers now.registers) c)
+report-args loading now b c loads i small =
+    slot-arrival-regs 13 (before_table now) (before_slot loading now) loads i (omega small) ∙ by_index i small
+  where
+    by_index : (i : ℕ) → i < 3 → reg (before_table now).registers i ≡ reg (c_registers now.registers) i
+    by_index zero _ = table-x0 now ∙ omega
+    by_index (suc zero) _ = table-x1 now ∙ omega
+    by_index (suc (suc zero)) _ = table-x2 now ∙ omega
+    by_index (suc (suc (suc n))) big = absurd (omega big)

@@ -16,7 +16,8 @@ ANSWER = {"wide": "Long", "small": "Int", "zero": "Int", "unsigned": "Unsigned"}
 # goes through `write$NOCANCEL`, which no program calls, so that a process tells it from a program's `write`.
 RUNTIME = ["__error", "mmap", "munmap", "os_sync_wait_on_address", "os_sync_wait_on_address_with_timeout",
            "os_sync_wake_by_address_any", "os_sync_wake_by_address_all", "sched_yield", "_exit", "pthread_create",
-           "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit"]
+           "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit", "pthread_self",
+           "pthread_get_stackaddr_np", "pthread_get_stacksize_np"]
 imports = RUNTIME + [s for s in dict.fromkeys(r[1] for r in rows) if s not in RUNTIME]
 lines = [f'    ("{name}", {imports.index(symbol)}, {fixed}, Answer::{ANSWER[result]}),' for name, symbol, fixed, result in rows]
 names = [f'    "{name}",' for name in imports]
@@ -47,7 +48,8 @@ pub const CALLS: &[(&str, u32, u32, Answer)] = &[
 HOSTS = {"Map": "mmap", "Unmap": "munmap", "Wait": "os_sync_wait_on_address", "WaitAtMost": "os_sync_wait_on_address_with_timeout",
          "WakeOne": "os_sync_wake_by_address_any", "WakeAll": "os_sync_wake_by_address_all", "Yield": "sched_yield", "Exit": "_exit",
          "Spawn": "pthread_create", "Detach": "pthread_detach", "EndThread": "pthread_exit", "Signal": "signal", "Write": "write$NOCANCEL",
-         "Limit": "getrlimit"}
+         "Limit": "getrlimit", "ThreadSelf": "pthread_self", "StackTop": "pthread_get_stackaddr_np",
+         "StackSize": "pthread_get_stacksize_np"}
 code = open(os.path.join(os.path.dirname(target), "../macos.rt")).read()
 given = dict(re.findall(r"Host::(\w+) => \((\d+),", code))
 wrong = [h for h, c in HOSTS.items() if int(given.get(h, -1)) != imports.index(c)]

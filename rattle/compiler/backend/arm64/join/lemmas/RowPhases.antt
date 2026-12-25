@@ -1,0 +1,1224 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A row's piece in phases, each a tree of the process's runs whose leaves come right after a visible step, where
+-- threads' machine has caught up.
+
+from RattleFunction.Processor use Cpu
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use ForeignLayout, reads-error-layout
+from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage
+from Rattle.assembler.specs.Assembler use Placement
+from Rattle.arm64_hosted.specs.Lemmas.Calling use IsSlotLoad, LoadsTable
+from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Arm64.Execute use Access, load
+from Rattle.object.types use LocalsEnd, symbol-Symbol as Symbol
+from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter_saves, arrival_at
+from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds, foreign-arrival, foreign-arrives, foreign-long-call-returns, mid_of
+from Rattle.arm64_hosted.specs.Lemmas.Answer use Misses, stands-self
+from Rattle.arm64_hosted.specs.Lemmas.Host use row-replied
+from Rattle.arm64_join.specs.Lemmas.Stage use errno-at, frame-at, matches-agrees, piece_readable, piece_writable, room-at
+from Rattle.runtime.types use Int, Long, Unsigned
+from Rattle.arm64_join.specs.Lemmas.Entered use Sound, entered-accepted, entered-found-at, entered-fills-apart, entered-fills-bytes, entered-fills-loaded, entered-found, entered-set-up, fills-low
+from Rattle.arm64_join.specs.Lemmas.Found use agrees-on-same, reading-starts, report-args, report-starts, report-transfer-found
+from Rattle.arm64_join.specs.Services use report_transfer
+from Rattle.arm64_hosted.specs.Lemmas.Calling use save-outside
+from Rattle.arm64_join.specs.Lemmas.Rows use call-of-row, named-call, report-named
+from Rattle.arm64_join.specs.Lemmas.Found use row-transfer
+from Rattle.arm64_join.specs.Kernel use transfer_of
+from RattleMacos.SystemCalls use same_name
+from Rattle.arm64_hosted.specs.Lemmas.Routine use enter-sp
+from std.Bool use and-eq-true_iff
+from native.Bool use leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from Rattle.arm64_hosted.specs.Lemmas.Code use host-arrives, write-call-returns
+from Rattle.arm64_hosted.specs.Lemmas.Calling use before_table, before_slot, request-sp, save-sp
+from Rattle.arm64_hosted.specs.Lemmas.Host use arrival, window
+from Rattle.runtime.specs.Macos use CallsHost
+from Rattle.arm64_join.specs.Lemmas.Stage use block-errno, block-frame, block-room
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use are-words, words-words
+from Rattle.runtime.specs.Macos use ReadsErrorIfFailed
+from Rattle.arm64_hosted.specs.Lemmas.Code use UnsignedSays, foreign-int-call-returns, foreign-unsigned-call-returns
+from Rattle.arm64_hosted.specs.Lemmas.Host use NarrowSays
+from Rattle.arm64_join.specs.Lemmas.Resume use int-row-gives, unsigned-row-gives
+from Prim.Native.Nat use ◌*◌
+from Arm64Process.Calls use Answer as ModelAnswer
+from Arm64.Execute use Bytes
+from Arm64.State use Registers
+from Arm64Process.Calls use Answers, Reading, answer_of, reading_of, request_of
+from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayReply, Process, Step, Writable, can_execute, can_read, can_write, ledger_of, page_bytes, report_reading, report_row, row_for
+from Arm64Process.Process use Own
+from Arm64.State use reg
+from Rattle.arm64_join.specs.Lemmas.Relation use Matches, code-image, pieces-apart
+from Rattle.arm64_join.specs.Lemmas.Stage use Done, Reach, Stage, phased-from, reach-more
+from Rattle.arm64_hosted.specs.Lemmas.Steps use weaken-runs
+from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
+from Rattle.arm64_join.specs.Lemmas.Resume use long-row-gives, row-keeps
+from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
+from Rattle.runtime.types use Write
+from Rattle.arm64_hosted.specs.Lemmas.Host use WideSays
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, view
+from Rattle.arm64_hosted.specs.Lemmas.Calling use after_restore, returned
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
+from RattleFunction.Processor use plain
+from Rattle.arm64_join.specs.Lemmas.RowReply use answer-memory, filled_with-outside
+from Rattle.arm64_join.specs.Kernel use Piece, Resumes, piece_length
+from Rattle.arm64_hosted.specs.Lemmas.Routine use ServedDone
+from Rattle.arm64_hosted.specs.Lemmas.Host use Returns, RowDid
+from Rattle.runtime.types use macos-Answer as RuntimeAnswer
+from RattleFunction.Processor use Image
+from Rattle.assembler.specs.Machine use Core
+from Rattle.assembler.types use R12, R13, R14, R15, Rbp, Rbx, Rsp
+from Arm64Process.Calls use in_frame
+from Arm64Process.Process use running_with
+from RattleLanguage.Value use from_bits
+from RattleThreads.Kernel use filled_with
+from native.Bool use leb
+from std.List use all
+from std.Logic use ◌⊎◌
+from Prim.Native.Nat use ◌+◌
+from RattleThreads.Machine use code_bytes
+from RattleIntegers.Integer use ℤ
+from native.Bool use eqb, eqb-eq-false_iff
+from Prim.Native.Nat use suc, ◌/◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, answered, answers-cases, asked, asks-cases, reports-cases, then-runs
+from Rattle.arm64_join.specs.Lemmas.RowReply use replied-buffers, replied-ram, replied-task, replied-trace, replied_in, reply-steps
+from Rattle.arm64_join.specs.Lemmas.Replies use may-reply-allows, received-fit
+from Rattle.arm64_join.specs.Lemmas.Resume use result-fits
+from Rattle.arm64_join.specs.Services use ranged
+from RattleDenotation.Platform use Exchange, SystemCall
+from RattleMacos.SystemCalls use macos_calls
+from RattleLanguage.Syntax use i64
+from RattleLanguage.Value use fits
+from std.Bool use Bool, false, false≢true, true, ◌||◌
+from std.Logic use inl, inr
+from std.List use map
+from Prim.Native.String use String
+from Prim.Native.Nat use ◌%◌, ◌-◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use ℕ
+from Rattle.arm64_join.specs.Services use transfer_with
+from Rattle.arm64_join.specs.Lemmas.RowSteps use asking_in, request-steps
+from Rattle.arm64_join.specs.Lemmas.Rows use RangesFine, SendsItsReads, request-same
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleDenotation.Platform use Event
+from RattleMacos.Calls use Row
+from RattleThreads.Buffers use seen_by
+from RattleThreads.Kernel use Service, Transfer, fits_buffers, found_in, in_ranges, request_for, sent_from, transfers
+from RattleThreads.Machine use
+    Host as Executable, Label, Phase, Process as Middle, ProcessStep, Task, UserStep, with_task
+from RattleThreads.Runs use ProcessSteps
+from std.List use [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+from std.List use List
+
+abbrev pub entered_in : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Registers → Transfer
+    → Middle (processor_of arm64_chip abi)
+entered_in A s T = with_task A 0 (Task.in_kernel s (transfers T) Phase.entered)
+
+-- ## The request, in threads' machine: `enters`, which finds the row's transfer, then `gathers` and `sends`
+
+pub request-phase-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (A : Middle (processor_of arm64_chip abi)) (s : Registers) (find : (ℕ → ℕ) → Option Transfer) (r : Row) (it : Reading)
+    (b : Bytes)
+    → A.tasks 0 ≡ Task.ready s → A.ended ≡ none
+    → host.kernel.service_at s ≡ some (Service.finds_transfer find)
+    → find (seen_by A.memory 0) ≡ some (transfer_with r it)
+    → SendsItsReads b it → RangesFine (seen_by A.memory 0) b it.reads
+    → ProcessSteps host A (Label.advancing 0 ∷ Label.other_step ∷ Label.other_step ∷ [])
+        (asking_in (entered_in A s (transfer_with r it)) s r it)
+      × ((asking_in (entered_in A s (transfer_with r it)) s r it).trace ≡ A.trace ++ [ Event.requested 0 (request_of r it) ])
+request-phase-steps {abi} {host} A s find r it b ready running service found sends fine =
+    let enter : ProcessStep host A 0 (Label.advancing 0)
+        (with_task A 0 (Task.in_kernel s (found_in (seen_by A.memory 0) (Service.finds_transfer find)) Phase.entered)) =
+        ProcessStep.by_user ready (UserStep.enters service) in
+    let entered : ProcessStep host A 0 (Label.advancing 0) (entered_in A s (transfer_with r it)) = rw found at enter in
+    let (rest, trace) = request-steps (entered_in A s (transfer_with r it)) s r it b refl running sends fine in
+    (ProcessSteps.then_steps 0 running entered rest, trace)
+
+-- ## The request, in both: the model's run to the arrival, then its `calls`, with threads caught up after it
+
+-- Right after the model's request: the process has asked, and threads' machine has too, with the same trace.
+abbrev pub RowAsked : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Middle (processor_of arm64_chip abi)
+    → Registers → Row → Reading → Process → Process → Type 0
+RowAsked {abi} host A s r it q0 q =
+    (labels : List Label) × ProcessSteps host A labels (asking_in (entered_in A s (transfer_with r it)) s r it)
+    × (q ≡ asked q0 r it) × ((asking_in (entered_in A s (transfer_with r it)) s r it).trace ≡ q.trace)
+
+pub request-phase-with : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (E : Type 0) (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer)
+    (symbol : String) (r : Row) (it : Reading)
+    → ProcRuns (λ q. E × (q ≡ q0)) p
+    → q0.activity ≡ Activity.running → q0.bound q0.registers.pc ≡ some (Callee.system symbol)
+    → row_for symbol q0.registers q0.bytes ≡ some r → reading_of r q0.registers q0.bytes ≡ some it
+    → AllReadable q0.pages it.reads → AllWritable q0.pages it.fills
+    → Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room })
+    → A.tasks 0 ≡ Task.ready p.registers → A.ended ≡ none
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by A.memory 0) ≡ some (transfer_with r it)
+    → SendsItsReads q0.bytes it → RangesFine (seen_by A.memory 0) q0.bytes it.reads
+    → A.trace ≡ q0.trace
+    → ProcRuns (λ t. E × RowAsked host A p.registers r it q0 t) p
+request-phase-with {abi} {host} E A p q0 find symbol r it to_q0 active bound row reading reads fills room ready running service
+    found sends fine trace =
+    let (steps, events) = request-phase-steps {host = host} A p.registers find r it q0.bytes ready running service found sends fine in
+    let leaf : RowAsked host A p.registers r it q0 (asked q0 r it) =
+        (_, steps, refl, events ∙ ap (λ t. t ++ [ Event.requested 0 (request_of r it) ]) trace) in
+    let at_q0 : E → ProcRuns (λ t. E × RowAsked host A p.registers r it q0 t) q0 = λ e.
+        ProcRuns.advances (asked q0 r it, Step.calls symbol r it active bound row reading reads fills)
+          (λ t step. asks-cases symbol r it active bound row reading reads fills room (ProcRuns.arrives (e, leaf)) step) in
+    then-runs to_q0 (λ q arrived. let (e, is) = arrived in
+      subst (λ x. ProcRuns (λ t. E × RowAsked host A p.registers r it q0 t) x) (sym is) (at_q0 e))
+
+pub request-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer)
+    (symbol : String) (r : Row) (it : Reading)
+    → ProcRuns (λ q. q ≡ q0) p
+    → q0.activity ≡ Activity.running → q0.bound q0.registers.pc ≡ some (Callee.system symbol)
+    → row_for symbol q0.registers q0.bytes ≡ some r → reading_of r q0.registers q0.bytes ≡ some it
+    → AllReadable q0.pages it.reads → AllWritable q0.pages it.fills
+    → Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room })
+    → A.tasks 0 ≡ Task.ready p.registers → A.ended ≡ none
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by A.memory 0) ≡ some (transfer_with r it)
+    → SendsItsReads q0.bytes it → RangesFine (seen_by A.memory 0) q0.bytes it.reads
+    → A.trace ≡ q0.trace
+    → ProcRuns (RowAsked host A p.registers r it q0) p
+request-phase {abi} {host} A p q0 find symbol r it to_q0 active bound row reading reads fills room ready running service
+    found sends fine trace =
+    weaken-runs (λ t leaf. leaf.1)
+      (request-phase-with {host = host} Unit A p q0 find symbol r it (weaken-runs (λ q is. (tt, is)) to_q0) active bound row
+        reading reads fills room ready running service found sends fine trace)
+
+-- ## The reply, in both: the model's `replies`, with threads caught up after it
+
+-- Right after the world's reply: the process has its answer, and threads' machine has copied it, with the same trace.
+abbrev pub RowReplied : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Middle (processor_of arm64_chip abi)
+    → Registers → Row → Reading → Process → Process → Type 0
+RowReplied {abi} host B s r it q0 t =
+    (reply : Exchange) × (registers : Registers) × (bytes : Bytes)
+    × (t ≡ answered q0 r it reply registers bytes) × MayReply r (asked q0 r it).trace reply
+    × Answers r it reply q0.errno_at q0.frame_room q0.registers q0.bytes registers bytes
+    × (labels : List Label) × ProcessSteps host B labels (replied_in B s (transfer_with r it) reply)
+    × ((replied_in B s (transfer_with r it) reply).trace ≡ t.trace)
+
+pub reply-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (B : Middle (processor_of arm64_chip abi)) (s : Registers) (sent : List (List ℕ)) (q0 : Process) (r : Row) (it : Reading)
+    (call : SystemCall)
+    → B.tasks 0 ≡ Task.in_kernel s (transfers (transfer_with r it)) (Phase.asking sent) → B.ended ≡ none
+    → B.memory.buffers 0 ≡ []
+    → host.system_calls r.name ≡ some call → macos_calls r.name ≡ some call
+    → call.accepts (request_of r it).sent ≡ true
+    → request_for (transfer_with r it) sent ≡ request_of r it
+    → ((a : ℕ) → in_ranges (map ranged it.fills) a ≡ true → B.memory.ram a < 256)
+    → B.trace ≡ (asked q0 r it).trace
+    → q0.ignores_broken_pipes ≡ true
+    → ProcRuns (RowReplied host B s r it q0) (asked q0 r it)
+reply-phase {abi} {host} B s sent q0 r it call at running drained named calls accepted request small trace ignores =
+    let q = asked q0 r it in
+    let answer = λ (reply : Exchange) (registers : Registers) (bytes : Bytes) (may : MayReply r q.trace reply)
+        (answers : Answers r it reply q0.errno_at q0.frame_room q0.registers q0.bytes registers bytes).
+      let asked_is : reply.request ≡ request_for (transfer_with r it) sent = answers.is_its_reply ∙ sym request in
+      let accepts : call.accepts reply.request.sent ≡ true = rw answers.is_its_reply accepted in
+      let allows : call.allows B.trace reply ≡ true = rw trace (may-reply-allows r q.trace reply call calls accepts may) in
+      let fits : fits i64 reply.result ≡ true = rw answers.result (result-fits (answer_of r.result) (registers.x 0) answers.errno) in
+      let fit : fits_buffers (map ranged it.fills) reply.received ≡ true = sym (received-fit it.fills reply.received) ∙ answers.received_fit in
+      let steps = reply-steps {host = host} B s (transfer_with r it) sent call reply at running drained named asked_is allows fits fit small in
+      ProcRuns.arrives (reply, registers, bytes, refl, may, answers, _, steps,
+        replied-trace B s (transfer_with r it) reply ∙ ap (λ x. x ++ [ Event.replied 0 reply ]) trace) in
+    ProcRuns.advances (record q { activity = Activity.signalled 9; killed = true }, Step.is_killed (inr (inl (r, it, refl))))
+      (λ t step. answers-cases r it refl answer (λ never. absurd (false≢true (sym never ∙ ignores))) step)
+
+-- ## The piece's end: threads' thread resumes, and the two match again
+
+-- Where the process ends a piece as `f`, which kept what `p` had but its registers, memory and trace, and threads'
+-- machine has answered `C`, which kept what `A` had but its task, memory and trace: once threads' thread resumes at
+-- `f`'s registers, the two match, where memory agrees on the program's.
+pub resumed-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p f : Process} {A C : Middle (processor_of arm64_chip abi)} (service : Service) (result : ℤ)
+    → Matches host p A
+    → C.tasks 0 ≡ Task.in_kernel p.registers service (Phase.answered result)
+    → ((n : ℕ) → C.tasks (suc n) ≡ A.tasks (suc n))
+    → C.memory.buffers 0 ≡ [] → C.mapped ≡ A.mapped → C.ledger ≡ A.ledger → C.leaving ≡ A.leaving → C.ended ≡ A.ended
+    → host.kernel.Resumes p.registers result f.registers
+    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → C.memory.ram c ≡ f.bytes c)
+    → ((c x : ℕ) → host.image.bytes c ≡ some x → f.bytes c ≡ p.bytes c)
+    → f.pages ≡ p.pages → f.system ≡ p.system → f.bound ≡ p.bound → ledger_of f ≡ ledger_of p → f.killed ≡ p.killed
+    → f.activity ≡ Activity.running → ((c : ℕ) → f.bytes c < 256)
+    → C.trace ≡ f.trace
+    → f.ignores_broken_pipes ≡ p.ignores_broken_pipes → C.is_set_up ≡ A.is_set_up
+    → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 → f.frame_room ≡ p.frame_room → f.errno_at ≡ p.errno_at
+    → ProcessStep host C 0 Label.other_step (with_task C 0 (Task.ready f.registers))
+      × Matches host f (with_task C 0 (Task.ready f.registers))
+resumed-matches {abi} {host} {p} {f} {A} {C} service result matches at others drained mapped ledger leaving ended resumes
+    memory code pages system bound ledger_f killed running bytes trace pipes_f set_up sp_f frame_f errno_f =
+  let B = with_task C 0 (Task.ready f.registers) in
+  (ProcessStep.by_user at (UserStep.resumes resumes),
+   record {
+     alone = λ n.
+       let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in
+       rw other (others n ∙ matches.alone n);
+     ready = refl;
+     drained = drained;
+     bytes = λ c mem. memory c (rw mapped at mem);
+     readable = λ c mem. subst (λ pg. can_read pg c ≡ true) (sym pages) (matches.readable c (rw mapped at mem));
+     writable = λ c mem. subst (λ pg. can_write pg c ≡ true) (sym pages) (matches.writable c (rw mapped at mem));
+     apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c (rw mapped at mem);
+     code = λ c n has.
+       let (exec, byte, sys) = matches.code c n has in
+       (subst (λ pg. can_execute pg c ≡ true) (sym pages) exec, code c n (code-image host.image c n has) ∙ byte,
+         ap (λ s. s (c / page_bytes)) system ∙ sys);
+     image = λ a x has.
+       let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
+       (code a x has ∙ byte, subst (λ pg. can_write pg a ≡ false) (sym pages) unwritten, loaded, rw mapped fixed, low);
+     unbound = λ c is_code. ap (λ b. b c) bound ∙ matches.unbound c is_code;
+     code_low = matches.code_low;
+     writable_loaded = matches.writable_loaded;
+     code_fixed = λ c is_code. rw mapped (matches.code_fixed c is_code);
+     holds_bytes = bytes;
+     code_loaded = matches.code_loaded;
+     trace = trace;
+     running = (ended ∙ matches.running.0, running);
+     ledger = record {
+       asked = λ res. subst (λ L. L.asked res ≤ C.ledger.asked res) (sym ledger_f)
+         (subst (λ M. (ledger_of p).asked res ≤ M.asked res) (sym ledger) (matches.ledger.asked res));
+       refused_maps = λ h. subst (λ L. C.ledger.refused_maps h ≤ L.refused_maps h) (sym ledger_f)
+         (subst (λ M. M.refused_maps h ≤ (ledger_of p).refused_maps h) (sym ledger) (matches.ledger.refused_maps h));
+       refused_threads = subst (λ L. C.ledger.refused_threads ≤ L.refused_threads) (sym ledger_f)
+         (subst (λ M. M.refused_threads ≤ (ledger_of p).refused_threads) (sym ledger) matches.ledger.refused_threads);
+     };
+     quiet = λ c. ap (λ l. l c) leaving ∙ matches.quiet c;
+     alive = killed ∙ matches.alive;
+     pipes = λ set. pipes_f ∙ matches.pipes (rw set_up at set);
+     stack = λ c mem. rw (sp_f, frame_f) (matches.stack c (rw mapped at mem));
+     errno = λ c mem. rw errno_f (matches.errno c (rw mapped at mem));
+     room = λ a lo hi.
+       let (w, r, sys, lw) = matches.room a (omega (lo, sp_f, frame_f)) (omega (hi, sp_f)) in
+       (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
+         ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+     fetch = λ a inside.
+       let (e, sys, unb, lw) = matches.fetch a inside in
+       (subst (λ pg. can_execute pg a ≡ true) (sym pages) e, ap (λ s. s (a / page_bytes)) system ∙ sys,
+         ap (λ b. b a) bound ∙ unb, lw);
+     low = λ c mem. matches.low c (rw mapped at mem);
+     errno_word = rw (errno_f, system) matches.errno_word;
+     deep = (omega (sp_f, frame_f, matches.deep.0), omega (sp_f, matches.deep.1));
+   })
+
+-- ## The answer, in both: from the world's reply to LEAVE's eighth word, then threads' resume
+
+-- What follows a row's answer, given the answer's own `Gives`: threads' thread resumes, and the two match.
+pub row-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {image : Image} {readable writable : ℕ → Bool} {core : Core}
+    (A C : Middle (processor_of arm64_chip abi)) (p q0 t : Process) (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer)
+    (r : Row) (it : Reading) (reply : Exchange) (service : Service)
+    (Says : Process → Process → Type 0) (land len : ℕ)
+    → Matches host p A
+    -- threads' state, answered
+    → C.tasks 0 ≡ Task.in_kernel p.registers service (Phase.answered reply.result)
+    → ((n : ℕ) → C.tasks (suc n) ≡ A.tasks (suc n))
+    → C.memory.buffers 0 ≡ [] → C.mapped ≡ A.mapped → C.ledger ≡ A.ledger → C.leaving ≡ A.leaving → C.ended ≡ A.ended
+    → ((c : ℕ) → C.memory.ram c ≡ filled_with (map ranged it.fills) reply.received A.memory.ram c)
+    → C.trace ≡ t.trace → C.is_set_up ≡ A.is_set_up
+    -- the process, answered
+    → q0 ≡ running_with p q0.registers q0.bytes
+    → Answers r it reply q0.errno_at q0.frame_room q0.registers q0.bytes t.registers t.bytes
+    → t ≡ answered q0 r it reply t.registers t.bytes
+    → q0.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96
+    → all it.fills (λ x. leb (x.start + x.size) (2 ^ 64)) ≡ true
+    -- code is apart from the buffers
+    → ((c x : ℕ) → host.image.bytes c ≡ some x → in_ranges (map ranged it.fills) c ≡ false)
+    -- the answer's
+    → ((a b : Process) → a ≡ t → Says a b → from_bits i64 (b.registers.x 0 % 2 ^ 64) ≡ reply.result)
+    → ((after : Registers) → Resumes (Piece.row symbol fixed answer) p.registers reply.result after
+        → host.kernel.Resumes p.registers reply.result after)
+    → land + 8 + len + 32 ≡ p.registers.pc + piece_length (Piece.row symbol fixed answer)
+    → core.register Rbx ≡ p.registers.x 3 % 2 ^ 64 → core.register Rsp ≡ p.registers.x 4 % 2 ^ 64
+    → core.register Rbp ≡ p.registers.x 5 % 2 ^ 64 → core.register R12 ≡ p.registers.x 12 % 2 ^ 64
+    → core.register R13 ≡ p.registers.x 13 % 2 ^ 64 → core.register R14 ≡ p.registers.x 14 % 2 ^ 64
+    → core.register R15 ≡ p.registers.x 15 % 2 ^ 64
+    → ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host C} {core = core}
+        (λ a. RowDid q0 r it a × (a ≡ t)) Says
+        ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c)
+        land len p
+row-done {abi} {host} {image} {readable} {writable} {core} A C p q0 t symbol fixed answer r it reply service Says land len
+    matches at others drained mapped ledger leaving ended ram trace set_up q0_kin answers t_is q0_sp low unfilled gives
+    resumes_here next c3 c4 c5 c12 c13 c14 c15
+    w al lo a b f did says kin_b agrees_f kin_f is_f pc_f rsp_f ret_f k3 k5 k12 k13 k14 k15 x0_f pre post sp_f =
+  let a_t : a ≡ t = did.1 in
+  let apart : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
+      → (in_frame (p.registers.sp % 2 ^ 64 - 96) q0.frame_room c ≡ false) × ((c < q0.errno_at) ⊎ (q0.errno_at + 4 ≤ c))
+        × (q0.bytes c ≡ p.bytes c) = λ c mem.
+      let (save, frame, err) = pieces-apart 96 omega matches c mem in
+      (rw (ap (λ x. x.frame_room) q0_kin) frame, rw (ap (λ x. x.errno_at) q0_kin) err, pre c save) in
+  let resumed : Resumes (Piece.row symbol fixed answer) p.registers reply.result f.registers = record {
+    is_next = pc_f ∙ next;
+    gives = rw x0_f (gives a b a_t says);
+    keeps_others = row-keeps symbol fixed answer p.registers f.registers (k3 ∙ c3) (rsp_f ∙ c4) (k5 ∙ c5) (k12 ∙ c12)
+      (k13 ∙ c13) (k14 ∙ c14) (k15 ∙ c15);
+    keeps_sp = sp_f;
+  } in
+  let frame_a : a.frame_room ≡ q0.frame_room = ap (λ x. x.frame_room) a_t ∙ ap (λ x. x.frame_room) t_is in
+  let bytes_t : f.bytes ≡ t.bytes → (c : ℕ) → f.bytes c ≡ t.bytes c = λ e c. ap (λ m. m c) e in
+  let memory : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → C.memory.ram c ≡ f.bytes c = λ c mem.
+      let (out, errno_apart, same_q0) = apart c mem in
+      let f_a : f.bytes c ≡ a.bytes c = post c (subst (λ room. in_frame (p.registers.sp % 2 ^ 64 - 96) room c ≡ false) (sym frame_a) out) in
+      let a_bytes : a.bytes c ≡ t.bytes c = ap (λ x. x.bytes c) a_t in
+      let out_q0 : in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room c ≡ false = rw q0_sp out in
+      let filled : t.bytes c ≡ filled_with (map ranged it.fills) reply.received A.memory.ram c =
+          answer-memory r it reply q0.errno_at q0.frame_room q0.registers t.registers q0.bytes t.bytes A.memory.ram c answers
+            out_q0 errno_apart low (same_q0 ∙ sym (matches.bytes c mem)) in
+      ram c ∙ sym (f_a ∙ a_bytes ∙ filled) in
+  let code : (c x : ℕ) → host.image.bytes c ≡ some x → f.bytes c ≡ p.bytes c = λ c x has.
+      let (_, _, loaded_c, _, _) = matches.image c x has in
+      let mem : (host.is_loaded c || A.mapped c) ≡ true = rw loaded_c refl in
+      let outside = filled_with-outside (map ranged it.fills) reply.received A.memory.ram c
+          (sym (received-fit it.fills reply.received) ∙ answers.received_fit) (unfilled c x has) in
+      sym (memory c mem) ∙ ram c ∙ outside ∙ matches.bytes c mem in
+  let (step, matched) = resumed-matches {host = host} {p = p} {f = f} {A = A} {C = C} service reply.result matches at others
+      drained mapped ledger leaving ended (resumes_here f.registers resumed) memory code
+      (ap (λ x. x.pages) kin_f ∙ ap (λ x. x.pages) kin_b ∙ ap (λ x. x.pages) a_t ∙ ap (λ x. x.pages) t_is ∙ ap (λ x. x.pages) q0_kin) (ap (λ x. x.system) kin_f ∙ ap (λ x. x.system) kin_b ∙ ap (λ x. x.system) a_t ∙ ap (λ x. x.system) t_is ∙ ap (λ x. x.system) q0_kin) (ap (λ x. x.bound) kin_f ∙ ap (λ x. x.bound) kin_b ∙ ap (λ x. x.bound) a_t ∙ ap (λ x. x.bound) t_is ∙ ap (λ x. x.bound) q0_kin) (ap ledger_of kin_f ∙ ap ledger_of kin_b ∙ ap ledger_of a_t ∙ ap ledger_of t_is ∙ ap ledger_of q0_kin) (ap (λ x. x.killed) kin_f ∙ ap (λ x. x.killed) kin_b ∙ ap (λ x. x.killed) a_t ∙ ap (λ x. x.killed) t_is ∙ ap (λ x. x.killed) q0_kin)
+      agrees_f.is_running agrees_f.holds_bytes
+      (trace ∙ sym (ap (λ x. x.trace) kin_f ∙ ap (λ x. x.trace) kin_b ∙ ap (λ x. x.trace) a_t))
+      (ap (λ x. x.ignores_broken_pipes) kin_f ∙ ap (λ x. x.ignores_broken_pipes) kin_b ∙ ap (λ x. x.ignores_broken_pipes) a_t ∙ ap (λ x. x.ignores_broken_pipes) t_is ∙ ap (λ x. x.ignores_broken_pipes) q0_kin) set_up
+      sp_f (ap (λ x. x.frame_room) kin_f ∙ ap (λ x. x.frame_room) kin_b ∙ ap (λ x. x.frame_room) a_t ∙ ap (λ x. x.frame_room) t_is ∙ ap (λ x. x.frame_room) q0_kin)
+      (ap (λ x. x.errno_at) kin_f ∙ ap (λ x. x.errno_at) kin_b ∙ ap (λ x. x.errno_at) a_t ∙ ap (λ x. x.errno_at) t_is ∙ ap (λ x. x.errno_at) q0_kin) in
+  ProcRuns.arrives (Label.other_step ∷ [], with_task C 0 (Task.ready f.registers),
+    ProcessSteps.then_steps 0 (ended ∙ matches.running.0) step ProcessSteps.stays, inl matched)
+
+-- The answer phase: given the routine from where its function returns (`foreign-*-call-returns`, with `Extra` being
+-- the answered process `t`), and what follows it (`row-done`), every way of the process from `t` ends with threads'
+-- thread resumed and the two matching.
+pub answer-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {image : Image} {readable writable : ℕ → Bool} {core : Core}
+    (C : Middle (processor_of arm64_chip abi)) (p q0 : Process) (r : Row) (it : Reading) (reply : Exchange)
+    (registers : Registers) (bytes : Bytes) (Says : Process → Process → Type 0) (Pre : Type 0) (land len S : ℕ) (K : ℕ → Bool)
+    → (ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host C} {core = core}
+          (λ a. RowDid q0 r it a × (a ≡ answered q0 r it reply registers bytes)) Says Pre land len p
+        → (a : Process) → Returns image readable writable (land + 8) S K q0
+            (λ a. RowDid q0 r it a × (a ≡ answered q0 r it reply registers bytes)) a
+        → ProcRuns (Catches host C) a)
+    → ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host C} {core = core}
+        (λ a. RowDid q0 r it a × (a ≡ answered q0 r it reply registers bytes)) Says Pre land len p
+    → Returns image readable writable (land + 8) S K q0 (RowDid q0 r it) (answered q0 r it reply registers bytes)
+    → ProcRuns (Catches host C) (answered q0 r it reply registers bytes)
+answer-phase {abi} {host} {image} {readable} {writable} {core} C p q0 r it reply registers bytes Says Pre land len S K
+    returned done back =
+    let (agrees_t, pc_t, sp_t, kept_t, same_t, did_t) = back in
+    returned done (answered q0 r it reply registers bytes) (agrees_t, pc_t, sp_t, kept_t, same_t, (did_t, refl))
+
+-- ## The report, as a row: its request phase, by the model's `reports`
+
+pub report-request-phase-with : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (E : Type 0) (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer) (it : Reading)
+    → ProcRuns (λ q. E × (q ≡ q0)) p
+    → q0.activity ≡ Activity.running → (E → q0.bound q0.registers.pc ≡ some (Callee.own Own.write))
+    → reg q0.registers 0 % 2 ^ 32 ≡ 2 → report_reading q0.registers q0.bytes ≡ some it
+    → AllReadable q0.pages it.reads
+    → Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room })
+    → A.tasks 0 ≡ Task.ready p.registers → A.ended ≡ none
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by A.memory 0) ≡ some (transfer_with report_row it)
+    → SendsItsReads q0.bytes it → RangesFine (seen_by A.memory 0) q0.bytes it.reads
+    → A.trace ≡ q0.trace
+    → ProcRuns (λ t. E × RowAsked host A p.registers report_row it q0 t) p
+report-request-phase-with {abi} {host} E A p q0 find it to_q0 active bound two reading reads room ready running service found sends
+    fine trace =
+    let (steps, events) = request-phase-steps {host = host} A p.registers find report_row it q0.bytes ready running service found sends fine in
+    let leaf : RowAsked host A p.registers report_row it q0 (asked q0 report_row it) =
+        (_, steps, refl, events ∙ ap (λ t. t ++ [ Event.requested 0 (request_of report_row it) ]) trace) in
+    let at_q0 : E → ProcRuns (λ t. E × RowAsked host A p.registers report_row it q0 t) q0 = λ e.
+        ProcRuns.advances (asked q0 report_row it, Step.reports it active (bound e) two reading reads)
+          (λ t step. reports-cases it active (bound e) two reading reads room (ProcRuns.arrives (e, leaf)) step) in
+    then-runs to_q0 (λ q arrived. let (e, is) = arrived in
+      subst (λ x. ProcRuns (λ t. E × RowAsked host A p.registers report_row it q0 t) x) (sym is) (at_q0 e))
+
+pub report-request-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer) (it : Reading)
+    → ProcRuns (λ q. q ≡ q0) p
+    → q0.activity ≡ Activity.running → q0.bound q0.registers.pc ≡ some (Callee.own Own.write)
+    → reg q0.registers 0 % 2 ^ 32 ≡ 2 → report_reading q0.registers q0.bytes ≡ some it
+    → AllReadable q0.pages it.reads
+    → Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room })
+    → A.tasks 0 ≡ Task.ready p.registers → A.ended ≡ none
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by A.memory 0) ≡ some (transfer_with report_row it)
+    → SendsItsReads q0.bytes it → RangesFine (seen_by A.memory 0) q0.bytes it.reads
+    → A.trace ≡ q0.trace
+    → ProcRuns (RowAsked host A p.registers report_row it q0) p
+report-request-phase {abi} {host} A p q0 find it to_q0 active bound two reading reads room ready running service found sends
+    fine trace =
+    weaken-runs (λ t leaf. leaf.1)
+      (report-request-phase-with {host = host} Unit A p q0 find it (weaken-runs (λ q is. (tt, is)) to_q0) active (λ _. bound) two
+        reading reads room ready running service found sends fine trace)
+
+-- ## The report's answer: from the world's reply to the block's restore, then threads' resume
+
+pub report-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {image : Image} {readable writable : ℕ → Bool}
+    (A C : Middle (processor_of arm64_chip abi)) (p q0 t : Process) (it : Reading) (reply : Exchange) (service : Service)
+    (start : ℕ)
+    → Matches host p A
+    → C.tasks 0 ≡ Task.in_kernel p.registers service (Phase.answered reply.result)
+    → ((n : ℕ) → C.tasks (suc n) ≡ A.tasks (suc n))
+    → C.memory.buffers 0 ≡ [] → C.mapped ≡ A.mapped → C.ledger ≡ A.ledger → C.leaving ≡ A.leaving → C.ended ≡ A.ended
+    → ((c : ℕ) → C.memory.ram c ≡ filled_with (map ranged it.fills) reply.received A.memory.ram c)
+    → C.trace ≡ t.trace → C.is_set_up ≡ A.is_set_up
+    → q0 ≡ running_with p q0.registers q0.bytes
+    → (answers : Answers report_row it reply q0.errno_at q0.frame_room q0.registers q0.bytes t.registers t.bytes)
+    → t ≡ answered q0 report_row it reply t.registers t.bytes
+    → q0.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
+    → all it.fills (λ x. leb (x.start + x.size) (2 ^ 64)) ≡ true
+    → ((c x : ℕ) → host.image.bytes c ≡ some x → in_ranges (map ranged it.fills) c ≡ false)
+    → q0.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room (q0.errno_at + i) ≡ false)
+    → ((after : Registers) → Resumes (Piece.block Write) p.registers reply.result after
+        → host.kernel.Resumes p.registers reply.result after)
+    → start ≡ p.registers.pc
+    → (a b f : Process)
+        → RowDid q0 report_row it a × (a ≡ t)
+        → WideSays a b → b ≡ running_with a b.registers b.bytes
+        → Agrees image (plain readable writable) f
+        → f ≡ running_with b f.registers f.bytes
+        → view f ≡ after_restore (view b)
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) (core_of arm64_chip (view p)))
+            (start + 220) (view f)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 128) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
+        → ProcRuns (Catches host C) f
+report-done {abi} {host} {image} {readable} {writable} A C p q0 t it reply service start
+    matches at others drained mapped ledger leaving ended ram trace set_up q0_kin answers t_is q0_sp low unfilled
+    errno_small errno_out resumes_here start_is
+    a b f did says kin_b agrees_f kin_f is_f st_f sp_f pre post sp_a =
+  let a_t : a ≡ t = did.1 in
+  let apart : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
+      → (in_frame (p.registers.sp % 2 ^ 64 - 128) q0.frame_room c ≡ false) × ((c < q0.errno_at) ⊎ (q0.errno_at + 4 ≤ c))
+        × (q0.bytes c ≡ p.bytes c) = λ c mem.
+      let (save, frame, err) = pieces-apart 128 omega matches c mem in
+      (rw (ap (λ x. x.frame_room) q0_kin) frame, rw (ap (λ x. x.errno_at) q0_kin) err, pre c save) in
+  let resumed : Resumes (Piece.block Write) p.registers reply.result f.registers = record {
+    is_next = st_f.is_at ∙ ap (λ s. s + 220) start_is;
+    gives = rw (ap (λ c. c.registers.x 0) is_f) (long-row-gives report_row it reply q0 t answers refl errno_small errno_out
+      (ap (λ x. x.errno_at) t_is) a b a_t says);
+    keeps_others = block-keeps Write (f.registers.x 0 % 2 ^ 64) (view f) (view p) (start + 220) st_f;
+    keeps_sp = sp_f;
+  } in
+  let frame_a : a.frame_room ≡ q0.frame_room = ap (λ x. x.frame_room) a_t ∙ ap (λ x. x.frame_room) t_is in
+  let memory : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → C.memory.ram c ≡ f.bytes c = λ c mem.
+      let (out, errno_apart, same_q0) = apart c mem in
+      let f_a : f.bytes c ≡ a.bytes c = post c (subst (λ room. in_frame (p.registers.sp % 2 ^ 64 - 128) room c ≡ false) (sym frame_a) out) in
+      let a_bytes : a.bytes c ≡ t.bytes c = ap (λ x. x.bytes c) a_t in
+      let out_q0 : in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room c ≡ false = rw q0_sp out in
+      let filled : t.bytes c ≡ filled_with (map ranged it.fills) reply.received A.memory.ram c =
+          answer-memory report_row it reply q0.errno_at q0.frame_room q0.registers t.registers q0.bytes t.bytes A.memory.ram c answers
+            out_q0 errno_apart low (same_q0 ∙ sym (matches.bytes c mem)) in
+      ram c ∙ sym (f_a ∙ a_bytes ∙ filled) in
+  let code : (c x : ℕ) → host.image.bytes c ≡ some x → f.bytes c ≡ p.bytes c = λ c x has.
+      let (_, _, loaded_c, _, _) = matches.image c x has in
+      let mem : (host.is_loaded c || A.mapped c) ≡ true = rw loaded_c refl in
+      let outside = filled_with-outside (map ranged it.fills) reply.received A.memory.ram c
+          (sym (received-fit it.fills reply.received) ∙ answers.received_fit) (unfilled c x has) in
+      sym (memory c mem) ∙ ram c ∙ outside ∙ matches.bytes c mem in
+  let (step, matched) = resumed-matches {host = host} {p = p} {f = f} {A = A} {C = C} service reply.result matches at others
+      drained mapped ledger leaving ended (resumes_here f.registers resumed) memory code
+      (ap (λ x. x.pages) kin_f ∙ ap (λ x. x.pages) kin_b ∙ ap (λ x. x.pages) a_t ∙ ap (λ x. x.pages) t_is ∙ ap (λ x. x.pages) q0_kin)
+      (ap (λ x. x.system) kin_f ∙ ap (λ x. x.system) kin_b ∙ ap (λ x. x.system) a_t ∙ ap (λ x. x.system) t_is ∙ ap (λ x. x.system) q0_kin)
+      (ap (λ x. x.bound) kin_f ∙ ap (λ x. x.bound) kin_b ∙ ap (λ x. x.bound) a_t ∙ ap (λ x. x.bound) t_is ∙ ap (λ x. x.bound) q0_kin)
+      (ap ledger_of kin_f ∙ ap ledger_of kin_b ∙ ap ledger_of a_t ∙ ap ledger_of t_is ∙ ap ledger_of q0_kin)
+      (ap (λ x. x.killed) kin_f ∙ ap (λ x. x.killed) kin_b ∙ ap (λ x. x.killed) a_t ∙ ap (λ x. x.killed) t_is ∙ ap (λ x. x.killed) q0_kin)
+      agrees_f.is_running agrees_f.holds_bytes
+      (trace ∙ sym (ap (λ x. x.trace) kin_f ∙ ap (λ x. x.trace) kin_b ∙ ap (λ x. x.trace) a_t))
+      (ap (λ x. x.ignores_broken_pipes) kin_f ∙ ap (λ x. x.ignores_broken_pipes) kin_b ∙ ap (λ x. x.ignores_broken_pipes) a_t ∙ ap (λ x. x.ignores_broken_pipes) t_is ∙ ap (λ x. x.ignores_broken_pipes) q0_kin) set_up
+      sp_f (ap (λ x. x.frame_room) kin_f ∙ ap (λ x. x.frame_room) kin_b ∙ ap (λ x. x.frame_room) a_t ∙ ap (λ x. x.frame_room) t_is ∙ ap (λ x. x.frame_room) q0_kin)
+      (ap (λ x. x.errno_at) kin_f ∙ ap (λ x. x.errno_at) kin_b ∙ ap (λ x. x.errno_at) a_t ∙ ap (λ x. x.errno_at) t_is ∙ ap (λ x. x.errno_at) q0_kin) in
+  ProcRuns.arrives (Label.other_step ∷ [], with_task C 0 (Task.ready f.registers),
+    ProcessSteps.then_steps 0 (ended ∙ matches.running.0) step ProcessSteps.stays, inl matched)
+
+-- ## A row's start, as a piece of three phases
+
+-- The request's leaf is the asked process, which isn't the running one where the row starts.
+pub asked-not-root : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {s : Registers} {r : Row} {it : Reading} {q0 p : Process}
+    → p.activity ≡ Activity.running → RowAsked host A s r it q0 p → ⊥
+asked-not-root {r = r} {it = it} {p = p} running (_, _, is, _) =
+    let calling : p.activity ≡ Activity.calling r it = ap (λ x. x.activity) is in
+    false≢true (ap (λ a. elim a [ Activity.running ↦ true | _ ↦ false ]) (sym calling ∙ running))
+
+-- So a step from a matched process at a row's start, given its later phases from each request's leaf.
+pub row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q q0 : Process} {r : Row} {it : Reading}
+    → Matches host p B
+    → ProcRuns (RowAsked host B p.registers r it q0) p
+    → ((t : Process) → RowAsked host B p.registers r it q0 t → ProcRuns (λ u. ProcRuns (Done host A) u) t)
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+row-from {abi} {host} {A} {B} {p} {q} {q0} {r} {it} matches request later step =
+    phased-from (RowAsked host B p.registers r it q0) request later
+      (asked-not-root {host = host} {A = B} {s = p.registers} {r = r} {it = it} {q0 = q0} matches.running.1) matches.alive step
+
+-- A row's later phases from the request's leaf: the reply's tree, then from each of its leaves the answer's, whose
+-- leaves are matched from threads' first process.
+pub row-later : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A Bask : Middle (processor_of arm64_chip abi)} {s : Registers} {r : Row} {it : Reading} {q0 : Process}
+    → Reach host A Bask
+    → ProcRuns (RowReplied host Bask s r it q0) (asked q0 r it)
+    → ((t : Process) → RowReplied host Bask s r it q0 t
+        → (C : Middle (processor_of arm64_chip abi)) × Reach host Bask C × ProcRuns (Catches host C) t)
+    → ProcRuns (λ u. ProcRuns (Done host A) u) (asked q0 r it)
+row-later {abi} {host} {A} {Bask} reach replying answering =
+    weaken-runs (λ t leaf.
+        let (C, (labels, to_C), tree) = answering t leaf in
+        let reach_C = reach-more reach to_C in
+        weaken-runs (λ f caught.
+            let (more, D, steps, how) = caught in (D, reach-more reach_C steps, how)) tree)
+      replying
+
+-- ## From the request's leaf to the reply's tree
+
+-- At a leaf of the request's tree, the reply's tree, from threads' machine after `sends`. What is left to give is
+-- that MIR's call accepts what was sent, that threads' memory holds bytes where the call fills, and that the process
+-- was set up (so ignores SIGPIPE).
+pub row-replies : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {B : Middle (processor_of arm64_chip abi)} {p q0 t : Process} {r : Row} {it : Reading} (call : SystemCall)
+    → Matches host p B
+    → host.system_calls r.name ≡ some call → macos_calls r.name ≡ some call
+    → call.accepts (request_of r it).sent ≡ true
+    → SendsItsReads q0.bytes it → RangesFine (seen_by B.memory 0) q0.bytes it.reads
+    → ((a : ℕ) → in_ranges (map ranged it.fills) a ≡ true → B.memory.ram a < 256)
+    → B.is_set_up ≡ true → q0.ignores_broken_pipes ≡ p.ignores_broken_pipes
+    → RowAsked host B p.registers r it q0 t
+    → ProcRuns (RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0)
+        (asked q0 r it)
+row-replies {abi} {host} {B} {p} {q0} {t} {r} {it} call matches named calls accepted sends fine small set_up pipes leaf =
+    let (labels, steps, is_t, trace_t) = leaf in
+    let T = transfer_with r it in
+    let sent = sent_from (seen_by B.memory 0) T in
+    reply-phase {host = host} (asking_in (entered_in B p.registers T) p.registers r it) p.registers sent q0 r it call
+      refl matches.running.0 matches.drained named calls accepted (request-same (seen_by B.memory 0) q0.bytes r it sends fine)
+      small (trace_t ∙ ap (λ x. x.trace) is_t) (pipes ∙ matches.pipes set_up)
+
+-- ## A row as a case of the simulation's step
+
+-- At a matched process where a row's routine starts and arrives at the call as `q0`, the process's step keeps the
+-- relation, but for the kill: the request's tree (`request-phase`), at each of its leaves the reply's (`row-replies`),
+-- and at each of those the answer's, which `answering` gives.
+-- From a request's tree, whose leaves carry E: at each leaf the reply's tree (`row-replies`), and at each of those the
+-- answer's, which `answering` gives. A row's request tree is `request-phase-with`'s, the report's
+-- `report-request-phase-with`'s.
+pub asked-run : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q q0 : Process} {r : Row} {it : Reading}
+    (E : Type 0) (call : SystemCall)
+    → Reach host A B → Matches host p B
+    → ProcRuns (λ t. E × RowAsked host B p.registers r it q0 t) p
+    → SendsItsReads q0.bytes it → RangesFine (seen_by B.memory 0) q0.bytes it.reads
+    → host.system_calls r.name ≡ some call → macos_calls r.name ≡ some call
+    → call.accepts (request_of r it).sent ≡ true
+    → ((a : ℕ) → in_ranges (map ranged it.fills) a ≡ true → B.memory.ram a < 256)
+    → B.is_set_up ≡ true → q0.ignores_broken_pipes ≡ p.ignores_broken_pipes
+    → (E → (t : Process)
+        → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
+        → (C : Middle (processor_of arm64_chip abi))
+          × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
+          × ProcRuns (Catches host C) t)
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+asked-run {abi} {host} {A} {B} {p} {q} {q0} {r} {it} E call reach matches request sends fine named calls accepted small set_up
+    pipes answering step =
+    let later : (t : Process) → E × RowAsked host B p.registers r it q0 t → ProcRuns (λ u. ProcRuns (Done host A) u) t =
+        λ t arrived.
+          let (e, leaf) = arrived in
+          let (labels, steps, is_t, _) = leaf in
+          subst (λ x. ProcRuns (λ u. ProcRuns (Done host A) u) x) (sym is_t)
+            (row-later {s = p.registers} {r = r} {it = it} {q0 = q0} (reach-more reach steps)
+              (row-replies {q0 = q0} {t = t} {r = r} {it = it} call matches named calls accepted sends fine small set_up pipes leaf)
+              (answering e)) in
+    phased-from (λ t. E × RowAsked host B p.registers r it q0 t) request later
+      (λ at_root. asked-not-root {host = host} {A = B} {s = p.registers} {r = r} {it = it} {q0 = q0} matches.running.1 at_root.1)
+      matches.alive step
+
+pub row-run : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q q0 : Process} {r : Row} {it : Reading}
+    (E : Type 0) (find : (ℕ → ℕ) → Option Transfer) (symbol : String) (call : SystemCall)
+    → Reach host A B → Matches host p B
+    → ProcRuns (λ u. E × (u ≡ q0)) p
+    → q0.activity ≡ Activity.running → q0.bound q0.registers.pc ≡ some (Callee.system symbol)
+    → row_for symbol q0.registers q0.bytes ≡ some r → reading_of r q0.registers q0.bytes ≡ some it
+    → AllReadable q0.pages it.reads → AllWritable q0.pages it.fills
+    → Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room })
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by B.memory 0) ≡ some (transfer_with r it)
+    → SendsItsReads q0.bytes it → RangesFine (seen_by B.memory 0) q0.bytes it.reads
+    → B.trace ≡ q0.trace
+    → host.system_calls r.name ≡ some call → macos_calls r.name ≡ some call
+    → call.accepts (request_of r it).sent ≡ true
+    → ((a : ℕ) → in_ranges (map ranged it.fills) a ≡ true → B.memory.ram a < 256)
+    → B.is_set_up ≡ true → q0.ignores_broken_pipes ≡ p.ignores_broken_pipes
+    → (E → (t : Process)
+        → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
+        → (C : Middle (processor_of arm64_chip abi))
+          × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
+          × ProcRuns (Catches host C) t)
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+row-run {abi} {host} {A} {B} {p} {q} {q0} {r} {it} E find symbol call reach matches arrive active bound row reading reads fills
+    room service found sends fine trace named calls accepted small set_up pipes answering step =
+    asked-run {q0 = q0} {r = r} {it = it} E call reach matches
+      (request-phase-with {host = host} E B p q0 find symbol r it arrive active bound row reading reads fills room
+        matches.ready matches.running.0 service found sends fine trace)
+      sends fine named calls accepted small set_up pipes answering step
+
+-- ## A row's answer, at each of the reply's leaves
+
+-- The answer's tree from each leaf of the reply's tree, into threads' machine after the reply, for `row-run`. The
+-- caller gives hosted's answer for the row's kind (`returns`, `foreign-*-call-returns` partially applied, at threads'
+-- state `C` and the answered process `t`), the reply's `Returns` (`replied`, hosted's `row-replied`), and what the
+-- answer's words give (`gives`, `*-row-gives`).
+pub row-answering : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {image : Image} {readable writable : ℕ → Bool} {core : Core}
+    {B : Middle (processor_of arm64_chip abi)} {p q0 : Process} {r : Row} {it : Reading}
+    (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer) (Says : Process → Process → Type 0) (land len S : ℕ) (K : ℕ → Bool)
+    → Matches host p B
+    → q0 ≡ running_with p q0.registers q0.bytes
+    → q0.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96
+    → all it.fills (λ x. leb (x.start + x.size) (2 ^ 64)) ≡ true
+    → ((c x : ℕ) → host.image.bytes c ≡ some x → in_ranges (map ranged it.fills) c ≡ false)
+    → ((reply : Exchange) (registers : Registers) (bytes : Bytes)
+        → Answers r it reply q0.errno_at q0.frame_room q0.registers q0.bytes registers bytes
+        → (a b : Process) → a ≡ answered q0 r it reply registers bytes → Says a b
+        → from_bits i64 (b.registers.x 0 % 2 ^ 64) ≡ reply.result)
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.row symbol fixed answer) p.registers result after
+        → host.kernel.Resumes p.registers result after)
+    → land + 8 + len + 32 ≡ p.registers.pc + piece_length (Piece.row symbol fixed answer)
+    → core.register Rbx ≡ p.registers.x 3 % 2 ^ 64 → core.register Rsp ≡ p.registers.x 4 % 2 ^ 64
+    → core.register Rbp ≡ p.registers.x 5 % 2 ^ 64 → core.register R12 ≡ p.registers.x 12 % 2 ^ 64
+    → core.register R13 ≡ p.registers.x 13 % 2 ^ 64 → core.register R14 ≡ p.registers.x 14 % 2 ^ 64
+    → core.register R15 ≡ p.registers.x 15 % 2 ^ 64
+    → ((C : Middle (processor_of arm64_chip abi)) (t : Process)
+        → ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host C} {core = core}
+            (λ a. RowDid q0 r it a × (a ≡ t)) Says
+            ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c)
+            land len p
+        → (a : Process) → Returns image readable writable (land + 8) S K q0 (λ a. RowDid q0 r it a × (a ≡ t)) a
+        → ProcRuns (Catches host C) a)
+    → ((reply : Exchange) (registers : Registers) (bytes : Bytes) → MayReply r (asked q0 r it).trace reply
+        → Answers r it reply q0.errno_at q0.frame_room q0.registers q0.bytes registers bytes
+        → Returns image readable writable (land + 8) S K q0 (RowDid q0 r it) (answered q0 r it reply registers bytes))
+    → (t : Process)
+    → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
+    → (C : Middle (processor_of arm64_chip abi))
+      × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
+      × ProcRuns (Catches host C) t
+row-answering {abi} {host} {image} {readable} {writable} {core} {B} {p} {q0} {r} {it} symbol fixed answer Says land len S K
+    matches q0_kin q0_sp low unfilled gives resumes_here next c3 c4 c5 c12 c13 c14 c15 returns replied t leaf =
+    let (reply, registers, bytes, is_t, may, answers, labels, steps, trace_t) = leaf in
+    let T = transfer_with r it in
+    let Bask = asking_in (entered_in B p.registers T) p.registers r it in
+    let C = replied_in Bask p.registers T reply in
+    let t' = answered q0 r it reply registers bytes in
+    let fit : fits_buffers (map ranged it.fills) reply.received ≡ true =
+        sym (received-fit it.fills reply.received) ∙ answers.received_fit in
+    let done = row-done {host = host} {image = image} {readable = readable} {writable = writable} {core = core}
+        B C p q0 t' symbol fixed answer r it reply (transfers T) Says land len matches
+        refl (λ n. let no : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 (λ same. omega same) in rw no refl) (ap (λ f. f 0) (replied-buffers Bask p.registers T reply matches.drained) ∙ matches.drained) refl refl refl refl
+        (λ c. replied-ram Bask p.registers T reply matches.drained fit c)
+        (trace_t ∙ ap (λ x. x.trace) is_t) refl q0_kin answers refl q0_sp low unfilled
+        (gives reply registers bytes answers) (resumes_here reply.result) next c3 c4 c5 c12 c13 c14 c15 in
+    (C, (labels, steps),
+      subst (λ x. ProcRuns (Catches host C) x) (sym is_t)
+        (answer-phase {host = host} {image = image} {readable = readable} {writable = writable} {core = core}
+          C p q0 r it reply registers bytes Says
+          ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c)
+          land len S K (returns C t') done (replied reply registers bytes may answers)))
+
+-- ## A row whose answer is long, as a case of the simulation's step
+
+-- At a matched process where a long row's routine starts, the process's step keeps the relation, but for the kill.
+-- The routine's words are hosted's (`foreign-arrives`, `foreign-arrival`, `foreign-long-call-returns`,
+-- `row-replied`), under the pieces' rights; what `Matches` gives is filled in. Left to give: the routine's code and
+-- slots, the x86 return word's place, the row and reading at the arrival, that the rows of its name fix its count of
+-- fixed arguments. MIR's call is the row's (`call-of-row`), and accepts what is sent (`entered-accepted`). `is_set_up`, the transfer that threads' kernel finds, and the
+-- bytes where the call fills, their bounds and their apartness from the image, come from threads' soundness
+-- (`entered-set-up`, `entered-found`, `entered-fills-*`) and the row and reading at the arrival (`row-transfer`,
+-- `reading-starts`).
+pub long-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
+    (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
+    (slot fixed start to function efun : ℕ)
+    → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
+    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.row symbol fixed Long) p.registers result after
+        → host.kernel.Resumes p.registers result after)
+    → (lay : ForeignLayout host.image at slot fixed Long start to)
+    → lay.land + 8 + 44 + 32 ≡ p.registers.pc + piece_length (Piece.row symbol fixed Long)
+    → HasCode host.image at.image → IsSlotLoad slot
+    → p.registers.pc ≡ start → start % 4 ≡ 0 → lay.answer_end + 40 < 2 ^ 47 → 104 ≤ lay.land
+    → LoadsTable host.image (plain (piece_readable host B p) (piece_writable host B p)) (at.image.address (Symbol.Marker LocalsEnd)) lay.land (mid_of fixed (after_enter_moves (after_enter_saves (view p)))) (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p)))))
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * slot) % 2 ^ 64) 8)))
+    → load 8 ((at.image.address (Symbol.Marker LocalsEnd) + 8 * slot) % 2 ^ 64) (mid_of fixed (after_enter_moves (after_enter_saves (view p)))).bytes ≡ function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.system symbol)
+    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ c → c < p.registers.sp % 2 ^ 64 → K c ≡ true)
+    → (core_of arm64_chip (view p)).register Rsp + 8 < 2 ^ 47
+    → ((a : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ a → a < (core_of arm64_chip (view p)).register Rsp + 8 → piece_readable host B p a ≡ true)
+    → ((core_of arm64_chip (view p)).register Rsp + 8 ≤ p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ (core_of arm64_chip (view p)).register Rsp)
+    → ((c : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ c → c < (core_of arm64_chip (view p)).register Rsp + 8 → K c ≡ true)
+    → ((c : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ c → c < (core_of arm64_chip (view p)).register Rsp + 8 → in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+    → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r
+    → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
+    → AllReadable p.pages it.reads → AllWritable p.pages it.fills
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (piece_writable host B p c ≡ true)
+        × Misses c it.fills × (c < 2 ^ 64))
+    → host.system_calls ≡ macos_calls
+    → SendsItsReads (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it
+    → RangesFine (seen_by B.memory 0) (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it.reads
+    → Sound host A
+    → answer_of r.result ≡ ModelAnswer.long
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+long-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed start to function efun
+    reach matches service fixed_is resumes_here lay next code decodes at_pc aligned low four loads allowed holds small bound
+    reads_img holds0 small0 bound0 allowed0 in_K stack_top stack ret_apart ret_K ret_frame row reading in_reads in_fills
+    keeps system sends fine sound long step =
+    let find = transfer_of symbol fixed p.registers in
+    let readable = piece_readable host B p in
+    let writable = piece_writable host B p in
+    let R = plain readable writable in
+    let core = core_of arm64_chip (view p) in
+    let c0 = after_enter_moves (after_enter_saves (view p)) in
+    let q0 = arrival_at slot (loading (mid_of fixed c0)) p in
+    let S = p.registers.sp % 2 ^ 64 - 96 in
+    let agrees : Agrees host.image R p = matches-agrees matches in
+    let stands : Stands no_hole core start (view p) = stands-self (view p) start at_pc in
+    let deep : 96 ≤ p.registers.sp % 2 ^ 64 = omega matches.deep.0 in
+    let high : p.registers.sp % 2 ^ 64 < 2 ^ 47 = matches.deep.1 in
+    let (room, back) = room-at 96 (omega tt) matches in
+    let frame = frame-at 96 (omega tt) matches in
+    let (_, _, errno_low) = matches.errno_word in
+    let errno_small : p.errno_at < 2 ^ 64 = omega errno_low in
+    let errno_out = errno-at 96 (omega tt) matches in
+    let e_ans : lay.answer_end ≡ lay.land + 8 + 44 = (reads-error-layout {image = host.image} code lay.answers).ends in
+    let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
+    let (pc_q0, x30_q0, sp_q0) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
+        Long start to function p lay stands aligned land_low deep high room loads holds small in
+    let arrive : ProcRuns (λ u. Agrees host.image R u × (u ≡ q0)) p =
+        foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Long start to p
+          lay decodes agrees stands aligned land_low deep high room loads allowed in
+    let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
+        subst (λ x. p.bound x ≡ some (Callee.system symbol)) (sym pc_q0) bound in
+    let frame_q0 : Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room }) =
+        rw sp_q0 frame in
+    let errno_q0 : (i : ℕ) → i < 4 → in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room (q0.errno_at + i) ≡ false =
+        λ i four_i. rw sp_q0 (errno_out i four_i) in
+    let found_threads = entered-found find (transfer_with r it) sound reach matches service
+        (row-transfer symbol fixed slot p.registers p.bytes loading r it loads row reading fixed_is
+          (omega (enter-sp (view p) deep, high))) in
+    let fills_low = fills-low it.fills
+        (λ a inside. matches.low a (entered-fills-loaded find (transfer_with r it) sound reach matches service found_threads a inside))
+        (reading-starts r q0.registers q0.bytes it reading) in
+    let unfilled = entered-fills-apart find (transfer_with r it) sound reach matches service found_threads in
+    let returns = λ (C : Middle (processor_of arm64_chip abi)) (t : Process).
+        foreign-long-call-returns {image = host.image} {readable = readable} {writable = writable} {P = Catches host C}
+          {core = core} symbol r it loading K at slot fixed start to function efun p (λ a. a ≡ t) code lay decodes agrees
+          stands aligned low four deep high room back loads allowed holds small bound reads_img holds0 small0 bound0
+          allowed0 errno_small errno_out in_K stack_top stack ret_apart ret_K ret_frame row reading in_reads in_fills frame
+          keeps in
+    let answering : Agrees host.image R q0 → (t : Process)
+        → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
+        → (C : Middle (processor_of arm64_chip abi))
+          × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
+          × ProcRuns (Catches host C) t =
+      λ agrees_q0.
+        row-answering {host = host} {image = host.image} {readable = readable} {writable = writable} {core = core}
+          {B = B} {p = p} {q0 = q0} {r = r} {it = it} symbol fixed Long WideSays lay.land 44 S K
+          matches refl sp_q0 fills_low unfilled
+          (λ reply registers bytes answers a b a_t says.
+            long-row-gives r it reply q0 (answered q0 r it reply registers bytes) answers long errno_small errno_q0 refl
+              a b a_t says)
+          resumes_here next refl refl refl refl refl refl refl returns
+          (λ reply registers bytes may answers.
+            row-replied {image = host.image} {readable = readable} {writable = writable} r it (lay.land + 8) S K q0
+              agrees_q0 in_fills frame_q0 x30_q0 sp_q0
+              (λ c k. let (out, w, miss, lt) = keeps c k in (rw sp_q0 out, w, miss, lt))
+              reply registers bytes may answers) in
+    let (call, calls) = call-of-row symbol q0.registers q0.bytes r row in
+    let named : host.system_calls r.name ≡ some call = ap (λ f. f r.name) system ∙ calls in
+    row-run {host = host} {A = A} {B = B} {p = p} {q = q} {q0 = q0} {r = r} {it = it} (Agrees host.image R q0) find symbol
+      call reach matches
+      (weaken-runs (λ u arrived. let (agrees_u, is) = arrived in (subst (λ x. Agrees host.image R x) is agrees_u, is)) arrive)
+      refl bound_q0 row reading in_reads in_fills frame_q0 service
+      found_threads sends fine
+      matches.trace named calls (subst (λ req. call.accepts req.sent ≡ true) (request-same (seen_by B.memory 0) q0.bytes r it sends fine)
+        (entered-accepted find (transfer_with r it) sound reach matches service found_threads call named))
+      (entered-fills-bytes find (transfer_with r it) sound reach matches service found_threads)
+      (entered-set-up find sound reach matches service) refl answering step
+
+-- ## A row whose answer is an int, as a case of the simulation's step
+
+-- At a matched process where an int row's routine starts, the process's step keeps the relation, but for the kill.
+-- The routine's words are hosted's (`foreign-arrives`, `foreign-arrival`, `foreign-int-call-returns`,
+-- `row-replied`), under the pieces' rights; what `Matches` gives is filled in. Left to give: the routine's code and
+-- slots, the x86 return word's place, the row and reading at the arrival, that the rows of its name fix its count of
+-- fixed arguments. MIR's call is the row's (`call-of-row`), and accepts what is sent (`entered-accepted`). `is_set_up`, the transfer that threads' kernel finds, and the
+-- bytes where the call fills, their bounds and their apartness from the image, come from threads' soundness
+-- (`entered-set-up`, `entered-found`, `entered-fills-*`) and the row and reading at the arrival (`row-transfer`,
+-- `reading-starts`).
+pub int-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
+    (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
+    (slot fixed start to function efun : ℕ)
+    → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
+    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.row symbol fixed Int) p.registers result after
+        → host.kernel.Resumes p.registers result after)
+    → (lay : ForeignLayout host.image at slot fixed Int start to)
+    → lay.land + 8 + 48 + 32 ≡ p.registers.pc + piece_length (Piece.row symbol fixed Int)
+    → HasCode host.image at.image → IsSlotLoad slot
+    → p.registers.pc ≡ start → start % 4 ≡ 0 → lay.answer_end + 40 < 2 ^ 47 → 104 ≤ lay.land
+    → LoadsTable host.image (plain (piece_readable host B p) (piece_writable host B p)) (at.image.address (Symbol.Marker LocalsEnd)) lay.land (mid_of fixed (after_enter_moves (after_enter_saves (view p)))) (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p)))))
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * slot) % 2 ^ 64) 8)))
+    → load 8 ((at.image.address (Symbol.Marker LocalsEnd) + 8 * slot) % 2 ^ 64) (mid_of fixed (after_enter_moves (after_enter_saves (view p)))).bytes ≡ function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.system symbol)
+    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ c → c < p.registers.sp % 2 ^ 64 → K c ≡ true)
+    → (core_of arm64_chip (view p)).register Rsp + 8 < 2 ^ 47
+    → ((a : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ a → a < (core_of arm64_chip (view p)).register Rsp + 8 → piece_readable host B p a ≡ true)
+    → ((core_of arm64_chip (view p)).register Rsp + 8 ≤ p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ (core_of arm64_chip (view p)).register Rsp)
+    → ((c : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ c → c < (core_of arm64_chip (view p)).register Rsp + 8 → K c ≡ true)
+    → ((c : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ c → c < (core_of arm64_chip (view p)).register Rsp + 8 → in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+    → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r
+    → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
+    → AllReadable p.pages it.reads → AllWritable p.pages it.fills
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (piece_writable host B p c ≡ true)
+        × Misses c it.fills × (c < 2 ^ 64))
+    → host.system_calls ≡ macos_calls
+    → SendsItsReads (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it
+    → RangesFine (seen_by B.memory 0) (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it.reads
+    → Sound host A
+    → answer_of r.result ≡ ModelAnswer.int
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+int-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed start to function efun
+    reach matches service fixed_is resumes_here lay next code decodes at_pc aligned low four loads allowed holds small bound
+    reads_img holds0 small0 bound0 allowed0 in_K stack_top stack ret_apart ret_K ret_frame row reading in_reads in_fills
+    keeps system sends fine sound long step =
+    let find = transfer_of symbol fixed p.registers in
+    let readable = piece_readable host B p in
+    let writable = piece_writable host B p in
+    let R = plain readable writable in
+    let core = core_of arm64_chip (view p) in
+    let c0 = after_enter_moves (after_enter_saves (view p)) in
+    let q0 = arrival_at slot (loading (mid_of fixed c0)) p in
+    let S = p.registers.sp % 2 ^ 64 - 96 in
+    let agrees : Agrees host.image R p = matches-agrees matches in
+    let stands : Stands no_hole core start (view p) = stands-self (view p) start at_pc in
+    let deep : 96 ≤ p.registers.sp % 2 ^ 64 = omega matches.deep.0 in
+    let high : p.registers.sp % 2 ^ 64 < 2 ^ 47 = matches.deep.1 in
+    let (room, back) = room-at 96 (omega tt) matches in
+    let frame = frame-at 96 (omega tt) matches in
+    let (_, _, errno_low) = matches.errno_word in
+    let errno_small : p.errno_at < 2 ^ 64 = omega errno_low in
+    let errno_out = errno-at 96 (omega tt) matches in
+    let (_, e_sx) = words-words {image = host.image} {at = at} code (are-words [ 0x9340_7C00 ] refl) lay.answers.first in
+    let e_ans : lay.answer_end ≡ lay.land + 8 + 48 =
+        (reads-error-layout {image = host.image} code (subst (λ x. ReadsErrorIfFailed at x lay.answer_end) e_sx lay.answers.rest)).ends
+        ∙ omega e_sx in
+    let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
+    let (pc_q0, x30_q0, sp_q0) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
+        Int start to function p lay stands aligned land_low deep high room loads holds small in
+    let arrive : ProcRuns (λ u. Agrees host.image R u × (u ≡ q0)) p =
+        foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Int start to p
+          lay decodes agrees stands aligned land_low deep high room loads allowed in
+    let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
+        subst (λ x. p.bound x ≡ some (Callee.system symbol)) (sym pc_q0) bound in
+    let frame_q0 : Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room }) =
+        rw sp_q0 frame in
+    let errno_q0 : (i : ℕ) → i < 4 → in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room (q0.errno_at + i) ≡ false =
+        λ i four_i. rw sp_q0 (errno_out i four_i) in
+    let found_threads = entered-found find (transfer_with r it) sound reach matches service
+        (row-transfer symbol fixed slot p.registers p.bytes loading r it loads row reading fixed_is
+          (omega (enter-sp (view p) deep, high))) in
+    let fills_low = fills-low it.fills
+        (λ a inside. matches.low a (entered-fills-loaded find (transfer_with r it) sound reach matches service found_threads a inside))
+        (reading-starts r q0.registers q0.bytes it reading) in
+    let unfilled = entered-fills-apart find (transfer_with r it) sound reach matches service found_threads in
+    let returns = λ (C : Middle (processor_of arm64_chip abi)) (t : Process).
+        foreign-int-call-returns {image = host.image} {readable = readable} {writable = writable} {P = Catches host C}
+          {core = core} symbol r it loading K at slot fixed start to function efun p (λ a. a ≡ t) code lay decodes agrees
+          stands aligned low four deep high room back loads allowed holds small bound reads_img holds0 small0 bound0
+          allowed0 errno_small errno_out in_K stack_top stack ret_apart ret_K ret_frame row reading in_reads in_fills frame
+          keeps in
+    let answering : Agrees host.image R q0 → (t : Process)
+        → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
+        → (C : Middle (processor_of arm64_chip abi))
+          × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
+          × ProcRuns (Catches host C) t =
+      λ agrees_q0.
+        row-answering {host = host} {image = host.image} {readable = readable} {writable = writable} {core = core}
+          {B = B} {p = p} {q0 = q0} {r = r} {it = it} symbol fixed Int NarrowSays lay.land 48 S K
+          matches refl sp_q0 fills_low unfilled
+          (λ reply registers bytes answers a b a_t says.
+            int-row-gives r it reply q0 (answered q0 r it reply registers bytes) answers long errno_small errno_q0 refl
+              a b a_t says)
+          resumes_here next refl refl refl refl refl refl refl returns
+          (λ reply registers bytes may answers.
+            row-replied {image = host.image} {readable = readable} {writable = writable} r it (lay.land + 8) S K q0
+              agrees_q0 in_fills frame_q0 x30_q0 sp_q0
+              (λ c k. let (out, w, miss, lt) = keeps c k in (rw sp_q0 out, w, miss, lt))
+              reply registers bytes may answers) in
+    let (call, calls) = call-of-row symbol q0.registers q0.bytes r row in
+    let named : host.system_calls r.name ≡ some call = ap (λ f. f r.name) system ∙ calls in
+    row-run {host = host} {A = A} {B = B} {p = p} {q = q} {q0 = q0} {r = r} {it = it} (Agrees host.image R q0) find symbol
+      call reach matches
+      (weaken-runs (λ u arrived. let (agrees_u, is) = arrived in (subst (λ x. Agrees host.image R x) is agrees_u, is)) arrive)
+      refl bound_q0 row reading in_reads in_fills frame_q0 service
+      found_threads sends fine
+      matches.trace named calls (subst (λ req. call.accepts req.sent ≡ true) (request-same (seen_by B.memory 0) q0.bytes r it sends fine)
+        (entered-accepted find (transfer_with r it) sound reach matches service found_threads call named))
+      (entered-fills-bytes find (transfer_with r it) sound reach matches service found_threads)
+      (entered-set-up find sound reach matches service) refl answering step
+
+-- ## A row whose answer is unsigned, as a case of the simulation's step
+
+-- At a matched process where an unsigned row's routine starts, the process's step keeps the relation, but for the kill.
+-- The routine's words are hosted's (`foreign-arrives`, `foreign-arrival`, `foreign-unsigned-call-returns`,
+-- `row-replied`), under the pieces' rights; what `Matches` gives is filled in. Left to give: the routine's code and
+-- slots, the x86 return word's place, the row and reading at the arrival, that the rows of its name fix its count of
+-- fixed arguments. MIR's call is the row's (`call-of-row`), and accepts what is sent (`entered-accepted`). `is_set_up`, the transfer that threads' kernel finds, and the
+-- bytes where the call fills, their bounds and their apartness from the image, come from threads' soundness
+-- (`entered-set-up`, `entered-found`, `entered-fills-*`) and the row and reading at the arrival (`row-transfer`,
+-- `reading-starts`).
+pub unsigned-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
+    (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
+    (slot fixed start to function : ℕ)
+    → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
+    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.row symbol fixed Unsigned) p.registers result after
+        → host.kernel.Resumes p.registers result after)
+    → (lay : ForeignLayout host.image at slot fixed Unsigned start to)
+    → lay.land + 8 + 4 + 32 ≡ p.registers.pc + piece_length (Piece.row symbol fixed Unsigned)
+    → HasCode host.image at.image → IsSlotLoad slot
+    → p.registers.pc ≡ start → start % 4 ≡ 0 → lay.answer_end + 40 < 2 ^ 47
+    → LoadsTable host.image (plain (piece_readable host B p) (piece_writable host B p)) (at.image.address (Symbol.Marker LocalsEnd)) lay.land (mid_of fixed (after_enter_moves (after_enter_saves (view p)))) (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p)))))
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * slot) % 2 ^ 64) 8)))
+    → load 8 ((at.image.address (Symbol.Marker LocalsEnd) + 8 * slot) % 2 ^ 64) (mid_of fixed (after_enter_moves (after_enter_saves (view p)))).bytes ≡ function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.system symbol)
+    → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ c → c < p.registers.sp % 2 ^ 64 → K c ≡ true)
+    → (core_of arm64_chip (view p)).register Rsp + 8 < 2 ^ 47
+    → ((a : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ a → a < (core_of arm64_chip (view p)).register Rsp + 8 → piece_readable host B p a ≡ true)
+    → ((core_of arm64_chip (view p)).register Rsp + 8 ≤ p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ (core_of arm64_chip (view p)).register Rsp)
+    → ((c : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ c → c < (core_of arm64_chip (view p)).register Rsp + 8 → K c ≡ true)
+    → ((c : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ c → c < (core_of arm64_chip (view p)).register Rsp + 8 → in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+    → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r
+    → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
+    → AllReadable p.pages it.reads → AllWritable p.pages it.fills
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (piece_writable host B p c ≡ true)
+        × Misses c it.fills × (c < 2 ^ 64))
+    → host.system_calls ≡ macos_calls
+    → SendsItsReads (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it
+    → RangesFine (seen_by B.memory 0) (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it.reads
+    → Sound host A
+    → answer_of r.result ≡ ModelAnswer.unsigned
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+unsigned-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed start to function
+    reach matches service fixed_is resumes_here lay next code decodes at_pc aligned low loads allowed holds small bound
+    in_K stack_top stack ret_apart ret_K ret_frame row reading in_reads in_fills
+    keeps system sends fine sound long step =
+    let find = transfer_of symbol fixed p.registers in
+    let readable = piece_readable host B p in
+    let writable = piece_writable host B p in
+    let R = plain readable writable in
+    let core = core_of arm64_chip (view p) in
+    let c0 = after_enter_moves (after_enter_saves (view p)) in
+    let q0 = arrival_at slot (loading (mid_of fixed c0)) p in
+    let S = p.registers.sp % 2 ^ 64 - 96 in
+    let agrees : Agrees host.image R p = matches-agrees matches in
+    let stands : Stands no_hole core start (view p) = stands-self (view p) start at_pc in
+    let deep : 96 ≤ p.registers.sp % 2 ^ 64 = omega matches.deep.0 in
+    let high : p.registers.sp % 2 ^ 64 < 2 ^ 47 = matches.deep.1 in
+    let (room, back) = room-at 96 (omega tt) matches in
+    let frame = frame-at 96 (omega tt) matches in
+    let (_, e_ans) = words-words {image = host.image} {at = at} code (are-words [ 0x2A00_03E0 ] refl) lay.answers in
+    let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
+    let (pc_q0, x30_q0, sp_q0) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
+        Unsigned start to function p lay stands aligned land_low deep high room loads holds small in
+    let arrive : ProcRuns (λ u. Agrees host.image R u × (u ≡ q0)) p =
+        foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Unsigned start to p
+          lay decodes agrees stands aligned land_low deep high room loads allowed in
+    let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
+        subst (λ x. p.bound x ≡ some (Callee.system symbol)) (sym pc_q0) bound in
+    let frame_q0 : Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room }) =
+        rw sp_q0 frame in
+    let found_threads = entered-found find (transfer_with r it) sound reach matches service
+        (row-transfer symbol fixed slot p.registers p.bytes loading r it loads row reading fixed_is
+          (omega (enter-sp (view p) deep, high))) in
+    let fills_low = fills-low it.fills
+        (λ a inside. matches.low a (entered-fills-loaded find (transfer_with r it) sound reach matches service found_threads a inside))
+        (reading-starts r q0.registers q0.bytes it reading) in
+    let unfilled = entered-fills-apart find (transfer_with r it) sound reach matches service found_threads in
+    let returns = λ (C : Middle (processor_of arm64_chip abi)) (t : Process).
+        foreign-unsigned-call-returns {image = host.image} {readable = readable} {writable = writable} {P = Catches host C}
+          {core = core} symbol r it loading K at slot fixed start to function p (λ a. a ≡ t) code lay decodes agrees
+          stands aligned low deep high room back loads allowed holds small bound in_K stack_top stack ret_apart ret_K ret_frame row reading in_reads in_fills frame
+          keeps in
+    let answering : Agrees host.image R q0 → (t : Process)
+        → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
+        → (C : Middle (processor_of arm64_chip abi))
+          × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
+          × ProcRuns (Catches host C) t =
+      λ agrees_q0.
+        row-answering {host = host} {image = host.image} {readable = readable} {writable = writable} {core = core}
+          {B = B} {p = p} {q0 = q0} {r = r} {it = it} symbol fixed Unsigned UnsignedSays lay.land 4 S K
+          matches refl sp_q0 fills_low unfilled
+          (λ reply registers bytes answers a b a_t says.
+            unsigned-row-gives r it reply q0 (answered q0 r it reply registers bytes) answers long a b a_t says)
+          resumes_here next refl refl refl refl refl refl refl returns
+          (λ reply registers bytes may answers.
+            row-replied {image = host.image} {readable = readable} {writable = writable} r it (lay.land + 8) S K q0
+              agrees_q0 in_fills frame_q0 x30_q0 sp_q0
+              (λ c k. let (out, w, miss, lt) = keeps c k in (rw sp_q0 out, w, miss, lt))
+              reply registers bytes may answers) in
+    let (call, calls) = call-of-row symbol q0.registers q0.bytes r row in
+    let named : host.system_calls r.name ≡ some call = ap (λ f. f r.name) system ∙ calls in
+    row-run {host = host} {A = A} {B = B} {p = p} {q = q} {q0 = q0} {r = r} {it = it} (Agrees host.image R q0) find symbol
+      call reach matches
+      (weaken-runs (λ u arrived. let (agrees_u, is) = arrived in (subst (λ x. Agrees host.image R x) is agrees_u, is)) arrive)
+      refl bound_q0 row reading in_reads in_fills frame_q0 service
+      found_threads sends fine
+      matches.trace named calls (subst (λ req. call.accepts req.sent ≡ true) (request-same (seen_by B.memory 0) q0.bytes r it sends fine)
+        (entered-accepted find (transfer_with r it) sound reach matches service found_threads call named))
+      (entered-fills-bytes find (transfer_with r it) sound reach matches service found_threads)
+      (entered-set-up find sound reach matches service) refl answering step
+
+-- ## The report, as a case of the simulation's step
+
+-- At a matched process where the report's block (`Host::Write`) starts, the process's step keeps the relation, but
+-- for the kill: hosted's arrival (`host-arrives`), the report's request (`report-request-phase-with`), the reply and
+-- the answer (`asked-run`), with hosted's `write-call-returns`, `row-replied` and the join's `report-done`. Left to
+-- give: the block's code and slots, and X0 and the reading at the arrival. The transfer comes from the arrival's memory,
+-- which agrees with the model's on the program's (`report-args`, `report-transfer-found`, `entered-found-at`);
+-- `is_set_up`, acceptance, and the bytes where the call fills, their bounds and their apartness from the image, come
+-- from threads' soundness (`entered-set-up`, `entered-accepted`, `entered-fills-*`, `report-starts`).
+pub report-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
+    (it : Reading) (loading : Cpu Registers → Cpu Registers) (at : Placement) (start to function efun : ℕ)
+    → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (report_transfer p.registers))
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.block Write) p.registers result after
+        → host.kernel.Resumes p.registers result after)
+    → HasCode host.image at.image → CallsHost Write at start to
+    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+    → p.registers.pc ≡ start → start % 4 ≡ 0 → start + 220 < 2 ^ 47
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 13) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.write)
+    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 13) % 2 ^ 64) 8)))
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → LoadsTable host.image (plain (piece_readable host B p) (piece_writable host B p)) (at.image.address (Symbol.Marker LocalsEnd)) (start + 104)
+        (before_table (view p)) (before_slot loading (view p))
+    → Arm64.State.reg (arrival loading 13 p).registers 0 % 2 ^ 32 ≡ 2
+    → report_reading (arrival loading 13 p).registers (arrival loading 13 p).bytes ≡ some it
+    → AllReadable p.pages it.reads → AllWritable p.pages it.fills
+    → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ c → c < p.registers.sp % 2 ^ 64 → Misses c it.fills)
+    → host.system_calls ≡ macos_calls
+    → SendsItsReads (arrival loading 13 p).bytes it → RangesFine (seen_by B.memory 0) (arrival loading 13 p).bytes it.reads
+    → Sound host A
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+report-from {abi} {host} {A} {B} {p} {q} it loading at start to function efun reach matches service
+    resumes_here code fragment reads_img at_pc aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 loads two
+    reading in_reads in_fills misses system sends fine sound step =
+    let find = report_transfer p.registers in
+    let readable = piece_readable host B p in
+    let writable = piece_writable host B p in
+    let R = plain readable writable in
+    let core = core_of arm64_chip (view p) in
+    let q0 = arrival loading 13 p in
+    let S = p.registers.sp % 2 ^ 64 - 128 in
+    let agrees : Agrees host.image R p = matches-agrees matches in
+    let stands : Stands no_hole core start (view p) = stands-self (view p) start at_pc in
+    let deep : 128 ≤ p.registers.sp % 2 ^ 64 = omega matches.deep.0 in
+    let high : p.registers.sp % 2 ^ 64 < 2 ^ 47 = matches.deep.1 in
+    let (room, back) = block-room matches in
+    let frame = block-frame matches in
+    let (_, _, errno_low) = matches.errno_word in
+    let errno_small : p.errno_at < 2 ^ 64 = omega errno_low in
+    let errno_out = block-errno matches in
+    let sp_q0 : q0.registers.sp % 2 ^ 64 ≡ S = ap (λ v. v % 2 ^ 64) (request-sp loading 13 (view p) loads) ∙ save-sp (view p) deep in
+    let x30_q0 : q0.registers.x 30 % 2 ^ 64 ≡ start + 112 = omega (loads.stands.is_at, low) in
+    let frame_q0 : Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room }) =
+        rw sp_q0 frame in
+    let errno_q0 : (i : ℕ) → i < 4 → in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room (q0.errno_at + i) ≡ false =
+        λ i four_i. rw sp_q0 (errno_out i four_i) in
+    let q0_bytes : (a : ℕ) → (host.is_loaded a || B.mapped a) ≡ true → q0.bytes a ≡ p.bytes a = λ a loaded.
+        let apart : (a < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ a) =
+            elim (matches.stack a loaded) [ | inl lo ↦ inl (omega lo) | inr hi ↦ inr hi ] in
+        ap (λ f. f a) loads.bytes ∙ save-outside (view p) a deep high apart in
+    let found_threads = entered-found-at find (transfer_with report_row it) q0.bytes sound reach matches service q0_bytes
+        (report-transfer-found p.registers q0.registers q0.bytes q0.bytes it
+          (report-args loading (view p) q0.bytes q0.bytes loads) reading (agrees-on-same it.reads q0.bytes)) in
+    let fills_low = fills-low it.fills
+        (λ a inside. matches.low a (entered-fills-loaded find (transfer_with report_row it) sound reach matches service found_threads a inside))
+        (report-starts q0.registers q0.bytes it reading) in
+    let unfilled = entered-fills-apart find (transfer_with report_row it) sound reach matches service found_threads in
+    let (call, calls) = named-call report_row report-named in
+    let named : host.system_calls report_row.name ≡ some call = ap (λ f. f report_row.name) system ∙ calls in
+    let E = Agrees host.image R q0 × (q0.bound q0.registers.pc ≡ some (Callee.own Own.write)) in
+    let arrive : ProcRuns (λ u. E × (u ≡ q0)) p =
+        weaken-runs (λ u arrived. let (agrees_u, is, bound_u) = arrived in
+            ((subst (λ x. Agrees host.image R x) is agrees_u, subst (λ x. x.bound x.registers.pc ≡ some (Callee.own Own.write)) is bound_u), is))
+          (host-arrives {readable = readable} {writable = writable} {core = core} Write loading at start to function
+            (Callee.own Own.write) p code fragment (omega tt) agrees stands aligned (omega low) deep high room holds7 small7
+            bound7 loads allowed7) in
+    let request = report-request-phase-with {host = host} E B p q0 find it arrive refl (λ e. e.1) two reading in_reads
+        frame_q0 matches.ready matches.running.0 service
+        found_threads sends fine matches.trace in
+    let keeps : (c : ℕ) → window S 128 c ≡ true → (in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room c ≡ false)
+        × (writable c ≡ true) × Misses c it.fills × (c < 2 ^ 64) = λ c inside.
+        let (lo_b, hi_b) = (and-eq-true_iff _ _).0 inside in
+        let lo : S ≤ c = (leb-eq-true_iff _ _).0 lo_b in
+        let hi : c < S + 128 = (ltb-eq-true_iff _ _).0 hi_b in
+        let not_below : ltb c (q0.registers.sp % 2 ^ 64) ≡ false = (ltb-eq-false_iff _ _).1 (omega (sp_q0, lo)) in
+        (rw not_below refl, room c (omega lo) (omega (hi, deep)), misses c (omega lo) (omega (hi, deep)), omega (hi, high)) in
+    let answering : E → (t : Process)
+        → RowReplied host (asking_in (entered_in B p.registers (transfer_with report_row it)) p.registers report_row it) p.registers report_row it q0 t
+        → (C : Middle (processor_of arm64_chip abi))
+          × Reach host (asking_in (entered_in B p.registers (transfer_with report_row it)) p.registers report_row it) C
+          × ProcRuns (Catches host C) t =
+      λ e t leaf.
+        let (agrees_q0, _) = e in
+        let (reply, registers, bytes, is_t, may, answers, labels, steps, trace_t) = leaf in
+        let T = transfer_with report_row it in
+        let Bask = asking_in (entered_in B p.registers T) p.registers report_row it in
+        let C = replied_in Bask p.registers T reply in
+        let t' = answered q0 report_row it reply registers bytes in
+        let fit : fits_buffers (map ranged it.fills) reply.received ≡ true =
+            sym (received-fit it.fills reply.received) ∙ answers.received_fit in
+        let done = report-done {host = host} {image = host.image} {readable = readable} {writable = writable}
+            B C p q0 t' it reply (transfers T) start matches
+            refl (λ n. let no : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 (λ same. omega same) in rw no refl)
+            (ap (λ f. f 0) (replied-buffers Bask p.registers T reply matches.drained) ∙ matches.drained) refl refl refl refl
+            (λ c. replied-ram Bask p.registers T reply matches.drained fit c)
+            (trace_t ∙ ap (λ x. x.trace) is_t) refl refl answers refl sp_q0 fills_low unfilled errno_small errno_q0
+            (resumes_here reply.result) (sym at_pc) in
+        (C, (labels, steps),
+          subst (λ x. ProcRuns (Catches host C) x) (sym is_t)
+            (write-call-returns {image = host.image} {readable = readable} {writable = writable} {P = Catches host C}
+              {core = core} it loading at start to function efun p (λ a. a ≡ t') code fragment agrees reads_img stands
+              aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small
+              errno_out loads two reading in_reads in_fills misses done t'
+              (let (agrees_a, pc_a, sp_a, kept_a, same_a, did_a) =
+                   row-replied {image = host.image} {readable = readable} {writable = writable} report_row it (start + 112) S
+                     (window S 128) q0 agrees_q0 in_fills frame_q0 x30_q0 sp_q0 keeps reply registers bytes may answers in
+               (agrees_a, pc_a, sp_a, kept_a, same_a, (did_a, refl))))) in
+    asked-run {q0 = q0} {r = report_row} {it = it} E call reach matches request sends fine named calls
+      (subst (λ req. call.accepts req.sent ≡ true) (request-same (seen_by B.memory 0) q0.bytes report_row it sends fine)
+        (entered-accepted find (transfer_with report_row it) sound reach matches service found_threads call named))
+      (entered-fills-bytes find (transfer_with report_row it) sound reach matches service found_threads)
+      (entered-set-up find sound reach matches service) refl answering step

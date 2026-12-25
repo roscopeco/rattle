@@ -91,6 +91,10 @@ pub fn write(sizes: &Sizes, entry: u64, body: Rope, symbols: SymbolTable, pool: 
     ensures format { IsStaticPie result }
     ensures size { FitsIn (padded_total sizes.now) result }
     ensures loads { WhenLoaded result (spec.MapsBody sizes.now entry body) }
+    // What any loader reads: the headers in the first page, then the body.
+    ensures shape {
+        (table : ℕ) × HasAt result 0 (spec.headers (spec.bounds_of sizes.now) entry table) × HasAt result 16384 body
+    }
 {
     let build_id = build_id::compute(sizes, entry, &body, &symbols, pool);
     let sections = SectionTable::new(sizes, &symbols);

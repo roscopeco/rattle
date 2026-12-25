@@ -41,13 +41,14 @@ for _ in range(count):
         assert size == 72 and u(at + 64, 4) == 0 and u(at + 56, 4) == u(at + 60, 4), "segment"
         segments.append(dict(name=data[at + 8:at + 24].rstrip(b"\0").decode(), address=u(at + 24, 8), size=u(at + 32, 8),
                              offset=u(at + 40, 8), stored=u(at + 48, 8), rights=u(at + 60, 4), flags=u(at + 68, 4)))
-    elif kind == 0x80000034: assert size == 16; fixups.append(u(at + 8, 4))
+    elif kind == 0x80000034: assert size == 16; fixups.append((u(at + 8, 4), u(at + 12, 4)))
     elif kind == 0x80000028: assert size == 24; entries.append(u(at + 8, 8))
     elif kind == 0xC:
-        libraries.append(name_at(at + u(at + 8, 4), size))
+        # The path ends with its zero inside the command.
+        libraries.append(name_at(at + u(at + 8, 4), size - u(at + 8, 4)))
     else: assert kind in (2, 0xB, 0xE, 0x32, 0x1B, 0x1D), f"command {kind:#x}"
     at += size
-assert at == 32 + sizes, "commands' size"
+assert at == 32 + sizes and 32 + sizes <= len(data), "commands' size"
 assert len(entries) == 1 and len(fixups) == 1 and libraries == [b"/usr/lib/libSystem.B.dylib"], "one each"
 zero, rest = segments[0], segments[1:]
 assert zero["address"] == 0 and zero["stored"] == 0 and zero["rights"] == 0 and zero["size"] > 0, "__PAGEZERO"
@@ -58,11 +59,13 @@ for s in rest:
     assert s["rights"] < 8 and s["rights"] & 6 != 6, "never written and run"
     after = s["address"] + s["size"]
 base, entry = rest[0]["address"], entries[0]
-assert rest[0]["offset"] == 0 and rest[0]["rights"] & 5 == 5, "the headers' segment"
+assert rest[0]["offset"] == 0 and rest[0]["rights"] & 5 == 5 and 32 + sizes <= rest[0]["stored"], "the headers' segment"
 
-f = fixups[0]
+f, f_size = fixups[0]
 starts, imports, names, imports_count = u(f + 4, 4), u(f + 8, 4), u(f + 12, 4), u(f + 16, 4)
 assert u(f, 4) == 0 and u(f + 20, 4) == 1 and u(f + 24, 4) == 0 and u(f + starts, 4) == len(segments), "fixups"
+assert f + f_size <= len(data) and 28 <= f_size and starts + 4 <= f_size and imports + 4 * imports_count <= f_size \
+    and names <= f_size, "fixups' size"
 
 def file_offset(offset):
     for s in segments:
@@ -95,7 +98,8 @@ calls = open(os.path.join(here, "../../../../../../logic/macos/calls/src/Calls.a
 symbols = set(re.findall(r'"(\w+)"', calls))
 own = {"__error", "mmap", "munmap", "os_sync_wait_on_address", "os_sync_wait_on_address_with_timeout",
        "os_sync_wake_by_address_any", "os_sync_wake_by_address_all", "sched_yield", "_exit", "pthread_create",
-       "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit"}
+       "pthread_detach", "pthread_exit", "signal", "write$NOCANCEL", "getrlimit", "pthread_self",
+       "pthread_get_stackaddr_np", "pthread_get_stacksize_np"}
 for _, name in binds:
     check(name.startswith("_") and (name[1:] in own or name[1:] in symbols), f"{name} names a function of the model's")
 
@@ -175,8 +179,47 @@ check(sp % 16 == 0, "SP is a multiple of 16")
 below = region(sp - 65536)
 check(below.IsWritable() and below.GetRegionBase() <= sp - 65536 and sp <= below.GetRegionEnd(),
       "the 64 KiB below SP may be written")
+check(below.IsReadable(), "the 64 KiB below SP may be read")
+# `errno_word` and `errno_apart`: what `__error` gives is a 4-aligned address of the thread's, outside the image and the
+# stack, in memory of the system's.
+value = frame.EvaluateExpression("(unsigned long)__error()")
+errno_at = value.GetValueAsUnsigned() if value.GetError().Success() else None
+check(errno_at is not None, f"__error() can be called at the entry: {value.GetError()}")
+if errno_at is not None:
+    check(errno_at % 4 == 0 and errno_at + 4 <= 2**47, f"errno, at {errno_at:#x}, is 4-aligned and below 2^47")
+    check(not (base + slide <= errno_at < after + slide), "errno is outside the image")
+    where = region(errno_at)
+    check(not (where.GetRegionBase() <= sp - 1 < where.GetRegionEnd()), "errno isn't in the stack")
+    owner = target.ResolveLoadAddress(errno_at).GetModule().GetFileSpec().GetFilename() or ""
+    check(owner != os.path.basename(path) and owner != "", f"errno is in a module of the system's, {owner}")
 lr = reg("lr")
 check(not (base + slide <= lr < after + slide), "X30 is outside the image")
+# `dyld_stack`, `stack_writable` and `stack_readable_all`: dyld's stack is one region that may be read and written, and
+# `names_self`, `gives_stack_top` and `gives_stack_size`: pthread gives its end and size, for the thread it names.
+stack = region(sp)
+top, size = stack.GetRegionEnd(), stack.GetRegionEnd() - stack.GetRegionBase()
+check(stack.IsReadable() and stack.IsWritable(), f"dyld's stack, [{top - size:#x}, {top:#x}), may be read and written")
+check(top % PAGE == 0 and size % PAGE == 0 and size <= top and top - size < sp < top and top <= 2**47,
+      "its end and size are whole pages, SP is in it, and it ends at or below 2^47")
+check(not region(top - size - 1).IsReadable(), "nothing readable is just below it")
+check(top - size + 65536 <= sp, f"it reaches the first stack's room, 65536 bytes, below SP (`stack_deep`): {sp - (top - size)} bytes")
+check(after + slide <= top - size or top <= base + slide, "it is apart from the image")
+limit = __import__("resource").getrlimit(__import__("resource").RLIMIT_STACK)[0]
+check(size == limit, f"its size is the soft RLIMIT_STACK, {limit} bytes, as measured")
+def call(expression):
+    v = frame.EvaluateExpression(expression)
+    return v.GetValueAsUnsigned() if v.GetError().Success() else None
+me = call("(unsigned long)((void*(*)(void))pthread_self)()")
+check(me is not None, "pthread_self() can be called at the entry")
+check(me is None or me < 2**64, "the thread's handle is a word (`self_word`)")
+soft, hard = __import__("resource").getrlimit(__import__("resource").RLIMIT_STACK)
+check(soft < 2**64 and hard < 2**64, f"RLIMIT_STACK's limits are words, {soft} and {hard} (`limits_words`)")
+if me is not None:
+    given_top = call(f"(unsigned long)((void*(*)(void*))pthread_get_stackaddr_np)((void*){me})")
+    given_size = call(f"(unsigned long)((unsigned long(*)(void*))pthread_get_stacksize_np)((void*){me})")
+    check(given_top == top, f"pthread_get_stackaddr_np gives its end, {given_top and hex(given_top)}")
+    check(given_size == size, f"pthread_get_stacksize_np gives its size, {given_size}")
+    check(call("(unsigned long)((void*(*)(void))pthread_self)()") == me, "pthread_self() gives the same again")
 process.Kill()
 print(f"{len(failures)} failed")
 sys.exit(1 if failures else 0)

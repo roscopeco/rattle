@@ -4,12 +4,14 @@
 //!
 //! The linker lays a program out as an ELF file of three segments, and its proof is about those. Here they become
 //! the same three segments of a Mach-O file, with the same bytes at the same distances, which `macho` writes. macOS's
-//! own loader starts it. **This module is trusted, and so is `macho`, until a proof of it puts it in the linker.**
+//! own loader starts it. `made_of` promises that the file is what `arm64_macho::write` gives of the ELF's three loaded
+//! segments; that those are what the linker laid out is step 3 of `backend/arm64/PROCESS.md`.
 
-mod macho;
-mod sha256;
+use arm64_macho::{bytes_of, loads_of, u32_at, u64_at, Image, Placed, Segment};
 
-use macho::{Image, Segment};
+ghost { use Rattle.arm64_macho.specs as macho };
+ghost { from Rattle.arm64_macho.types use Placed };
+ghost { from Prim.Native.Nat use max };
 use object::{Code, Field, Marker, Relocation, Symbol};
 
 pub fn is_program(file: &[u8]) -> bool {
@@ -33,35 +35,69 @@ pub struct Linked<'a> {
 
 /// Gives nothing if the file isn't laid out as the linker does it.
 pub fn executable(program: &[u8], name: &str, linked: &Linked<'_>) -> Option<Vec<u8>> {
-    let parts = parts_of(program)?;
+    match linked.foreign {
+        Some(it) => made_of(program, name, runtime::MACOS_IMPORTS, Some(it.library), &it.names, linked.has_stubs),
+        None => made_of(program, name, runtime::MACOS_IMPORTS, None, &[], linked.has_stubs),
+    }
+}
+
+/// The Mach-O file of the linker's three segments, with these imports and other library: what `write` gives of the
+/// same bytes, at the same distances from the first segment, which goes a page past the headers.
+pub fn made_of(
+    program: &[u8],
+    name: &str,
+    imports: &[&str],
+    library: Option<&str>,
+    foreign: &[&str],
+    has_stubs: bool,
+) -> Option<Vec<u8>>
+    ensures {
+        (file : List ℕ) → result ≡ Some file
+        → (c k v : Placed)
+          × (macho.loads_of program.now (macho.read_le program.now 32 8) 0 (macho.read_le program.now 56 4 % 65536)
+            ≡ [ c, k, v ])
+          × macho.Writes (macho.between program.now c.offset (c.offset + c.stored)) c.size
+              (macho.between program.now k.offset (k.offset + k.stored)) k.size
+              (macho.between program.now v.offset (v.offset + v.stored)) v.size
+              (macho.read_le program.now 24 8 - c.address) (macho.texts imports.now) (macho.texts foreign.now)
+              (macho.text_of library) (length name.now) file
+          -- and each segment starts where the last one's memory ends, in whole pages, and the entry is in the image.
+          × (k.address ≡ c.address + macho.pages (max c.size 1)) × (v.address ≡ k.address + macho.pages (max k.size 1))
+          × (c.address ≤ macho.read_le program.now 24 8)
+          × (macho.aligns_fit program.now (macho.read_le program.now 32 8) 0 (macho.read_le program.now 56 4 % 65536) ≡ true)
+    }
+{
+    let parts = loads_of(program)?;
+    if parts.len() != 3 {
+        return None;
+    }
+    let c = *parts.get(0)?;
+    let k = *parts.get(1)?;
+    let v = *parts.get(2)?;
+    if !is_whole(c) || !is_whole(k) || !is_whole(v) {
+        return None;
+    }
     // A call in optimized code reaches this far, unless it has a stub, and all of its targets are code.
-    if parts[1].size >= if linked.has_stubs { 1 << 31 } else { 1 << 27 } {
+    if k.size >= if has_stubs { 1 << 31 } else { 1 << 27 } {
         return None;
     }
     // Each segment has to start where the last one's memory ends, in whole pages, as the Mach-O file has them.
-    let start = parts[0].address;
-    let mut next = start;
-    for part in &parts {
-        if part.address != next {
-            return None;
-        }
-        next = part.address.checked_add(in_pages(part.size.max(1))?)?;
+    if k.address != c.address.checked_add(in_pages(c.size.max(1))?)? || v.address != k.address.checked_add(in_pages(k.size.max(1))?)? {
+        return None;
     }
-    let entry = u64_at(program, 24)?.checked_sub(start)?;
+    v.address.checked_add(in_pages(v.size.max(1))?)?;
+    let entry = u64_at(program, 24)?.checked_sub(c.address)?;
     let image = Image {
-        constants: Segment { bytes: bytes_of(program, parts[0])?, size: parts[0].size },
-        code: Segment { bytes: bytes_of(program, parts[1])?, size: parts[1].size },
-        variables: Segment { bytes: bytes_of(program, parts[2])?, size: parts[2].size },
+        constants: Segment { bytes: bytes_of(program, c)?, size: c.size },
+        code: Segment { bytes: bytes_of(program, k)?, size: k.size },
+        variables: Segment { bytes: bytes_of(program, v)?, size: v.size },
         entry,
-        imports: runtime::MACOS_IMPORTS,
-        library: linked.foreign.map(|it| it.library),
-        foreign: match linked.foreign {
-            Some(it) => &it.names,
-            None => &[],
-        },
+        imports,
+        library,
+        foreign,
         name,
     };
-    macho::write(&image)
+    arm64_macho::write(&image)
 }
 
 /// The path that a library's own header says that macOS's loader finds it at, if it is a library for arm64.
@@ -104,57 +140,13 @@ pub fn stub(index: usize) -> Option<Code> {
     Code::checked(&bytes, relocations)
 }
 
-#[derive(Clone, Copy)]
-struct Part {
-    offset: u64,
-    address: u64,
-    stored: u64,
-    size: u64,
+/// A segment that starts at a page in the file and in memory, with no more bytes than memory.
+fn is_whole(part: Placed) -> bool {
+    part.offset % arm64_macho::PAGE == 0 && part.address % arm64_macho::PAGE == 0 && part.stored <= part.size
 }
 
-/// What the file holds of a segment, if it has all of it.
-fn bytes_of(program: &[u8], part: Part) -> Option<&[u8]> {
-    let start = usize::try_from(part.offset).ok()?;
-    let end = start.checked_add(usize::try_from(part.stored).ok()?)?;
-    program.get(start..end)
-}
-
-fn in_pages(n: u64) -> Option<u64> {
-    Some(n.checked_add(macho::PAGE - 1)? / macho::PAGE * macho::PAGE)
-}
-
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    let it = bytes.get(at..at.checked_add(4)?)?;
-    Some(it[0] as u32 | (it[1] as u32) << 8 | (it[2] as u32) << 16 | (it[3] as u32) << 24)
-}
-
-fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
-    Some(u32_at(bytes, at)? as u64 | (u32_at(bytes, at.checked_add(4)?)? as u64) << 32)
-}
-
-/// The segments that are loaded: constants, code and variables.
-fn parts_of(program: &[u8]) -> Option<[Part; 3]> {
-    let table = usize::try_from(u64_at(program, 32)?).ok()?;
-    let count = u32_at(program, 56)? as usize % 0x10000;
-    let mut parts = Vec::new();
-    for k in 0..count {
-        let at = table.checked_add(k.checked_mul(56)?)?;
-        if u32_at(program, at)? != 1 {
-            continue;
-        }
-        let part = Part {
-            offset: u64_at(program, at.checked_add(8)?)?,
-            address: u64_at(program, at.checked_add(16)?)?,
-            stored: u64_at(program, at.checked_add(32)?)?,
-            size: u64_at(program, at.checked_add(40)?)?,
-        };
-        if part.offset % macho::PAGE != 0 || part.address % macho::PAGE != 0 || part.stored > part.size {
-            return None;
-        }
-        parts.push(part);
-    }
-    match parts.as_slice() {
-        [a, b, c] => Some([*a, *b, *c]),
-        _ => None,
-    }
+fn in_pages(n: u64) -> Option<u64>
+    ensures { (x : ℕ) → result ≡ Some x → x ≡ macho.pages n }
+{
+    Some(n.checked_add(arm64_macho::PAGE - 1)? / arm64_macho::PAGE * arm64_macho::PAGE)
 }

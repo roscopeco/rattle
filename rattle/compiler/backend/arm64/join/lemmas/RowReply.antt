@@ -1,0 +1,196 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A row's reply in threads' machine: `replies`, one store of what the call fills, its flush, and `has_copied`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleDenotation.Platform use Event, Exchange, SystemCall
+from RattleLanguage.Bytes use Range, in_range, range
+from RattleLanguage.Options use all as all_of, any
+from RattleLanguage.Syntax use i64
+from RattleLanguage.Value use fits
+from RattleThreads.Buffers use Action, CanAct, IsWithin, Store, assigned, patched, seen_by
+from Arm64.State use Registers
+from Arm64.Execute use Bytes
+from Arm64Process.Calls use Answers, Reading, in_frame
+from RattleMacos.Calls use Row
+from Rattle.arm64_hosted.specs.Lemmas.Answer use with-errno-outside
+from Rattle.arm64_join.specs.Lemmas.Fills use filled-is
+from Rattle.arm64_join.specs.Services use ranged
+from std.Logic use ◌⊎◌
+from Prim.Native.Nat use ◌%◌, ◌^◌
+from RattleThreads.Kernel use Transfer, filled_with, fits_buffers, in_lent, in_ranges, kernel_writes, request_for, transfers
+from RattleThreads.Machine use
+    Host as Executable, KernelStep, Label, Phase, Process as Middle, ProcessStep, Task, with_action, with_task
+from RattleThreads.Runs use ProcessSteps
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.List use get_or, length
+from std.Bool use Bool, and-eq-true_iff, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], all, map, ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, fun_ext, refl, sym, ◌≡◌, ◌∙◌
+
+-- ## filled_with writes only within its buffers, and only bytes
+
+pub filled_with-outside : (parts : List Range) (received : List (List ℕ)) (old : ℕ → ℕ) (a : ℕ)
+    → fits_buffers parts received ≡ true → in_ranges parts a ≡ false → filled_with parts received old a ≡ old a
+unfolding filled_with fits_buffers in_ranges any
+filled_with-outside [] received old a fit out = refl
+filled_with-outside (p ∷ ps) [] old a fit out = refl
+filled_with-outside (p ∷ ps) (got ∷ rest) old a fit out =
+    let (front, rest_fit) = (and-eq-true_iff _ _).0 fit in
+    let (size_ok, _) = (and-eq-true_iff _ _).0 front in
+    let within : length got ≤ p.size = (leb-eq-true_iff _ _).0 size_ok in
+    cond-split (in_range p a)
+      (λ inside. absurd (false≢true (sym out ∙ rw inside refl)))
+      (λ not_p. cond-split (any (λ part. in_range part a) ps)
+        (λ inside. absurd (false≢true (sym out ∙ rw (not_p, inside) refl)))
+        (λ not_ps.
+          let here : in_range (range p.start (length got)) a ≡ false = cond-split (in_range (range p.start (length got)) a)
+              (λ yes.
+                let (low, high) = (and-eq-true_iff _ _).0 yes in
+                let high_n : a < p.start + length got = (ltb-eq-true_iff _ _).0 high in
+                let in_p : in_range p a ≡ true = (and-eq-true_iff _ _).1 (low, (ltb-eq-true_iff _ _).1 omega) in
+                absurd (false≢true (sym not_p ∙ in_p)))
+              (λ no. no) in
+          let new : ℕ → ℕ = λ x. cond (in_range (range p.start (length got)) x) (get_or got (x - p.start) 0) (old x) in
+          let back : new a ≡ old a = rw here refl in
+          filled_with-outside ps rest new a rest_fit not_ps ∙ back))
+
+pub get_or-byte : (got : List ℕ) (i : ℕ) → all_of (λ n. ltb n 256) got ≡ true → get_or got i 0 < 256
+unfolding all_of
+get_or-byte [] i bytes = omega
+get_or-byte (x ∷ rest) zero bytes = (ltb-eq-true_iff _ _).0 ((and-eq-true_iff _ _).0 bytes).0
+get_or-byte (x ∷ rest) (suc i) bytes = get_or-byte rest i ((and-eq-true_iff _ _).0 bytes).1
+
+pub filled_with-bytes : (parts : List Range) (received : List (List ℕ)) (old : ℕ → ℕ)
+    → fits_buffers parts received ≡ true → ((a : ℕ) → in_ranges parts a ≡ true → old a < 256)
+    → (a : ℕ) → in_ranges parts a ≡ true → filled_with parts received old a < 256
+unfolding filled_with fits_buffers in_ranges any
+filled_with-bytes [] received old fit small a inside = small a inside
+filled_with-bytes (p ∷ ps) [] old fit small a inside = small a inside
+filled_with-bytes (p ∷ ps) (got ∷ rest) old fit small a inside =
+    let (front, rest_fit) = (and-eq-true_iff _ _).0 fit in
+    let (_, bytes) = (and-eq-true_iff _ _).0 front in
+    let new : ℕ → ℕ = λ x. cond (in_range (range p.start (length got)) x) (get_or got (x - p.start) 0) (old x) in
+    let new_small : (x : ℕ) → (in_range p x || any (λ part. in_range part x) ps) ≡ true → new x < 256 = λ x within.
+        cond-split (in_range (range p.start (length got)) x)
+          (λ yes. rw yes (get_or-byte got (x - p.start) bytes))
+          (λ no. rw no (small x within)) in
+    cond-split (any (λ part. in_range part a) ps)
+      (λ in_ps. filled_with-bytes ps rest new rest_fit (λ x in_x. new_small x (rw in_x (cond-split (in_range p x)
+          (λ y. rw y refl) (λ n. rw n refl)))) a in_ps)
+      (λ not_ps. rw (filled_with-outside ps rest new a rest_fit not_ps) (new_small a inside))
+
+-- ## The reply's steps
+
+-- What the kernel copies: what the call wanted, over its buffers.
+abbrev pub copy_of : List Range → (wanted : ℕ → ℕ) → Store
+copy_of filled wanted = record { patch = λ a. cond (in_ranges filled a) (some (wanted a)) none; is_unordered = false }
+
+abbrev pub wanted_of : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Transfer → Exchange → ℕ → ℕ
+wanted_of A T reply = filled_with T.filled reply.received (seen_by A.memory 0)
+
+-- threads' process after the reply: its trace has the event, memory the copy, and the call is answered.
+abbrev pub replied_in : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Registers → Transfer
+    → Exchange → Middle (processor_of arm64_chip abi)
+replied_in A s T reply =
+    let X1 = with_task (record A { trace = A.trace ++ [ Event.replied 0 reply ] }) 0
+        (Task.in_kernel s (transfers T) (Phase.copying (wanted_of A T reply) reply.result)) in
+    let piece = copy_of T.filled (wanted_of A T reply) in
+    let X2 = with_task (with_action X1 0 (Action.stores piece)) 0
+        (Task.in_kernel s (transfers T) (Phase.copying (wanted_of A T reply) reply.result)) in
+    let X3 = record X2 { memory = record { ram = patched piece.patch X2.memory.ram; buffers = assigned X2.memory.buffers 0 [] } } in
+    with_task X3 0 (Task.in_kernel s (transfers T) (Phase.answered reply.result))
+
+pub reply-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (A : Middle (processor_of arm64_chip abi)) (s : Registers) (T : Transfer) (sent : List (List ℕ))
+    (call : SystemCall) (reply : Exchange)
+    → A.tasks 0 ≡ Task.in_kernel s (transfers T) (Phase.asking sent) → A.ended ≡ none → A.memory.buffers 0 ≡ []
+    → host.system_calls T.name ≡ some call → reply.request ≡ request_for T sent
+    → call.allows A.trace reply ≡ true → fits i64 reply.result ≡ true → fits_buffers T.filled reply.received ≡ true
+    → ((a : ℕ) → in_ranges T.filled a ≡ true → A.memory.ram a < 256)
+    → ProcessSteps host A (Label.other_step ∷ Label.other_step ∷ Label.landing 0 ∷ Label.other_step ∷ [])
+        (replied_in A s T reply)
+reply-steps {abi} {host} A s T sent call reply at running drained named asked allows result_fits fit small =
+    let W = wanted_of A T reply in
+    let piece = copy_of T.filled W in
+    let seen : seen_by A.memory 0 ≡ A.memory.ram = rw drained refl in
+    let event : reply ≡ record { request = request_for T sent; received = reply.received; result = reply.result } =
+        rw (sym asked) refl in
+    let can : CanAct A.memory 0 (Action.stores piece) = record {
+      finds = λ c n never. absurd (none-ne-some _ never);
+      writes_bytes = λ c n has. cond-split (in_ranges T.filled c)
+        (λ inside.
+          let is : W c ≡ n = some-injective _ _ (rw inside at has) in
+          rw (sym is) (filled_with-bytes T.filled reply.received (seen_by A.memory 0) fit
+            (λ a in_a. rw seen (small a in_a)) c inside))
+        (λ outside. absurd (none-ne-some _ (rw outside at has)));
+      is_drained = λ never. absurd never;
+    } in
+    let within : IsWithin piece.patch (kernel_writes (transfers T)) = λ c some_c. cond-split (in_ranges T.filled c)
+        (λ inside. rw inside (cond-split (in_lent T.lent c) (λ y. rw y refl) (λ n. rw n refl)))
+        (λ outside. absurd (false≢true (rw outside at some_c))) in
+    ProcessSteps.then_steps 0 running
+      (ProcessStep.by_kernel at (KernelStep.replies call reply.received reply.result reply event named allows result_fits fit))
+      (ProcessSteps.then_steps 0 running (ProcessStep.by_kernel refl (KernelStep.copies piece can within))
+        (ProcessSteps.then_steps 0 running (ProcessStep.flushes piece [] (rw drained refl))
+          (ProcessSteps.then_steps 0 running (ProcessStep.by_kernel refl (KernelStep.has_copied λ c inside.
+              rw (inside, drained) refl))
+            ProcessSteps.stays)))
+
+-- ## What the reply leaves
+
+pub replied-ram : {abi : Abi arm64_chip} (A : Middle (processor_of arm64_chip abi)) (s : Registers) (T : Transfer)
+    (reply : Exchange) → A.memory.buffers 0 ≡ [] → fits_buffers T.filled reply.received ≡ true
+    → (c : ℕ) → (replied_in A s T reply).memory.ram c ≡ filled_with T.filled reply.received A.memory.ram c
+replied-ram A s T reply drained fit c =
+    let seen : seen_by A.memory 0 ≡ A.memory.ram = rw drained refl in
+    cond-split (in_ranges T.filled c)
+      (λ inside. rw (inside, seen) refl)
+      (λ outside. rw outside (sym (filled_with-outside T.filled reply.received A.memory.ram c fit outside)))
+
+pub replied-buffers : {abi : Abi arm64_chip} (A : Middle (processor_of arm64_chip abi)) (s : Registers) (T : Transfer)
+    (reply : Exchange) → A.memory.buffers 0 ≡ [] → (replied_in A s T reply).memory.buffers ≡ A.memory.buffers
+replied-buffers A s T reply drained = fun_ext (λ n. cond-split (eqb n 0)
+    (λ zero_n. rw (zero_n, (eqb-eq-true_iff _ _).0 zero_n, drained) refl)
+    (λ other. rw other refl))
+
+pub replied-trace : {abi : Abi arm64_chip} (A : Middle (processor_of arm64_chip abi)) (s : Registers) (T : Transfer)
+    (reply : Exchange) → (replied_in A s T reply).trace ≡ A.trace ++ [ Event.replied 0 reply ]
+replied-trace A s T reply = refl
+
+pub replied-task : {abi : Abi arm64_chip} (A : Middle (processor_of arm64_chip abi)) (s : Registers) (T : Transfer)
+    (reply : Exchange) (n : ℕ)
+    → (replied_in A s T reply).tasks n ≡ assigned A.tasks 0 (Task.in_kernel s (transfers T) (Phase.answered reply.result)) n
+replied-task A s T reply n = cond-split (eqb n 0) (λ yes. rw yes refl) (λ no. rw no refl)
+
+-- `filled_with` depends on its old memory only at the address it is read at.
+pub filled_with-at : (parts : List Range) (received : List (List ℕ)) (old new : ℕ → ℕ) (a : ℕ) → old a ≡ new a
+    → filled_with parts received old a ≡ filled_with parts received new a
+unfolding filled_with
+filled_with-at [] received old new a same = same
+filled_with-at (p ∷ ps) [] old new a same = same
+filled_with-at (p ∷ ps) (got ∷ rest) old new a same =
+    let o : ℕ → ℕ = λ x. cond (in_range (range p.start (length got)) x) (get_or got (x - p.start) 0) (old x) in
+    let n : ℕ → ℕ = λ x. cond (in_range (range p.start (length got)) x) (get_or got (x - p.start) 0) (new x) in
+    let here : o a ≡ n a = rw same refl in
+    filled_with-at ps rest o n a here
+
+-- Where the world has answered, memory outside the function's frame and `errno` is threads' `filled_with` of what
+-- threads' memory held, where that was the process's before the call.
+pub answer-memory : (r : Row) (it : Reading) (reply : Exchange) (errno_at room : ℕ) (before after : Registers)
+    (bytes now : Bytes) (old : ℕ → ℕ) (c : ℕ)
+    → Answers r it reply errno_at room before bytes after now
+    → in_frame (before.sp % 2 ^ 64) room c ≡ false → (c < errno_at) ⊎ (errno_at + 4 ≤ c)
+    → all it.fills (λ x. leb (x.start + x.size) (2 ^ 64)) ≡ true
+    → bytes c ≡ old c
+    → now c ≡ filled_with (map ranged it.fills) reply.received old c
+answer-memory r it reply errno_at room before after bytes now old c answers out apart low same =
+    let filled_is : answers.filled ≡ filled_with (map ranged it.fills) reply.received bytes =
+        filled-is it.fills reply.received bytes answers.filled answers.received_fit low answers.fills in
+    answers.memory c out ∙ with-errno-outside errno_at answers.errno answers.filled c apart
+    ∙ ap (λ m. m c) filled_is ∙ filled_with-at (map ranged it.fills) reply.received bytes old c same

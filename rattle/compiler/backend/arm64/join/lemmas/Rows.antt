@@ -1,0 +1,413 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a row asks depends on the registers only through its arguments, and every row's arguments are among the first 8,
+-- in X0 to X7 or on the stack at SP. So where a routine's request arrives, it is what threads' kernel found at the
+-- routine's start, though the two register files differ in X11, X16, X30 and PC.
+
+from Arm64Process.Calls use Reading, argument, read_all, read_one, reading_of, size_in
+from Arm64Process.Process use report_row
+from Arm64Process.Process use command_of, row_for, row_in, selects, starts_with
+from RattleMacos.SystemCalls use macos_calls, same_name
+from RattleDenotation.Platform use SystemCall
+from Prim.Native.String use String
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, max
+from Arm64.Execute use Bytes, wrap
+from RattleThreads.Kernel use bytes_in, request_for, sent_from
+from Arm64Process.Calls use request_of
+from Rattle.arm64_join.specs.Services use ranged
+from Prim.Native.Nat use ◌%◌, ◌^◌
+from std.Path use subst
+from Arm64.State use Registers, reg
+from RattleCallTable.Linux.External.Signature use Extent
+from RattleLinux.Translation use Kind
+from RattleMacos.Calls use Row, Test, rows
+from native.Bool use eqb, leb, leb-eq-true_iff
+from std.Bool use Bool, false, true, ◌&&◌, and-eq-true_iff
+from std.List use List, [], all, map, ◌++◌, ◌∷◌
+from Arm64Process.Calls use bytes_at, string_at, with_argument, with_filled, with_sent
+from RattleLinux.Translation use may_be_null
+from std.Bool use cond, false≢true, not, ◌||◌
+from native.List use length
+from std.Option use Option, none, some, some-injective, none-ne-some
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_join.specs.Kernel use transfer_at
+from Rattle.arm64_join.specs.Services use transfer_with
+from std.Path use sym
+from RattleLanguage.Options use bind
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
+
+-- One past the highest argument that each part of a row reads.
+abbrev pub extent_end : Extent → ℕ
+extent_end (Extent.items index _) = index + 1
+extent_end _ = 0
+
+abbrev pub kind_end : Kind → ℕ
+kind_end (Kind.input extent _) = extent_end extent
+kind_end (Kind.output extent _) = extent_end extent
+kind_end (Kind.updated extent _) = extent_end extent
+kind_end _ = 0
+
+unfoldable pub kinds_end : List Kind → ℕ
+kinds_end [] = 0
+kinds_end (kind ∷ kinds) = max (kind_end kind) (kinds_end kinds)
+
+abbrev pub test_end_of : Option (ℕ × List ℕ) → ℕ
+test_end_of (some (index, codes)) = index + length codes
+test_end_of none = 0
+
+abbrev pub test_end : Test → ℕ
+test_end test = test_end_of (command_of test)
+
+abbrev pub row_end : Row → ℕ
+row_end r = max (length r.kinds) (max (kinds_end r.kinds) (test_end r.test))
+
+pub row-kinds : (r : Row) → 0 + length r.kinds ≤ row_end r
+row-kinds r = omega
+
+pub row-kinds-end : (r : Row) → kinds_end r.kinds ≤ row_end r
+row-kinds-end r = omega
+
+-- Every row of macOS's table reads among the first 8 arguments.
+pub rows-low : all rows (λ r. leb (row_end r) 8) ≡ true
+unfolding all kinds_end
+rows-low = refl
+
+-- ## A reading agrees where the arguments do
+
+-- Two argument functions agree below `n`.
+abbrev pub ArgsBelow : (n : ℕ) (f g : ℕ → ℕ) → Type 0
+ArgsBelow n f g = (i : ℕ) → i < n → f i ≡ g i
+
+abbrev pub ArgsAgree : (f g : ℕ → ℕ) → Type 0
+ArgsAgree f g = ArgsBelow 8 f g
+
+pub argument-same : (fixed : Option ℕ) (s s' : Registers) (b : Bytes)
+    → ((i : ℕ) → i < 8 → reg s i ≡ reg s' i) → s.sp ≡ s'.sp
+    → ArgsAgree (argument fixed s b) (argument fixed s' b)
+argument-same (some count) s s' b regs sp i small = rw (regs i small, sp) refl
+argument-same none s s' b regs sp i small = regs i small
+
+pub size_in-same : {n : ℕ} (e : Extent) (f g : ℕ → ℕ) → ArgsBelow n f g → extent_end e ≤ n → size_in e f ≡ size_in e g
+size_in-same (Extent.items index item) f g agree low = rw (agree index omega) refl
+size_in-same (Extent.fixed size) f g agree low = refl
+size_in-same (Extent.nodes arg) f g agree low = refl
+
+pub read_one-same : {n : ℕ} (kind : Kind) (word : ℕ) (f g : ℕ → ℕ) (bytes : Bytes) (it : Reading)
+    → ArgsBelow n f g → kind_end kind ≤ n
+    → read_one kind word f bytes it ≡ read_one kind word g bytes it
+read_one-same (Kind.input extent counted) word f g bytes it agree low = rw (size_in-same extent f g agree low) refl
+read_one-same (Kind.output extent counted) word f g bytes it agree low = rw (size_in-same extent f g agree low) refl
+read_one-same (Kind.updated extent form) word f g bytes it agree low = rw (size_in-same extent f g agree low) refl
+read_one-same _ word f g bytes it agree low = refl
+
+pub read_all-same : {n : ℕ} (index : ℕ) (kinds : List Kind) (f g : ℕ → ℕ) (bytes : Bytes) (it : Reading)
+    → ArgsBelow n f g → index + length kinds ≤ n → kinds_end kinds ≤ n
+    → read_all index kinds f bytes it ≡ read_all index kinds g bytes it
+unfolding read_all kinds_end
+read_all-same index [] f g bytes it agree fits low = refl
+read_all-same index (kind ∷ kinds) f g bytes it agree fits low =
+    let word : f index ≡ g index = agree index omega in
+    let one = read_one-same kind (g index) f g bytes it agree (omega low) in
+    rw (word, one) (elim (read_one kind (g index) g bytes it) as
+      (λ o. elim o [ some next ↦ read_all (suc index) kinds f bytes next | none ↦ none ]
+        ≡ elim o [ some next ↦ read_all (suc index) kinds g bytes next | none ↦ none ]) [
+      | some next ↦ read_all-same (suc index) kinds f g bytes next agree (omega fits) (omega low)
+      | none ↦ refl
+    ])
+
+pub reading-same : (r : Row) (s s' : Registers) (b : Bytes)
+    → ((i : ℕ) → i < 8 → reg s i ≡ reg s' i) → s.sp ≡ s'.sp → leb (row_end r) 8 ≡ true
+    → reading_of r s b ≡ reading_of r s' b
+reading-same r s s' b regs sp low =
+    let bound : row_end r ≤ 8 = (leb-eq-true_iff _ _).0 low in
+    read_all-same 0 r.kinds (argument r.fixed s b) (argument r.fixed s' b) b _ (argument-same r.fixed s s' b regs sp)
+      (omega bound) (omega bound)
+
+-- ## The row chosen agrees too
+
+pub starts_with-same : {n : ℕ} (codes : List ℕ) (f g : ℕ → ℕ) (index : ℕ) → ArgsBelow n f g → index + length codes ≤ n
+    → starts_with codes f index ≡ starts_with codes g index
+unfolding starts_with
+starts_with-same [] f g index agree fits = refl
+starts_with-same (code ∷ codes) f g index agree fits =
+    rw (agree index omega, starts_with-same codes f g (index + 1) agree (omega fits)) refl
+
+pub selects-same : {n : ℕ} (r : Row) (symbol : String) (f g : ℕ → ℕ) → ArgsBelow n f g → test_end r.test ≤ n
+    → selects r symbol f ≡ selects r symbol g
+selects-same {n} r symbol f g agree low = elim (command_of r.test) as
+    (λ o. (test_end_of o ≤ n) → (same_name r.symbol symbol && elim o [ some (index, codes) ↦ starts_with codes f index | none ↦ true ])
+      ≡ (same_name r.symbol symbol && elim o [ some (index, codes) ↦ starts_with codes g index | none ↦ true ])) [
+  | some (index, codes) ↦ λ fits. rw (starts_with-same codes f g index agree fits) refl
+  | none ↦ λ _. refl
+] low
+
+pub row_in-same : (list : List Row) (symbol : String) (s s' : Registers) (b : Bytes)
+    → ((i : ℕ) → i < 8 → reg s i ≡ reg s' i) → s.sp ≡ s'.sp → all list (λ r. leb (row_end r) 8) ≡ true
+    → row_in list symbol s b ≡ row_in list symbol s' b
+unfolding row_in all
+row_in-same [] symbol s s' b regs sp low = refl
+row_in-same (r ∷ rest) symbol s s' b regs sp low =
+    let (here, others) = (and-eq-true_iff _ _).0 low in
+    let bound : row_end r ≤ 8 = (leb-eq-true_iff _ _).0 here in
+    rw (selects-same r symbol (argument r.fixed s b) (argument r.fixed s' b) (argument-same r.fixed s s' b regs sp) (omega bound),
+        row_in-same rest symbol s s' b regs sp others) refl
+
+pub row_for-same : (symbol : String) (s s' : Registers) (b : Bytes)
+    → ((i : ℕ) → i < 8 → reg s i ≡ reg s' i) → s.sp ≡ s'.sp → row_for symbol s b ≡ row_for symbol s' b
+row_for-same symbol s s' b regs sp = row_in-same rows symbol s s' b regs sp rows-low
+
+-- The row that `row_in` picks is one of the list's.
+pub row_in-low : (list : List Row) (symbol : String) (s : Registers) (b : Bytes) (r : Row)
+    → all list (λ r. leb (row_end r) 8) ≡ true → row_in list symbol s b ≡ some r → leb (row_end r) 8 ≡ true
+unfolding row_in all
+row_in-low [] symbol s b r low never = absurd (none-ne-some _ never)
+row_in-low (first ∷ rest) symbol s b r low picked =
+    let (here, others) = (and-eq-true_iff _ _).0 low in
+    cond-split (selects first symbol (argument first.fixed s b))
+      (λ yes. let same : first ≡ r = some-injective _ _ (rw yes at picked) in rw (sym same) here)
+      (λ no. row_in-low rest symbol s b r others (rw no at picked))
+
+-- So the request is the same.
+pub transfer_at-same : (symbol : String) (s s' : Registers) (b : Bytes)
+    → ((i : ℕ) → i < 8 → reg s i ≡ reg s' i) → s.sp ≡ s'.sp → transfer_at symbol s b ≡ transfer_at symbol s' b
+transfer_at-same symbol s s' b regs sp =
+    rw (row_for-same symbol s s' b regs sp) (elim (row_for symbol s' b) as
+      (λ o. row_for symbol s' b ≡ o
+        → bind o (λ r. bind (reading_of r s b) λ it. some (transfer_with r it))
+          ≡ bind o (λ r. bind (reading_of r s' b) λ it. some (transfer_with r it))) [
+      | some r ↦ λ picked. rw (reading-same r s s' b regs sp (row_in-low rows symbol s' b r rows-low picked)) refl
+      | none ↦ λ _. refl
+    ] refl)
+
+-- ## What a reading sends: the bytes of its ranges
+
+abbrev pub sent_bytes : Bytes → List Arm64Process.Calls.Range → List (List ℕ)
+sent_bytes b ranges = map (λ (r : Arm64Process.Calls.Range). bytes_at r.size r.start b) ranges
+
+-- A reading's `sent` is the bytes of its `reads`, as `with_sent` adds both.
+abbrev pub SendsItsReads : Bytes → Reading → Type 0
+SendsItsReads b it = it.sent ≡ sent_bytes b it.reads
+
+pub map-append : {A B : Type 0} (f : A → B) (xs ys : List A) → map f (xs ++ ys) ≡ map f xs ++ map f ys
+map-append f [] ys = refl
+map-append f (x ∷ xs) ys = ap (λ rest. f x ∷ rest) (map-append f xs ys)
+
+pub sends-argument : (b : Bytes) (w : ℕ) (it : Reading) → SendsItsReads b it → SendsItsReads b (with_argument w it)
+sends-argument b w it sends = sends
+
+pub sends-sent : (b : Bytes) (range : Arm64Process.Calls.Range) (it : Reading) → SendsItsReads b it
+    → SendsItsReads b (with_sent range b it)
+sends-sent b range it sends =
+    ap (λ s. s ++ [ bytes_at range.size range.start b ]) sends
+    ∙ sym (map-append (λ (r : Arm64Process.Calls.Range). bytes_at r.size r.start b) it.reads [ range ])
+
+pub sends-filled : (b : Bytes) (range : Arm64Process.Calls.Range) (it : Reading) → SendsItsReads b it
+    → SendsItsReads b (with_filled range it)
+sends-filled b range it sends = sends
+
+-- What `read_one` shows first, for a kind that may be null.
+pub sends-shown : (kind : Kind) (b : Bytes) (it : Reading) → SendsItsReads b it
+    → SendsItsReads b (cond (may_be_null kind) (with_argument 1 it) it)
+sends-shown kind b it sends = cond-split (may_be_null kind) (λ yes. rw yes sends) (λ no. rw no sends)
+
+pub read_one-sends : (kind : Kind) (word : ℕ) (f : ℕ → ℕ) (b : Bytes) (it next : Reading)
+    → SendsItsReads b it → read_one kind word f b it ≡ some next → SendsItsReads b next
+read_one-sends Kind.narrow word f b it next sends read = rw (sym (some-injective _ _ read)) sends
+read_one-sends Kind.wide word f b it next sends read = rw (sym (some-injective _ _ read)) sends
+read_one-sends Kind.path word f b it next sends read = elim (string_at 4096 word b) as
+    (λ o. elim o [ some string ↦ some (with_sent (record { start = word; size = length string }) b it) | none ↦ none ] ≡ some next
+      → SendsItsReads b next) [
+  | some string ↦ λ is. rw (sym (some-injective _ _ is)) (sends-sent b _ it sends)
+  | none ↦ λ never. absurd (none-ne-some _ never)
+] read
+read_one-sends Kind.unknown word f b it next sends never = absurd (none-ne-some _ never)
+read_one-sends (Kind.input extent counted) word f b it next sends read = cond-split (may_be_null (Kind.input extent counted) && eqb word 0)
+    (λ null. rw (sym (some-injective _ _ (rw null at read))) sends)
+    (λ not_null. elim (size_in extent f) as
+      (λ o. elim o [ some size ↦ some (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next → SendsItsReads b next) [
+      | some size ↦ λ is. rw (sym (some-injective _ _ is)) (sends-sent b (record { start = word; size = size }) (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it) (sends-shown (Kind.input extent counted) b it sends))
+      | none ↦ λ never. absurd (none-ne-some _ never)
+    ] (rw not_null at read))
+read_one-sends (Kind.output extent counted) word f b it next sends read = cond-split (may_be_null (Kind.output extent counted) && eqb word 0)
+    (λ null. rw (sym (some-injective _ _ (rw null at read))) sends)
+    (λ not_null. elim (size_in extent f) as
+      (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (cond (may_be_null (Kind.output extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next → SendsItsReads b next) [
+      | some size ↦ λ is. rw (sym (some-injective _ _ is)) (sends-filled b (record { start = word; size = size }) (cond (may_be_null (Kind.output extent counted)) (with_argument 1 it) it) (sends-shown (Kind.output extent counted) b it sends))
+      | none ↦ λ never. absurd (none-ne-some _ never)
+    ] (rw not_null at read))
+read_one-sends (Kind.updated extent form) word f b it next sends read = cond-split (may_be_null (Kind.updated extent form) && eqb word 0)
+    (λ null. rw (sym (some-injective _ _ (rw null at read))) sends)
+    (λ not_null. elim (size_in extent f) as
+      (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it))) | none ↦ none ] ≡ some next → SendsItsReads b next) [
+      | some size ↦ λ is. rw (sym (some-injective _ _ is)) (sends-filled b (record { start = word; size = size }) (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it)) (sends-sent b (record { start = word; size = size }) (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it) (sends-shown (Kind.updated extent form) b it sends)))
+      | none ↦ λ never. absurd (none-ne-some _ never)
+    ] (rw not_null at read))
+
+pub read_all-sends : (index : ℕ) (kinds : List Kind) (f : ℕ → ℕ) (b : Bytes) (it last : Reading)
+    → SendsItsReads b it → read_all index kinds f b it ≡ some last → SendsItsReads b last
+unfolding read_all
+read_all-sends index [] f b it last sends done = rw (some-injective _ _ done) at sends
+read_all-sends index (kind ∷ kinds) f b it last sends done = elim (read_one kind (f index) f b it) as
+    (λ o. read_one kind (f index) f b it ≡ o
+      → elim o [ some next ↦ read_all (suc index) kinds f b next | none ↦ none ] ≡ some last → SendsItsReads b last) [
+  | some next ↦ λ one rest. read_all-sends (suc index) kinds f b next last (read_one-sends kind (f index) f b it next sends one) rest
+  | none ↦ λ _ never. absurd (none-ne-some _ never)
+] refl done
+
+-- ## Those bytes, as threads' kernel reads them
+
+pub bytes-at-in : (b : Bytes) (start size : ℕ) → ((k : ℕ) → k < size → b (start + k) < 256) → start + size ≤ 2 ^ 64
+    → bytes_at size start b ≡ bytes_in b start size
+unfolding bytes_at bytes_in
+bytes-at-in b start zero _ _ = refl
+bytes-at-in b start (suc zero) small fits =
+    let first : b (start + 0) < 256 = small 0 omega in
+    let at0 : b (start + 0) ≡ b start = ap b omega in
+    let here : b start % 256 ≡ b start = omega (first, at0) in
+    rw here refl
+bytes-at-in b start (suc (suc size)) small fits =
+    let first : b (start + 0) < 256 = small 0 omega in
+    let at0 : b (start + 0) ≡ b start = ap b omega in
+    let here : b start % 256 ≡ b start = omega (first, at0) in
+    let next : wrap (start + 1) ≡ suc start = omega fits in
+    let tail = bytes-at-in b (suc start) (suc size) (λ k below.
+        let ak : start + suc k ≡ suc start + k = omega in
+        subst (λ a. b a < 256) ak (small (suc k) omega)) (omega fits) in
+    rw (here, next, tail) refl
+
+pub bytes_in-same : (f g : ℕ → ℕ) (start size : ℕ) → ((k : ℕ) → k < size → f (start + k) ≡ g (start + k))
+    → bytes_in f start size ≡ bytes_in g start size
+unfolding bytes_in
+bytes_in-same f g start zero _ = refl
+bytes_in-same f g start (suc size) same =
+    let a0 : start ≡ start + 0 = omega in
+    let here : f start ≡ g start = ap f a0 ∙ same 0 omega ∙ ap g (sym a0) in
+    let rest = bytes_in-same f g (suc start) size (λ k below.
+        let ak : suc start + k ≡ start + suc k = omega in
+        ap f ak ∙ same (suc k) omega ∙ ap g (sym ak)) in
+    rw (here, rest) refl
+
+-- ## The request, in both machines
+
+-- Each range that a reading reads holds the same bytes in threads' memory, bytes, and doesn't wrap.
+abbrev pub RangesFine : (ram b : ℕ → ℕ) → List Arm64Process.Calls.Range → Type 0
+RangesFine ram b [] = Unit
+RangesFine ram b (r ∷ rs) =
+    ((k : ℕ) → k < r.size → ram (r.start + k) ≡ b (r.start + k)) × ((k : ℕ) → k < r.size → b (r.start + k) < 256)
+    × (r.start + r.size ≤ 2 ^ 64) × RangesFine ram b rs
+
+pub sent-ranges : (ram b : ℕ → ℕ) (rs : List Arm64Process.Calls.Range) → RangesFine ram b rs
+    → map (λ (part : RattleLanguage.Bytes.Range). bytes_in ram part.start part.size) (map ranged rs) ≡ sent_bytes b rs
+sent-ranges ram b [] _ = refl
+sent-ranges ram b (r ∷ rs) (same, small, fits, rest) =
+    rw (bytes_in-same ram b r.start r.size same, sym (bytes-at-in b r.start r.size small fits), sent-ranges ram b rs rest) refl
+
+-- threads' request for a row's transfer is the model's.
+pub request-same : (ram b : ℕ → ℕ) (r : Row) (it : Reading) → SendsItsReads b it → RangesFine ram b it.reads
+    → request_for (transfer_with r it) (sent_from ram (transfer_with r it)) ≡ request_of r it
+request-same ram b r it sends fine = rw (sent-ranges ram b it.reads fine ∙ sym sends) refl
+
+-- ## Every row is one of MIR's calls
+
+abbrev pub is_named : Row → Bool
+is_named r = elim (macos_calls r.name) [ some _ ↦ true | none ↦ false ]
+
+pub rows-named : all rows is_named ≡ true
+unfolding all
+rows-named = refl
+
+pub row_in-named : (list : List Row) (symbol : String) (s : Registers) (b : Bytes) (r : Row)
+    → all list is_named ≡ true → row_in list symbol s b ≡ some r → is_named r ≡ true
+unfolding row_in all
+row_in-named [] symbol s b r named never = absurd (none-ne-some _ never)
+row_in-named (first ∷ rest) symbol s b r named picked =
+    let (here, others) = (and-eq-true_iff _ _).0 named in
+    cond-split (selects first symbol (argument first.fixed s b))
+      (λ yes. let same : first ≡ r = some-injective _ _ (rw yes at picked) in rw (sym same) here)
+      (λ no. row_in-named rest symbol s b r others (rw no at picked))
+
+-- So the call that the row names, which MIR's table has.
+-- A named row's call.
+pub named-call : (r : Row) → is_named r ≡ true → (call : SystemCall) × (macos_calls r.name ≡ some call)
+named-call r named =
+    elim (macos_calls r.name) as (λ o. elim o [ some _ ↦ true | none ↦ false ] ≡ true → (call : SystemCall) × (o ≡ some call)) [
+      | some call ↦ λ _. (call, refl)
+      | none ↦ λ never. absurd (false≢true never)
+    ] named
+
+pub call-of-row : (symbol : String) (s : Registers) (b : Bytes) (r : Row) → row_for symbol s b ≡ some r
+    → (call : SystemCall) × (macos_calls r.name ≡ some call)
+call-of-row symbol s b r picked = named-call r (row_in-named rows symbol s b r rows-named picked)
+
+-- ## A row reads of the stack only the words that the routine stores there
+
+-- The arguments a row may read: those in registers, and those that the variadic stores put at SP (two, after a
+-- `fixed` of 2 or 3).
+abbrev pub stored_end : Option ℕ → ℕ
+stored_end none = 8
+stored_end (some count) = cond (eqb count 2 || eqb count 3) (count + 2) count
+
+pub rows-stored : all rows (λ r. leb (row_end r) (stored_end r.fixed)) ≡ true
+unfolding all kinds_end
+rows-stored = refl
+
+-- ## The row chosen, over two memories
+
+pub row-test : (r : Row) → test_end r.test ≤ row_end r
+row-test r = omega
+
+-- Over two memories, `row_in` picks the same row where the arguments of each row with the symbol's name agree.
+pub row_in-bytes : (list : List Row) (symbol : String) (s : Registers) (b c : Bytes)
+    → all list (λ r. leb (row_end r) (stored_end r.fixed)) ≡ true
+    → ((r : Row) → same_name r.symbol symbol ≡ true → leb (row_end r) (stored_end r.fixed) ≡ true
+        → ArgsBelow (row_end r) (argument r.fixed s b) (argument r.fixed s c))
+    → row_in list symbol s b ≡ row_in list symbol s c
+unfolding row_in all
+row_in-bytes [] symbol s b c _ agree = refl
+row_in-bytes (r ∷ rest) symbol s b c stored agree =
+    let (here, others) = (and-eq-true_iff _ _).0 stored in
+    let picks : selects r symbol (argument r.fixed s b) ≡ selects r symbol (argument r.fixed s c) = cond-split (same_name r.symbol symbol)
+        (λ named. selects-same r symbol (argument r.fixed s b) (argument r.fixed s c) (agree r named here) (row-test r))
+        (λ other. rw other refl) in
+    rw (picks, row_in-bytes rest symbol s b c others agree) refl
+
+-- ## Rows with the same name have the same fixed arguments
+
+abbrev pub same_fixed : Option ℕ → Option ℕ → Bool
+same_fixed none none = true
+same_fixed (some a) (some b) = eqb a b
+same_fixed none (some _) = false
+same_fixed (some _) none = false
+
+pub rows-fixed : all rows (λ r1. all rows (λ r2. not (same_name r1.symbol r2.symbol) || same_fixed r1.fixed r2.fixed)) ≡ true
+unfolding all
+rows-fixed = refl
+
+-- The row that `row_in` picks has the table's bound for the stack, and the symbol's name.
+pub row_in-stored : (list : List Row) (symbol : String) (s : Registers) (b : Bytes) (r : Row)
+    → all list (λ r. leb (row_end r) (stored_end r.fixed)) ≡ true → row_in list symbol s b ≡ some r
+    → leb (row_end r) (stored_end r.fixed) ≡ true
+unfolding row_in all
+row_in-stored [] symbol s b r low never = absurd (none-ne-some _ never)
+row_in-stored (first ∷ rest) symbol s b r low picked =
+    let (here, others) = (and-eq-true_iff _ _).0 low in
+    cond-split (selects first symbol (argument first.fixed s b))
+      (λ yes. let same : first ≡ r = some-injective _ _ (rw yes at picked) in rw (sym same) here)
+      (λ no. row_in-stored rest symbol s b r others (rw no at picked))
+
+pub row-named-symbol : (list : List Row) (symbol : String) (s : Registers) (b : Bytes) (r : Row)
+    → row_in list symbol s b ≡ some r → same_name r.symbol symbol ≡ true
+unfolding row_in
+row-named-symbol [] symbol s b r never = absurd (none-ne-some _ never)
+row-named-symbol (first ∷ rest) symbol s b r picked =
+    cond-split (selects first symbol (argument first.fixed s b))
+      (λ yes.
+        let same : first ≡ r = some-injective _ _ (rw yes at picked) in
+        let named : same_name first.symbol symbol ≡ true = ((and-eq-true_iff _ _).0 yes).0 in
+        rw (sym same) named)
+      (λ no. row-named-symbol rest symbol s b r (rw no at picked))
+
+-- The report is one of MIR's calls too.
+pub report-named : is_named report_row ≡ true
+report-named = refl

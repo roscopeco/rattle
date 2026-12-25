@@ -1,0 +1,66 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A host call's request, in the process's steps: its words run from where the chip stands for the caller's core to
+-- where PC is the function that the table's slot names.
+
+from Arm64.Execute use Access, load
+from Arm64Process.Process use Callee, Process, running_with
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Calling use
+    IsSlotLoad, LoadsTable, after_save, after_slot_call, argument_words, before_slot, before_table, request-runs, save-outside,
+    save_words, slot-call-pc
+from Rattle.arm64_hosted.specs.Lemmas.Memory use load8-same, richer-load8
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, bridge-keeps, then-runs, view
+from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, Stands, no_hole
+from Rattle.assembler.specs.Follows use Allows, core_of
+from Rattle.assembler.specs.Machine use Core, set_register
+from Rattle.assembler.types use R11
+from RattleFunction.Processor use Cpu, plain
+from Arm64.State use Registers
+from std.Bool use Bool, true
+from std.List use [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub request-arrives : {image : RattleFunction.Processor.Image} {readable writable : ℕ → Bool}
+    {P : Process → Type 0} {core : Core}
+    (loading : Cpu Registers → Cpu Registers) (table slot start function : ℕ) (callee : Callee) (p : Process)
+    → Agrees image (plain readable writable) p
+    → IsSlotLoad slot
+    → HasWords image start save_words → HasWords image (start + 64) argument_words
+    → HasWords image (start + 104) [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 112 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → LoadsTable image (plain readable writable) table (start + 104) (before_table (view p)) (before_slot loading (view p))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((table + 8 * slot) % 2 ^ 64) 8)))
+    -- The slot: what it holds, a function, and that it is outside the save's bytes.
+    → load 8 ((table + 8 * slot) % 2 ^ 64) p.bytes ≡ function → function < 2 ^ 64
+    → ((table + 8 * slot) % 2 ^ 64 + 8 ≤ p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ (table + 8 * slot) % 2 ^ 64)
+    → p.bound function ≡ some callee
+    → ((q : Process) → Agrees image (plain readable writable) q
+        → view q ≡ after_slot_call slot (before_slot loading (view p))
+        → q ≡ running_with p q.registers q.bytes
+        → q.bound q.registers.pc ≡ some callee
+        → ProcRuns P q)
+    → ProcRuns P p
+request-arrives {image} {readable} {writable} {P} {core} loading table slot start function callee p agrees decodes saving moving
+    calling stands aligned low deep high room loads allowed holds small apart bound done =
+    let L = before_slot loading (view p) in
+    let slot_at = (table + 8 * slot) % 2 ^ 64 in
+    let runs = request-runs {Then = λ c. c ≡ after_slot_call slot L} loading table slot start (view p) decodes saving moving
+        calling stands aligned low deep high room loads allowed refl in
+    then-runs (bridge-keeps (view p) runs p refl agrees) (λ q arrived.
+      let (agrees_q, is, kept_q) = arrived in
+      let r11 : L.registers.x 11 % 2 ^ 64 ≡ table = loads.stands.register R11 refl in
+      let kept : (b : ℕ) → slot_at ≤ b → b < slot_at + 8 → L.bytes b ≡ p.bytes b =
+          λ b above below. ap (λ f. f b) loads.bytes ∙ save-outside (view p) b deep high (omega (apart, above, below)) in
+      let pc : q.registers.pc ≡ function =
+          ap (λ c. c.registers.pc) is ∙ slot-call-pc slot L
+          ∙ ap (λ v. Arm64.RicherRuns.load_bytes 8 ((v + 8 * slot) % 2 ^ 64) L.bytes % 2 ^ 64) r11
+          ∙ ap (λ v. v % 2 ^ 64) (richer-load8 slot_at L.bytes ∙ load8-same slot_at L.bytes p.bytes kept ∙ holds)
+          ∙ omega small in
+      done q agrees_q is kept_q (ap q.bound pc ∙ ap (λ r. r.bound function) kept_q ∙ bound))

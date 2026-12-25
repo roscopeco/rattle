@@ -10,6 +10,7 @@ ghost { from Rattle.assembler.specs.Assembler use Fragment, Meets };
 ghost { from Rattle.assembler.specs.Labels use AreAimed, IsBoundIn };
 ghost { from Rattle.object.specs.Code use AreInside, relocate };
 ghost { from RattleLemmas.Quantifiers use All };
+ghost { from Rattle.assembler.specs.Encoding use relative_opcode };
 ghost { from native.List use get_elem? as slice_get };
 ghost { from std.List use map };
 
@@ -126,6 +127,7 @@ impl Assembler {
         ensures appends { Appends self.old self.new (RefersToSymbol op symbol) }
         ensures labels { Settles self.old self.new }
         ensures size { AddsAtMost self.old self.new 60 }
+        ensures exact { length self.new.code.bytes ≡ length self.old.code.bytes + length (relative_opcode op) + 4 }
     {
         encode::relative_opcode(&mut self.bytes, op);
         encode::four_bytes(&mut self.bytes, 0);

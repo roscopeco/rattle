@@ -1,0 +1,265 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The table's address through a stub, as the linker makes `LoadAddress` where its target is out of reach: a jump
+-- to the stub, which loads the address in four parts and jumps back. Each word runs on the chip with its state
+-- known exactly, so SP and memory are seen to be kept.
+
+from Arm64.Decode use Instr, Sum, decode
+from Arm64.Execute use Access, access_of, execute, keep_rest, load, signed, total, wrap
+from Arm64.State use Registers, reg
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_load_address, chip-then, left, load-address-exact, load-address-stands, runs-word, split
+from Rattle.arm64_hosted.specs.Lemmas.Answer use stands-self
+from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.assembler.specs.Machine use set_register
+from Rattle.assembler.specs.Instructions use Register
+from Rattle.assembler.specs.Encoding use number
+from Rattle.assembler.types use R10, R11, R12, R13, R14, R15, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Rsi, Rsp
+from std.Bool use false≢true
+from std.Path use subst, sym
+from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Lemmas.Control use may_read_word, reads_word
+from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, word_at
+from Rattle.assembler.specs.Encoding use words_of
+from Rattle.assembler.specs.Follows use Allows, HasImage, ReadsImage, Runs
+from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
+from Rattle.assembler.specs.Loaded use displace, rotate_right, sign_extend
+from Rattle.arm64_theory.specs.Lemmas.Decoding use is_add, is_movk, is_movz, is_rorv
+from native.Bool use ltb
+from RattleLemmas.Tests use if◌then◌else◌
+from Rattle.arm64_theory.specs.Lemmas.More use displaces, rotates
+from RattleFunction.Processor use Cpu, Image, plain
+from RattleLanguage.Bytes use range
+from std.Option use some
+from std.Bool use Bool
+from std.Path use ap, refl, subst⁻¹, ◌∙◌, ◌≡◌
+
+sign-same : (n : ℕ) → signed 32 n ≡ sign_extend 32 n
+unfolding sign_extend
+sign-same n = grind_qf only
+
+-- ## A jump: `adr x16`, `ldrsw x17` of the distance, `add x16, x16, x17`, `br x16`
+
+abbrev pub jumped : Cpu Registers → Cpu Registers
+jumped now = left (Instr.br 16) (left (Instr.sum Sum.add 16 16 17) (left (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now)))
+
+pub jump-exact : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0}
+    (distance pc : ℕ) (now : Cpu Registers)
+    → HasWords image pc (words_of (Instruction.Relative RelativeOp.Jump distance))
+    → ReadsImage image (plain readable writable)
+    → now.registers.pc ≡ pc → pc % 4 ≡ 0 → pc + 20 < 2 ^ 47
+    → Then (jumped now)
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+jump-exact {image} {readable} {writable} {Then} distance pc now words reads at aligned low done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let w2 = split w1.1 in
+    let w3 = split w2.1 in
+    let w4 = split w3.1 in
+    let place : wrap (wrap (now.registers.pc + 4) + signed 21 (4 * 3)) ≡ pc + 16 = grind_qf only (at, low) in
+    let fine : Allows (plain readable writable) (wanted (access_of (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now).registers)) =
+        subst⁻¹ (λ a. Allows (plain readable writable) (some (RattleFunction.Processor.Access.reads (range a 4)))) place
+          (may_read_word readable writable reads (omega low) (word_at (omega (at, low)) w4.0)) in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.adr 16 20) (word_at at w0.0) (omega (at, aligned)) refl refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.adr 16 20) now) (Instr.ldrsw_literal 17 3)
+        (word_at (omega (at, low)) w1.0) (omega (at, aligned, low)) refl refl fine
+        (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now))
+          (Instr.sum Sum.add 16 16 17) (word_at (omega (at, low)) w2.0) (omega (at, aligned, low)) refl refl tt
+          (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then}
+            (left (Instr.sum Sum.add 16 16 17) (left (Instr.ldrsw_literal 17 3) (left (Instr.adr 16 20) now))) (Instr.br 16)
+            (word_at (omega (at, low)) w3.0) (omega (at, aligned, low)) refl refl tt (Runs.arrives done))))
+
+-- It goes where the distance says, and leaves SP, memory and every register but X16 and X17.
+pub jumped-pc : {image : Image} (distance pc : ℕ) (now : Cpu Registers)
+    → HasWords image pc (words_of (Instruction.Relative RelativeOp.Jump distance))
+    → HasImage image now.bytes
+    → now.registers.pc ≡ pc → pc + 20 < 2 ^ 47
+    → (jumped now).registers.pc ≡ displace (pc + 20) distance
+jumped-pc {image} distance pc now words has at low =
+    let w4 = split (split (split (split (split words).1).1).1).1 in
+    let place : wrap (wrap (now.registers.pc + 4) + signed 21 (4 * 3)) ≡ pc + 16 = grind_qf only (at, low) in
+    let word : load 4 (wrap (wrap (now.registers.pc + 4) + signed 21 (4 * 3))) now.bytes ≡ distance =
+        rw place (reads_word now.bytes has (word_at (omega (at, low)) w4.0)) in
+    let base : wrap (now.registers.pc + signed 21 20) % 2 ^ 64 ≡ pc + 20 = grind_qf only (at, low) in
+    rw (base, word, sign-same distance) (omega only)
+
+pub jumped-keeps : (now : Cpu Registers)
+    → ((jumped now).registers.sp ≡ now.registers.sp) × ((jumped now).bytes ≡ now.bytes)
+      × ((jumped now).registers.q ≡ now.registers.q)
+jumped-keeps now = (refl, refl, refl)
+
+-- ## `Rorx r count`: `movz x17, #count`, `rorv r, r, x17`, here of R11
+
+abbrev pub rotated : ℕ → Cpu Registers → Cpu Registers
+rotated count now =
+    left (Instr.shift_by Arm64.Decode.ShiftBy.rorv 11 11 17) (left (Instr.movz 17 (count % 2 ^ 16) 0) now)
+
+pub rotate-exact : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0}
+    (count pc : ℕ) (now : Cpu Registers) → count < 64
+    → HasWords image pc (words_of (Instruction.Rorx R11 count))
+    → now.registers.pc ≡ pc → pc % 4 ≡ 0 → pc + 8 < 2 ^ 47
+    → Then (rotated count now)
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+rotate-exact {image} {readable} {writable} {Then} count pc now small words at aligned low done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.movz 17 (count % 2 ^ 16) 0)
+      (word_at at w0.0) (omega (at, aligned)) (is_movz 17 count (omega only)) refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left (Instr.movz 17 (count % 2 ^ 16) 0) now)
+        (Instr.shift_by Arm64.Decode.ShiftBy.rorv 11 11 17) (word_at (omega (at, low)) w1.0) (omega (at, aligned, low))
+        (is_rorv 11 11 17 (omega only)) refl tt (Runs.arrives done))
+
+pub rotated-x11 : (count : ℕ) (now : Cpu Registers) → count < 64
+    → (rotated count now).registers.x 11 % 2 ^ 64 ≡ rotate_right (now.registers.x 11 % 2 ^ 64) count
+rotated-x11 count now small =
+    let amount : count % 2 ^ 16 * 2 ^ (16 * 0) % 2 ^ 64 % 64 ≡ count % 64 = omega only small in
+    rw amount (rotates (now.registers.x 11 % 2 ^ 64) count (omega only))
+
+pub rotated-keeps : (count : ℕ) (now : Cpu Registers)
+    → ((rotated count now).registers.sp ≡ now.registers.sp) × ((rotated count now).bytes ≡ now.bytes)
+      × ((rotated count now).registers.q ≡ now.registers.q)
+      × ((rotated count now).registers.pc ≡ wrap (wrap (now.registers.pc + 4) + 4))
+rotated-keeps count now = (refl, refl, refl, refl)
+
+-- ## `LeaWide r n`: the constant in X16 by `movz` and three `movk`s, then `add r, r, x16`, here of R11
+
+abbrev pub wide_of : ℕ → ℕ
+wide_of n = if ltb n (2 ^ 31) then n else n + (2 ^ 64 - 2 ^ 32)
+
+abbrev pub lea_widened : ℕ → Cpu Registers → Cpu Registers
+lea_widened n now =
+    left (Instr.sum Sum.add 11 11 16)
+      (left (Instr.movk 16 (wide_of n / 2 ^ (16 * 3) % 2 ^ 16) 3)
+        (left (Instr.movk 16 (wide_of n / 2 ^ (16 * 2) % 2 ^ 16) 2)
+          (left (Instr.movk 16 (wide_of n / 2 ^ (16 * 1) % 2 ^ 16) 1)
+            (left (Instr.movz 16 (wide_of n % 2 ^ 16) 0) now))))
+
+pub lea-wide-exact : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0}
+    (n pc : ℕ) (now : Cpu Registers)
+    → HasWords image pc (words_of (Instruction.LeaWide R11 n))
+    → now.registers.pc ≡ pc → pc % 4 ≡ 0 → pc + 20 < 2 ^ 47
+    → Then (lea_widened n now)
+    → Runs arm64_chip image (plain readable writable) Then now
+lea-wide-exact {image} {readable} {writable} {Then} n pc now words at aligned low done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let w2 = split w1.1 in
+    let w3 = split w2.1 in
+    let w4 = split w3.1 in
+    let s1 = left (Instr.movz 16 (wide_of n % 2 ^ 16) 0) now in
+    let s2 = left (Instr.movk 16 (wide_of n / 2 ^ (16 * 1) % 2 ^ 16) 1) s1 in
+    let s3 = left (Instr.movk 16 (wide_of n / 2 ^ (16 * 2) % 2 ^ 16) 2) s2 in
+    let s4 = left (Instr.movk 16 (wide_of n / 2 ^ (16 * 3) % 2 ^ 16) 3) s3 in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.movz 16 (wide_of n % 2 ^ 16) 0)
+      (word_at at w0.0) (omega (at, aligned)) (is_movz 16 (wide_of n) (omega only)) refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} s1 (Instr.movk 16 (wide_of n / 2 ^ (16 * 1) % 2 ^ 16) 1)
+        (word_at (omega (at, low)) w1.0) (omega (at, aligned, low)) (is_movk 16 (wide_of n) 1 (omega only) (omega only)) refl tt
+        (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} s2 (Instr.movk 16 (wide_of n / 2 ^ (16 * 2) % 2 ^ 16) 2)
+          (word_at (omega (at, low)) w2.0) (omega (at, aligned, low)) (is_movk 16 (wide_of n) 2 (omega only) (omega only)) refl tt
+          (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} s3 (Instr.movk 16 (wide_of n / 2 ^ (16 * 3) % 2 ^ 16) 3)
+            (word_at (omega (at, low)) w3.0) (omega (at, aligned, low)) (is_movk 16 (wide_of n) 3 (omega only) (omega only)) refl tt
+            (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} s4 (Instr.sum Sum.add 11 11 16)
+              (word_at (omega (at, low)) w4.0) (omega (at, aligned, low)) (is_add 11 11 16 (omega only)) refl tt (Runs.arrives done)))))
+
+-- `movz` and three `movk`s put a number's four parts of 16 bits back together.
+pub assembled : (w : ℕ)
+    → keep_rest (keep_rest (keep_rest (w % 65536 * 1 % 2 ^ 64) (w / 65536 % 65536) 1 % 2 ^ 64)
+        (w / 4294967296 % 65536) 2 % 2 ^ 64) (w / 281474976710656 % 65536) 3 % 2 ^ 64
+      ≡ w % 2 ^ 64
+assembled w = omega
+
+pub lea-widened-x11 : (n : ℕ) (now : Cpu Registers) → n < 2 ^ 32
+    → (lea_widened n now).registers.x 11 % 2 ^ 64 ≡ displace (now.registers.x 11 % 2 ^ 64) n
+lea-widened-x11 n now small =
+    rw (assembled (wide_of n)) (displaces (now.registers.x 11 % 2 ^ 64) n small)
+
+-- ## Through the stub, whole
+
+abbrev pub far_loaded : (high : ℕ) → Cpu Registers → Cpu Registers
+far_loaded high m = jumped (rotated 33 (lea_widened high (rotated 31 (after_load_address (jumped m)))))
+
+pub far-table : {image : Image} {readable writable : ℕ → Bool} (d1 d2 low high stub table land pc : ℕ) (m : Cpu Registers)
+    → HasWords image pc (words_of (Instruction.Relative RelativeOp.Jump d1)) → displace (pc + 20) d1 ≡ stub
+    → HasWords image stub (words_of (Instruction.Relative (RelativeOp.LoadAddress R11) low))
+    → HasWords image (stub + 20) (words_of (Instruction.Rorx R11 31))
+    → HasWords image (stub + 28) (words_of (Instruction.LeaWide R11 high)) → high < 2 ^ 32
+    → HasWords image (stub + 48) (words_of (Instruction.Rorx R11 33))
+    → HasWords image (stub + 56) (words_of (Instruction.Relative RelativeOp.Jump d2)) → displace (stub + 76) d2 ≡ land
+    → rotate_right (displace (rotate_right (displace (stub + 20) low) 31) high) 33 ≡ table
+    → HasImage image m.bytes → ReadsImage image (plain readable writable)
+    → m.registers.pc ≡ pc → pc % 4 ≡ 0 → stub % 4 ≡ 0 → pc + 20 < 2 ^ 47 → stub + 76 < 2 ^ 47
+    → LoadsTable image (plain readable writable) table land m (far_loaded high m)
+far-table {image} {readable} {writable} d1 d2 low high stub table land pc m w_jump to_stub w_la w_r31 w_lea small w_r33 w_back
+    back lands has reads at aligned aligned_stub low_pc low_stub =
+  let R = plain readable writable in
+  let F = far_loaded high m in
+  let Q = λ (c : Cpu Registers). c ≡ F in
+  let j = jumped m in
+  let pc_j : j.registers.pc ≡ stub = jumped-pc d1 pc m w_jump has at low_pc ∙ to_stub in
+  let a = after_load_address j in
+  let st_a = load-address-stands low stub j w_la has (stands-self j stub pc_j) (omega low_stub) in
+  let pc_a : a.registers.pc ≡ stub + 20 = st_a.is_at in
+  let r1 = rotated 31 a in
+  let pc_r1 : r1.registers.pc ≡ stub + 28 = (rotated-keeps 31 a).3 ∙ omega (pc_a, low_stub) in
+  let l = lea_widened high r1 in
+  let pc_l : l.registers.pc ≡ stub + 48 = omega (pc_r1, low_stub) in
+  let r2 = rotated 33 l in
+  let pc_r2 : r2.registers.pc ≡ stub + 56 = (rotated-keeps 33 l).3 ∙ omega (pc_l, low_stub) in
+  let back_run : Runs arm64_chip image R Q r2 =
+      jump-exact {Then = Q} d2 (stub + 56) r2 w_back reads pc_r2 (omega aligned_stub) (omega low_stub) refl in
+  let r2_run : Runs arm64_chip image R Q l = chip-then
+      (rotate-exact {Then = λ c. c ≡ r2} 33 (stub + 48) l (omega only) w_r33 pc_l (omega aligned_stub) (omega low_stub) refl)
+      (λ d is. subst (Runs arm64_chip image R Q) (sym is) back_run) in
+  let l_run : Runs arm64_chip image R Q r1 = chip-then
+      (lea-wide-exact {Then = λ c. c ≡ l} high (stub + 28) r1 w_lea pc_r1 (omega aligned_stub) (omega low_stub) refl)
+      (λ d is. subst (Runs arm64_chip image R Q) (sym is) r2_run) in
+  let r1_run : Runs arm64_chip image R Q a = chip-then
+      (rotate-exact {Then = λ c. c ≡ r1} 31 (stub + 20) a (omega only) w_r31 pc_a (omega aligned_stub) (omega low_stub) refl)
+      (λ d is. subst (Runs arm64_chip image R Q) (sym is) l_run) in
+  let a_run : Runs arm64_chip image R Q j = chip-then
+      (load-address-exact {Then = λ c. c ≡ a} low stub j w_la reads (stands-self j stub pc_j) aligned_stub (omega low_stub) refl)
+      (λ d is. subst (Runs arm64_chip image R Q) (sym is) r1_run) in
+  let all : Runs arm64_chip image R Q m = chip-then
+      (jump-exact {Then = λ c. c ≡ j} d1 pc m w_jump reads at aligned low_pc refl)
+      (λ d is. subst (Runs arm64_chip image R Q) (sym is) a_run) in
+  let x11_a : a.registers.x 11 % 2 ^ 64 ≡ displace (stub + 20) low = st_a.register R11 refl in
+  let r11 : F.registers.x 11 % 2 ^ 64 ≡ table =
+      rotated-x11 33 l (omega only) ∙ ap (λ v. rotate_right v 33) (lea-widened-x11 high r1 small
+        ∙ ap (λ v. displace v high) (rotated-x11 31 a (omega only) ∙ ap (λ v. rotate_right v 31) x11_a)) ∙ lands in
+  let pc_F : F.registers.pc ≡ land = jumped-pc d2 (stub + 56) r2 w_back has pc_r2 (omega low_stub) ∙ ap (λ v. displace v d2) (omega only) ∙ back in
+  let regs : (r : Register) → F.registers.x (number r) % 2 ^ 64 ≡ (set_register R11 table (core_of arm64_chip m)).register r =
+    elim [
+        | Rax ↦ refl
+        | Rcx ↦ refl
+        | Rdx ↦ refl
+        | Rbx ↦ refl
+        | Rsp ↦ refl
+        | Rbp ↦ refl
+        | Rsi ↦ refl
+        | Rdi ↦ refl
+        | R8 ↦ refl
+        | R9 ↦ refl
+        | R10 ↦ refl
+        | R11 ↦ r11
+        | R12 ↦ refl
+        | R13 ↦ refl
+        | R14 ↦ refl
+        | R15 ↦ refl
+    ] in
+  record {
+    runs = all;
+    stands = record {
+      is_at = pc_F;
+      register = λ r _. regs r;
+      xmm = λ x. refl;
+      wide = refl;
+      flags = λ cond known. absurd (false≢true known);
+      bytes = refl;
+    };
+    sp = refl;
+    bytes = refl;
+  }

@@ -1,0 +1,350 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What dyld loads, as threads' host has it: the segments that may be read, slid, and the rights the model gives
+-- their pages (`Starts.places`).
+
+from Arm64Process.Loading use Places, PlacesAll, Segment, Starts, are_laid_out, end_of, first_stack_room, rights_of
+from Arm64Process.Theorem use frame_room_bound
+from Rattle.arm64_join.specs.Lemmas.Begin use LoaderAgrees
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleThreads.Machine use Host as Executable, code_bytes
+from RattleLanguage.Options use is_some
+from RattleLanguage.Bytes use in_range
+from Arm64.Execute use wrap
+from Arm64Process.Process use Process, Rights, can_read, can_write, can_execute, page_bytes
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from std.Option use Option, none, none-ne-some, some
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use Bool, and-eq-true_iff, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+abbrev pub in_segment : (slide : ℕ) → Segment → (a : ℕ) → Bool
+in_segment slide it a = leb (it.address + slide) a && ltb a (it.address + slide + it.size)
+
+abbrev pub may_read : Segment → Bool
+may_read it = not (eqb (bit_and it.rights 1) 0)
+
+-- The bytes that dyld loaded: those of a segment that may be read.
+abbrev pub loaded_by : (slide : ℕ) → List Segment → (a : ℕ) → Bool
+loaded_by slide [] a = false
+loaded_by slide (it ∷ rest) a = (in_segment slide it a && may_read it) || loaded_by slide rest a
+
+-- A byte of a segment that lies in whole pages is on one of its pages, which have its rights.
+pub segment-page : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process} {binds : List Arm64Process.Loading.Bind} {base : ℕ}
+    (it : Segment) (a : ℕ) → Places file slide p binds base it
+    → (it.address + slide) % page_bytes ≡ 0 → it.size % page_bytes ≡ 0
+    → in_segment slide it a ≡ true → p.pages (a / page_bytes) ≡ some (rights_of it)
+segment-page {file} {slide} {p} it a places start size inside =
+    let (lo, hi) = (and-eq-true_iff _ _).0 inside in
+    let lo_n : it.address + slide ≤ a = (leb-eq-true_iff _ _).0 lo in
+    let hi_n : a < it.address + slide + it.size = (ltb-eq-true_iff _ _).0 hi in
+    places.pages (a / page_bytes) (omega (lo_n, start)) (omega (hi_n, start, size))
+
+-- What `are_laid_out` says of its first segment: in whole pages; and of the rest.
+pub laid-head : (after size : ℕ) (it : Segment) (rest : List Segment) → are_laid_out after size (it ∷ rest) ≡ true
+    → (it.address % page_bytes ≡ 0) × (it.size % page_bytes ≡ 0) × (are_laid_out (it.address + it.size) size rest ≡ true)
+      × (after ≤ it.address) × (0 < it.size)
+unfolding are_laid_out
+laid-head after size it rest laid =
+    let (c9, more) = (and-eq-true_iff _ _).0 laid in
+    let (c8, _) = (and-eq-true_iff _ _).0 c9 in
+    let (c7, _) = (and-eq-true_iff _ _).0 c8 in
+    let (c6, _) = (and-eq-true_iff _ _).0 c7 in
+    let (c5, _) = (and-eq-true_iff _ _).0 c6 in
+    let (c4, nonempty) = (and-eq-true_iff _ _).0 c5 in
+    let (c3, ordered) = (and-eq-true_iff _ _).0 c4 in
+    let (c2, _) = (and-eq-true_iff _ _).0 c3 in
+    let (addr, sz) = (and-eq-true_iff _ _).0 c2 in
+    ((eqb-eq-true_iff _ _).0 addr, (eqb-eq-true_iff _ _).0 sz, more, (leb-eq-true_iff _ _).0 ordered,
+      (ltb-eq-true_iff _ _).0 nonempty)
+
+-- So what dyld loaded may be read.
+pub loaded-readable : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process} {binds : List Arm64Process.Loading.Bind} {base : ℕ}
+    (segments : List Segment) (after size : ℕ) (a : ℕ)
+    → PlacesAll file slide p binds base segments → are_laid_out after size segments ≡ true → slide % page_bytes ≡ 0
+    → loaded_by slide segments a ≡ true → can_read p.pages a ≡ true
+unfolding are_laid_out
+loaded-readable [] after size a _ _ _ never = absurd (false≢true never)
+loaded-readable {slide = slide} (it ∷ rest) after size a (PlacesAll.one_more places others) laid slid loaded =
+    let (addr, sz, more, _, _) = laid-head after size it rest laid in
+    cond-split (in_segment slide it a && may_read it)
+      (λ here.
+        let (inside, readable) = (and-eq-true_iff _ _).0 here in
+        let page = segment-page it a places (omega (addr, slid)) sz inside in
+        rw page readable)
+      (λ not_here. loaded-readable rest (it.address + it.size) size a others more slid (rw not_here at loaded))
+
+-- The bytes that dyld loaded writable: those of a segment that may be read and that it leaves writable.
+abbrev pub loaded_writable_by : (slide : ℕ) → List Segment → (a : ℕ) → Bool
+loaded_writable_by slide [] a = false
+loaded_writable_by slide (it ∷ rest) a =
+    (in_segment slide it a && may_read it && (rights_of it).write) || loaded_writable_by slide rest a
+
+pub loaded-writable : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process} {binds : List Arm64Process.Loading.Bind} {base : ℕ}
+    (segments : List Segment) (after size : ℕ) (a : ℕ)
+    → PlacesAll file slide p binds base segments → are_laid_out after size segments ≡ true → slide % page_bytes ≡ 0
+    → loaded_writable_by slide segments a ≡ true → can_write p.pages a ≡ true
+loaded-writable [] after size a _ _ _ never = absurd (false≢true never)
+loaded-writable {slide = slide} (it ∷ rest) after size a (PlacesAll.one_more places others) laid slid loaded =
+    let (addr, sz, more, _, _) = laid-head after size it rest laid in
+    cond-split (in_segment slide it a && may_read it && (rights_of it).write)
+      (λ here.
+        let (front, writable) = (and-eq-true_iff _ _).0 here in
+        let (inside, _) = (and-eq-true_iff _ _).0 front in
+        rw (segment-page it a places (omega (addr, slid)) sz inside) writable)
+      (λ not_here. loaded-writable rest (it.address + it.size) size a others more slid (rw not_here at loaded))
+
+-- A loaded byte's page is one of the process's own.
+pub loaded-page : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process} {binds : List Arm64Process.Loading.Bind} {base : ℕ}
+    (segments : List Segment) (after size : ℕ) (a : ℕ)
+    → PlacesAll file slide p binds base segments → are_laid_out after size segments ≡ true → slide % page_bytes ≡ 0
+    → loaded_by slide segments a ≡ true → (it : Segment) × (p.pages (a / page_bytes) ≡ some (rights_of it))
+loaded-page [] after size a _ _ _ never = absurd (false≢true never)
+loaded-page {slide = slide} (it ∷ rest) after size a (PlacesAll.one_more places others) laid slid loaded =
+    let (addr, sz, more, _, _) = laid-head after size it rest laid in
+    cond-split (in_segment slide it a && may_read it)
+      (λ here. (it, segment-page it a places (omega (addr, slid)) sz ((and-eq-true_iff _ _).0 here).0))
+      (λ not_here. loaded-page rest (it.address + it.size) size a others more slid (rw not_here at loaded))
+
+-- So off the system's pages, which the process doesn't have.
+pub loaded-apart : {file : Arm64Process.Loading.File} {slide : ℕ} {p : Process} {binds : List Arm64Process.Loading.Bind} {base : ℕ}
+    (segments : List Segment) (after size : ℕ) (a : ℕ)
+    → PlacesAll file slide p binds base segments → are_laid_out after size segments ≡ true → slide % page_bytes ≡ 0
+    → ((page : ℕ) → p.system page ≡ true → p.pages page ≡ none)
+    → loaded_by slide segments a ≡ true → p.system (a / page_bytes) ≡ false
+loaded-apart {p = p} segments after size a places laid slid system_apart loaded =
+    let (it, page) = loaded-page segments after size a places laid slid loaded in
+    cond-split (p.system (a / page_bytes))
+      (λ yes. absurd (none-ne-some _ (sym (system_apart (a / page_bytes) yes) ∙ page)))
+      (λ no. no)
+
+-- What dyld loaded writable it loaded.
+pub writable-loaded : (slide : ℕ) (segments : List Segment) (a : ℕ)
+    → loaded_writable_by slide segments a ≡ true → loaded_by slide segments a ≡ true
+writable-loaded slide [] a never = never
+writable-loaded slide (it ∷ rest) a loaded = cond-split (in_segment slide it a && may_read it && (rights_of it).write)
+    (λ here.
+      let front : (in_segment slide it a && may_read it) ≡ true = ((and-eq-true_iff _ _).0 here).0 in
+      rw front refl)
+    (λ not_here. cond-split (in_segment slide it a && may_read it)
+      (λ yes. rw yes refl)
+      (λ no. rw no (writable-loaded slide rest a (rw not_here at loaded))))
+
+-- The segments end after they start.
+pub end-above : (after size : ℕ) (it : Segment) (rest : List Segment) → are_laid_out after size (it ∷ rest) ≡ true
+    → after < end_of (it ∷ rest)
+unfolding end_of
+end-above after size it [] laid = let (_, _, _, ordered, nonempty) = laid-head after size it [] laid in omega (ordered, nonempty)
+end-above after size it (next ∷ rest) laid =
+    let (_, _, more, ordered, nonempty) = laid-head after size it (next ∷ rest) laid in
+    omega (ordered, nonempty, end-above (it.address + it.size) size next rest more)
+
+-- A loaded byte lies in the segments' extent.
+pub loaded-span : (slide size after : ℕ) (it : Segment) (rest : List Segment) (a : ℕ)
+    → are_laid_out after size (it ∷ rest) ≡ true → loaded_by slide (it ∷ rest) a ≡ true
+    → (it.address + slide ≤ a) × (a < end_of (it ∷ rest) + slide)
+unfolding end_of
+loaded-span slide size after it [] a laid loaded = cond-split (in_segment slide it a && may_read it)
+    (λ here.
+      let (lo, hi) = (and-eq-true_iff _ _).0 ((and-eq-true_iff _ _).0 here).0 in
+      let e : end_of (it ∷ []) ≡ it.address + it.size = refl in
+      ((leb-eq-true_iff _ _).0 lo, omega ((ltb-eq-true_iff _ _).0 hi, e)))
+    (λ not_here. absurd (false≢true (rw not_here at loaded)))
+loaded-span slide size after it (next ∷ rest) a laid loaded =
+    let (_, _, more, ordered, nonempty) = laid-head after size it (next ∷ rest) laid in
+    let above = end-above (it.address + it.size) size next rest more in
+    cond-split (in_segment slide it a && may_read it)
+      (λ here.
+        let (lo, hi) = (and-eq-true_iff _ _).0 ((and-eq-true_iff _ _).0 here).0 in
+        ((leb-eq-true_iff _ _).0 lo, omega ((ltb-eq-true_iff _ _).0 hi, above)))
+      (λ not_here.
+        let (lo, hi) = loaded-span slide size (it.address + it.size) next rest a more (rw not_here at loaded) in
+        let (_, _, _, ordered2, _) = laid-head (it.address + it.size) size next rest more in
+        (omega (lo, ordered2), hi))
+
+-- So apart from dyld's stack, and from the part below SP where the pieces work, where that is on dyld's stack.
+pub loaded-stack : (slide size after : ℕ) (it : Segment) (rest : List Segment) (p : Process) (a : ℕ)
+    → are_laid_out after size (it ∷ rest) ≡ true → loaded_by slide (it ∷ rest) a ≡ true
+    → (end_of (it ∷ rest) + slide ≤ p.stack_top - p.stack_bytes) ⊎ (p.stack_top ≤ it.address + slide)
+    → p.registers.sp < p.stack_top → p.stack_top ≤ 2 ^ 47
+    → p.stack_top - p.stack_bytes ≤ p.registers.sp - 128 - p.frame_room
+    → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
+loaded-stack slide size after it rest p a laid loaded apart below_top top deep =
+    let (lo, hi) = loaded-span slide size after it rest a laid loaded in
+    let sp_small : p.registers.sp % 2 ^ 64 ≡ p.registers.sp = omega (below_top, top) in
+    elim apart [
+      | inl image_below ↦ inl (omega (hi, image_below, deep, sp_small))
+      | inr image_above ↦ inr (omega (lo, image_above, below_top, sp_small))
+    ]
+
+-- At the start, dyld's stack reaches below SP past where the pieces work, for any frame room the theorem allows.
+pub start-deep : {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
+    → Starts file launch room p → room ≤ frame_room_bound
+    → p.stack_top - p.stack_bytes ≤ p.registers.sp - 128 - p.frame_room
+start-deep p starts small =
+    let deep : p.stack_top - p.stack_bytes + first_stack_room ≤ p.registers.sp = starts.stack_deep in
+    let room_is : p.frame_room ≡ _ = starts.has_room in
+    omega (deep, room_is, small)
+
+-- ## The loader's side of the start
+
+-- What the linker is to give: the abstract image's code is what dyld loaded, to run and not to write, below 2^47.
+pub record ImageLoaded {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (p : Process) : Type 0 where
+  pub code : (a : ℕ) (n : ℕ) → code_bytes host.image a ≡ some n
+      → (can_execute p.pages a ≡ true) × (p.bytes a ≡ n) × (p.system (a / page_bytes) ≡ false)
+  pub unbound : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → p.bound a ≡ none
+  pub code_low : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → a < 2 ^ 47
+  pub code_fixed : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded_writable a ≡ false
+  pub code_loaded : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true
+  pub image : (a x : ℕ) → host.image.bytes a ≡ some x
+      → (p.bytes a ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true)
+        × (host.is_loaded_writable a ≡ false) × (a < 2 ^ 47)
+  pub fetch : (a : ℕ) → in_range host.image.code a ≡ true
+      → (can_execute p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (p.bound a ≡ none) × (a < 2 ^ 47)
+
+-- The room below the entry's SP, from `Starts`: dyld's first stack's room, which may be read and written, off the
+-- system's pages, for any frame room the theorem allows.
+pub start-room : {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
+    → Starts file launch room p → room ≤ frame_room_bound
+    → (a : ℕ) → p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a → a < p.registers.sp % 2 ^ 64
+      → (can_write p.pages a ≡ true) × (can_read p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (a < 2 ^ 47)
+start-room p starts small a lo hi =
+    let (_, _, _, below_top, _, top) = starts.dyld_stack in
+    let room_is : p.frame_room ≡ _ = starts.has_room in
+    let sp_small : p.registers.sp % 2 ^ 64 ≡ p.registers.sp = omega (below_top, top) in
+    let i = a - (p.registers.sp - first_stack_room) in
+    let at : wrap (p.registers.sp - first_stack_room + i) ≡ a = omega (lo, hi, sp_small, room_is, small, starts.stack_deep) in
+    let w : can_write p.pages a ≡ true = subst (λ x. can_write p.pages x ≡ true) at (starts.stack_room i (omega (lo, hi, sp_small, room_is, small, starts.stack_deep))) in
+    let r : can_read p.pages a ≡ true = subst (λ x. can_read p.pages x ≡ true) at (starts.stack_readable i (omega (lo, hi, sp_small, room_is, small, starts.stack_deep))) in
+    let off : p.system (a / page_bytes) ≡ false = cond-split (p.system (a / page_bytes))
+        (λ yes. absurd (false≢true (sym (rw (starts.system_apart (a / page_bytes) yes) refl) ∙ w)))
+        (λ no. no) in
+    (w, r, off, omega (hi, sp_small, below_top, top))
+
+-- With threads' host loading what dyld did, the rest of what the start needs of the loader follows from `Starts`.
+pub loader-agrees : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
+    (starts : Starts file launch room p) (page_zero first : Segment) (rest : List Segment) (after size : ℕ)
+    → starts.executable.segments ≡ page_zero ∷ first ∷ rest
+    → are_laid_out after size (first ∷ rest) ≡ true
+    → host.is_loaded ≡ loaded_by starts.slide (first ∷ rest)
+    → host.is_loaded_writable ≡ loaded_writable_by starts.slide (first ∷ rest)
+    → first.address ≡ starts.executable.base
+    → room ≤ frame_room_bound
+    → ImageLoaded host p
+    → LoaderAgrees host p
+unfolding end_of
+loader-agrees {abi} {host} p starts page_zero first rest after size segments laid loaded writable base small image =
+    let places : PlacesAll _ starts.slide p starts.executable.binds starts.executable.base (first ∷ rest) =
+        rw segments at starts.places in
+    let slid = starts.slides_by_pages in
+    let (_, _, _, below_top, _, top) = starts.dyld_stack in
+    record {
+      readable = λ a is. loaded-readable (first ∷ rest) after size a places laid slid (rw loaded at is);
+      writable = λ a is. loaded-writable (first ∷ rest) after size a places laid slid (rw writable at is);
+      apart = λ a is. loaded-apart (first ∷ rest) after size a places laid slid starts.system_apart (rw loaded at is);
+      code = image.code;
+      unbound = image.unbound;
+      code_low = image.code_low;
+      writable_loaded = λ a is. rw loaded (writable-loaded starts.slide (first ∷ rest) a (rw writable at is));
+      code_fixed = image.code_fixed;
+      code_loaded = image.code_loaded;
+      image = image.image;
+      room = start-room p starts small;
+      deep =
+        let (_, _, _, below_top, _, top) = starts.dyld_stack in
+        let room_is : p.frame_room ≡ _ = starts.has_room in
+        (omega (starts.stack_deep, room_is, small, below_top, top), omega (below_top, top));
+      fetch = image.fetch;
+      low = λ a is. let (lo, hi) = loaded-span starts.slide size after first rest a laid (rw loaded at is) in
+        omega (hi, starts.fits, ap end_of segments);
+      stack = λ a is. loaded-stack starts.slide size after first rest p a laid (rw loaded at is)
+        (rw (sym base, ap end_of segments) at starts.stack_apart) below_top top (start-deep p starts small);
+    }
+
+-- What code pages have: read and run, not write.
+abbrev pub code_rights : Rights
+code_rights = record { read = true; write = false; execute = true }
+
+-- ## The abstract image's code is what dyld loaded
+
+-- From what the Mach-O's pages and bytes are, at `B`, where dyld put the ELF's body (`elf-pages`, `elf-memory`), and
+-- the abstract image being the ELF's code there, `[B + T, B + D)`, with threads' host loading it.
+pub image-loaded : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ}
+    (p : Process) (starts : Starts file launch room p) (B T D : ℕ)
+    → ((t : ℕ) → T ≤ t → t < D → p.pages ((B + t) / page_bytes) ≡ some code_rights)
+    → ((a n : ℕ) → code_bytes host.image a ≡ some n
+        → (t : ℕ) × (a ≡ B + t) × (T ≤ t) × (t < D) × (p.bytes a % 256 ≡ n))
+    → B + D ≤ 2 ^ 47
+    → ((a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true)
+    → ((a : ℕ) → host.is_loaded_writable a ≡ true → can_write p.pages a ≡ true)
+    -- All of the image's bytes, constants with the code, are the ELF's, on pages not writable, loaded.
+    → ((a x : ℕ) → host.image.bytes a ≡ some x
+        → (p.bytes a % 256 ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true) × (a < 2 ^ 47))
+    -- The image's code range, the pieces' words with the rest, is the ELF's code.
+    → ((a : ℕ) → in_range host.image.code a ≡ true → (t : ℕ) × (a ≡ B + t) × (T ≤ t) × (t < D))
+    → ImageLoaded host p
+image-loaded {abi} {host} p starts B T D pages image low loaded writable all_image code_range =
+    let at : (a n : ℕ) → code_bytes host.image a ≡ some n
+        → (t : ℕ) × (a ≡ B + t) × (T ≤ t) × (t < D) × (p.bytes a % 256 ≡ n) × (p.pages (a / page_bytes) ≡ some code_rights) =
+      λ a n has.
+        let (t, a_is, lo, hi, byte) = image a n has in
+        let page : p.pages (a / page_bytes) ≡ some code_rights = ap (λ x. p.pages (x / page_bytes)) a_is ∙ pages t lo hi in
+        (t, a_is, lo, hi, byte, page) in
+    let some_of : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → (n : ℕ) × (code_bytes host.image a ≡ some n) =
+      λ a is_code.
+        elim (code_bytes host.image a) as (λ o. code_bytes host.image a ≡ o → is_some o ≡ true → (n : ℕ) × (code_bytes host.image a ≡ some n)) [
+          | some n ↦ λ is _. (n, is)
+          | none ↦ λ _ never. absurd (false≢true never)
+        ] refl is_code in
+    let off : (a : ℕ) → p.pages (a / page_bytes) ≡ some code_rights → p.system (a / page_bytes) ≡ false =
+      λ a page. cond-split (p.system (a / page_bytes))
+        (λ yes. absurd (none-ne-some _ (sym (starts.system_apart (a / page_bytes) yes) ∙ page)))
+        (λ no. no) in
+    record {
+      code = λ a n has.
+        let (t, a_is, lo, hi, byte, page) = at a n has in
+        let small : p.bytes a ≡ p.bytes a % 256 = omega (starts.holds_bytes a) in
+        (rw page refl, small ∙ byte, off a page);
+      unbound = λ a is_code.
+        let (n, has) = some_of a is_code in
+        let (_, _, _, _, _, page) = at a n has in
+        elim (p.bound a) as (λ o. p.bound a ≡ o → o ≡ none) [
+          | some callee ↦ λ bound.
+              absurd (none-ne-some _ (sym (starts.system_apart (a / page_bytes) (starts.bound_system a callee bound)) ∙ page))
+          | none ↦ λ _. refl
+        ] refl;
+      code_low = λ a is_code.
+        let (n, has) = some_of a is_code in
+        let (t, a_is, _, hi, _, _) = at a n has in
+        omega (a_is, hi, low);
+      code_fixed = λ a is_code.
+        let (n, has) = some_of a is_code in
+        let (_, _, _, _, _, page) = at a n has in
+        cond-split (host.is_loaded_writable a)
+          (λ yes. absurd (false≢true (rw page at (writable a yes))))
+          (λ no. no);
+      code_loaded = loaded;
+      fetch = λ a inside.
+        let (t, a_is, lo, hi) = code_range a inside in
+        let page : p.pages (a / page_bytes) ≡ some code_rights = ap (λ x. p.pages (x / page_bytes)) a_is ∙ pages t lo hi in
+        let unbound : p.bound a ≡ none = elim (p.bound a) as (λ o. p.bound a ≡ o → o ≡ none) [
+          | some callee ↦ λ bound.
+              absurd (none-ne-some _ (sym (starts.system_apart (a / page_bytes) (starts.bound_system a callee bound)) ∙ page))
+          | none ↦ λ _. refl
+        ] refl in
+        (rw page refl, off a page, unbound, omega (a_is, hi, low));
+      image = λ a x has.
+        let (byte, unwritten, loaded_a, low_a) = all_image a x has in
+        let small : p.bytes a ≡ p.bytes a % 256 = omega (starts.holds_bytes a) in
+        let not_writable : host.is_loaded_writable a ≡ false = cond-split (host.is_loaded_writable a)
+            (λ yes. absurd (false≢true (sym unwritten ∙ writable a yes)))
+            (λ no. no) in
+        (small ∙ byte, unwritten, loaded_a, not_writable, low_a);
+    }
