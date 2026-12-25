@@ -14,19 +14,21 @@ from Rattle.assembler.specs.Running use Abi, processor_of
 from Rattle.runtime.specs.Macos use host_kind
 from Rattle.runtime.types use
     Ignored, Int, Long, Narrow, Status, Unsigned, Wide, macos-Answer as Answer, macos-Host as Host, macos-Kind as Kind
-from RattleIntegers.Integer use ℤ
+from RattleIntegers.Integer use negsuc, ℤ
 from RattleLanguage.Options use bind
 from RattleLanguage.Bytes use Range, range
 from std.List use map
 from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use from_bits
-from RattleThreads.Kernel use Kernel, Service, Transfer, finds_transfer
+from RattleThreads.Kernel use Kernel, Service, Transfer, claims_stack, finds_transfer
 from Prim.Native.String use String
 from Rattle.arm64_hosted.specs.Lemmas.Code use mid_of
 from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter_saves
 from Arm64Process.Calls use reading_of
 from Arm64Process.Process use row_for
-from RattleFunction.Processor use Cpu
+from RattleFunction.Processor use Cpu, Image
+from RattleThreads.Machine use Host as Executable
+from RattleMacos.SystemCalls use macos_calls
 from native.Bool use eqb, leb
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 
@@ -38,6 +40,9 @@ pub data Piece : Type 0 where
   block : Host → Piece
   -- A routine for a row (`ForeignCode`), from ENTER to LEAVE's restore of SP.
   row : (symbol : String) (fixed : ℕ) (answer : Answer) → Piece
+  -- The start's claim of its stack (`ClaimsStack`), from the call of `pthread_self` to the move of the probe to `rsi`:
+  -- the start of dyld's stack, where the program's stack ends, and the piece's length, which the host knows.
+  claim : (probe top length : ℕ) → Piece
 
 -- The bytes of a block's answer (`Answers`), and of a row's (`ForeignAnswer`).
 abbrev pub kind_length : Kind → ℕ
@@ -60,16 +65,27 @@ stores_length fixed = cond (eqb fixed 2 || eqb fixed 3) 8 0
 abbrev pub piece_length : Piece → ℕ
 piece_length (block host) = 176 + kind_length (host_kind host)
 piece_length (row _ fixed answer) = 52 + stores_length fixed + 28 + answer_length answer + 32
+piece_length (claim _ _ length) = length
 
 -- The registers of x86's that a piece keeps, by their numbers. A block restores all but `rax`, `rcx` and `r11`; a
 -- row's routine, those that C's convention keeps: `rbx`, `rsp`, `rbp` and `r12` to `r15`.
 abbrev pub keeps : Piece → (number : ℕ) → Bool
 keeps (block _) n = cond (eqb n 0 || eqb n 1 || eqb n 11) false true
 keeps (row _ _ _) n = eqb n 3 || eqb n 4 || eqb n 5 || (leb 12 n && leb n 15)
+-- The claim also sets `rdi`, `rsi`, `rsp` and `r13`.
+keeps (claim _ _ _) n = cond (eqb n 0 || eqb n 1 || eqb n 11 || eqb n 7 || eqb n 6 || eqb n 4 || eqb n 13) false true
+
+-- What a piece answers with: X0, or for the claim, which macOS can't refuse, as it maps the whole of dyld's stack before
+-- the process starts, the grant (`Prepares.asks_for_stack`), with the probe in `rsi` and `r13` and the stack's end in
+-- `rsp`.
+abbrev pub Gives : Piece → (result : ℤ) (after : Registers) → Type 0
+Gives (claim probe top _) result after =
+    (result ≡ negsuc 21) × (after.x 6 % 2 ^ 64 ≡ probe) × (after.x 13 % 2 ^ 64 ≡ probe) × (after.x 4 % 2 ^ 64 ≡ top)
+Gives _ result after = from_bits i64 (after.x 0 % 2 ^ 64) ≡ result
 
 pub record Resumes (piece : Piece) (before : Registers) (result : ℤ) (after : Registers) : Type 0 where
   pub is_next : after.pc ≡ before.pc + piece_length piece
-  pub has_result : from_bits i64 (after.x 0 % 2 ^ 64) ≡ result
+  pub gives : Gives piece result after
   pub keeps_others : (n : ℕ) → n < 16 → keeps piece n ≡ true → after.x n % 2 ^ 64 ≡ before.x n % 2 ^ 64
   pub keeps_sp : after.sp ≡ before.sp
 
@@ -104,6 +120,7 @@ pub record Pieces : Type 0 where
 abbrev pub service_of : Piece → Registers → Option Service
 service_of (block host) s = service_of_host host s
 service_of (row symbol fixed _) s = some (finds_transfer (transfer_of symbol fixed s))
+service_of (claim probe _ _) _ = some (claims_stack probe)
 
 abbrev pub ResumesAt : Pieces → (before : Registers) (result : ℤ) (after : Registers) → Type 0
 ResumesAt pieces before result after =
@@ -118,4 +135,18 @@ macos_kernel pieces = record {
   service_at = λ s. bind (pieces.at s.pc) λ piece. service_of piece s;
   Resumes = ResumesAt pieces;
   Forks = λ _ _. ⊥;
+}
+
+-- The host of threads' machine for a loaded process: its kernel, the abstract image (the code without the pieces' words),
+-- MIR's table of macOS's calls, what dyld loaded, the stack's limit, and the room that the start may claim its stack from.
+abbrev pub macos_host : {abi : Abi arm64_chip} → Pieces → (image : Image) → (loaded loaded_writable : ℕ → Bool)
+    → (stack_limit : ℕ) → (stack_room : Range) → Executable (processor_of arm64_chip abi)
+macos_host pieces image loaded loaded_writable limit room = record {
+  kernel = macos_kernel pieces;
+  image = image;
+  system_calls = macos_calls;
+  is_loaded = loaded;
+  is_loaded_writable = loaded_writable;
+  stack_limit = limit;
+  stack_room = room;
 }
