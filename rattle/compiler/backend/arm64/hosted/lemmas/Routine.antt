@@ -693,3 +693,47 @@ unsigned-answer {image} {readable} {writable} at S a agrees words pc aligned low
         (agrees_b, ap (λ c. c.registers.pc) is ∙ omega (pc, low), ap (λ c. c.registers.sp % 2 ^ 64) is ∙ sp,
          λ c. ap (λ d. d.bytes c) is, kept, ap (λ d. d.registers.x 0) is))
       (bridge-keeps (view a) runs a refl agrees)
+
+-- ## A routine up to where its request arrives: what nothing sees
+
+pub routine-arrives : {image : Image} {readable writable : ℕ → Bool} {core : Core}
+    (mid loading : Cpu Registers → Cpu Registers) (midlen table land slot start : ℕ) (p : Process)
+    → Agrees image (plain readable writable) p
+    → IsSlotLoad slot
+    → HasWords image start enter_save_words → HasWords image (start + 32) enter_move_words
+    → HasWords image land [ 0xF940_0170 + slot * 1024, 0xD63F_0200 ]
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → land % 4 ≡ 0
+    → start + 52 + midlen < 2 ^ 47 → land + 8 < 2 ^ 47
+    → 96 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → Runs arm64_chip image (plain readable writable) (λ d. d ≡ (mid (after_enter_moves (after_enter_saves (view p))))) (after_enter_moves (after_enter_saves (view p)))
+    → LoadsTable image (plain readable writable) table land (mid (after_enter_moves (after_enter_saves (view p)))) (loading (mid (after_enter_moves (after_enter_saves (view p)))))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((table + 8 * slot) % 2 ^ 64) 8)))
+    → ProcRuns (λ q. Agrees image (plain readable writable) q
+        × (q ≡ arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p)) p
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+routine-arrives {image} {readable} {writable} {core} mid loading midlen table land slot start p agrees decodes w_saves w_moves
+    w_slot stands aligned four low0 low deep high room mid_runs loads allowed =
+  let R = plain readable writable in
+  let c0 = after_enter_moves (after_enter_saves (view p)) in
+  let m = mid c0 in
+  let L = loading m in
+  let X = after_slot_call slot L in
+  let Q = λ (c : Cpu Registers). c ≡ X in
+  let l_run : Runs arm64_chip image R Q L =
+      slot-call-runs slot land L decodes w_slot loads.stands four (omega low) allowed refl in
+  let la_run : Runs arm64_chip image R Q m = chip-then loads.runs (λ d is. subst (Runs arm64_chip image R Q) (sym is) l_run) in
+  let mid_part : Runs arm64_chip image R Q c0 = chip-then mid_runs (λ d is. subst (Runs arm64_chip image R Q) (sym is) la_run) in
+  let st_saves = enter-saves-stands (view p) stands (omega low0) in
+  let moves_part : Runs arm64_chip image R Q (after_enter_saves (view p)) = chip-then
+      (enter-moves-runs {Then = Runs arm64_chip image R Q} (start + 32) (after_enter_saves (view p)) w_moves st_saves
+        (omega aligned) (omega low0) (λ _. mid_part))
+      (λ _ inner. inner) in
+  let all : Runs arm64_chip image R Q (view p) = chip-then
+      (enter-saves-runs {Then = Runs arm64_chip image R Q} start (view p) w_saves stands.is_at aligned (omega low0) deep high
+        room moves_part)
+      (λ _ inner. inner) in
+  weaken-runs (λ q arrived.
+      let (agrees_q, is, kept_q) = arrived in
+      (agrees_q, kept_q ∙ ap (λ c. running_with p c.registers c.bytes) is))
+    (bridge-keeps (view p) all p refl agrees)
