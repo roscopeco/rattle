@@ -489,8 +489,8 @@ pub routine-runs : {image : Image} {readable writable : ℕ → Bool} {P : Proce
         → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ land + 8 + len)
             × (b.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96)
             × ((c : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ a.bytes c)
-            × (b.trace ≡ a.trace) × Says a b) a)
-    → ((a b f : Process) → Did a → Says a b → b.trace ≡ a.trace
+            × (b ≡ running_with a b.registers b.bytes) × Says a b) a)
+    → ((a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
         → Agrees image (plain readable writable) f
         → f ≡ running_with b f.registers f.bytes
         → view f ≡ after_leave (view b)
@@ -629,7 +629,7 @@ pub unsigned-answer : {image : Image} {readable writable : ℕ → Bool} (at S :
     → HasWords image at [ 0x2A00_03E0 ]
     → a.registers.pc ≡ at → at % 4 ≡ 0 → at + 4 < 2 ^ 47 → a.registers.sp % 2 ^ 64 ≡ S
     → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ at + 4)
-        × (b.registers.sp % 2 ^ 64 ≡ S) × ((c : ℕ) → b.bytes c ≡ a.bytes c) × (b.trace ≡ a.trace)
+        × (b.registers.sp % 2 ^ 64 ≡ S) × ((c : ℕ) → b.bytes c ≡ a.bytes c) × (b ≡ running_with a b.registers b.bytes)
         × (b.registers.x 0 ≡ (left zero_extend (view a)).registers.x 0)) a
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
 unsigned-answer {image} {readable} {writable} at S a agrees words pc aligned low sp =
@@ -640,5 +640,5 @@ unsigned-answer {image} {readable} {writable} at S a agrees words pc aligned low
     weaken-runs (λ b arrived.
         let (agrees_b, is, kept) = arrived in
         (agrees_b, ap (λ c. c.registers.pc) is ∙ omega (pc, low), ap (λ c. c.registers.sp % 2 ^ 64) is ∙ sp,
-         λ c. ap (λ d. d.bytes c) is, ap (λ x. x.trace) kept, ap (λ d. d.registers.x 0) is))
+         λ c. ap (λ d. d.bytes c) is, kept, ap (λ d. d.registers.x 0) is))
       (bridge-keeps (view a) runs a refl agrees)
