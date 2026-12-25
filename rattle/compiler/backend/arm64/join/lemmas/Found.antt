@@ -1,0 +1,188 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A row's reading depends on memory only where it reads: the bytes that it sends. So the transfer that threads' kernel
+-- finds from its own memory is the model's where the two agree there, as threads' `IsFound` asks.
+
+from Arm64.Execute use Bytes, wrap
+from Arm64Process.Calls use Range, Reading, bytes_at, read_all, read_one, size_in, string_at, with_argument, with_filled, with_sent
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from RattleLinux.Translation use Kind, may_be_null
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- Two memories agree on `count` bytes from `address`, as `bytes_at` and `string_at` step through them.
+abbrev pub AgreesAt : (count address : ℕ) → Bytes → Bytes → Type 0
+AgreesAt zero _ _ _ = Unit
+AgreesAt (suc count) address b c = (b address ≡ c address) × AgreesAt count (wrap (address + 1)) b c
+
+abbrev pub AgreesOn : List Range → Bytes → Bytes → Type 0
+AgreesOn [] _ _ = Unit
+AgreesOn (r ∷ rs) b c = AgreesAt r.size r.start b c × AgreesOn rs b c
+
+pub agrees-on-front : (xs ys : List Range) (b c : Bytes) → AgreesOn (xs ++ ys) b c → AgreesOn xs b c
+agrees-on-front [] ys b c _ = tt
+agrees-on-front (x ∷ xs) ys b c (here, rest) = (here, agrees-on-front xs ys b c rest)
+
+pub agrees-on-back : (xs ys : List Range) (b c : Bytes) → AgreesOn (xs ++ ys) b c → AgreesOn ys b c
+agrees-on-back [] ys b c all = all
+agrees-on-back (x ∷ xs) ys b c (_, rest) = agrees-on-back xs ys b c rest
+
+pub bytes_at-agrees : (count address : ℕ) (b c : Bytes) → AgreesAt count address b c → bytes_at count address b ≡ bytes_at count address c
+unfolding bytes_at
+bytes_at-agrees zero address b c _ = refl
+bytes_at-agrees (suc count) address b c (here, rest) = rw (here, bytes_at-agrees count (wrap (address + 1)) b c rest) refl
+
+pub string_at-agrees : (room address : ℕ) (b c : Bytes) (s : List ℕ) → string_at room address b ≡ some s
+    → AgreesAt (length s) address b c → string_at room address c ≡ some s
+unfolding string_at
+string_at-agrees zero address b c s never _ = absurd (none-ne-some _ never)
+string_at-agrees (suc room) address b c s found agree = cond-split (eqb (b address % 256) 0)
+    (λ zero_b.
+      let is : s ≡ [ 0 ] = sym (some-injective _ _ (rw zero_b at found)) in
+      let here : b address ≡ c address = (rw is at agree).0 in
+      rw (string_at, sym here, zero_b, is) refl)
+    (λ other.
+      elim (string_at room (wrap (address + 1)) b) as
+        (λ o. string_at room (wrap (address + 1)) b ≡ o
+          → elim o [ some rest ↦ some (b address % 256 ∷ rest) | none ↦ none ] ≡ some s
+          → string_at (suc room) address c ≡ some s) [
+        | some rest ↦ λ inner is_s.
+            let is : s ≡ b address % 256 ∷ rest = sym (some-injective _ _ is_s) in
+            let (here, more) = rw is at agree in
+            rw (string_at, sym here, other, string_at-agrees room (wrap (address + 1)) b c rest inner more, is) refl
+        | none ↦ λ _ never. absurd (none-ne-some _ never)
+      ] refl (rw other at found))
+
+-- ## A reading, where the memories agree on what it reads
+
+pub sent-agrees : (range : Range) (b c : Bytes) (it : Reading) → AgreesOn (it.reads ++ [ range ]) b c
+    → with_sent range c it ≡ with_sent range b it
+sent-agrees range b c it all =
+    let (here, _) = agrees-on-back it.reads [ range ] b c all in
+    rw (bytes_at-agrees range.size range.start b c here) refl
+
+pub read_one-agrees : (kind : Kind) (word : ℕ) (f : ℕ → ℕ) (b c : Bytes) (it next : Reading)
+    → read_one kind word f b it ≡ some next → AgreesOn next.reads b c → read_one kind word f c it ≡ some next
+read_one-agrees Kind.narrow word f b c it next read _ = read
+read_one-agrees Kind.wide word f b c it next read _ = read
+read_one-agrees Kind.unknown word f b c it next never _ = absurd (none-ne-some _ never)
+read_one-agrees Kind.path word f b c it next read all = elim (string_at 4096 word b) as
+    (λ o. string_at 4096 word b ≡ o
+      → elim o [ some string ↦ some (with_sent (record { start = word; size = length string }) b it) | none ↦ none ] ≡ some next
+      → read_one Kind.path word f c it ≡ some next) [
+  | some string ↦ λ found is.
+      let next_is : with_sent (record { start = word; size = length string }) b it ≡ next = some-injective _ _ is in
+      let all' : AgreesOn (it.reads ++ [ record { start = word; size = length string } ]) b c = subst (λ n. AgreesOn n.reads b c) (sym next_is) all in
+      let (here, _) = agrees-on-back it.reads [ record { start = word; size = length string } ] b c all' in
+      rw (string_at-agrees 4096 word b c string found here, sent-agrees (record { start = word; size = length string }) b c it all')
+        (ap some next_is)
+  | none ↦ λ _ never. absurd (none-ne-some _ never)
+] refl read
+read_one-agrees (Kind.input extent counted) word f b c it next read all =
+    cond-split (may_be_null (Kind.input extent counted) && eqb word 0)
+    (λ null. rw null (rw null at read))
+    (λ not_null. rw not_null (elim (size_in extent f) as
+      (λ o. elim o [ some size ↦ some (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+        → elim o [ some size ↦ some (with_sent (record { start = word; size = size }) c (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next) [
+      | some size ↦ λ is.
+          let next_is = some-injective _ _ is in
+          let all' : AgreesOn ((cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it).reads ++ [ record { start = word; size = size } ]) b c =
+              subst (λ n. AgreesOn n.reads b c) (sym next_is) all in
+          rw (sent-agrees (record { start = word; size = size }) b c (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it) all') is
+      | none ↦ λ never. absurd (none-ne-some _ never)
+    ] (rw not_null at read)))
+read_one-agrees (Kind.output extent counted) word f b c it next read all = read
+read_one-agrees (Kind.updated extent form) word f b c it next read all =
+    cond-split (may_be_null (Kind.updated extent form) && eqb word 0)
+    (λ null. rw null (rw null at read))
+    (λ not_null. rw not_null (elim (size_in extent f) as
+      (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it))) | none ↦ none ] ≡ some next
+        → elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (with_sent (record { start = word; size = size }) c (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it))) | none ↦ none ] ≡ some next) [
+      | some size ↦ λ is.
+          let next_is = some-injective _ _ is in
+          let all' : AgreesOn ((cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it).reads ++ [ record { start = word; size = size } ]) b c =
+              subst (λ n. AgreesOn n.reads b c) (sym next_is) all in
+          ap (λ x. some (with_filled (record { start = word; size = size }) x))
+            (sent-agrees (record { start = word; size = size }) b c (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it) all') ∙ is
+      | none ↦ λ never. absurd (none-ne-some _ never)
+    ] (rw not_null at read)))
+
+-- A reading's ranges only grow.
+pub shown-reads : (kind : Kind) (it : Reading) (b c : Bytes) → AgreesOn (cond (may_be_null kind) (with_argument 1 it) it).reads b c
+    → AgreesOn it.reads b c
+shown-reads kind it b c all = cond-split (may_be_null kind) (λ y. rw y at all) (λ n. rw n at all)
+
+pub read_one-shrinks : (kind : Kind) (word : ℕ) (f : ℕ → ℕ) (b c : Bytes) (it next : Reading)
+    → read_one kind word f b it ≡ some next → AgreesOn next.reads b c → AgreesOn it.reads b c
+read_one-shrinks Kind.narrow word f b c it next read all = rw (sym (some-injective _ _ read)) at all
+read_one-shrinks Kind.wide word f b c it next read all = rw (sym (some-injective _ _ read)) at all
+read_one-shrinks Kind.unknown word f b c it next never _ = absurd (none-ne-some _ never)
+read_one-shrinks Kind.path word f b c it next read all = elim (string_at 4096 word b) as
+    (λ o. elim o [ some string ↦ some (with_sent (record { start = word; size = length string }) b it) | none ↦ none ] ≡ some next
+      → AgreesOn it.reads b c) [
+  | some string ↦ λ is. agrees-on-front it.reads _ b c (subst (λ n. AgreesOn n.reads b c) (sym (some-injective _ _ is)) all)
+  | none ↦ λ never. absurd (none-ne-some _ never)
+] read
+read_one-shrinks (Kind.input extent counted) word f b c it next read all =
+    cond-split (may_be_null (Kind.input extent counted) && eqb word 0)
+      (λ null. rw (sym (some-injective _ _ (rw null at read))) at all)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+          → AgreesOn it.reads b c) [
+        | some size ↦ λ is. shown-reads (Kind.input extent counted) it b c
+            (agrees-on-front _ _ b c (subst (λ n. AgreesOn n.reads b c) (sym (some-injective _ _ is)) all))
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+read_one-shrinks (Kind.output extent counted) word f b c it next read all =
+    cond-split (may_be_null (Kind.output extent counted) && eqb word 0)
+      (λ null. rw (sym (some-injective _ _ (rw null at read))) at all)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (cond (may_be_null (Kind.output extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+          → AgreesOn it.reads b c) [
+        | some size ↦ λ is. shown-reads (Kind.output extent counted) it b c
+            (subst (λ n. AgreesOn n.reads b c) (sym (some-injective _ _ is)) all)
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+read_one-shrinks (Kind.updated extent form) word f b c it next read all =
+    cond-split (may_be_null (Kind.updated extent form) && eqb word 0)
+      (λ null. rw (sym (some-injective _ _ (rw null at read))) at all)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it))) | none ↦ none ] ≡ some next
+          → AgreesOn it.reads b c) [
+        | some size ↦ λ is. shown-reads (Kind.updated extent form) it b c
+            (agrees-on-front _ _ b c (subst (λ n. AgreesOn n.reads b c) (sym (some-injective _ _ is)) all))
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+
+pub read_all-shrinks : (index : ℕ) (kinds : List Kind) (f : ℕ → ℕ) (b c : Bytes) (it last : Reading)
+    → read_all index kinds f b it ≡ some last → AgreesOn last.reads b c → AgreesOn it.reads b c
+unfolding read_all
+read_all-shrinks index [] f b c it last done all = rw (some-injective _ _ done) all
+read_all-shrinks index (kind ∷ kinds) f b c it last done all = elim (read_one kind (f index) f b it) as
+    (λ o. read_one kind (f index) f b it ≡ o
+      → elim o [ some next ↦ read_all (suc index) kinds f b next | none ↦ none ] ≡ some last
+      → AgreesOn it.reads b c) [
+  | some next ↦ λ one rest. read_one-shrinks kind (f index) f b c it next one (read_all-shrinks (suc index) kinds f b c next last rest all)
+  | none ↦ λ _ never. absurd (none-ne-some _ never)
+] refl done
+
+pub read_all-agrees : (index : ℕ) (kinds : List Kind) (f : ℕ → ℕ) (b c : Bytes) (it last : Reading)
+    → read_all index kinds f b it ≡ some last → AgreesOn last.reads b c → read_all index kinds f c it ≡ some last
+unfolding read_all
+read_all-agrees index [] f b c it last done _ = done
+read_all-agrees index (kind ∷ kinds) f b c it last done all = elim (read_one kind (f index) f b it) as
+    (λ o. read_one kind (f index) f b it ≡ o
+      → elim o [ some next ↦ read_all (suc index) kinds f b next | none ↦ none ] ≡ some last
+      → read_all index (kind ∷ kinds) f c it ≡ some last) [
+  | some next ↦ λ one rest.
+      let later = read_all-agrees (suc index) kinds f b c next last rest all in
+      let first = read_one-agrees kind (f index) f b c it next one (read_all-shrinks (suc index) kinds f b c next last rest all) in
+      rw (read_all, first) later
+  | none ↦ λ _ never. absurd (none-ne-some _ never)
+] refl done

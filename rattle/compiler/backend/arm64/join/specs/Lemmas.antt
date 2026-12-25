@@ -17,3 +17,4 @@ pub mod Replies
 pub mod Fills
 pub mod RowReply
 pub mod Resume
+pub mod Found
