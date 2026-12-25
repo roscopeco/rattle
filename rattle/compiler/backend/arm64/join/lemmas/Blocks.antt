@@ -29,7 +29,11 @@ from Rattle.runtime.specs.Macos use CallsHost
 from Rattle.runtime.types use Yield
 from RattleFunction.Processor use Image, plain
 from RattleIntegers.Integer use pos
-from RattleThreads.Kernel use yields
+from RattleThreads.Kernel use ends_process, yields
+from RattleBehavior.Behavior use exited
+from Arm64Process.Process use status_of
+from Rattle.arm64_hosted.specs.Lemmas.Code use exit-call
+from Rattle.runtime.types use Exit
 from RattleThreads.Machine use
     Host as Executable, KernelStep, Label, Phase, Process as Middle, ProcessStep, Task, UserStep, with_task
 from RattleThreads.Runs use ProcessSteps
@@ -41,7 +45,7 @@ from Rattle.assembler.specs.Encoding use number
 from RattleFunction.Processor use Cpu
 from Rattle.runtime.types use macos-Host as Host
 from std.List use [], ◌∷◌
-from std.Logic use ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
@@ -147,4 +151,34 @@ yield-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
           trace = matches.trace ∙ sym trace;
           running = (matches.running.0, agrees_f.is_running);
         } in
-        ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, matched))
+        ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
+
+-- ## `Exit`'s block
+
+pub exit-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
+    (at : Placement) (start to function : ℕ) (p : Process)
+    → Matches host p A → p.registers.pc ≡ start
+    → HasCode image at.image → CallsHost Exit at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → start % 4 ≡ 0 → start + 176 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 8) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.exit)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 8) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → ProcRuns (Catches host (with_task A 0 (Task.in_kernel p.registers (ends_process (exited (p.registers.x 7 % 2 ^ 64 % 256))) Phase.entered))) p
+exit-follows {abi} {host} {A} {image} {readable} {writable} at start to function p matches at_pc code fragment agrees
+    reads aligned low deep high room back holds small bound allowed frame =
+    let A1 = (with_task A 0 (Task.in_kernel p.registers (ends_process (exited (p.registers.x 7 % 2 ^ 64 % 256))) Phase.entered)) in
+    exit-call {P = Catches host A1} {core = core_of arm64_chip (view p)} at start to function p code fragment agrees reads
+      (stands-self (view p) start at_pc) aligned low deep high room back holds small bound allowed frame
+      (λ f is_exited trace killed.
+        let B = with_task (record A1 { ended = some (exited (p.registers.x 7 % 2 ^ 64 % 256)) }) 0
+            (Task.in_kernel p.registers (ends_process (exited (p.registers.x 7 % 2 ^ 64 % 256))) Phase.entered) in
+        let steps : ProcessSteps host A1 (Label.other_step ∷ []) B =
+            ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl KernelStep.ends) ProcessSteps.stays in
+        let shown : status_of f ≡ exited (p.registers.x 7 % 2 ^ 64 % 256) = rw is_exited refl in
+        ProcRuns.arrives (Label.other_step ∷ [], B, steps, inr (ap some (sym shown), matches.trace ∙ sym trace)))
