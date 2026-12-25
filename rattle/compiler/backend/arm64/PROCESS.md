@@ -414,7 +414,11 @@ Next, in this order:
      phases, from hosted's parts. The words up to the arrival (`request-arrives`) are invisible. At the arrival, the
      model's `calls` appends the request, and threads' `gathers` and `sends` do the same. While `calling`, the
      process may be killed, break a pipe, or be answered (`replies`, then threads' `replies`, `copies` and
-     `has_copied`). The answer's words and LEAVE are invisible again, to `resumes`.
+     `has_copied`). The answer's words and LEAVE are invisible again, to `resumes`. One obligation first: the
+     transfer that threads' kernel finds at the routine's start (`Kernel.transfer_of`, from `arrival_of`) is the
+     model's reading at the real arrival. The two register files differ in X11, X16, X30 and PC, and `row_for` and
+     `reading_of` read registers only through `argument`: X0 to X7, and stack words at SP. So it needs every index that
+     a row uses, in its test and its kinds' extents, to be below 8, which a check over `rows` gives by computation.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
