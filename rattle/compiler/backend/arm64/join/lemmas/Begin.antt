@@ -115,6 +115,7 @@ start-matches {abi} {host} p A starts loader ready others drained unmapped memor
     stack = λ a mem. loader.stack a (loaded a mem);
     room = loader.room;
     fetch = loader.fetch;
+    errno_word = (starts.errno_word.0, starts.errno_apart);
     low = λ a mem. loader.low a (loaded a mem);
     image = λ a x has.
       let (byte, unwritten, loaded_a, fixed, low) = loader.image a x has in
