@@ -206,6 +206,7 @@ yield-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
               ap (λ b. b a) bound ∙ unb, lw);
           low = matches.low;
           errno_word = rw (ap (λ x. x.errno_at) kin_f, system) matches.errno_word;
+          deep = (omega (sp_f, ap (λ x. x.frame_room) kin_f, matches.deep.0), omega (sp_f, matches.deep.1));
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
@@ -342,6 +343,7 @@ signal-follows {abi} {host} {A} {image} {readable} {writable} at start to functi
               ap (λ b. b a) bound ∙ unb, lw);
           low = matches.low;
           errno_word = rw (ap (λ x. x.errno_at) kin_f, system) matches.errno_word;
+          deep = (omega (sp_f, ap (λ x. x.frame_room) kin_f, matches.deep.0), omega (sp_f, matches.deep.1));
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
@@ -458,6 +460,7 @@ wake-follows {abi} {host} {A} {image} {readable} {writable} which h address coun
               ap (λ b. b a) bound ∙ unb, lw);
           low = matches.low;
           errno_word = rw (ap (λ x. x.errno_at) kin_f, system) matches.errno_word;
+          deep = (omega (sp_f, ap (λ x. x.frame_room) kin_f, matches.deep.0), omega (sp_f, matches.deep.1));
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
@@ -573,6 +576,7 @@ timed-wait-follows {abi} {host} {A} {image} {readable} {writable} which h at sta
               ap (λ b. b a) bound ∙ unb, lw);
           low = matches.low;
           errno_word = rw (ap (λ x. x.errno_at) kin_f, system) matches.errno_word;
+          deep = (omega (sp_f, ap (λ x. x.frame_room) kin_f, matches.deep.0), omega (sp_f, matches.deep.1));
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
@@ -735,6 +739,7 @@ limit-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
               ap (λ b. b a) bound ∙ unb, lw);
           low = matches.low;
           errno_word = rw (ap (λ x. x.errno_at) kin_f, system) matches.errno_word;
+          deep = (omega (sp_f, ap (λ x. x.frame_room) kin_f, matches.deep.0), omega (sp_f, matches.deep.1));
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ Label.landing 0 ∷ Label.other_step ∷ Label.other_step ∷ [],
@@ -843,6 +848,7 @@ wait-follows {abi} {host} {A} {image} {readable} {writable} at start to function
               ap (λ b. b a) bound ∙ unb, lw);
           low = matches.low;
           errno_word = rw (ap (λ x. x.errno_at) kin_f, system) matches.errno_word;
+          deep = (omega (sp_f, ap (λ x. x.frame_room) kin_f, matches.deep.0), omega (sp_f, matches.deep.1));
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))

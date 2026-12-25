@@ -43,6 +43,7 @@ pub record LoaderAgrees {abi : Abi arm64_chip} (host : Executable (processor_of 
   pub fetch : (a : ℕ) → in_range host.image.code a ≡ true
       → (can_execute p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (p.bound a ≡ none) × (a < 2 ^ 47)
   pub low : (a : ℕ) → host.is_loaded a ≡ true → a < 2 ^ 47
+  pub deep : (128 + p.frame_room ≤ p.registers.sp % 2 ^ 64) × (p.registers.sp % 2 ^ 64 < 2 ^ 47)
   -- The loaded memory is apart from dyld's stack below SP, where the pieces work.
   pub stack : (a : ℕ) → host.is_loaded a ≡ true
       → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
@@ -115,7 +116,8 @@ start-matches {abi} {host} p A starts loader ready others drained unmapped memor
     stack = λ a mem. loader.stack a (loaded a mem);
     room = loader.room;
     fetch = loader.fetch;
-    errno_word = (starts.errno_word.0, starts.errno_apart);
+    errno_word = (starts.errno_word.0, starts.errno_apart, starts.errno_word.1);
+    deep = loader.deep;
     low = λ a mem. loader.low a (loaded a mem);
     image = λ a x has.
       let (byte, unwritten, loaded_a, fixed, low) = loader.image a x has in

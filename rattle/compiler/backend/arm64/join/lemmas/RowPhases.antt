@@ -244,6 +244,7 @@ resumed-matches {abi} {host} {p} {f} {A} {C} service result matches at others dr
          ap (λ b. b a) bound ∙ unb, lw);
      low = λ c mem. matches.low c (rw mapped at mem);
      errno_word = rw (errno_f, system) matches.errno_word;
+     deep = (omega (sp_f, frame_f, matches.deep.0), omega (sp_f, matches.deep.1));
    })
 
 -- ## The answer, in both: from the world's reply to LEAVE's eighth word, then threads' resume

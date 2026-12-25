@@ -128,7 +128,9 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   -- The program's memory is below 2^47.
   pub low : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → a < 2 ^ 47
   -- `errno` is an `int` on a system page.
-  pub errno_word : (p.errno_at % 4 ≡ 0) × (p.system (p.errno_at / page_bytes) ≡ true)
+  pub errno_word : (p.errno_at % 4 ≡ 0) × (p.system (p.errno_at / page_bytes) ≡ true) × (p.errno_at + 4 ≤ 2 ^ 47)
+  -- SP has the room below it, and is below 2^47.
+  pub deep : (128 + p.frame_room ≤ p.registers.sp % 2 ^ 64) × (p.registers.sp % 2 ^ 64 < 2 ^ 47)
   -- The image's bytes, constants with the code, are the process's, loaded, never written, and below 2^47.
   pub image : (a x : ℕ) → host.image.bytes a ≡ some x
       → (p.bytes a ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true)

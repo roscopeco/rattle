@@ -402,7 +402,8 @@ matches-agrees {abi} {host} {p} {A} matches =
       | inr room ↦
           let (lo, hi) = in-room p a room in
           let (_, _, sys, _) = matches.room a lo hi in
-          errno-apart p a matches.errno_word.0 matches.errno_word.1 sys
+          let (aligned_e, system_e, _) = matches.errno_word in
+          errno-apart p a aligned_e system_e sys
     ];
   }
 

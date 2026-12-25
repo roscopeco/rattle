@@ -256,6 +256,10 @@ loader-agrees {abi} {host} p starts page_zero first rest after size segments lai
       code_loaded = image.code_loaded;
       image = image.image;
       room = start-room p starts small;
+      deep =
+        let (_, _, _, below_top, _, top) = starts.dyld_stack in
+        let room_is : p.frame_room ≡ _ = starts.has_room in
+        (omega (starts.stack_deep, room_is, small, below_top, top), omega (below_top, top));
       fetch = image.fetch;
       low = λ a is. let (lo, hi) = loaded-span starts.slide size after first rest a laid (rw loaded at is) in
         omega (hi, starts.fits, ap end_of segments);
