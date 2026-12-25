@@ -247,6 +247,14 @@ on its stack, that stack 8 higher, `rbx`, `rbp` and `r12` to `r15` read back fro
 `unsigned-answer` is `Unsigned`'s; `Long`'s and `Int`'s are `wide-answer` and `narrow-answer`. And `Agrees` at the
 start, from `Starts` (`start-agrees`, `lemmas/Start.antt`), with any rights within the start's (`fewer-rights`).
 
+Found and fixed in the runtime's spec for macOS, on the way to applying these to its real code:
+- `Words` didn't say where it ends, so a routine's layout wasn't fixed by `ForeignCode` or `CallsHost`. It does now.
+- `CallsSlot`'s reference to the table may be far, a jump to the linker's stub, whose end the spec didn't give. `refer`
+  now promises its exact size, and the reference is `Sized 20`. The table's load is a hypothesis, `LoadsTable`, of
+  every call through the table; `near-table` and `far-table` (`lemmas/Far.antt`, each of the stub's words run exactly)
+  meet it, and `table-of` (`lemmas/Fragments.antt`) picks by the spec's fragment.
+- `foreign-layout`, `host-layout` and `reads-error-layout` read where each piece's words are from the spec's fragments.
+
 Next of 1: `munmap`. It removes pages, so `Agrees` after it holds only where the range misses the code, the image and
 what the chip's rights reach; as those rights are fixed for a run, this waits on how the routines' proofs let rights
 follow the heap. Then each row's reading from the argument registers; and, for the join, `Agrees` at the start from
