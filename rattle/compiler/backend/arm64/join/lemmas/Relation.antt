@@ -106,6 +106,8 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   pub trace : A.trace ≡ p.trace
   pub running : (A.ended ≡ none) × (p.activity ≡ Activity.running)
   pub ledger : LedgerWithin p A
+  -- Nothing is leaving: macOS discards no pages (`discards`), so none waits to be unmapped.
+  pub quiet : (a : ℕ) → A.leaving a ≡ false
 
 -- ## Where threads' machine runs an instruction, the process can fetch it
 
