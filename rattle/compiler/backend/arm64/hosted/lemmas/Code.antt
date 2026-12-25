@@ -15,7 +15,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Host use
     sign_extended, yield-keeps, yield-step, yield-steps
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use AfterWords, ForeignLayout, are-words, host-layout, reads-error-layout, words-words
-from Rattle.arm64_hosted.specs.Lemmas.Routine use LeftDone, ServedDone, leave-tail-done, routine-returns, routine-serves,
+from Rattle.arm64_hosted.specs.Lemmas.Routine use LeftDone, ServedDone, leave-tail-done, routine-arrives, routine-returns, routine-serves,
     c_arguments, enter-moves-stands, enter-saves-stands, unsigned-answer, zero_extend, after_enter_moves, after_enter_saves, after_leave, arrival_at, enter-sp, leave_words, routine-runs, after_three, after_three_words, after_two, after_two_words, after-three-runs, after-two-runs
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use richer-stored-outside
 from Rattle.arm64_hosted.specs.Lemmas.Calling use left
@@ -840,6 +840,31 @@ foreign-call-serves {image} {readable} {writable} {P} {core} Did Ends Says calle
     ret_K ret_frame calls ended returned
 
 -- From where the function returns, as `foreign-call-serves` runs it.
+-- A foreign call's words up to its arrival at the function: ENTER, the fixed arguments' moves, the table's address and
+-- the slot's load, to the process that the request starts from. The row's request phase starts here.
+pub foreign-arrives : {image : Image} {readable writable : ℕ → Bool} {core : Core}
+    (loading : Cpu Registers → Cpu Registers) (at : Placement) (slot fixed : ℕ) (answer : Answer) (start to : ℕ) (p : Process)
+    → (lay : ForeignLayout image at slot fixed answer start to) → IsSlotLoad slot
+    → Agrees image (plain readable writable) p
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → lay.land + 8 < 2 ^ 47
+    → 96 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → LoadsTable image (plain readable writable) (at.image.address (Symbol.Marker LocalsEnd)) lay.land (mid_of fixed (after_enter_moves (after_enter_saves (view p)))) (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p)))))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * slot) % 2 ^ 64) 8)))
+    → ProcRuns (λ q. Agrees image (plain readable writable) q
+        × (q ≡ arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p)) p
+foreign-arrives {image} {readable} {writable} {core} loading at slot fixed answer start to p lay decodes agrees stands aligned low
+    deep high room loads allowed =
+  let c0 = after_enter_moves (after_enter_saves (view p)) in
+  let S = p.registers.sp % 2 ^ 64 - 96 in
+  let c0_sp : c0.registers.sp % 2 ^ 64 ≡ S = enter-sp (view p) deep in
+  let midrun = after-fixed {readable = readable} {writable = writable} fixed (start + 52) lay.midlen c0 lay.after_fixed
+      (omega (stands.is_at, low, lay.lands)) (omega aligned) (omega (low, lay.lands)) (omega (c0_sp, high))
+      (λ c above below. room c (omega (c0_sp, above)) (omega (c0_sp, below, deep))) in
+  routine-arrives (mid_of fixed) loading lay.midlen (at.image.address (Symbol.Marker LocalsEnd)) lay.land slot start p agrees
+    decodes lay.saves lay.moves lay.slot_words stands aligned (omega (lay.lands, aligned, midrun.length)) (omega (lay.lands, low))
+    low deep high room midrun.runs loads allowed
+
 pub foreign-call-returns : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (Did Ends : Process → Type 0) (Says : Process → Process → Type 0) (callee : Callee)
     (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement) (slot fixed : ℕ) (answer : Answer)
