@@ -239,6 +239,14 @@ each row, where the routines name their rows (`row-callee` covers every reply th
 shows while waiting is the kill); and, for the join, the save's slots readable and room for 128 bytes and the
 callee's frame below SP.
 
+Of the routines (2), in `lemmas/Routine.antt`: a routine through which a program calls one of libSystem's functions,
+whole (`routine-runs`): `ENTER`'s stores and moves (`enter-saves-runs`, `entered-k`, `enter-moves-runs`, C's arguments
+by `c_arguments`), the variadic stores (`after-two-runs`, `after-three-runs`, or none), the slot's call, the callee and
+the answer as in `call-runs`, and `LEAVE` (`leave-runs`), back to the program as `HasReturned` needs: PC the address
+on its stack, that stack 8 higher, `rbx`, `rbp` and `r12` to `r15` read back from their slots, X0 the answer's.
+`unsigned-answer` is `Unsigned`'s; `Long`'s and `Int`'s are `wide-answer` and `narrow-answer`. And `Agrees` at the
+start, from `Starts` (`start-agrees`, `lemmas/Start.antt`), with any rights within the start's (`fewer-rights`).
+
 Next of 1: `munmap`. It removes pages, so `Agrees` after it holds only where the range misses the code, the image and
 what the chip's rights reach; as those rights are fixed for a run, this waits on how the routines' proofs let rights
 follow the heap. Then each row's reading from the argument registers; and, for the join, `Agrees` at the start from

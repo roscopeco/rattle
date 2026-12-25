@@ -16,7 +16,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Calling use
 from Rattle.arm64_hosted.specs.Lemmas.Answer use stands-self
 from Rattle.arm64_hosted.specs.Lemmas.Host use Returns, Same
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load8-same, richer-load8
-from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, bridge-keeps, then-runs, view
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, bridge-keeps, then-runs, view, weaken-runs
 from Arm64Process.Process use Callee, Process, running_with
 from Rattle.assembler.specs.Follows use HasImage, ReadsImage
 from Rattle.assembler.specs.Loaded use displace
@@ -31,7 +31,7 @@ from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
 from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, word_at
 from Rattle.assembler.specs.Follows use AllPass, Allows, Runs
 from RattleFunction.Processor use Cpu, Image, plain
-from std.Bool use Bool, false, true
+from std.Bool use Bool, cond, false, true
 from native.Bool use eqb, eqb-eq-false_iff
 from native.Bits use zero-bit_or
 from Arm64.Execute use logic_result
@@ -594,3 +594,52 @@ routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid m
     let same : q ≡ q0 = kept_q ∙ ap (λ c. running_with p c.registers c.bytes) is in
     let bound_q0 : q0.bound q0.registers.pc ≡ some callee = ap p.bound pc_X ∙ bound in
     subst (λ x. ProcRuns P x) (sym same) (at_q0 (subst (λ x. Agrees image R x) same agrees_q) bound_q0))
+
+-- ## The words between ENTER and the call
+
+-- None, where C's function has no `...`.
+pub no-variadic : {image : Image} {rights : RattleFunction.Processor.Rights} (c : Cpu Registers)
+    → Runs arm64_chip image rights (λ d. d ≡ c) c
+no-variadic c = Runs.arrives refl
+
+-- Two after the fixed ones, at SP; what they leave is all as it was but the 16 bytes at SP and PC.
+pub variadic-pc : (name : Bool) (c : Cpu Registers) → (cond name (after_two c) (after_three c)).registers.pc ≡ wrap (wrap (c.registers.pc + 4) + 4)
+variadic-pc true c = refl
+variadic-pc false c = refl
+
+pub variadic-sp : (name : Bool) (c : Cpu Registers) → (cond name (after_two c) (after_three c)).registers.sp ≡ c.registers.sp
+variadic-sp true c = refl
+variadic-sp false c = refl
+
+pub variadic-bytes : (name : Bool) (c : Cpu Registers) (a : ℕ) → c.registers.sp % 2 ^ 64 + 16 ≤ a → a < 2 ^ 64
+    → (cond name (after_two c) (after_three c)).bytes a ≡ c.bytes a
+variadic-bytes true c a above small =
+    richer-stored-outside 8 ((base (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 2)) c).registers 31 + 8) % 2 ^ 64) _ _ a (inr (omega above))
+    ∙ richer-stored-outside 8 ((base c.registers 31 + 0) % 2 ^ 64) _ _ a (inr (omega above))
+variadic-bytes false c a above small =
+    richer-stored-outside 8 ((base (left (Instr.richer (Richer.moves Transfer.store 3 (Place.ahead 31 0) 3)) c).registers 31 + 8) % 2 ^ 64) _ _ a (inr (omega above))
+    ∙ richer-stored-outside 8 ((base c.registers 31 + 0) % 2 ^ 64) _ _ a (inr (omega above))
+
+-- ## `Unsigned`'s answer: `mov w0, w0`
+
+abbrev pub zero_extend : Instr
+zero_extend = Instr.richer (Richer.bitwise false Arm64.Richer.Bitwise.orr false Arm64.Richer.Shift.lsl 0 0 31 0)
+
+pub unsigned-answer : {image : Image} {readable writable : ℕ → Bool} (at S : ℕ) (a : Process)
+    → Agrees image (plain readable writable) a
+    → HasWords image at [ 0x2A00_03E0 ]
+    → a.registers.pc ≡ at → at % 4 ≡ 0 → at + 4 < 2 ^ 47 → a.registers.sp % 2 ^ 64 ≡ S
+    → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ at + 4)
+        × (b.registers.sp % 2 ^ 64 ≡ S) × ((c : ℕ) → b.bytes c ≡ a.bytes c) × (b.trace ≡ a.trace)
+        × (b.registers.x 0 ≡ (left zero_extend (view a)).registers.x 0)) a
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+unsigned-answer {image} {readable} {writable} at S a agrees words pc aligned low sp =
+    let w0 = split words in
+    let runs : Runs arm64_chip image (plain readable writable) (λ c. c ≡ left zero_extend (view a)) (view a) =
+        runs-word {image = image} {readable = readable} {writable = writable} {Then = λ c. c ≡ left zero_extend (view a)}
+          (view a) zero_extend (word_at pc w0.0) (omega (pc, aligned)) refl refl tt (Runs.arrives refl) in
+    weaken-runs (λ b arrived.
+        let (agrees_b, is, kept) = arrived in
+        (agrees_b, ap (λ c. c.registers.pc) is ∙ omega (pc, low), ap (λ c. c.registers.sp % 2 ^ 64) is ∙ sp,
+         λ c. ap (λ d. d.bytes c) is, ap (λ x. x.trace) kept, ap (λ d. d.registers.x 0) is))
+      (bridge-keeps (view a) runs a refl agrees)
