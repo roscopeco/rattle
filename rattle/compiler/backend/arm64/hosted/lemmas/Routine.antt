@@ -836,22 +836,13 @@ pub routine-serves : {image : Image} {readable writable : ℕ → Bool} {P : Pro
     → (Agrees image (plain readable writable) (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) → (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).bound (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).registers.pc ≡ some callee
         → ProcRuns (λ a. Returns image readable writable (land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) Did a ⊎ Ends a) (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p))
     → ((a : Process) → Ends a → ProcRuns P a)
-    -- The answer's words.
-    → ((a : Process) → Agrees image (plain readable writable) a → a.registers.pc ≡ land + 8
-        → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96
-        → Same (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) a → Did a
-        → ProcRuns (λ b. Agrees image (plain readable writable) b × (b.registers.pc ≡ land + 8 + len)
-            × (b.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96)
-            × ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → b.bytes c ≡ a.bytes c)
-            × (b ≡ running_with a b.registers b.bytes) × Says a b) a)
-    → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says
-        ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
-            → (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
-        land len p
+    -- The rest, from where the function returns.
+    → ((a : Process) → Returns image readable writable (land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) Did a
+        → ProcRuns P a)
     → ProcRuns P p
 routine-serves {image} {readable} {writable} {P} {core} Did Ends Says callee mid loading K midlen len table land slot start function p
     agrees decodes w_saves w_moves w_slot w_leave stands aligned four four2 low0 low deep high room back mid_runs mid_sp
-    mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended answering done =
+    mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended returned =
   let R = plain readable writable in
   let c0 = after_enter_moves (after_enter_saves (view p)) in
   let m = mid c0 in
@@ -880,10 +871,7 @@ routine-serves {image} {readable} {writable} {P} {core} Did Ends Says callee mid
       slot-call-pc slot L
       ∙ ap (λ v. Arm64.RicherRuns.load_bytes 8 ((v + 8 * slot) % 2 ^ 64) L.bytes % 2 ^ 64) r11
       ∙ ap (λ v. v % 2 ^ 64) (richer-load8 slot_at L.bytes ∙ ap (λ f. load 8 slot_at f) loads.bytes ∙ holds) ∙ omega small in
-  let returned_to : (a : Process) → Returns image readable writable (land + 8) S K q0 Did a → ProcRuns P a =
-      routine-returns {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Ends Says callee mid loading K midlen len table land slot start function p
-    agrees decodes w_saves w_moves w_slot w_leave stands aligned four four2 low0 low deep high room back mid_runs mid_sp
-    mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame answering done in
+  let returned_to : (a : Process) → Returns image readable writable (land + 8) S K q0 Did a → ProcRuns P a = returned in
   let at_q0 : Agrees image R q0 → q0.bound q0.registers.pc ≡ some callee → ProcRuns P q0 =
     λ agrees_q bound_q. then-runs (calls agrees_q bound_q) (λ a out. elim out [
       | inl back_a ↦ returned_to a back_a
@@ -975,11 +963,14 @@ routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid l
     mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended answering done =
   routine-serves {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Ends Says callee mid loading K midlen len table land slot start function p
     agrees decodes w_saves w_moves w_slot w_leave stands aligned four four2 low0 low deep high room back mid_runs mid_sp
-    mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended answering
-    (leave-tail-done {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says
-      ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+    mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended
+    (routine-returns {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Ends Says callee mid loading K midlen len table land slot start function p
+    agrees decodes w_saves w_moves w_slot w_leave stands aligned four four2 low0 low deep high room back mid_runs mid_sp
+    mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame answering
+      (leave-tail-done {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says
+        ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
         → (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
-      land len p stack_top stack done)
+        land len p stack_top stack done))
 
 -- ## The words between ENTER and the call
 
