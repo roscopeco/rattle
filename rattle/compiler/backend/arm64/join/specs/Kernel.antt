@@ -25,7 +25,8 @@ from RattleBehavior.Behavior use Status as Ending, overflowed
 from Prim.Native.String use String
 from Rattle.arm64_hosted.specs.Lemmas.Code use mid_of
 from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter_saves
-from Arm64Process.Calls use reading_of
+from Arm64Process.Calls use Reading, reading_of
+from RattleMacos.Calls use Row
 from Arm64Process.Process use row_for
 from RattleFunction.Processor use Cpu, Image
 from RattleThreads.Machine use Host as Executable
@@ -116,19 +117,22 @@ ranged part = range part.start part.size
 
 -- What the row asks there, as the model reads it (`row_for`, `reading_of`). The routine lends no stack: what libSystem
 -- writes of dyld's is outside the program's memory.
+abbrev pub transfer_with : Row → Reading → Transfer
+transfer_with r it = record {
+  name = r.name;
+  arguments = it.arguments;
+  sent = map ranged it.reads;
+  unshown = 0;
+  filled = map ranged it.fills;
+  lent = none;
+}
+
+abbrev pub transfer_at : (symbol : String) → Registers → (bytes : ℕ → ℕ) → Option Transfer
+transfer_at symbol s bytes =
+    bind (row_for symbol s bytes) λ r. bind (reading_of r s bytes) λ it. some (transfer_with r it)
+
 abbrev pub transfer_of : (symbol : String) (fixed : ℕ) → Registers → (bytes : ℕ → ℕ) → Option Transfer
-transfer_of symbol fixed s bytes =
-    let at = arrival_of fixed s bytes in
-    bind (row_for symbol at.registers at.bytes) λ r.
-      bind (reading_of r at.registers at.bytes) λ it.
-        some (record {
-          name = r.name;
-          arguments = it.arguments;
-          sent = map ranged it.reads;
-          unshown = 0;
-          filled = map ranged it.fills;
-          lent = none;
-        })
+transfer_of symbol fixed s bytes = let at = arrival_of fixed s bytes in transfer_at symbol at.registers at.bytes
 
 -- Where the pieces are, in the loaded image.
 pub record Pieces : Type 0 where

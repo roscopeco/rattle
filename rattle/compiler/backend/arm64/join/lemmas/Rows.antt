@@ -19,7 +19,11 @@ from native.Bool use leb, leb-eq-true_iff
 from std.Bool use Bool, false, true, ◌&&◌, and-eq-true_iff
 from std.List use List, [], all, ◌∷◌
 from native.List use length
-from std.Option use Option, none, some
+from std.Option use Option, none, some, some-injective, none-ne-some
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_join.specs.Kernel use transfer_at, transfer_with
+from std.Path use sym
+from RattleLanguage.Options use bind
 from std.Path use ap, refl, ◌≡◌, ◌∙◌
 
 -- One past the highest argument that each part of a row reads.
@@ -131,3 +135,26 @@ row_in-same (r ∷ rest) symbol s s' b regs sp low =
 pub row_for-same : (symbol : String) (s s' : Registers) (b : Bytes)
     → ((i : ℕ) → i < 8 → reg s i ≡ reg s' i) → s.sp ≡ s'.sp → row_for symbol s b ≡ row_for symbol s' b
 row_for-same symbol s s' b regs sp = row_in-same rows symbol s s' b regs sp rows-low
+
+-- The row that `row_in` picks is one of the list's.
+pub row_in-low : (list : List Row) (symbol : String) (s : Registers) (b : Bytes) (r : Row)
+    → all list (λ r. leb (row_end r) 8) ≡ true → row_in list symbol s b ≡ some r → leb (row_end r) 8 ≡ true
+unfolding row_in all
+row_in-low [] symbol s b r low never = absurd (none-ne-some _ never)
+row_in-low (first ∷ rest) symbol s b r low picked =
+    let (here, others) = (and-eq-true_iff _ _).0 low in
+    cond-split (selects first symbol (argument first.fixed s b))
+      (λ yes. let same : first ≡ r = some-injective _ _ (rw yes at picked) in rw (sym same) here)
+      (λ no. row_in-low rest symbol s b r others (rw no at picked))
+
+-- So the request is the same.
+pub transfer_at-same : (symbol : String) (s s' : Registers) (b : Bytes)
+    → ((i : ℕ) → i < 8 → reg s i ≡ reg s' i) → s.sp ≡ s'.sp → transfer_at symbol s b ≡ transfer_at symbol s' b
+transfer_at-same symbol s s' b regs sp =
+    rw (row_for-same symbol s s' b regs sp) (elim (row_for symbol s' b) as
+      (λ o. row_for symbol s' b ≡ o
+        → bind o (λ r. bind (reading_of r s b) λ it. some (transfer_with r it))
+          ≡ bind o (λ r. bind (reading_of r s' b) λ it. some (transfer_with r it))) [
+      | some r ↦ λ picked. rw (reading-same r s s' b regs sp (row_in-low rows symbol s' b r rows-low picked)) refl
+      | none ↦ λ _. refl
+    ] refl)
