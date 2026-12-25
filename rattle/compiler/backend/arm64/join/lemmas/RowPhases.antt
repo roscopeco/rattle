@@ -7,7 +7,9 @@
 from Arm64.Execute use Bytes
 from Arm64.State use Registers
 from Arm64Process.Calls use Answers, Reading, answer_of, reading_of, request_of
-from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayReply, Process, Step, Writable, can_execute, can_read, can_write, ledger_of, page_bytes, row_for
+from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayReply, Process, Step, Writable, can_execute, can_read, can_write, ledger_of, page_bytes, report_reading, report_row, row_for
+from Arm64Process.Process use Own
+from Arm64.State use reg
 from Rattle.arm64_join.specs.Lemmas.Relation use Matches
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
 from Rattle.arm64_join.specs.Lemmas.Resume use row-keeps
@@ -31,7 +33,7 @@ from RattleThreads.Machine use code_bytes
 from RattleIntegers.Integer use ℤ
 from native.Bool use eqb, eqb-eq-false_iff
 from Prim.Native.Nat use suc, ◌/◌, ◌≤◌
-from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, answered, answers-cases, asked, asks-cases, then-runs
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, answered, answers-cases, asked, asks-cases, reports-cases, then-runs
 from Rattle.arm64_join.specs.Lemmas.RowReply use replied-trace, replied_in, reply-steps
 from Rattle.arm64_join.specs.Lemmas.Replies use may-reply-allows, received-fit
 from Rattle.arm64_join.specs.Lemmas.Resume use result-fits
@@ -308,3 +310,28 @@ answer-phase {abi} {host} {image} {readable} {writable} {core} C p q0 r it reply
     returned done back =
     let (agrees_t, pc_t, sp_t, kept_t, same_t, did_t) = back in
     returned done (answered q0 r it reply registers bytes) (agrees_t, pc_t, sp_t, kept_t, same_t, (did_t, refl))
+
+-- ## The report, as a row: its request phase, by the model's `reports`
+
+pub report-request-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer) (it : Reading)
+    → ProcRuns (λ q. q ≡ q0) p
+    → q0.activity ≡ Activity.running → q0.bound q0.registers.pc ≡ some (Callee.own Own.write)
+    → reg q0.registers 0 % 2 ^ 32 ≡ 2 → report_reading q0.registers q0.bytes ≡ some it
+    → AllReadable q0.pages it.reads
+    → Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room })
+    → A.tasks 0 ≡ Task.ready p.registers → A.ended ≡ none
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by A.memory 0) ≡ some (transfer_with report_row it)
+    → SendsItsReads q0.bytes it → RangesFine (seen_by A.memory 0) q0.bytes it.reads
+    → A.trace ≡ q0.trace
+    → ProcRuns (RowAsked host A p.registers report_row it q0) p
+report-request-phase {abi} {host} A p q0 find it to_q0 active bound two reading reads room ready running service found sends
+    fine trace =
+    let (steps, events) = request-phase-steps {host = host} A p.registers find report_row it q0.bytes ready running service found sends fine in
+    let leaf : RowAsked host A p.registers report_row it q0 (asked q0 report_row it) =
+        (_, steps, refl, events ∙ ap (λ t. t ++ [ Event.requested 0 (request_of report_row it) ]) trace) in
+    let at_q0 : ProcRuns (RowAsked host A p.registers report_row it q0) q0 =
+        ProcRuns.advances (asked q0 report_row it, Step.reports it active bound two reading reads)
+          (λ t step. reports-cases it active bound two reading reads room (ProcRuns.arrives leaf) step) in
+    then-runs to_q0 (λ q is. subst (λ x. ProcRuns (RowAsked host A p.registers report_row it q0) x) (sym is) at_q0)
