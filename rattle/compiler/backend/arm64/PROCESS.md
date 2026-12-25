@@ -441,9 +441,13 @@ Next, in this order:
      buffers, its flush, and has_copied), with `replied-ram` and `Fills.filled-is`: threads' memory after it is the
      model's `filled_in`; `Replies.received-fit` and `may-reply-allows`; `Rows.rows-named` and `call-of-row` (every
      row is one of MIR's calls). The model's `Answers` gained `result_fits` and `received_fit` for this (see the
-     assumptions). Still to do: the resume, from where the function returns to LEAVE's last two words, as `Resumes`
-     (`is_next`, `gives`, `keeps_others`, `keeps_sp`), which needs `routine-runs` cut there; and the piece's whole run
-     as `Catches`, with `Matches` again at its end (memory apart from the frame and `errno`).
+     assumptions). The resume: `hosted/lemmas/Routine.antt`'s `routine-serves` cuts the routine after LEAVE's eighth
+     word, and `foreign-call-serves` and its answers' versions after it (each full version is its serving version and
+     `leave-tail-done`, so no proof is kept twice); `Resume.antt` has `Resumes`' parts: `wide-gives`, `narrow-gives`
+     and `unsigned-gives` (X0 is the world's result, `errno-answer-of` for a failure), `stores-length` (with
+     `ForeignLayout.lands`, `is_next`) and `row-keeps` (`keeps_others`). Still to do: the piece's whole run as
+     `Catches`, joining `routine-arrives`, `request-steps`, `reply-steps` and the resume, with `Matches` again at its
+     end (memory apart from the frame and `errno`).
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
