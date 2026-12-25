@@ -542,7 +542,19 @@ Next, in this order:
      layout. The model gained `Starts.stack_deep` (dyld's stack reaches 64 KiB below the entry's SP; `check.py`
      tests it: 8369440 bytes on a real process). Left for the start: `ImageLoaded` (the abstract image's code is
      what dyld loaded, from the linker's `LaidOut`), and the loaded memory's bytes, registers, nothing mapped, no
-     refusals and not set up at threads' first process.
+     refusals and not set up at threads' first process. Done since: `image-loaded` gives `ImageLoaded` from
+     `elf-pages`' and `elf-memory`'s conclusions, for the abstract image being the ELF's code where dyld put it.
+   - The composition (5), begun in `lemmas/Stage.antt`: `Stage`, the simulation's relation (`Done`: threads' machine
+     reaches a state that matches the process, has ended as it has, or is stuck as it is; or a tree of up to three
+     phases), `stage-step` and `stage-path` (every reachable state is in `Stage`, but for a kill), given `FromDone`
+     (a step from a matched process: the ordinary step's and the pieces' lemmas, by the service at its registers),
+     and `done-looks` (a matched process's snapshot `LooksLike` threads' state, for `FollowsSource.is_explained`).
+     Found: `is_explained` asks the same of a node inside a tree, where threads' machine hasn't caught up. That holds
+     where every step before a leaf keeps the snapshot (trace, status, ledger), so the tree's nodes look like its
+     root. The model's `maps` and `unmaps` change the ledger inside their blocks' trees, so those blocks are to be
+     cut at their own step, as the rows are at theirs, with the leaf right after it and threads' kernel caught up;
+     `Exit`'s own step ends the process, where its tree arrives. The trees then carry that their steps keep the
+     snapshot (a quiet variant of `ProcRuns`, or a lemma per piece).
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
