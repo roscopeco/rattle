@@ -1,0 +1,109 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The simulation's relation: where a process of the model is, against threads' machine from its first process. Either
+-- matched, by a state that threads' machine reaches (`Done`), or inside a piece's tree, whose leaves are, after its
+-- visible steps, of the next phase. A row's piece has three phases, so three levels.
+
+from Arm64Process.Process use Process, Step
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
+from Rattle.arm64_join.specs.Lemmas.Pieces use EndsAs, StuckAs
+from Rattle.arm64_join.specs.Lemmas.Relation use Matches
+from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleThreads.Machine use Host as Executable, Label, Process as Middle
+from RattleThreads.Runs use ProcessSteps
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- threads' machine goes from one process to another.
+abbrev pub Reach : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Middle (processor_of arm64_chip abi) → Type 0
+Reach {abi} host A B = (labels : List Label) × ProcessSteps host A labels B
+
+pub steps-append : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B C : Middle (processor_of arm64_chip abi)} {first second : List Label}
+    → ProcessSteps host A first B → ProcessSteps host B second C → ProcessSteps host A (first ++ second) C
+steps-append ProcessSteps.stays rest = rest
+steps-append (ProcessSteps.then_steps id running step more) rest = ProcessSteps.then_steps id running step (steps-append more rest)
+
+pub reach-more : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B C : Middle (processor_of arm64_chip abi)} {labels : List Label}
+    → Reach host A B → ProcessSteps host B labels C → Reach host A C
+reach-more (first, steps) more = (_, steps-append steps more)
+
+-- Matched: threads' machine reaches a state that matches the process, has ended as it has, or is stuck as it is.
+abbrev pub Done : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Done {abi} host A q =
+    (B : Middle (processor_of arm64_chip abi)) × Reach host A B × (Matches host q B ⊎ EndsAs q B ⊎ StuckAs q B)
+
+abbrev pub Level1 : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Level1 {abi} host A q = Done host A q ⊎ ProcRuns (Done host A) q
+
+abbrev pub Level2 : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Level2 {abi} host A q = Done host A q ⊎ ProcRuns (Level1 host A) q
+
+-- The relation: matched, or in a tree of up to three phases.
+abbrev pub Stage : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Stage {abi} host A q = Done host A q ⊎ ProcRuns (Level2 host A) q
+
+-- What a step from a matched process gives, which the pieces' lemmas are to: the world's kill, or the relation again.
+abbrev pub FromDone : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Type 0
+FromDone {abi} host A = (p q : Process) → Done host A p → Step p q → (p.killed ≡ true) ⊎ Stage host A q
+
+-- A step down a tree: at its leaf already, the world's kill, or on its way.
+pub tree-step : {P : Process → Type 0} {p q : Process} → ProcRuns P p → Step p q → P p ⊎ (p.killed ≡ true) ⊎ ProcRuns P q
+tree-step (ProcRuns.arrives here) _ = inl here
+tree-step (ProcRuns.killed dead) _ = inr (inl dead)
+tree-step (ProcRuns.advances _ next) step = inr (inr (next _ step))
+
+pub done-to-level1 : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → Done host A q → Level1 host A q
+done-to-level1 q d = inl d
+
+pub level1-to-level2 : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → Level1 host A q → Level2 host A q
+level1-to-level2 q (inl d) = inl d
+level1-to-level2 q (inr t) = inr (weaken-runs done-to-level1 t)
+
+pub done-to-level2 : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → Done host A q → Level2 host A q
+done-to-level2 q d = inl d
+
+-- So a step of the process keeps the relation, but for the world's kill.
+pub level1-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {p q : Process}
+    → FromDone host A → Level1 host A p → Step p q → (p.killed ≡ true) ⊎ Stage host A q
+level1-step {abi} {host} {A} {p} {q} from (inl done) step = from p q done step
+level1-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
+  | inl done ↦ from p q done step
+  | inr (inl dead) ↦ inl dead
+  | inr (inr later) ↦ inr (inr (weaken-runs done-to-level2 later))
+]
+
+pub level2-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {p q : Process}
+    → FromDone host A → Level2 host A p → Step p q → (p.killed ≡ true) ⊎ Stage host A q
+level2-step {abi} {host} {A} {p} {q} from (inl done) step = from p q done step
+level2-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
+  | inl level ↦ level1-step from level step
+  | inr (inl dead) ↦ inl dead
+  | inr (inr later) ↦ inr (inr (weaken-runs level1-to-level2 later))
+]
+
+pub stage-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {p q : Process}
+    → FromDone host A → Stage host A p → Step p q → (p.killed ≡ true) ⊎ Stage host A q
+stage-step {abi} {host} {A} {p} {q} from (inl done) step = from p q done step
+stage-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
+  | inl level ↦ level2-step from level step
+  | inr (inl dead) ↦ inl dead
+  | inr (inr later) ↦ inr (inr later)
+]
