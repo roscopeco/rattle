@@ -10,7 +10,7 @@ from Arm64.State use Registers
 from Arm64.Execute use Bytes
 from RattleBehavior.Behavior use Status
 from RattleThreads.Runs use HasStatus, LooksLike
-from Rattle.arm64_join.specs.Lemmas.Pieces use has_ended
+from Rattle.arm64_join.specs.Lemmas.Pieces use ended-stopped, has_ended, stuck-stopped
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from native.Bool use eqb
 from std.Bool use Bool, false, false≢true
@@ -20,6 +20,8 @@ from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches, CatchesFrom, EndsAs, StuckAs, not-at-root
 from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, LedgerWithin, Matches
+from RattleMacos.Calls use Row
+from Arm64Process.Calls use Reading
 from Rattle.arm64_join.specs.Lemmas.Traps use ended_at, trap-steps, traps-follow
 from Arm64Process.Process use SIGILL, SIGTRAP, ledger_of, overflow_word, panic_word, with_activity
 from Rattle.arm64_theory.specs.Chip use HasWord
@@ -506,3 +508,56 @@ trap-from {abi} {host} {A} {B} {p} {q} w status reach matches hw aligned unknown
       | inr (inl (overflows, is_q)) ↦ ends SIGTRAP is_q (rw (is_q, matches.alive) (sym (overflow_status overflows)))
       | inr (inr is_killed) ↦ inl (ap (λ x. x.killed) is_killed)
     ]
+
+-- ## Steps from a process that has stopped
+
+-- Every step starts from a running or calling process, but for the world's kill of a stuck one.
+pub step-activity : {p q : Process} → Step p q
+    → (p.activity ≡ Activity.running) ⊎ ((r : Row) × (it : Reading) × (p.activity ≡ Activity.calling r it))
+      ⊎ ((p.activity ≡ Activity.stuck) × (q.killed ≡ true))
+step-activity (Step.runs _ run _ _ _ _ _) = inl run
+step-activity (Step.panics run _ _ _) = inl run
+step-activity (Step.overflows run _ _ _) = inl run
+step-activity (Step.strays run _ _) = inl run
+step-activity (Step.faults run _ _ _ _) = inl run
+step-activity (Step.is_unknown run _ _ _) = inl run
+step-activity (Step.calls _ _ _ run _ _ _ _ _) = inl run
+step-activity (Step.calls_badly _ _ run _ _ _) = inl run
+step-activity (Step.replies r it _ _ _ calling _ _) = inr (inl (r, it, calling))
+step-activity (Step.calls_unlisted _ run _ _) = inl run
+step-activity (Step.calls_own _ _ run _ _) = inl run
+step-activity (Step.lacks_room _ run _ _) = inl run
+step-activity (Step.breaks_pipe r it calling _) = inr (inl (r, it, calling))
+step-activity (Step.reports _ run _ _ _ _) = inl run
+step-activity (Step.reports_badly run _ _) = inl run
+step-activity (Step.calls_unknown _ run _ _ _) = inl run
+step-activity (Step.is_killed (inl run)) = inl run
+step-activity (Step.is_killed (inr (inl (r, it, calling)))) = inr (inl (r, it, calling))
+step-activity (Step.is_killed (inr (inr stuck))) = inr (inr (stuck, refl))
+
+-- A process that has ended takes no step.
+pub ended-no-step : {p q : Process} → has_ended p.activity ≡ true → Step p q → ⊥
+ended-no-step {p} ended step = elim (step-activity step) [
+  | inl run ↦ ended-stopped p.activity ended run
+  | inr (inl (r, it, calling)) ↦ false≢true (rw calling at ended)
+  | inr (inr (stuck, _)) ↦ false≢true (rw stuck at ended)
+]
+
+-- A stuck one only the world's kill.
+pub stuck-step : {p q : Process} → p.activity ≡ Activity.stuck → Step p q → q.killed ≡ true
+stuck-step {p} stuck step = elim (step-activity step) [
+  | inl run ↦ absurd (stuck-stopped p.activity stuck run)
+  | inr (inl (r, it, calling)) ↦
+      absurd (false≢true (ap (λ a. elim a [ Activity.stuck ↦ true | _ ↦ false ]) (sym calling ∙ stuck)))
+  | inr (inr (_, dead)) ↦ dead
+]
+
+-- So of `FromDone`, what is left is the matched case.
+pub from-matched : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)}
+    → ((p q : Process) (B : Middle (processor_of arm64_chip abi)) → Reach host A B → Matches host p B → Step p q
+        → (q.killed ≡ true) ⊎ Stage host A q)
+    → FromDone host A
+from-matched matched p q (B, reach, inl matches) step = matched p q B reach matches step
+from-matched matched p q (B, reach, inr (inl (ended, _, _, _, _))) step = absurd (ended-no-step ended step)
+from-matched matched p q (B, reach, inr (inr (stuck, _, _, _, _))) step = inl (stuck-step stuck step)
