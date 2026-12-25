@@ -270,6 +270,11 @@ the own functions' step lemmas give; `yield-call` is `narrow-own-call` for Yield
 kind Status, and EndThread call functions that the model gives no step, so a program that calls them is undefined
 (one thread). Munmap's steps wait on the rights following the heap, as below.
 
+The routines from the runtime's code, by their answer: `foreign-unsigned-call`, `foreign-long-call` and
+`foreign-int-call` (`lemmas/Code.antt`), each `foreign-call` (`routine-runs` from `ForeignCode`, with `after-fixed` for
+the variadic stores) with `row-callee` and the answer. Left to the caller for each of the 86: the row and its buffers
+where the request arrives, its slot in the image, the room, and the return word apart from the room.
+
 For the join: the table of pointers is in `__DATA_CONST`, which macOS fills and then makes read-only (`SG_READ_ONLY`,
 checked by `tests/start/check.py`). So the chip's image there can hold the table's bound bytes too, and every process
 that agrees holds them (`slot-holds`, `lemmas/Code.antt`): each call's "the slot holds its function" follows, with no
