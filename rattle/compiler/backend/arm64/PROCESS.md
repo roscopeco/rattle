@@ -395,7 +395,10 @@ Next, in this order:
    `replies` into `copying` when the reply's event appears, then the answer. An untimed wait that is stuck is
    `asleep false`, with every task stuck for `deadlocked`. At each cut the relation carries `LooksLike`, that the
    process is defined, and the kill's prefix. When `piece-step` arrives, the same step of the process is handed on
-   from the `Matches` that threads' machine has caught up to. Done: `Yield`, `Exit`, `Signal`, the wakes. Left:
+   from the `Matches` that threads' machine has caught up to. `Limit`'s hosted side is done (`limit-call`); its join
+   side is `tells_size` with the real limits as `wanted`, one `copies` of the 16 bytes, a flush, `has_told` (the
+   host's `stack_limit` is the soft limit, from `Starts.has_limit`), and `resumes`. Done: `Yield`, `Exit`, `Signal`,
+   the wakes. Left:
    `Wait` (stuck is `asleep false`), `Map`, `Unmap` and `Limit` (their memory and ledger), the claim, the report and
    the rows (visible requests and replies), and `Spawn`, `Detach` and `EndThread`, which the model has no step for.
 3b. Beside `Matches`, a second invariant that every step keeps: `ignores_broken_pipes` with `is_set_up`, the private
