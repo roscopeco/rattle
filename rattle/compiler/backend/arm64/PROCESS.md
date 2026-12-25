@@ -374,8 +374,10 @@ The pieces:
   and threads' machine enters `ends_process` and ends.
 - `lemmas/Pieces.antt`: while a piece runs, the relation is a `ProcRuns` of `Catches`: every way of the process
   through the piece ends where threads' machine can step to a process that `Matches` it (`piece-step`).
-- `lemmas/Blocks.antt`: `block-keeps` (a block keeps x86's registers but `rax`, `rcx` and `r11`), and
-  `yield-follows`: `Yield`'s block is threads' `yields` service, from `yield-call`. Its hypotheses are still
+- `lemmas/Blocks.antt`: `block-keeps` (a block keeps x86's registers but `rax`, `rcx` and `r11`), and each
+  block that nothing sees as threads' service: `yield-follows` (`yields`), `exit-follows` (`ends_process`, by
+  `exit-call`), `signal-follows` (`sets_up`, by `signal-call`), `wake-follows` (`wakes`, which with one thread wakes
+  no one, by `plain-narrow-call`). Its hypotheses are still
   `yield-call`'s, and two of the join's: the kernel's `Resumes` there is the block's, and the program's memory is apart
   from the save and libSystem's frame. They come from the load's layout next.
 
@@ -393,7 +395,9 @@ Next, in this order:
    `replies` into `copying` when the reply's event appears, then the answer. An untimed wait that is stuck is
    `asleep false`, with every task stuck for `deadlocked`. At each cut the relation carries `LooksLike`, that the
    process is defined, and the kill's prefix. When `piece-step` arrives, the same step of the process is handed on
-   from the `Matches` that threads' machine has caught up to. Done: `Yield`, `Exit`.
+   from the `Matches` that threads' machine has caught up to. Done: `Yield`, `Exit`, `Signal`, the wakes. Left:
+   `Wait` (stuck is `asleep false`), `Map`, `Unmap` and `Limit` (their memory and ledger), the claim, the report and
+   the rows (visible requests and replies), and `Spawn`, `Detach` and `EndThread`, which the model has no step for.
 3b. Beside `Matches`, a second invariant that every step keeps: `ignores_broken_pipes` with `is_set_up`, the private
    code and slots, the bindings, and SP and the frames apart from the program's memory. `IsSound` is taken at each
    reachable kernel phase, with the run's prefix kept alongside.
