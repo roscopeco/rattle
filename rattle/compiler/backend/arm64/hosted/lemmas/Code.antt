@@ -1413,3 +1413,15 @@ wait-call {image} {readable} {writable} {P} {core} at start to function efun p c
           ∙ outside_a c (subst (λ v. in_frame v p.frame_room c ≡ false) (sym (sym sp_q ∙ sp_a)) out) errno
           ∙ pre c apart in
       done f agrees_f st_f sp_f kin_f mem_f)
+
+-- ## `Map`'s block: `mmap(hint, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)`
+
+-- The arguments put `r10`, `r8` and `r9` in X3, X4 and X5.
+pub table-x3 : (now : Cpu Registers) → (before_table now).registers.x 3 % 2 ^ 64 ≡ now.registers.x 10 % 2 ^ 64
+table-x3 now = ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega
+
+pub table-x4 : (now : Cpu Registers) → (before_table now).registers.x 4 % 2 ^ 64 ≡ now.registers.x 8 % 2 ^ 64
+table-x4 now = ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega
+
+pub table-x5 : (now : Cpu Registers) → (before_table now).registers.x 5 % 2 ^ 64 ≡ now.registers.x 9 % 2 ^ 64
+table-x5 now = ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega
