@@ -23,6 +23,13 @@ from RattleMacos.Calls use rows
 from RattleMacos.SystemCalls use same_name
 from Prim.Native.String use String
 from Arm64.State use reg
+from RattleFunction.Processor use Image, Rights
+from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_slot_call, slot-call-x
+from Rattle.arm64_join.specs.Lemmas.Relation use number-of, register_of
+from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
+from Rattle.arm64_theory.specs.Lemmas.Steps use no_hole
+from Rattle.assembler.specs.Encoding use number
+from native.Bool use eqb-eq-false_iff
 from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter_saves, after_three, after_two
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load8-same
 from RattleFunction.Processor use Cpu
@@ -30,7 +37,7 @@ from RattleMacos.Calls use Row
 from Rattle.arm64_join.specs.Lemmas.Rows use ArgsBelow, reading-same, row-named-symbol, row_for-same, row_in-bytes, row_in-low, row_in-stored, rows-low, rows-stored, stored_end, kinds_end, read_all-same, row-kinds, row-kinds-end, row_end
 from Prim.Native.Nat use ◌≤◌
 from native.List use length
-from std.Bool use cond, true, ◌&&◌, ◌||◌
+from std.Bool use cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
@@ -395,3 +402,50 @@ report-transfer-found s q pb seen it args read agree =
     let found : report_reading (c_registers s) seen ≡ some it =
         read_all-agrees 1 report_row.kinds (argument none (c_registers s) seen) pb seen nothing_read it moved agree in
     rw found refl
+
+-- ## The arrival that hosted's routine reaches
+
+-- The table's address and the slot's call change only X11, X16, X30 and PC, so at hosted's arrival the arguments in
+-- X0 to X7 are those after the moves and the variadic stores.
+pub slot-arrival-regs : {image : Image} {rights : Rights} {table land : ℕ} (slot : ℕ) (M L : Cpu Registers)
+    → LoadsTable image rights table land M L
+    → (i : ℕ) → i < 8 → reg (after_slot_call slot L).registers i ≡ reg M.registers i
+slot-arrival-regs slot M L loads i small =
+    let r = register_of i in
+    let num : number r ≡ i = number-of i (omega small) in
+    let not_hole : eqb (number r) no_hole ≡ false = (eqb-eq-false_iff _ _).1 (omega (number-lt r)) in
+    let n11 : eqb (number r) 11 ≡ false = (eqb-eq-false_iff _ _).1 (omega (num, small)) in
+    let at_L : L.registers.x (number r) % 2 ^ 64 ≡ M.registers.x (number r) % 2 ^ 64 =
+        loads.stands.register r not_hole ∙ rw n11 refl in
+    let at_X : (after_slot_call slot L).registers.x i ≡ L.registers.x i =
+        slot-call-x slot L i ((eqb-eq-false_iff _ _).1 (omega small)) ((eqb-eq-false_iff _ _).1 (omega small)) in
+    let n31 : eqb i 31 ≡ false = (eqb-eq-false_iff _ _).1 (omega small) in
+    rw n31 (ap (λ v. v % 2 ^ 64) at_X ∙ subst (λ k. L.registers.x k % 2 ^ 64 ≡ M.registers.x k % 2 ^ 64) num at_L)
+
+pub agrees-on-same : (ranges : List Range) (b : Bytes) → AgreesOn ranges b b
+agrees-on-same [] b = tt
+agrees-on-same (r ∷ rs) b = (agrees-at-same r.size r.start b, agrees-on-same rs b)
+  where
+    agrees-at-same : (n a : ℕ) (b : Bytes) → AgreesAt n a b b
+    agrees-at-same zero a b = tt
+    agrees-at-same (suc n) a b = (refl, agrees-at-same n (wrap (a + 1)) b)
+
+-- The transfer of a row's piece in the model's memory, from the row and the reading at hosted's arrival: the
+-- arrival's arguments are the moves' and stores', and its memory theirs.
+pub row-transfer : {image : Image} {rights : Rights} {table land : ℕ}
+    (symbol : String) (fixed slot : ℕ) (s : Registers) (b : Bytes) (loading : Cpu Registers → Cpu Registers)
+    (r : Row) (it : Reading)
+    → LoadsTable image rights table land (arrival_of fixed s b) (loading (arrival_of fixed s b))
+    → row_for symbol (after_slot_call slot (loading (arrival_of fixed s b))).registers (after_slot_call slot (loading (arrival_of fixed s b))).bytes ≡ some r
+    → reading_of r (after_slot_call slot (loading (arrival_of fixed s b))).registers (after_slot_call slot (loading (arrival_of fixed s b))).bytes ≡ some it
+    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → (entered_with s b).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
+    → transfer_of symbol fixed s b ≡ some (transfer_with r it)
+row-transfer symbol fixed slot s b loading r it loads row reading fixed_is fits =
+    let M = arrival_of fixed s b in
+    let X = after_slot_call slot (loading M) in
+    let bytes_X : X.bytes ≡ M.bytes = loads.bytes in
+    enters-transfer symbol fixed s b b X.registers r it (slot-arrival-regs slot M (loading M) loads) loads.sp
+      (subst (λ m. row_for symbol X.registers m ≡ some r) bytes_X row)
+      (subst (λ m. reading_of r X.registers m ≡ some it) bytes_X reading)
+      fixed_is fits (agrees-on-same it.reads b)
