@@ -446,15 +446,20 @@ pub record Starts (file : File) (launch : Launch) (frame_room : ℕ) (p : Proces
   pub holds_bytes : (address : ℕ) → p.bytes address < 256
   pub zero_page : (page : ℕ) → page < (executable.base + slide) / page_bytes → p.pages page ≡ none
   pub binds : BindsAll p executable.base slide executable.binds
+  -- dyld binds nothing but the functions of the system's libraries, so every bound address is on a system page.
+  pub bound_system : (address : ℕ) (callee : Callee) → p.bound address ≡ some callee → p.system (address / page_bytes) ≡ true
   pub system_apart : (page : ℕ) → p.system page ≡ true → p.pages page ≡ none
   pub entry : p.registers.pc ≡ executable.base + slide + executable.entry
   pub stack_aligned : p.registers.sp % 16 ≡ 0
   pub stack_room : Writable p.pages (record { start = p.registers.sp - first_stack_room; size = first_stack_room })
+  pub stack_readable : Readable p.pages (record { start = p.registers.sp - first_stack_room; size = first_stack_room })
   pub counts : p.registers.x 0 % 2 ^ 32 ≡ length launch.arguments
   pub arguments : HoldsStrings p.bytes p.pages (p.registers.x 1 % 2 ^ 64) launch.arguments
   pub environment : HoldsStrings p.bytes p.pages (p.registers.x 2 % 2 ^ 64) launch.environment
   pub returns_to_dyld : (p.system ((p.registers.x 30 % 2 ^ 64) / page_bytes) ≡ true) × (p.bound (p.registers.x 30 % 2 ^ 64) ≡ none)
   pub errno_apart : p.system (p.errno_at / page_bytes) ≡ true
+  -- errno is a C `int`: 4-aligned, so its four bytes are on that page, and an address of the thread's.
+  pub errno_word : (p.errno_at % 4 ≡ 0) × (p.errno_at + 4 ≤ 2 ^ 47)
   pub has_room : p.frame_room ≡ frame_room
   pub has_limit : p.stack_limit ≡ launch.stack_limit
   pub is_new : (p.activity ≡ Activity.running) × (p.killed ≡ false) × (p.trace ≡ []) × (p.ignores_broken_pipes ≡ false)

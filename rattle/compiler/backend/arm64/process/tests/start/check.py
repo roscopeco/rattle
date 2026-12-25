@@ -178,6 +178,19 @@ check(sp % 16 == 0, "SP is a multiple of 16")
 below = region(sp - 65536)
 check(below.IsWritable() and below.GetRegionBase() <= sp - 65536 and sp <= below.GetRegionEnd(),
       "the 64 KiB below SP may be written")
+check(below.IsReadable(), "the 64 KiB below SP may be read")
+# `errno_word` and `errno_apart`: what `__error` gives is a 4-aligned address of the thread's, outside the image and the
+# stack, in memory of the system's.
+value = frame.EvaluateExpression("(unsigned long)__error()")
+errno_at = value.GetValueAsUnsigned() if value.GetError().Success() else None
+check(errno_at is not None, f"__error() can be called at the entry: {value.GetError()}")
+if errno_at is not None:
+    check(errno_at % 4 == 0 and errno_at + 4 <= 2**47, f"errno, at {errno_at:#x}, is 4-aligned and below 2^47")
+    check(not (base + slide <= errno_at < after + slide), "errno is outside the image")
+    where = region(errno_at)
+    check(not (where.GetRegionBase() <= sp - 1 < where.GetRegionEnd()), "errno isn't in the stack")
+    owner = target.ResolveLoadAddress(errno_at).GetModule().GetFileSpec().GetFilename() or ""
+    check(owner != os.path.basename(path) and owner != "", f"errno is in a module of the system's, {owner}")
 lr = reg("lr")
 check(not (base + slide <= lr < after + slide), "X30 is outside the image")
 process.Kill()
