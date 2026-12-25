@@ -570,6 +570,85 @@ near-table {image} {readable} {writable} distance pos m words has reads at align
   bytes = refl;
 }
 
+-- What follows LEAVE, given what follows its first eight words: its last two, which return to the program.
+abbrev pub LeftDone : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (Did : Process → Type 0) (Says : Process → Process → Type 0) (Pre : Type 0) (land len : ℕ) (p : Process) → Type 0
+LeftDone {image} {readable} {writable} {P} {core} Did Says Pre land len p =
+    (a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
+        → Agrees image (plain readable writable) f
+        → f ≡ running_with b f.registers f.bytes
+        → view f ≡ after_leave (view b)
+        → f.registers.pc ≡ load 8 (core.register Rsp) p.bytes % 2 ^ 64
+        → f.registers.x 4 ≡ wrap (core.register Rsp + 8)
+        → f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx
+        → f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp
+        → f.registers.x 12 % 2 ^ 64 ≡ core.register R12
+        → f.registers.x 13 % 2 ^ 64 ≡ core.register R13
+        → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
+        → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
+        → f.registers.x 0 ≡ b.registers.x 0
+        → Pre
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ProcRuns P f
+
+abbrev pub ServedDone : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (Did : Process → Type 0) (Says : Process → Process → Type 0) (Pre : Type 0) (land len : ℕ) (p : Process) → Type 0
+ServedDone {image} {readable} {writable} {P} {core} Did Says Pre land len p =
+    HasWords image (land + 8 + len) leave_words → (land + 8 + len) % 4 ≡ 0 → land + 8 + len + 40 < 2 ^ 47
+    → (a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
+        → Agrees image (plain readable writable) f
+        → f ≡ running_with b f.registers f.bytes
+        → view f ≡ after_leave_front (view b)
+        → f.registers.pc ≡ land + 8 + len + 32
+        → f.registers.x 4 % 2 ^ 64 ≡ core.register Rsp
+        → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → f.bytes c ≡ p.bytes c)
+        → f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx
+        → f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp
+        → f.registers.x 12 % 2 ^ 64 ≡ core.register R12
+        → f.registers.x 13 % 2 ^ 64 ≡ core.register R13
+        → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
+        → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
+        → f.registers.x 0 ≡ b.registers.x 0
+        → Pre
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ProcRuns P f
+
+pub leave-tail-done : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (Did : Process → Type 0) (Says : Process → Process → Type 0) (Pre : Type 0) (land len : ℕ) (p : Process)
+    → core.register Rsp + 8 < 2 ^ 47
+    → ((a : ℕ) → core.register Rsp ≤ a → a < core.register Rsp + 8 → readable a ≡ true)
+    → LeftDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says Pre land len p
+    → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says Pre land len p
+leave-tail-done {image} {readable} {writable} {P} {core} Did Says Pre land len p stack_top stack done
+    w_leave aligned low a b g did says trace_b agrees_g kept_g is_g pc_g rsp_g ret_g k3 k5 k12 k13 k14 k15 x0_g pre post sp_g =
+      let runs = leave-tail-runs {Then = λ c. c ≡ left (Instr.richer (Richer.return 30)) (left (Instr.ldr Size.bits64 Index.post 30 4 8) (view g))}
+          (land + 8 + len) (view g) w_leave pc_g aligned low
+          (subst (λ v. v + 8 < 2 ^ 47) (sym rsp_g) stack_top)
+          (λ c above below. stack c (omega (rsp_g, above)) (omega (rsp_g, below))) refl in
+      then-runs (bridge-keeps (view g) runs g refl agrees_g) (λ f arrived.
+        let (agrees_f, is_f, kept_f) = arrived in
+        let is_left : view f ≡ after_leave (view b) =
+            is_f ∙ ap (λ c. left (Instr.richer (Richer.return 30)) (left (Instr.ldr Size.bits64 Index.post 30 4 8) c)) is_g in
+        let pc_f : f.registers.pc ≡ load 8 (core.register Rsp) p.bytes % 2 ^ 64 =
+            ap (λ d. d.registers.pc) is_f ∙ ap (λ v. load 8 v g.bytes % 2 ^ 64) rsp_g
+            ∙ ap (λ v. v % 2 ^ 64) (load8-same _ g.bytes p.bytes (λ c above below. ret_g c above below)) in
+        let rsp_f : f.registers.x 4 ≡ wrap (core.register Rsp + 8) =
+            ap (λ d. d.registers.x 4) is_f ∙ ap (λ v. wrap (v + 8)) rsp_g in
+        let f3 : f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx = ap (λ d. d.registers.x 3 % 2 ^ 64) is_f ∙ k3 in
+        let f5 : f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp = ap (λ d. d.registers.x 5 % 2 ^ 64) is_f ∙ k5 in
+        let f12 : f.registers.x 12 % 2 ^ 64 ≡ core.register R12 = ap (λ d. d.registers.x 12 % 2 ^ 64) is_f ∙ k12 in
+        let f13 : f.registers.x 13 % 2 ^ 64 ≡ core.register R13 = ap (λ d. d.registers.x 13 % 2 ^ 64) is_f ∙ k13 in
+        let f14 : f.registers.x 14 % 2 ^ 64 ≡ core.register R14 = ap (λ d. d.registers.x 14 % 2 ^ 64) is_f ∙ k14 in
+        let f15 : f.registers.x 15 % 2 ^ 64 ≡ core.register R15 = ap (λ d. d.registers.x 15 % 2 ^ 64) is_f ∙ k15 in
+        let x0_f : f.registers.x 0 ≡ b.registers.x 0 = ap (λ d. d.registers.x 0) is_f ∙ x0_g in
+        let post_f : (c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c =
+            λ c out. ap (λ d. d.bytes c) is_f ∙ post c out in
+        let sp_f : f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 = ap (λ d. d.registers.sp % 2 ^ 64) is_f ∙ sp_g in
+        let kept : f ≡ running_with b f.registers f.bytes = kept_f ∙ ap (λ x. running_with x f.registers f.bytes) kept_g in
+        done a b f did says trace_b agrees_f kept is_left pc_f rsp_f f3 f5 f12 f13 f14 f15 x0_f pre post_f sp_f)
+
 -- From where the program calls the routine, its words run, as the process's steps, to the call of the slot's
 -- function, and from where that returns, through the answer's words and `LEAVE` but its last two words: with SP as
 -- it was, the program's stack pointer in X4 and each register the program's convention keeps as it was, and the
@@ -623,29 +702,11 @@ pub routine-serves : {image : Image} {readable writable : ℕ → Bool} {P : Pro
             × (b.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96)
             × ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → b.bytes c ≡ a.bytes c)
             × (b ≡ running_with a b.registers b.bytes) × Says a b) a)
-    → ((a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
-        → Agrees image (plain readable writable) f
-        → f ≡ running_with b f.registers f.bytes
-        → view f ≡ after_leave_front (view b)
-        → f.registers.pc ≡ land + 8 + len + 32
-        → f.registers.x 4 % 2 ^ 64 ≡ core.register Rsp
-        → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → f.bytes c ≡ p.bytes c)
-        → f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx
-        → f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp
-        → f.registers.x 12 % 2 ^ 64 ≡ core.register R12
-        → f.registers.x 13 % 2 ^ 64 ≡ core.register R13
-        → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
-        → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
-        → f.registers.x 0 ≡ b.registers.x 0
-        -- What the routine leaves of memory: outside the room, the request saw the bytes as they were, and outside the
-        -- callee's frame, LEAVE ends with the answer's. SP is as it was.
-        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+    → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says
+        ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
             → (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
-        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
-        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
-        → ProcRuns P f)
+        land len p
     → ProcRuns P p
-unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
 routine-serves {image} {readable} {writable} {P} {core} Did Ends Says callee mid loading K midlen len table land slot start function p
     agrees decodes w_saves w_moves w_slot w_leave stands aligned four four2 low0 low deep high room back mid_runs mid_sp
     mid_bytes mid_out loads allowed holds small bound in_K stack_top stack ret_apart ret_mid ret_K ret_frame calls ended answering done =
@@ -731,7 +792,7 @@ routine-serves {image} {readable} {writable} {P} {core} Did Ends Says callee mid
             ap (λ d. d.bytes c) is_f ∙ bytes_b c out in
         let sp_f : f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 =
             ap (λ d. d.registers.sp % 2 ^ 64) is_f ∙ omega (sp_b, deep, high) in
-        done a b f did says trace_b agrees_f kept_f is_f pc_f rsp_f ret_f k3 k5 k12 k13 k14 k15 x0_f pre post sp_f)) in
+        done w_leave (omega (four, four2)) (omega low) a b f did says trace_b agrees_f kept_f is_f pc_f rsp_f ret_f k3 k5 k12 k13 k14 k15 x0_f pre post sp_f)) in
   let at_q0 : Agrees image R q0 → q0.bound q0.registers.pc ≡ some callee → ProcRuns P q0 =
     λ agrees_q bound_q. then-runs (calls agrees_q bound_q) (λ a out. elim out [
       | inl back_a ↦ returned_to a back_a
@@ -742,85 +803,6 @@ routine-serves {image} {readable} {writable} {P} {core} Did Ends Says callee mid
     let same : q ≡ q0 = kept_q ∙ ap (λ c. running_with p c.registers c.bytes) is in
     let bound_q0 : q0.bound q0.registers.pc ≡ some callee = ap p.bound pc_X ∙ bound in
     subst (λ x. ProcRuns P x) (sym same) (at_q0 (subst (λ x. Agrees image R x) same agrees_q) bound_q0))
-
--- What follows LEAVE, given what follows its first eight words: its last two, which return to the program.
-abbrev pub LeftDone : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
-    (Did : Process → Type 0) (Says : Process → Process → Type 0) (Pre : Type 0) (land len : ℕ) (p : Process) → Type 0
-LeftDone {image} {readable} {writable} {P} {core} Did Says Pre land len p =
-    (a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
-        → Agrees image (plain readable writable) f
-        → f ≡ running_with b f.registers f.bytes
-        → view f ≡ after_leave (view b)
-        → f.registers.pc ≡ load 8 (core.register Rsp) p.bytes % 2 ^ 64
-        → f.registers.x 4 ≡ wrap (core.register Rsp + 8)
-        → f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx
-        → f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp
-        → f.registers.x 12 % 2 ^ 64 ≡ core.register R12
-        → f.registers.x 13 % 2 ^ 64 ≡ core.register R13
-        → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
-        → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
-        → f.registers.x 0 ≡ b.registers.x 0
-        → Pre
-        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
-        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
-        → ProcRuns P f
-
-abbrev pub ServedDone : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
-    (Did : Process → Type 0) (Says : Process → Process → Type 0) (Pre : Type 0) (land len : ℕ) (p : Process) → Type 0
-ServedDone {image} {readable} {writable} {P} {core} Did Says Pre land len p =
-    (a b f : Process) → Did a → Says a b → b ≡ running_with a b.registers b.bytes
-        → Agrees image (plain readable writable) f
-        → f ≡ running_with b f.registers f.bytes
-        → view f ≡ after_leave_front (view b)
-        → f.registers.pc ≡ land + 8 + len + 32
-        → f.registers.x 4 % 2 ^ 64 ≡ core.register Rsp
-        → ((c : ℕ) → core.register Rsp ≤ c → c < core.register Rsp + 8 → f.bytes c ≡ p.bytes c)
-        → f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx
-        → f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp
-        → f.registers.x 12 % 2 ^ 64 ≡ core.register R12
-        → f.registers.x 13 % 2 ^ 64 ≡ core.register R13
-        → f.registers.x 14 % 2 ^ 64 ≡ core.register R14
-        → f.registers.x 15 % 2 ^ 64 ≡ core.register R15
-        → f.registers.x 0 ≡ b.registers.x 0
-        → Pre
-        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
-        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
-        → ProcRuns P f
-
-pub leave-tail-done : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
-    (Did : Process → Type 0) (Says : Process → Process → Type 0) (Pre : Type 0) (land len : ℕ) (p : Process)
-    → HasWords image (land + 8 + len) leave_words → land % 4 ≡ 0 → len % 4 ≡ 0 → land + 8 + len + 40 < 2 ^ 47
-    → core.register Rsp + 8 < 2 ^ 47
-    → ((a : ℕ) → core.register Rsp ≤ a → a < core.register Rsp + 8 → readable a ≡ true)
-    → LeftDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says Pre land len p
-    → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says Pre land len p
-leave-tail-done {image} {readable} {writable} {P} {core} Did Says Pre land len p w_leave four four2 low stack_top stack done
-    a b g did says trace_b agrees_g kept_g is_g pc_g rsp_g ret_g k3 k5 k12 k13 k14 k15 x0_g pre post sp_g =
-      let runs = leave-tail-runs {Then = λ c. c ≡ left (Instr.richer (Richer.return 30)) (left (Instr.ldr Size.bits64 Index.post 30 4 8) (view g))}
-          (land + 8 + len) (view g) w_leave pc_g (omega (four, four2)) (omega low)
-          (subst (λ v. v + 8 < 2 ^ 47) (sym rsp_g) stack_top)
-          (λ c above below. stack c (omega (rsp_g, above)) (omega (rsp_g, below))) refl in
-      then-runs (bridge-keeps (view g) runs g refl agrees_g) (λ f arrived.
-        let (agrees_f, is_f, kept_f) = arrived in
-        let is_left : view f ≡ after_leave (view b) =
-            is_f ∙ ap (λ c. left (Instr.richer (Richer.return 30)) (left (Instr.ldr Size.bits64 Index.post 30 4 8) c)) is_g in
-        let pc_f : f.registers.pc ≡ load 8 (core.register Rsp) p.bytes % 2 ^ 64 =
-            ap (λ d. d.registers.pc) is_f ∙ ap (λ v. load 8 v g.bytes % 2 ^ 64) rsp_g
-            ∙ ap (λ v. v % 2 ^ 64) (load8-same _ g.bytes p.bytes (λ c above below. ret_g c above below)) in
-        let rsp_f : f.registers.x 4 ≡ wrap (core.register Rsp + 8) =
-            ap (λ d. d.registers.x 4) is_f ∙ ap (λ v. wrap (v + 8)) rsp_g in
-        let f3 : f.registers.x 3 % 2 ^ 64 ≡ core.register Rbx = ap (λ d. d.registers.x 3 % 2 ^ 64) is_f ∙ k3 in
-        let f5 : f.registers.x 5 % 2 ^ 64 ≡ core.register Rbp = ap (λ d. d.registers.x 5 % 2 ^ 64) is_f ∙ k5 in
-        let f12 : f.registers.x 12 % 2 ^ 64 ≡ core.register R12 = ap (λ d. d.registers.x 12 % 2 ^ 64) is_f ∙ k12 in
-        let f13 : f.registers.x 13 % 2 ^ 64 ≡ core.register R13 = ap (λ d. d.registers.x 13 % 2 ^ 64) is_f ∙ k13 in
-        let f14 : f.registers.x 14 % 2 ^ 64 ≡ core.register R14 = ap (λ d. d.registers.x 14 % 2 ^ 64) is_f ∙ k14 in
-        let f15 : f.registers.x 15 % 2 ^ 64 ≡ core.register R15 = ap (λ d. d.registers.x 15 % 2 ^ 64) is_f ∙ k15 in
-        let x0_f : f.registers.x 0 ≡ b.registers.x 0 = ap (λ d. d.registers.x 0) is_f ∙ x0_g in
-        let post_f : (c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 96) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c =
-            λ c out. ap (λ d. d.bytes c) is_f ∙ post c out in
-        let sp_f : f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 = ap (λ d. d.registers.sp % 2 ^ 64) is_f ∙ sp_g in
-        let kept : f ≡ running_with b f.registers f.bytes = kept_f ∙ ap (λ x. running_with x f.registers f.bytes) kept_g in
-        done a b f did says trace_b agrees_f kept is_left pc_f rsp_f f3 f5 f12 f13 f14 f15 x0_f pre post_f sp_f)
 
 -- From where the program calls the routine, its words run, as the process's steps, to the call of the slot's
 -- function, and from where that returns, through the answer's words and `LEAVE`, back to the program: at the address
@@ -906,7 +888,7 @@ routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid l
     (leave-tail-done {image = image} {readable = readable} {writable = writable} {P = P} {core = core} Did Says
       ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
         → (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
-      land len p w_leave four four2 low stack_top stack done)
+      land len p stack_top stack done)
 
 -- ## The words between ENTER and the call
 
