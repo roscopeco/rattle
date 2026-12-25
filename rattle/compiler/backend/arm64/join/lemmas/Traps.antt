@@ -1,0 +1,87 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A panic or an overflow: the process's trap ends it, as threads' `ends_process` service does.
+
+from Arm64.Decode use decode
+from Arm64.State use Registers
+from Arm64Process.Process use Activity, Process, SIGILL, SIGTRAP, Step, overflow_word, panic_word, with_activity, word_at
+from Prim.Native.Nat use ℕ, ◌%◌
+from Rattle.arm64_join.specs.Lemmas.Relation use
+    Matches, fetches-at, killed_at, overflow-unknown, panic-unknown, running≢calling
+from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleBehavior.Behavior use Status
+from RattleThreads.Kernel use ends_process, found_in
+from RattleThreads.Buffers use seen_by
+from RattleThreads.Machine use
+    Host as Executable, KernelStep, Label, Phase, Process as Middle, ProcessStep, Task, UserStep, with_task
+from RattleThreads.Runs use ProcessSteps
+from std.Bool use false≢true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some, none-ne-some
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+-- At a word that decodes to nothing, the process's step is the trap's, or the kill.
+pub trap-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p q : Process}
+    {A : Middle (processor_of arm64_chip abi)} (w : ℕ)
+    → Matches host p A → HasWord host.image p.registers.pc w → p.registers.pc % 4 ≡ 0 → decode w ≡ none
+    → (w ≡ panic_word) ⊎ (w ≡ overflow_word)
+    → Step p q
+    → ((w ≡ panic_word) × (q ≡ with_activity p (Activity.signalled SIGILL)))
+      ⊎ ((w ≡ overflow_word) × (q ≡ with_activity p (Activity.signalled SIGTRAP)))
+      ⊎ (q ≡ killed_at p)
+trap-steps {abi} {host} {p} {q} {A} w matches hw aligned unknown trap step =
+    let (fetch, word, bound, apart) = fetches-at w matches hw aligned in
+    by_step step
+  where
+    by_step : {q : Process} → Step p q
+        → ((w ≡ panic_word) × (q ≡ with_activity p (Activity.signalled SIGILL)))
+          ⊎ ((w ≡ overflow_word) × (q ≡ with_activity p (Activity.signalled SIGTRAP)))
+          ⊎ (q ≡ killed_at p)
+    by_step (Step.runs i _ _ _ means _ _) =
+        absurd (none-ne-some _ (sym unknown ∙ ap decode (sym (fetches-at w matches hw aligned).1) ∙ means))
+    by_step (Step.panics _ _ _ zero) = inl (sym (fetches-at w matches hw aligned).1 ∙ zero, refl)
+    by_step (Step.overflows _ _ _ trap) = inr (inl (sym (fetches-at w matches hw aligned).1 ∙ trap, refl))
+    by_step (Step.strays _ _ strays) = absurd (elim strays [
+      | inl fetching ↦ false≢true (sym (fetches-at w matches hw aligned).3 ∙ fetching)
+      | inr (i, means, _) ↦ none-ne-some _ (sym unknown ∙ ap decode (sym (fetches-at w matches hw aligned).1) ∙ means)
+    ])
+    by_step (Step.faults _ _ _ _ either) = absurd (elim either [
+      | inl cannot ↦ cannot (fetches-at w matches hw aligned).0
+      | inr (i, means) ↦ none-ne-some _ (sym unknown ∙ ap decode (sym (fetches-at w matches hw aligned).1) ∙ means)
+    ])
+    by_step (Step.is_unknown _ _ _ unknown_here) = absurd (elim unknown_here [
+      | inl (_, not_panic, not_overflow) ↦ elim trap [
+          | inl is ↦ not_panic ((fetches-at w matches hw aligned).1 ∙ is)
+          | inr is ↦ not_overflow ((fetches-at w matches hw aligned).1 ∙ is)
+        ]
+      | inr (i, means, _) ↦ none-ne-some _ (sym unknown ∙ ap decode (sym (fetches-at w matches hw aligned).1) ∙ means)
+    ])
+    by_step (Step.calls _ _ _ _ is _ _ _ _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
+    by_step (Step.calls_badly _ _ _ is _ _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
+    by_step (Step.replies _ _ _ _ _ calling _ _) = absurd (running≢calling (sym matches.running.1 ∙ calling))
+    by_step (Step.calls_unlisted _ _ is _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
+    by_step (Step.calls_own _ _ _ is _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
+    by_step (Step.lacks_room _ _ is _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
+    by_step (Step.breaks_pipe _ _ calling _) = absurd (running≢calling (sym matches.running.1 ∙ calling))
+    by_step (Step.reports _ _ is _ _ _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
+    by_step (Step.reports_badly _ is _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
+    by_step (Step.calls_unknown _ _ is _ _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
+    by_step (Step.is_killed _) = inr (inr refl)
+
+-- threads' machine enters the service, and ends the process.
+abbrev pub ended_at : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Registers → Status
+    → Middle (processor_of arm64_chip abi)
+ended_at A s status =
+    let entered = with_task A 0 (Task.in_kernel s (ends_process status) Phase.entered) in
+    with_task (record entered { ended = some status }) 0 (Task.in_kernel s (ends_process status) Phase.entered)
+
+pub traps-follow : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+    {A : Middle (processor_of arm64_chip abi)} (status : Status)
+    → Matches host p A → host.kernel.service_at p.registers ≡ some (ends_process status)
+    → ProcessSteps host A (Label.advancing 0 ∷ Label.other_step ∷ []) (ended_at A p.registers status)
+traps-follow status matches asks =
+    ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_user matches.ready (UserStep.enters asks))
+      (ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl KernelStep.ends) ProcessSteps.stays)
