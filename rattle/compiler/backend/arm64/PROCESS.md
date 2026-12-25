@@ -379,7 +379,11 @@ The pieces:
   `exit-call`), `signal-follows` (`sets_up`, by `signal-call`), `wake-follows` (`wakes`, which with one thread wakes
   no one, by `plain-narrow-call`), `limit-follows` (`reads_size`, by `limit-call`; `lemmas/Limits.antt` reads the
   answer back), `wait-follows` (`waits`: a return is `skips_sleep`, a wait stuck for good is `sleeps` and `settles`,
-  deadlocked in both: `StuckAs`), `timed-wait-follows` (`yields`). Its hypotheses are still
+  deadlocked in both: `StuckAs`), `timed-wait-follows` (`yields`), and `map-follows` (`lemmas/MapBlock.antt`, with
+  `lemmas/Maps.antt`): granted, `reserves_pages` and `grants_pages` at the first page's address (threads' 4 KiB pages
+  of the region lie in the model's 16 KiB ones, which were free, and nothing is leaving), with zeros in both and both
+  ledgers counting the bytes asked; refused, `refuses_pages`, -12, both counting the refused size alike. Their
+  hypotheses are still
   `yield-call`'s, and two of the join's: the kernel's `Resumes` there is the block's, and the program's memory is apart
   from the save and libSystem's frame. They come from the load's layout next.
 
@@ -397,7 +401,10 @@ Next, in this order:
    `replies` into `copying` when the reply's event appears, then the answer. An untimed wait that is stuck is
    `asleep false`, with every task stuck for `deadlocked`. At each cut the relation carries `LooksLike`, that the
    process is defined, and the kill's prefix. When `piece-step` arrives, the same step of the process is handed on
-
+   from the `Matches` that threads' machine has caught up to. Done: `Yield`, `Exit`, `Signal`, the wakes, `Limit`,
+   `Wait`, `WaitAtMost`, `Map`. Left: `Unmap` (macOS unmaps whole 16 KiB pages and threads 4 KiB ones, so it needs
+   that threads' maps lie in distinct 16 KiB pages), the claim, the report and the rows (visible requests and
+   replies), and `Spawn`, `Detach` and `EndThread`, which the model has no step for.
 3b. Beside `Matches`, a second invariant that every step keeps: `ignores_broken_pipes` with `is_set_up`, the private
    code and slots, the bindings, and SP and the frames apart from the program's memory. `IsSound` is taken at each
    reachable kernel phase, with the run's prefix kept alongside.
