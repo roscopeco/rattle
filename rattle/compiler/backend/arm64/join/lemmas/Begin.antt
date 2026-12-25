@@ -11,6 +11,7 @@ from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleBehavior.Budget use Resource
 from RattleLanguage.Options use is_some
+from RattleLanguage.Bytes use in_range
 from RattleThreads.Machine use Host as Executable, Process as Middle, Task, code_bytes
 from std.Bool use Bool, false, false≢true, true, ◌||◌
 from std.List use []
@@ -37,6 +38,11 @@ pub record LoaderAgrees {abi : Abi arm64_chip} (host : Executable (processor_of 
   pub image : (a x : ℕ) → host.image.bytes a ≡ some x
       → (p.bytes a ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true)
         × (host.is_loaded_writable a ≡ false) × (a < 2 ^ 47)
+  pub room : (a : ℕ) → p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a → a < p.registers.sp % 2 ^ 64
+      → (can_write p.pages a ≡ true) × (can_read p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (a < 2 ^ 47)
+  pub fetch : (a : ℕ) → in_range host.image.code a ≡ true
+      → (can_execute p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (p.bound a ≡ none) × (a < 2 ^ 47)
+  pub low : (a : ℕ) → host.is_loaded a ≡ true → a < 2 ^ 47
   -- The loaded memory is apart from dyld's stack below SP, where the pieces work.
   pub stack : (a : ℕ) → host.is_loaded a ≡ true
       → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
@@ -107,6 +113,9 @@ start-matches {abi} {host} p A starts loader ready others drained unmapped memor
     alive = killed;
     pipes = λ set. absurd (false≢true (sym set_up ∙ set));
     stack = λ a mem. loader.stack a (loaded a mem);
+    room = loader.room;
+    fetch = loader.fetch;
+    low = λ a mem. loader.low a (loaded a mem);
     image = λ a x has.
       let (byte, unwritten, loaded_a, fixed, low) = loader.image a x has in
       (byte, unwritten, loaded_a, rw (fixed, unmapped a) refl, low);

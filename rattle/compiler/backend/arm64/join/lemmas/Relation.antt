@@ -119,6 +119,14 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
       → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
   -- And from `errno`'s four bytes, which libSystem keeps.
   pub errno : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → (a < p.errno_at) ⊎ (p.errno_at + 4 ≤ a)
+  -- The room below SP where the pieces work is the process's to read and write, off the system's pages.
+  pub room : (a : ℕ) → p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a → a < p.registers.sp % 2 ^ 64
+      → (can_write p.pages a ≡ true) × (can_read p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (a < 2 ^ 47)
+  -- The image's code, the pieces' words with it, may be run, off the system's pages, unbound, below 2^47.
+  pub fetch : (a : ℕ) → in_range host.image.code a ≡ true
+      → (can_execute p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (p.bound a ≡ none) × (a < 2 ^ 47)
+  -- The program's memory is below 2^47.
+  pub low : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → a < 2 ^ 47
   -- The image's bytes, constants with the code, are the process's, loaded, never written, and below 2^47.
   pub image : (a x : ℕ) → host.image.bytes a ≡ some x
       → (p.bytes a ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true)

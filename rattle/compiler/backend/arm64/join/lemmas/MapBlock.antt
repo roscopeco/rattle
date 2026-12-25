@@ -18,7 +18,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Host use mapped-read
 from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, view
 from Rattle.arm64_join.specs.Kernel use Piece, Resumes
 from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
-from Rattle.arm64_join.specs.Lemmas.Maps use map-write-old,
+from Rattle.arm64_join.specs.Lemmas.Maps use map-read-old, map-write-old, not-free-execute, not-free-write,
     count-snoc, in-new-pages, map-read, map-write, map-execute, new-free, not-free, off-pages, zeroed-inside, zeroed-outside
 from Rattle.arm64_join.specs.Lemmas.Pieces use CatchesFrom, Catches
 from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, LedgerWithin, Matches
@@ -211,6 +211,21 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (cond-split (in_range W c)
             (λ inside. let (fa0, fa1, _) = free_apart c (new-free free inside) in stack-of (p.registers.sp % 2 ^ 64) p.frame_room c fa0 fa1)
             (λ outside. matches.stack c (old c outside mem)));
+          room = λ a lo hi.
+            let frame : f.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) kin_f in
+            let (w, r, sys, lw) = matches.room a (omega (lo, sp_f, frame)) (omega (hi, sp_f)) in
+            let not_new = not-free-write a free w in
+            (subst (λ pg. can_write pg a ≡ true) (sym pages) (map-write-old p.pages first np a not_new ∙ w),
+              subst (λ pg. can_read pg a ≡ true) (sym pages) (map-read-old p.pages first np a not_new ∙ r),
+              ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+          fetch = λ a inside.
+            let (e, sys, unb, lw) = matches.fetch a inside in
+            let not_new = not-free-execute a free e in
+            (subst (λ pg. can_execute pg a ≡ true) (sym pages) (map-execute p.pages first np a not_new ∙ e),
+              ap (λ s. s (a / page_bytes)) system ∙ sys, ap (λ b. b a) bound ∙ unb, lw);
+          low = λ c mem. cond-split (in_range W c)
+            (λ inside. let (lo, hi) = span c inside in omega (hi, fits_hi))
+            (λ outside. matches.low c (old c outside mem));
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (cond-split (in_range W c)
             (λ inside. let (_, _, fa2) = free_apart c (new-free free inside) in fa2)
             (λ outside. matches.errno c (old c outside mem)));
@@ -285,6 +300,16 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          room = λ a lo hi.
+            let frame : f.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) kin_f in
+            let (w, r, sys, lw) = matches.room a (omega (lo, sp_f, frame)) (omega (hi, sp_f)) in
+            (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
+              ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+          fetch = λ a inside.
+            let (e, sys, unb, lw) = matches.fetch a inside in
+            (subst (λ pg. can_execute pg a ≡ true) (sym pages) e, ap (λ s. s (a / page_bytes)) system ∙ sys,
+              ap (λ b. b a) bound ∙ unb, lw);
+          low = matches.low;
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))

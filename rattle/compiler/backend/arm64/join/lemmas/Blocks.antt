@@ -195,6 +195,16 @@ yield-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          room = λ a lo hi.
+            let frame : f.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) kin_f in
+            let (w, r, sys, lw) = matches.room a (omega (lo, sp_f, frame)) (omega (hi, sp_f)) in
+            (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
+              ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+          fetch = λ a inside.
+            let (e, sys, unb, lw) = matches.fetch a inside in
+            (subst (λ pg. can_execute pg a ≡ true) (sym pages) e, ap (λ s. s (a / page_bytes)) system ∙ sys,
+              ap (λ b. b a) bound ∙ unb, lw);
+          low = matches.low;
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
@@ -320,6 +330,16 @@ signal-follows {abi} {host} {A} {image} {readable} {writable} at start to functi
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ _. ap (λ x. x.ignores_broken_pipes) kin_f;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          room = λ a lo hi.
+            let frame : f.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) kin_f in
+            let (w, r, sys, lw) = matches.room a (omega (lo, sp_f, frame)) (omega (hi, sp_f)) in
+            (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
+              ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+          fetch = λ a inside.
+            let (e, sys, unb, lw) = matches.fetch a inside in
+            (subst (λ pg. can_execute pg a ≡ true) (sym pages) e, ap (λ s. s (a / page_bytes)) system ∙ sys,
+              ap (λ b. b a) bound ∙ unb, lw);
+          low = matches.low;
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
@@ -425,6 +445,16 @@ wake-follows {abi} {host} {A} {image} {readable} {writable} which h address coun
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          room = λ a lo hi.
+            let frame : f.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) kin_f in
+            let (w, r, sys, lw) = matches.room a (omega (lo, sp_f, frame)) (omega (hi, sp_f)) in
+            (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
+              ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+          fetch = λ a inside.
+            let (e, sys, unb, lw) = matches.fetch a inside in
+            (subst (λ pg. can_execute pg a ≡ true) (sym pages) e, ap (λ s. s (a / page_bytes)) system ∙ sys,
+              ap (λ b. b a) bound ∙ unb, lw);
+          low = matches.low;
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
@@ -529,6 +559,16 @@ timed-wait-follows {abi} {host} {A} {image} {readable} {writable} which h at sta
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          room = λ a lo hi.
+            let frame : f.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) kin_f in
+            let (w, r, sys, lw) = matches.room a (omega (lo, sp_f, frame)) (omega (hi, sp_f)) in
+            (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
+              ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+          fetch = λ a inside.
+            let (e, sys, unb, lw) = matches.fetch a inside in
+            (subst (λ pg. can_execute pg a ≡ true) (sym pages) e, ap (λ s. s (a / page_bytes)) system ∙ sys,
+              ap (λ b. b a) bound ∙ unb, lw);
+          low = matches.low;
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
@@ -680,6 +720,16 @@ limit-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          room = λ a lo hi.
+            let frame : f.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) kin_f in
+            let (w, r, sys, lw) = matches.room a (omega (lo, sp_f, frame)) (omega (hi, sp_f)) in
+            (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
+              ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+          fetch = λ a inside.
+            let (e, sys, unb, lw) = matches.fetch a inside in
+            (subst (λ pg. can_execute pg a ≡ true) (sym pages) e, ap (λ s. s (a / page_bytes)) system ∙ sys,
+              ap (λ b. b a) bound ∙ unb, lw);
+          low = matches.low;
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ Label.landing 0 ∷ Label.other_step ∷ Label.other_step ∷ [],
@@ -777,6 +827,16 @@ wait-follows {abi} {host} {A} {image} {readable} {writable} at start to function
           alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
           pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
           stack = λ c mem. rw (sp_f, ap (λ x. x.frame_room) kin_f) (matches.stack c mem);
+          room = λ a lo hi.
+            let frame : f.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) kin_f in
+            let (w, r, sys, lw) = matches.room a (omega (lo, sp_f, frame)) (omega (hi, sp_f)) in
+            (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
+              ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+          fetch = λ a inside.
+            let (e, sys, unb, lw) = matches.fetch a inside in
+            (subst (λ pg. can_execute pg a ≡ true) (sym pages) e, ap (λ s. s (a / page_bytes)) system ∙ sys,
+              ap (λ b. b a) bound ∙ unb, lw);
+          low = matches.low;
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
         ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))

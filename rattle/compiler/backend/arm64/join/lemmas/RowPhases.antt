@@ -234,6 +234,15 @@ resumed-matches {abi} {host} {p} {f} {A} {C} service result matches at others dr
      pipes = λ set. pipes_f ∙ matches.pipes (rw set_up at set);
      stack = λ c mem. rw (sp_f, frame_f) (matches.stack c (rw mapped at mem));
      errno = λ c mem. rw errno_f (matches.errno c (rw mapped at mem));
+     room = λ a lo hi.
+       let (w, r, sys, lw) = matches.room a (omega (lo, sp_f, frame_f)) (omega (hi, sp_f)) in
+       (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
+         ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+     fetch = λ a inside.
+       let (e, sys, unb, lw) = matches.fetch a inside in
+       (subst (λ pg. can_execute pg a ≡ true) (sym pages) e, ap (λ s. s (a / page_bytes)) system ∙ sys,
+         ap (λ b. b a) bound ∙ unb, lw);
+     low = λ c mem. matches.low c (rw mapped at mem);
    })
 
 -- ## The answer, in both: from the world's reply to LEAVE's eighth word, then threads' resume
