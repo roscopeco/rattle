@@ -21,7 +21,7 @@ from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
 from Rattle.arm64_join.specs.Lemmas.Maps use
     count-snoc, in-new-pages, map-read, map-write, map-execute, new-free, not-free, off-pages, zeroed-inside, zeroed-outside
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
-from Rattle.arm64_join.specs.Lemmas.Relation use LedgerWithin, Matches
+from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, LedgerWithin, Matches
 from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
 from Rattle.assembler.specs.Assembler use Placement
 from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage, core_of
@@ -63,10 +63,6 @@ pub map-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     → Matches host p A → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block Map) p.registers result after
         → host.kernel.Resumes p.registers result after)
-    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
-        → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
-          × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false)
-          × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c)))
     -- A page that no one has mapped is apart from the save, libSystem's frame and `errno`, which are mapped.
     → ((c : ℕ) → p.pages (c / page_bytes) ≡ none
         → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
@@ -92,9 +88,10 @@ pub map-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     → p.registers.x 2 % 2 ^ 64 ≡ 3 → p.registers.x 10 % 2 ^ 64 ≡ 0x1002 → p.registers.x 8 % 2 ^ 64 % 2 ^ 32 ≡ 2 ^ 32 - 1
     → p.registers.x 9 % 2 ^ 64 ≡ 0
     → ProcRuns (Catches host (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered))) p
-map-follows {abi} {host} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here apart
-    free_apart code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
-    allowed0 frame errno_small errno_out prot flags descriptor offset =
+map-follows {abi} {host} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here 
+ free_apart code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
+ allowed0 frame errno_small errno_out prot flags descriptor offset =
+    let apart = pieces-apart 128 omega matches in
     let A1 = (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered)) in
     map-call {P = Catches host A1} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7

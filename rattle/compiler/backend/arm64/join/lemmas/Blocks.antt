@@ -19,7 +19,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, view
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from Rattle.arm64_join.specs.Kernel use Piece, Resumes, keeps, piece_length
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
-from Rattle.arm64_join.specs.Lemmas.Relation use LedgerWithin, Matches, number-of, register_of
+from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, LedgerWithin, Matches, number-of, register_of
 from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
 from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage, core_of
 from Rattle.assembler.specs.Running use Abi, processor_of
@@ -115,9 +115,6 @@ pub yield-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → ((after : Registers) → Resumes (Piece.block Yield) p.registers (pos 0) after
         → host.kernel.Resumes p.registers (pos 0) after)
     -- The program's memory is apart from the block's save and libSystem's frame below it.
-    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
-        → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
-          × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false))
     → HasCode image at.image → CallsHost Host.Yield at start to
     → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
     → start % 4 ≡ 0 → start + 224 < 2 ^ 47
@@ -134,9 +131,11 @@ pub yield-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → p.errno_at < 2 ^ 64
     → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
     → ProcRuns (Catches host (with_task A 0 (Task.in_kernel p.registers yields Phase.entered))) p
-yield-follows {abi} {host} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here apart
-    code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0
-    frame errno_small errno_out =
+yield-follows {abi} {host} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here 
+ code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0
+ frame errno_small errno_out =
+    let apart : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)) × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false) =
+        λ c mem. let (s1, f1, _) = pieces-apart 128 omega matches c mem in (s1, f1) in
     let A1 = (with_task A 0 (Task.in_kernel p.registers yields Phase.entered)) in
     yield-call {P = Catches host A1} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
@@ -240,9 +239,6 @@ pub signal-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm
     → Matches host p A → p.registers.pc ≡ start
     → ((after : Registers) → Resumes (Piece.block Signal) p.registers (pos 0) after
         → host.kernel.Resumes p.registers (pos 0) after)
-    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
-        → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
-          × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false))
     → HasCode image at.image → CallsHost Signal at start to
     → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
     → start % 4 ≡ 0 → start + 176 < 2 ^ 47
@@ -255,8 +251,10 @@ pub signal-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
     → p.registers.x 7 % 2 ^ 64 % 2 ^ 32 ≡ 13 → p.registers.x 6 % 2 ^ 64 ≡ 1
     → ProcRuns (Catches host (with_task A 0 (Task.in_kernel p.registers (sets_up (range 0 0)) Phase.entered))) p
-signal-follows {abi} {host} {A} {image} {readable} {writable} at start to function p matches at_pc resumes_here apart
-    code fragment agrees reads aligned low deep high room back holds small bound allowed frame pipe ignore =
+signal-follows {abi} {host} {A} {image} {readable} {writable} at start to function p matches at_pc resumes_here 
+ code fragment agrees reads aligned low deep high room back holds small bound allowed frame pipe ignore =
+    let apart : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)) × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false) =
+        λ c mem. let (s1, f1, _) = pieces-apart 128 omega matches c mem in (s1, f1) in
     let A1 = (with_task A 0 (Task.in_kernel p.registers (sets_up (range 0 0)) Phase.entered)) in
     signal-call {P = Catches host A1} {core = core_of arm64_chip (view p)} at start to function p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds small bound allowed frame pipe ignore
@@ -326,10 +324,6 @@ pub wake-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block h) p.registers result after
         → host.kernel.Resumes p.registers result after)
     -- The program's memory is apart from the save, libSystem's frame below it, and `errno`.
-    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
-        → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
-          × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false)
-          × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c)))
     → host_kind h ≡ Narrow → host_slot h < 4096 → (which ≡ Own.write → ⊥)
     -- The function's step from any process that holds bytes, and what each keeps.
     → ((q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q which after)
@@ -356,8 +350,9 @@ pub wake-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64
     → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
     → ProcRuns (Catches host (with_task A 0 (Task.in_kernel p.registers (wakes address count) Phase.entered))) p
 wake-follows {abi} {host} {A} {image} {readable} {writable} which h address count at start to function efun p matches at_pc
-    resumes_here apart kind slot_small not_write step classify keeping code fragment agrees reads aligned low deep high room
-    back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out =
+ resumes_here kind slot_small not_write step classify keeping code fragment agrees reads aligned low deep high room
+ back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out =
+    let apart = pieces-apart 128 omega matches in
     let A1 = (with_task A 0 (Task.in_kernel p.registers (wakes address count) Phase.entered)) in
     plain-narrow-call {P = Catches host A1} {core = core_of arm64_chip (view p)} which h at start to function efun p kind
       slot_small not_write step classify keeping code fragment agrees reads (stands-self (view p) start at_pc) aligned low
@@ -431,10 +426,6 @@ pub timed-wait-follows : {abi : Abi arm64_chip} {host : Executable (processor_of
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block h) p.registers result after
         → host.kernel.Resumes p.registers result after)
     -- The program's memory is apart from the save, libSystem's frame below it, and `errno`.
-    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
-        → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
-          × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false)
-          × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c)))
     → host_kind h ≡ Narrow → host_slot h < 4096 → (which ≡ Own.write → ⊥)
     -- The function's step from any process that holds bytes, and what each keeps.
     → ((q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q which after)
@@ -461,8 +452,9 @@ pub timed-wait-follows : {abi : Abi arm64_chip} {host : Executable (processor_of
     → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
     → ProcRuns (Catches host (with_task A 0 (Task.in_kernel p.registers yields Phase.entered))) p
 timed-wait-follows {abi} {host} {A} {image} {readable} {writable} which h at start to function efun p matches at_pc
-    resumes_here apart kind slot_small not_write step classify keeping code fragment agrees reads aligned low deep high room
-    back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out =
+ resumes_here kind slot_small not_write step classify keeping code fragment agrees reads aligned low deep high room
+ back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out =
+    let apart = pieces-apart 128 omega matches in
     let A1 = (with_task A 0 (Task.in_kernel p.registers yields Phase.entered)) in
     plain-narrow-call {P = Catches host A1} {core = core_of arm64_chip (view p)} which h at start to function efun p kind
       slot_small not_write step classify keeping code fragment agrees reads (stands-self (view p) start at_pc) aligned low
@@ -532,9 +524,6 @@ pub limit-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → Matches host p A → p.registers.pc ≡ start
     → ((after : Registers) → Resumes (Piece.block Limit) p.registers (pos 0) after
         → host.kernel.Resumes p.registers (pos 0) after)
-    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
-        → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
-          × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false))
     -- The host's limit is the launch's soft one, as `Starts` has it; the answer goes in memory that threads' machine
     -- has loaded writable, as `Prepares.asks_for_size` asks.
     → host.stack_limit ≡ p.stack_limit.0 % 2 ^ 64
@@ -559,9 +548,11 @@ pub limit-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → p.errno_at < 2 ^ 64
     → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
     → ProcRuns (Catches host (with_task A 0 (Task.in_kernel p.registers (reads_size stack_limit (p.registers.x 6 % 2 ^ 64)) Phase.entered))) p
-limit-follows {abi} {host} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here apart
-    host_limit place_writable code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
-    allowed0 frame is_stack limits below errno_small errno_out =
+limit-follows {abi} {host} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here 
+ host_limit place_writable code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
+ allowed0 frame is_stack limits below errno_small errno_out =
+    let apart : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)) × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false) =
+        λ c mem. let (s1, f1, _) = pieces-apart 128 omega matches c mem in (s1, f1) in
     let A1 = (with_task A 0 (Task.in_kernel p.registers (reads_size stack_limit (p.registers.x 6 % 2 ^ 64)) Phase.entered)) in
     let place = (p.registers.x 6 % 2 ^ 64) in
     let fits : place + 16 ≤ 2 ^ 64 = omega (below, high) in
@@ -675,10 +666,6 @@ pub wait-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64
     → Matches host p A → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block Wait) p.registers result after
         → host.kernel.Resumes p.registers result after)
-    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
-        → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
-          × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false)
-          × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c)))
     -- The word is the program's.
     → ((c : ℕ) → (p.registers.x 7 % 2 ^ 64) ≤ c → c < (p.registers.x 7 % 2 ^ 64) + 4 → (host.is_loaded c || A.mapped c) ≡ true)
     → HasCode image at.image → CallsHost Wait at start to
@@ -699,9 +686,10 @@ pub wait-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64
     → p.errno_at < 2 ^ 64
     → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
     → ProcRuns (Catches host (with_task A 0 (Task.in_kernel p.registers (waits (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64 % 2 ^ 32) none) Phase.entered))) p
-wait-follows {abi} {host} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here apart
-    word_mem code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
-    allowed0 frame four errno_small errno_out =
+wait-follows {abi} {host} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here 
+ word_mem code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
+ allowed0 frame four errno_small errno_out =
+    let apart = pieces-apart 128 omega matches in
     let A1 = (with_task A 0 (Task.in_kernel p.registers (waits (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64 % 2 ^ 32) none) Phase.entered)) in
     wait-call {P = Catches host A1} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
