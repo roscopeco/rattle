@@ -453,7 +453,7 @@ near-table {image} {readable} {writable} distance pos m words has reads at align
 -- on its stack, with that stack 8 higher and each register the program's convention keeps as it was.
 pub routine-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
     (Did Ends : Process → Type 0) (Says : Process → Process → Type 0) (callee : Callee)
-    (mid loading : Cpu Registers → Cpu Registers) (midlen len table land slot start function : ℕ) (p : Process)
+    (mid loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (midlen len table land slot start function : ℕ) (p : Process)
     → Agrees image (plain readable writable) p
     → IsSlotLoad slot
     → HasWords image start enter_save_words → HasWords image (start + 32) enter_move_words
@@ -476,12 +476,14 @@ pub routine-runs : {image : Image} {readable writable : ℕ → Bool} {P : Proce
     → load 8 ((table + 8 * slot) % 2 ^ 64) (mid (after_enter_moves (after_enter_saves (view p)))).bytes ≡ function
     → function < 2 ^ 64
     → p.bound function ≡ some callee
+    -- The bytes the callee keeps: at least the room's.
+    → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ c → c < p.registers.sp % 2 ^ 64 → K c ≡ true)
     -- The return address, on the program's stack.
     → core.register Rsp + 8 < 2 ^ 47
     → ((a : ℕ) → core.register Rsp ≤ a → a < core.register Rsp + 8 → readable a ≡ true)
     -- The callee, from where the request arrives.
     → (Agrees image (plain readable writable) (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) → (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).bound (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p).registers.pc ≡ some callee
-        → ProcRuns (λ a. Returns image readable writable (land + 8) (p.registers.sp % 2 ^ 64 - 96) (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) Did a ⊎ Ends a) (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p))
+        → ProcRuns (λ a. Returns image readable writable (land + 8) (p.registers.sp % 2 ^ 64 - 96) K (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p) Did a ⊎ Ends a) (arrival_at slot (loading (mid (after_enter_moves (after_enter_saves (view p))))) p))
     → ((a : Process) → Ends a → ProcRuns P a)
     -- The answer's words.
     → ((a : Process) → Agrees image (plain readable writable) a → a.registers.pc ≡ land + 8
@@ -507,9 +509,9 @@ pub routine-runs : {image : Image} {readable writable : ℕ → Bool} {P : Proce
         → ProcRuns P f)
     → ProcRuns P p
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
-routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid loading midlen len table land slot start function p
+routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid loading K midlen len table land slot start function p
     agrees decodes w_saves w_moves w_slot w_leave stands aligned four four2 low0 low deep high room back mid_runs mid_sp
-    mid_bytes loads allowed holds small bound stack_top stack calls ended answering done =
+    mid_bytes loads allowed holds small bound in_K stack_top stack calls ended answering done =
   let R = plain readable writable in
   let c0 = after_enter_moves (after_enter_saves (view p)) in
   let m = mid c0 in
@@ -538,12 +540,12 @@ routine-runs {image} {readable} {writable} {P} {core} Did Ends Says callee mid l
       slot-call-pc slot L
       ∙ ap (λ v. Arm64.RicherRuns.load_bytes 8 ((v + 8 * slot) % 2 ^ 64) L.bytes % 2 ^ 64) r11
       ∙ ap (λ v. v % 2 ^ 64) (richer-load8 slot_at L.bytes ∙ ap (λ f. load 8 slot_at f) loads.bytes ∙ holds) ∙ omega small in
-  let returned_to : (a : Process) → Returns image readable writable (land + 8) S q0 Did a → ProcRuns P a = λ a back_a.
+  let returned_to : (a : Process) → Returns image readable writable (land + 8) S K q0 Did a → ProcRuns P a = λ a back_a.
     let (agrees_a, pc_a, sp_a, kept_a, same_a, did) = back_a in
     then-runs (answering a agrees_a pc_a sp_a same_a did) (λ b answered_b.
       let (agrees_b, pc_b, sp_b, bytes_b, trace_b, says) = answered_b in
       let kept : (c : ℕ) → S + 32 ≤ c → c < p.registers.sp % 2 ^ 64 → b.bytes c ≡ (after_enter_saves (view p)).bytes c =
-          λ c above below. bytes_b c (above-frame S a.frame_room c (omega above)) ∙ kept_a c (omega above) (omega (deep, below))
+          λ c above below. bytes_b c (above-frame S a.frame_room c (omega above)) ∙ kept_a c (in_K c (omega above) (omega (deep, below)))
             ∙ ap (λ f. f c) loads.bytes ∙ mid_bytes c above below in
       let slot_of : (o : ℕ) → 32 ≤ o → o + 8 ≤ 96 → leave_slot (view b) o ≡ load 8 (p.registers.sp % 2 ^ 64 - 96 + o) (after_enter_saves (view p)).bytes =
           λ o low_o high_o.

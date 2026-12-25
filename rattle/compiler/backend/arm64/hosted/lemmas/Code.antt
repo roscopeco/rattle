@@ -11,7 +11,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from Rattle.arm64_hosted.specs.Lemmas.Calling use LoadsTable, after_save, before_table, save-outside
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use HostLayout, ReadsErrorLayout, table-of
 from Rattle.arm64_hosted.specs.Lemmas.Host use
-    KeepsPages, NarrowSays, Never, OwnReturns, Same, arrival, call-runs, kept-write, mapped-write, narrow-answer, own-callee,
+    KeepsPages, NarrowSays, Never, OwnReturns, Same, above-frame, arrival, call-runs, of-window, window, kept-write, mapped-write, narrow-answer, own-callee,
     yield-step, yield-steps
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use are-words, host-layout, reads-error-layout, words-words
@@ -194,12 +194,15 @@ yield-call {image} {readable} {writable} {P} {core} at start to function efun p 
   let frame_q : Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room }) =
       subst (λ v. Writable p.pages (record { start = v - p.frame_room; size = p.frame_room })) (sym sp_q0) frame in
   let calls = λ (agrees_q : Agrees image R q0) (bound_q : q0.bound q0.registers.pc ≡ some (Callee.own Own.yield)).
-    own-callee Never Own.yield (start + 112) S q0 agrees_q bound_q frame_q (λ is. omega (own-apart is))
+    own-callee Never Own.yield (start + 112) S (window S 128) q0 agrees_q bound_q frame_q (λ is. omega (own-apart is))
       (yield-step q0 agrees_q.holds_bytes) (λ a step. yield-steps step)
-      (request-x30 loading 7 start (view p) loads (omega low)) sp_q0 (λ c above below. room c above (omega (deep, below))) in
+      (request-x30 loading 7 start (view p) loads (omega low)) sp_q0
+      (λ c k. let (above, below) = of-window S 128 c k in
+        (subst (λ v. in_frame v q0.frame_room c ≡ false) (sym sp_q0) (above-frame S q0.frame_room c above),
+         room c above (omega (deep, below)))) in
   let answering = λ (a : Process) (agrees_a : Agrees image R a) (pc_a : a.registers.pc ≡ start + 112)
       (sp_a : a.registers.sp % 2 ^ 64 ≡ S) (same_a : Same q0 a)
-      (did : OwnStep q0 Own.yield a × OwnReturns S q0 a).
+      (did : OwnStep q0 Own.yield a × OwnReturns (window S 128) q0 a).
     let (_, _, bound_a, errno_a, room_a, keep_a) = same_a in
     weaken-runs (λ b finished.
         let (agrees_b, pc_b, sp_b, bytes_b, trace_b, says) = finished in
@@ -217,7 +220,7 @@ yield-call {image} {readable} {writable} {P} {core} at start to function efun p 
         (omega (errno_a, errno_small))
         (λ i small_i. subst (λ e. in_frame S a.frame_room (e + i) ≡ false) (sym errno_a)
           (subst (λ r. in_frame S r (p.errno_at + i) ≡ false) (sym room_a) (errno_out i small_i)))) in
-  call-runs (λ a. OwnStep q0 Own.yield a × OwnReturns S q0 a) Never NarrowSays (Callee.own Own.yield) loading 48 T 7 start
+  call-runs (λ a. OwnStep q0 Own.yield a × OwnReturns (window S 128) q0 a) Never NarrowSays (Callee.own Own.yield) loading 48 T 7 start
     function p agrees refl lay.saves lay.moves lay.slot_words
     (subst (λ x. HasWords image x restore_words) len_is lay.restore) stands aligned (omega only) (omega low) deep high
     room back loads allowed7 (slot-holds agrees holds7 small7) small7
