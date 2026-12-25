@@ -25,8 +25,8 @@ from Rattle.arm64_hosted.specs.Lemmas.Steps use errno-read
 from Rattle.assembler.specs.Encoding use words_of
 from Rattle.assembler.specs.Instructions use Instruction, RelativeOp
 from Rattle.assembler.types use R11
-from Arm64Process.Process use Own, OwnStep, ReturnsFrom
-from Rattle.arm64_hosted.specs.Lemmas.Answer use returns-agrees, stored-error-outside
+from Arm64Process.Process use Own, OwnStep, ReturnsFrom, with_activity
+from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart, plain-return, returns-agrees, stored-error-outside
 from Rattle.arm64_hosted.specs.Lemmas.Steps use own-call
 from Arm64.Richer use Place, Richer, Transfer
 from native.Bool use eqb
@@ -57,7 +57,7 @@ from native.Bool use ltb, ltb-eq-false_iff
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use Option, some
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- Where the request arrives, as a process.
@@ -451,3 +451,58 @@ own-callee {image} {readable} {writable} Ends which start S q agrees bound frame
             (x0, error, returned, same)))
       | inr ends ↦ ProcRuns.arrives (inr ends)
     ])
+
+-- ## The own functions that return or end, each by its steps
+
+abbrev pub Never : Process → Type 0
+Never _ = ⊥
+
+pub yield-steps : {q a : Process} → OwnStep q Own.yield a → OwnReturns q a ⊎ Never a
+yield-steps (OwnStep.yields returned same) = inl (0, none, returned, same)
+yield-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+yield-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+yield-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub yield-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.yield after
+yield-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.yields returned same)
+
+pub wake-one-steps : {q a : Process} → OwnStep q Own.wake_one a → OwnReturns q a ⊎ Never a
+wake-one-steps (OwnStep.wakes x0 error _ returned same) = inl (x0, error, returned, same)
+wake-one-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+wake-one-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub wake-one-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.wake_one after
+wake-one-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.wakes 0 none (inl refl) returned same)
+
+pub wake-all-steps : {q a : Process} → OwnStep q Own.wake_all a → OwnReturns q a ⊎ Never a
+wake-all-steps (OwnStep.wakes x0 error _ returned same) = inl (x0, error, returned, same)
+wake-all-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+wake-all-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub wake-all-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.wake_all after
+wake-all-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.wakes 0 none (inr refl) returned same)
+
+pub wait-steps : {q a : Process} → OwnStep q Own.wait a → OwnReturns q a ⊎ (a ≡ with_activity q Activity.stuck)
+wait-steps (OwnStep.waits_on _ _ stuck) = inr stuck
+wait-steps (OwnStep.stops_waiting x0 error _ returned same) = inl (x0, error, returned, same)
+wait-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub wait-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.wait after
+wait-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.stops_waiting 0 none (inl refl) returned same)
+
+pub wait-at-most-steps : {q a : Process} → OwnStep q Own.wait_at_most a → OwnReturns q a ⊎ (a ≡ with_activity q Activity.stuck)
+wait-at-most-steps (OwnStep.waits_on _ _ stuck) = inr stuck
+wait-at-most-steps (OwnStep.stops_waiting x0 error _ returned same) = inl (x0, error, returned, same)
+wait-at-most-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub wait-at-most-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → (after : Process) × OwnStep q Own.wait_at_most after
+wait-at-most-step q bytes = let (after, returned, same) = plain-return q 0 (omega) bytes in (after, OwnStep.stops_waiting 0 none (inr refl) returned same)
+
+pub exit-steps : {q a : Process} → OwnStep q Own.exit a → OwnReturns q a ⊎ (a ≡ with_activity q (Activity.exited (Arm64.State.reg q.registers 0 % 256)))
+exit-steps (OwnStep.exits) = inr refl
+exit-steps (OwnStep.waits_on which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+exit-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+exit-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub exit-step : (q : Process) → (after : Process) × OwnStep q Own.exit after
+exit-step q = (_, OwnStep.exits)
