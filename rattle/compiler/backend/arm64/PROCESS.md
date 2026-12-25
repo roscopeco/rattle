@@ -522,6 +522,13 @@ Next, in this order:
      `Matches.code_fixed` keeps code out of the fills; non-wrap from the last byte and the address bound, or the
      pointer word's for an empty fill. `row-done` and `report-done` close into `Catches`, whose success branch
      carries only `Matches`: the second invariant (3b) has to ride there too.
+     Done: the second invariant's first field, `Matches.pipes` (set up implies SIGPIPE ignored), kept by every step,
+     so it rides in `Catches`' success branch. Next field, the stack's: the program's memory apart from
+     `[S−128−frame_room, S)` for the SP that the pieces see. That needs SP fixed between pieces, which nothing states
+     yet: `Stands` relates x86's core, which has no SP, so the theory's lemmas for the translated code don't say they
+     keep it. Two ways: give the theory's template lemmas an SP conjunct (each runs with SP as it was), or state
+     `KeepsSp image` (no word of the abstract image writes SP) and prove it of what the code generator emits. The
+     first follows the proofs that already exist, instruction by instruction, so it is the one planned.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
