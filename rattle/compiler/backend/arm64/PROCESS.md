@@ -345,6 +345,33 @@ The pieces:
 - **The end**: `FollowsSource` of the abstract machine gives `RunsAs` for the process, as `linux/lemmas/Executable.antt`
   does.
 
+### The join so far (`join/`, the crate `arm64_join`)
+
+- `specs/Services.antt`: each host's service, from Linux's syscall registers as the blocks move them.
+- `specs/Kernel.antt`: the pieces (a block, a row's routine without LEAVE's last two words, the start's claim),
+  their lengths, `Resumes` as a function of registers, a row's transfer from the model's `row_for` and `reading_of`
+  at the arrival, `macos_kernel` and `macos_host`.
+- `lemmas/Frame.antt`: an instruction's registers depend on memory only through what it reads, and what it writes
+  only on the registers and those bytes (`same-reads`, `same-writes`), for every instruction of the model.
+- `lemmas/Retire.antt`: an instruction's action, `Permits` from the chip's `Allows`, and `may-retire`:
+  `MayRetire` for the model's own `execute`.
+- `lemmas/Relation.antt`: what an access reads or writes, its rights allow (`reads-allowed`, `writes-allowed`).
+
+Next, in this order:
+
+1. `Matches p A`: one task; no stores in the buffer; the abstract memory is the process's where the host has loaded
+   or the machine has mapped; those addresses are the process's to read (and to write, where writable) and not the
+   system's; the image's code is the process's; the same trace; the ledger within `LooksLike`'s bounds; running;
+   the task `ready` at the process's registers, or `in_kernel` with the rest of its piece's `ProcRuns`.
+2. An ordinary step: from `IsSound.instruction` (rights and bytes under which the instruction runs alone, within
+   loaded or mapped memory, holding the memory's bytes) the real step is `Step.runs`, not a fault, a stray or an
+   unknown word; and threads' `begins`, `retires` (with `may-retire`) and, for a store, `flushes` reach a process
+   that `Matches` the next one.
+3. The pieces: `enters`, the kernel's steps by phase, and `resumes`, from `routine-runs`, `call-runs` and their
+   instances; the panic and overflow stubs as `ends_process`.
+4. The start: `IsStart`, with `Prepares` through `claim_stack`, `getrlimit` and `signal`.
+5. `RunsAs` from `FollowsSource`: reachable states, fair runs, `Defined`.
+
 ## The start's stack (3d), as planned
 
 threads' `Prepares` (`threads/src/Start.antt`) lets the start code claim its stack only by `claims_stack`, from the
