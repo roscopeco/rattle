@@ -29,7 +29,18 @@ from Rattle.runtime.specs.Macos use CallsHost
 from Rattle.runtime.types use Yield
 from RattleFunction.Processor use Image, plain
 from RattleIntegers.Integer use pos
-from RattleThreads.Kernel use ends_process, sets_up, wakes, yields
+from RattleThreads.Kernel use ends_process, kernel_writes, reads_size, sets_up, stack_limit, wakes, yields
+from RattleThreads.Machine use IsAnswer
+from RattleThreads.Buffers use Action, CanAct, IsWithin, Store, assigned, patched, seen_by
+from Rattle.arm64_hosted.specs.Lemmas.Code use limit-call
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use outside, stored-bytes, stored-outside
+from Rattle.arm64_join.specs.Lemmas.Frame use of-reads
+from Rattle.arm64_join.specs.Lemmas.Limits use long-same, soft-limit
+from Rattle.runtime.types use Limit
+from Arm64.Execute use stored, wrap
+from RattleLanguage.Bytes use in_range
+from std.Option use none, some-injective, none-ne-some
+from RattleThreads.Machine use with_action
 from RattleThreads.Machine use sleeps_at, woken_up
 from Rattle.arm64_hosted.specs.Lemmas.Code use plain-narrow-call
 from Rattle.arm64_hosted.specs.Lemmas.Host use Never, OwnReturns
@@ -386,3 +397,141 @@ wake-follows {abi} {host} {A} {image} {readable} {writable} which h address coun
           };
         } in
         ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched))
+
+-- ## `Limit`'s block
+
+pub limit-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
+    (at : Placement) (start to function efun : ℕ) (p : Process)
+    → Matches host p A → p.registers.pc ≡ start
+    → ((after : Registers) → Resumes (Piece.block Limit) p.registers (pos 0) after
+        → host.kernel.Resumes p.registers (pos 0) after)
+    → ((c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
+        → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
+          × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false))
+    -- The host's limit is the launch's soft one, as `Starts` has it; the answer goes in memory that threads' machine
+    -- has loaded writable, as `Prepares.asks_for_size` asks.
+    → host.stack_limit ≡ p.stack_limit.0 % 2 ^ 64
+    → ((c : ℕ) → in_range (range (p.registers.x 6 % 2 ^ 64) 16) c ≡ true → (host.is_loaded_writable c || A.mapped c) ≡ true)
+    → HasCode image at.image → CallsHost Limit at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → start % 4 ≡ 0 → start + 224 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 14) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.stack_limit)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 14) % 2 ^ 64) 8)))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    -- RLIMIT_STACK, and 16 writable bytes at `rsi`, apart from the save.
+    → p.registers.x 7 % 2 ^ 64 % 2 ^ 32 ≡ 3
+    → Writable p.pages (record { start = p.registers.x 6 % 2 ^ 64; size = 16 })
+    → p.registers.x 6 % 2 ^ 64 + 16 ≤ p.registers.sp % 2 ^ 64 - 128
+    → p.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
+    → ProcRuns (Catches host (with_task A 0 (Task.in_kernel p.registers (reads_size stack_limit (p.registers.x 6 % 2 ^ 64)) Phase.entered))) p
+limit-follows {abi} {host} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here apart
+    host_limit place_writable code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
+    allowed0 frame is_stack limits below errno_small errno_out =
+    let A1 = (with_task A 0 (Task.in_kernel p.registers (reads_size stack_limit (p.registers.x 6 % 2 ^ 64)) Phase.entered)) in
+    let place = (p.registers.x 6 % 2 ^ 64) in
+    let fits : place + 16 ≤ 2 ^ 64 = omega (below, high) in
+    let W = stored 8 (wrap (place + 8)) p.stack_limit.1 (stored 8 place p.stack_limit.0 p.bytes) in
+    let W_bytes : (c : ℕ) → W c < 256 = λ c.
+        stored-bytes 8 (wrap (place + 8)) _ _ c (λ d. stored-bytes 8 place _ p.bytes d matches.holds_bytes) in
+    let answer : IsAnswer host stack_limit place W = soft-limit place p.stack_limit.0 p.stack_limit.1 p.bytes fits matches.holds_bytes ∙ sym host_limit in
+    let piece : Store = record { patch = λ c. cond (in_range (range place 16) c) (some (W c)) none; is_unordered = false } in
+    limit-call {P = Catches host A1} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
+      (stands-self (view p) start at_pc) aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
+      allowed0 frame is_stack limits below errno_small errno_out
+      (λ f agrees_f st_f sp_f x0_f kin_f mem_f.
+        let pages : f.pages ≡ p.pages = ap (λ x. x.pages) kin_f in
+        let system : f.system ≡ p.system = ap (λ x. x.system) kin_f in
+        let bound : f.bound ≡ p.bound = ap (λ x. x.bound) kin_f in
+        let trace : f.trace ≡ p.trace = ap (λ x. x.trace) kin_f in
+        let A2 = with_task A1 0 (Task.in_kernel p.registers (reads_size stack_limit (p.registers.x 6 % 2 ^ 64)) (Phase.copying W (pos 0))) in
+        let A3 = with_task (with_action A2 0 (Action.stores piece)) 0 (Task.in_kernel p.registers (reads_size stack_limit (p.registers.x 6 % 2 ^ 64)) (Phase.copying W (pos 0))) in
+        let A4 = record A3 { memory = record { ram = patched piece.patch A3.memory.ram; buffers = assigned A3.memory.buffers 0 [] } } in
+        let A5 = with_task A4 0 (Task.in_kernel p.registers (reads_size stack_limit (p.registers.x 6 % 2 ^ 64)) (Phase.answered (pos 0))) in
+        let B = with_task A5 0 (Task.ready f.registers) in
+        let can : CanAct A2.memory 0 (Action.stores piece) = record {
+          finds = λ c n never. absurd (none-ne-some _ never);
+          writes_bytes = λ c n has. cond-split (in_range (range place 16) c)
+            (λ inside. subst (λ v. v < 256) (some-injective _ _ (rw inside at has)) (W_bytes c))
+            (λ outside. absurd (none-ne-some _ (rw outside at has)));
+          is_drained = λ never. absurd never;
+        } in
+        let within : IsWithin piece.patch (kernel_writes (reads_size stack_limit (p.registers.x 6 % 2 ^ 64))) = λ c some_c. cond-split (in_range (range place 16) c)
+            (λ inside. inside)
+            (λ outside. absurd (false≢true (sym (rw outside refl) ∙ some_c))) in
+        let queued : A3.memory.buffers 0 ≡ piece ∷ [] = rw matches.drained refl in
+        let seen : (c : ℕ) → place ≤ c → c < place + 8 → seen_by A4.memory 0 c ≡ W c = λ c low_c high_c.
+            rw (of-reads place 16 c low_c (omega high_c)) refl in
+        let told : IsAnswer host stack_limit place (seen_by A4.memory 0) =
+            long-same (seen_by A4.memory 0) W place seen ∙ answer in
+        let resumed : Resumes (Piece.block Limit) p.registers (pos 0) f.registers = record {
+          is_next = st_f.is_at ∙ ap (λ s. s + 224) (sym at_pc);
+          gives = rw x0_f refl;
+          keeps_others = block-keeps Limit (f.registers.x 0 % 2 ^ 64) (view f) (view p) (start + 224) st_f;
+          keeps_sp = sp_f;
+        } in
+        let steps : ProcessSteps host A1
+            (Label.other_step ∷ Label.other_step ∷ Label.landing 0 ∷ Label.other_step ∷ Label.other_step ∷ []) B =
+            ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.tells_size W answer))
+              (ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.copies piece can within))
+                (ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.flushes piece [] queued)
+                  (ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.has_told told))
+                    (ProcessSteps.then_steps 0 matches.running.0
+                      (ProcessStep.by_user refl (UserStep.resumes (resumes_here f.registers resumed))) ProcessSteps.stays)))) in
+        let ram : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → B.memory.ram c ≡ f.bytes c = λ c mem.
+            let (save, frame_c) = apart c mem in
+            cond-split (in_range (range place 16) c)
+              (λ inside. rw inside refl ∙ sym (mem_f c save frame_c))
+              (λ out_r.
+                let far = outside place 16 c out_r in
+                rw out_r (matches.bytes c mem ∙ sym (stored-outside 8 place p.stack_limit.0 p.bytes c (elim far [
+                    | inl lo ↦ inl lo
+                    | inr hi ↦ inr (omega hi)
+                  ]))
+                  ∙ sym (stored-outside 8 (wrap (place + 8)) p.stack_limit.1 _ c (elim far [
+                    | inl lo ↦ inl (omega (lo, fits))
+                    | inr hi ↦ inr (omega (hi, fits))
+                  ])) ∙ sym (mem_f c save frame_c))) in
+        let matched : Matches host f B = record {
+          alone = λ n.
+            let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in
+            rw other (matches.alone n);
+          ready = refl;
+          drained = refl;
+          bytes = ram;
+          readable = λ c mem. subst (λ pg. can_read pg c ≡ true) (sym pages) (matches.readable c mem);
+          writable = λ c mem. subst (λ pg. can_write pg c ≡ true) (sym pages) (matches.writable c mem);
+          apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c mem;
+          code = λ c n has.
+            let (exec, byte, sys) = matches.code c n has in
+            let mem : (host.is_loaded c || A.mapped c) ≡ true = rw (matches.code_loaded c (rw has refl)) refl in
+            let not_answer : in_range (range place 16) c ≡ false = cond-split (in_range (range place 16) c)
+                (λ inside. absurd (false≢true (sym (matches.code_fixed c (rw has refl)) ∙ place_writable c inside)))
+                (λ out_c. out_c) in
+            let kept_c : B.memory.ram c ≡ A.memory.ram c = rw not_answer refl in
+            (subst (λ pg. can_execute pg c ≡ true) (sym pages) exec, sym (ram c mem) ∙ kept_c ∙ matches.bytes c mem ∙ byte,
+              ap (λ s. s (c / page_bytes)) system ∙ sys);
+          unbound = λ c code. ap (λ b. b c) bound ∙ matches.unbound c code;
+          code_low = matches.code_low;
+          writable_loaded = matches.writable_loaded;
+          code_fixed = matches.code_fixed;
+          holds_bytes = agrees_f.holds_bytes;
+          code_loaded = matches.code_loaded;
+          trace = matches.trace ∙ sym trace;
+          running = (matches.running.0, agrees_f.is_running);
+          ledger = record {
+            asked = λ r. rw (ap (λ x. x.mapped) kin_f, ap (λ x. x.unmappings) kin_f) (matches.ledger.asked r);
+            refused_maps = λ s. rw (ap (λ x. x.refused) kin_f) (matches.ledger.refused_maps s);
+            refused_threads = matches.ledger.refused_threads;
+          };
+        } in
+        ProcRuns.arrives (Label.other_step ∷ Label.other_step ∷ Label.landing 0 ∷ Label.other_step ∷ Label.other_step ∷ [],
+          B, steps, inl matched))

@@ -9,7 +9,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Bridge use stored-bytes, stored-outside
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load-stored8, load8-same
 from RattleThreads.Machine use long_at
 from std.Logic use inl, inr
-from std.Path use ap, ◌≡◌, ◌∙◌
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
 
 -- Where memory holds bytes, `long_at` is the model's `load` of 8.
 pub long-load : (b : ℕ → ℕ) (a : ℕ) → ((c : ℕ) → b c < 256) → long_at b a ≡ load 8 a b
@@ -36,3 +36,16 @@ soft-limit place soft hard b fits all =
     long-load outer place bytes_outer
     ∙ load8-same place outer inner (λ c above below. stored-outside 8 (wrap (place + 8)) hard inner c (inl (omega (below, fits))))
     ∙ load-stored8 place soft b
+
+-- `long_at` reads only its 8 bytes.
+pub long-same : (f g : ℕ → ℕ) (a : ℕ) → ((c : ℕ) → a ≤ c → c < a + 8 → f c ≡ g c) → long_at f a ≡ long_at g a
+long-same f g a same =
+    let s0 : f a ≡ g a = same a omega omega in
+    let s1 : f (a + 1) ≡ g (a + 1) = same (a + 1) omega omega in
+    let s2 : f (a + 2) ≡ g (a + 2) = same (a + 2) omega omega in
+    let s3 : f (a + 3) ≡ g (a + 3) = same (a + 3) omega omega in
+    let s4 : f (a + 4) ≡ g (a + 4) = same (a + 4) omega omega in
+    let s5 : f (a + 4 + 1) ≡ g (a + 4 + 1) = same (a + 4 + 1) omega omega in
+    let s6 : f (a + 4 + 2) ≡ g (a + 4 + 2) = same (a + 4 + 2) omega omega in
+    let s7 : f (a + 4 + 3) ≡ g (a + 4 + 3) = same (a + 4 + 3) omega omega in
+    rw (s0, s1, s2, s3, s4, s5, s6, s7) refl
