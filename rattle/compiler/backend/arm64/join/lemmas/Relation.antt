@@ -94,6 +94,7 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   pub code_fixed : (a : ℕ) → is_some (code_bytes host.image a) ≡ true
       → (host.is_loaded_writable a || A.mapped a) ≡ false
   pub holds_bytes : (a : ℕ) → p.bytes a < 256
+  pub code_loaded : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true
   pub trace : A.trace ≡ p.trace
   pub running : (A.ended ≡ none) × (p.activity ≡ Activity.running)
 

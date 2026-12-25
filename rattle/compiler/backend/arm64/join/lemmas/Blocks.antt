@@ -1,0 +1,65 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The runtime's `macos::call` blocks, as threads' services: the task enters the kernel at the block's start, and at its
+-- end threads' machine answers, resumes, and matches the process again.
+
+from Arm64.State use Registers
+from Arm64Process.Calls use in_frame
+from Arm64Process.Process use Callee, Own, Process, can_read, can_write, running_with
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Answer use stands-self
+from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds, yield-call
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, view
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_join.specs.Kernel use Piece, Resumes, keeps, piece_length
+from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
+from Rattle.arm64_join.specs.Lemmas.Relation use Matches, number-of, register_of
+from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage, core_of
+from Rattle.assembler.specs.Running use Abi, processor_of
+from Rattle.assembler.specs.Assembler use Placement
+from Rattle.object.types use LocalsEnd, symbol-Symbol as Symbol
+from Rattle.runtime.specs.Macos use CallsHost
+from Rattle.runtime.types use Yield
+from RattleFunction.Processor use Image, plain
+from RattleIntegers.Integer use pos
+from RattleThreads.Kernel use yields
+from RattleThreads.Machine use
+    Host as Executable, KernelStep, Label, Phase, Process as Middle, ProcessStep, Task, UserStep, with_task
+from RattleThreads.Runs use ProcessSteps
+from native.Bool use eqb, eqb-eq-false_iff
+from std.Bool use Bool, cond, false, true, ◌||◌, false≢true, true≢false
+from Rattle.arm64_hosted.specs.Lemmas.Calling use returned
+from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
+from Rattle.assembler.specs.Encoding use number
+from RattleFunction.Processor use Cpu
+from Rattle.runtime.types use macos-Host as Host
+from std.List use [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- An `||` of three that is false is false in each.
+pub or3-false : (a b c : Bool) → (a || b || c) ≡ false → (a ≡ false) × (b ≡ false) × (c ≡ false)
+or3-false false false false _ = (refl, refl, refl)
+or3-false true _ _ never = absurd (true≢false never)
+or3-false false true _ never = absurd (true≢false never)
+or3-false false false true never = absurd (true≢false never)
+
+-- A block keeps x86's registers but `rax`, `rcx` and `r11`, as `returned` says.
+pub block-keeps : (h : Host) (x : ℕ) (f p : Cpu Registers) (pc : ℕ)
+    → Stands no_hole (returned x (core_of arm64_chip f) (core_of arm64_chip p)) pc f
+    → (n : ℕ) → n < 16 → keeps (Piece.block h) n ≡ true → f.registers.x n % 2 ^ 64 ≡ p.registers.x n % 2 ^ 64
+block-keeps h x f p pc st n small keep =
+    let r = register_of n in
+    let num : number r ≡ n = number-of n small in
+    let hole : eqb (number r) 31 ≡ false = rw num ((eqb-eq-false_iff _ _).1 (omega small)) in
+    let tested : (eqb n 0 || eqb n 1 || eqb n 11) ≡ false = cond-split (eqb n 0 || eqb n 1 || eqb n 11)
+        (λ yes. absurd (false≢true (rw yes at keep)))
+        (λ no. no) in
+    let (e0, e1, e11) = or3-false (eqb n 0) (eqb n 1) (eqb n 11) tested in
+    let at_f = st.register r hole in
+    let kept : (returned x (core_of arm64_chip f) (core_of arm64_chip p)).register r ≡ p.registers.x n % 2 ^ 64 =
+        rw (num, e0, e1, e11) refl in
+    ap (λ k. f.registers.x k % 2 ^ 64) (sym num) ∙ at_f ∙ kept

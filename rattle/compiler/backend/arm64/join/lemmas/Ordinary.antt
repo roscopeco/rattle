@@ -210,6 +210,7 @@ ordinary-follows {abi} {host} {p} {q} {A} matches quiet sound step =
               writable_loaded = matches.writable_loaded;
               code_fixed = λ c code. rw settled.mapped (matches.code_fixed c code);
               holds_bytes = λ c. keeps-bytes i p.registers p.bytes c matches.holds_bytes;
+              code_loaded = matches.code_loaded;
               trace = settled.trace ∙ matches.trace;
               running = (settled.ended ∙ matches.running.0, refl);
             } in
