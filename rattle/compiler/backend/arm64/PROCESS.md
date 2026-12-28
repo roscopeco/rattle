@@ -749,6 +749,16 @@ Next, in this order:
      with a phase after it in `Stage`'s levels, and threads' kernel caught up there. Work: a quiet `bridge-keeps`,
      `own-call` and `call-runs` in hosted, giving `QuietRuns`; the blocks' and rows' lemmas on them; Map's and Unmap's
      phases; then `is_explained` from `stage-path` with `done-looks` at the leaves and `quiet-step` within.
+     **Tried, and refined**: putting the quiet fact into `ProcRuns.advances` itself (every step keeps the snapshot or is
+     the world's kill) touches only 16 places that build a step, and the instructions' steps and the quiet own calls
+     meet it (`quiet-run`, an `own-quiet` beside `own-cases`). But the join's row phases take the request's step
+     inside a tree (`RowPhases.antt`, the step into `asked`), and the hosted whole-routine lemmas (`foreign-*-call`,
+     `write-call`, through `row-callee` and `write-callee`, which the join doesn't use) take the request and the reply
+     inside one. So the rule is to be: each step keeps the snapshot, or is the world's kill (the killed process shows
+     what its parent did, but killed), or lands where threads' machine has caught up with a `LooksLike` witness of its
+     own, a phase's leaf carrying that witness, as `Done` does by `done-looks`. The rows' phase after the request
+     (`asked`: threads has gathered and sent) and Map's and Unmap's phase after their own step then each carry such a
+     witness, and the whole-routine lemmas go. Reverted for now; to be done with that design.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
