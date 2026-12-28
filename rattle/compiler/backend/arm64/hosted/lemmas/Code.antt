@@ -41,7 +41,7 @@ from Arm64Process.Process use unmap_pages
 from Rattle.arm64_theory.specs.Lemmas.Follows use arm64_follows
 from Rattle.assembler.specs.Follows use HasExecuted, Shows
 from Rattle.assembler.specs.Assembler use Is
-from Rattle.assembler.specs.Instructions use AluOp, Instruction, Mov, Source
+from Rattle.assembler.specs.Instructions use AluOp, Instruction, Mov, Rdi, Rsi, Source
 from Rattle.assembler.specs.Machine use subtract_with
 from Rattle.arm64_theory.specs.Lemmas.Steps use shows
 from Rattle.arm64_hosted.specs.Lemmas.Calling use shows-stands
@@ -2667,3 +2667,56 @@ sub-runs {image} {readable} {writable} {P} at d r from to s p code is stands rea
         let (agrees_q, executed, kin_q) = arrived in
         let (_, _, shown, bytes_q) = executed in
         done q agrees_q (shows-stands shown bytes_q) kin_q (bytes_q ∙ sym stands.bytes))
+
+-- An instruction of the fragment has its words in the image.
+pub is-words : {image : Image} {i : Instruction} {at : Placement} {from to : ℕ} → HasCode image at.image → Is i at from to
+    → HasWords image from (Rattle.assembler.specs.Encoding.words_of i)
+unfolding Rattle.assembler.specs.Encoding.encode
+is-words {image} {i} {at} {from} code is =
+    Rattle.arm64_theory.specs.Lemmas.Steps.has_words image at.image (Rattle.assembler.specs.Encoding.words_of i) from code
+      is.has_text (Rattle.arm64_theory.specs.Lemmas.Follows.are_words i is.in_range)
+
+-- The chip's run to a known state, as the process's: SP and all else of the state follow from the state.
+pub chip-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0}
+    (s : Core) (pc : ℕ) (after : Cpu Registers) (p : Process)
+    → Runs arm64_chip image (plain readable writable) (λ c. Stands no_hole s pc c × (c ≡ after)) (view p)
+    → Agrees image (plain readable writable) p
+    → ((q : Process) → Agrees image (plain readable writable) q → Stands no_hole s pc (view q) → view q ≡ after
+        → q ≡ running_with p q.registers q.bytes → ProcRuns P q)
+    → ProcRuns P p
+chip-runs s pc after p runs agrees done =
+    then-runs (bridge-keeps (view p) runs p refl agrees)
+      (λ q arrived. let (agrees_q, (st, is), kin) = arrived in done q agrees_q st is kin)
+
+-- The claim's instructions' words.
+pub rdi-rax-words : Rattle.assembler.specs.Encoding.words_of (Mov Rdi (Source.Reg Rax)) ≡ [ 0xAA00_03E7 ]
+unfolding Rattle.assembler.specs.Encoding.words_of
+rdi-rax-words = refl
+
+pub r13-rax-words : Rattle.assembler.specs.Encoding.words_of (Mov R13 (Source.Reg Rax)) ≡ [ 0xAA00_03ED ]
+unfolding Rattle.assembler.specs.Encoding.words_of
+r13-rax-words = refl
+
+pub rsi-r13-words : Rattle.assembler.specs.Encoding.words_of (Mov Rsi (Source.Reg R13)) ≡ [ 0xAA0D_03E6 ]
+unfolding Rattle.assembler.specs.Encoding.words_of
+rsi-r13-words = refl
+
+pub sub-r13-rax-words :
+    Rattle.assembler.specs.Encoding.words_of (Instruction.Alu AluOp.Sub R13 (Source.Reg Rax)) ≡ [ 0xAA00_03F1, 0xEB11_01AD ]
+unfolding Rattle.assembler.specs.Encoding.words_of
+sub-r13-rax-words = refl
+
+-- A process that is another's but for registers and bytes is so of the other's own.
+pub kin-trans : {p f g : Process} → g ≡ running_with f g.registers g.bytes → f ≡ running_with p f.registers f.bytes
+    → g ≡ running_with p g.registers g.bytes
+kin-trans {p} {f} {g} gf fp = gf ∙ ap (λ x. running_with x g.registers g.bytes) fp
+
+-- And so has its pages, bindings, frame and the rest, and its frame is writable where the other's is, at the same SP.
+pub frame-kin : {p g : Process} → g ≡ running_with p g.registers g.bytes → g.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → Writable g.pages (record { start = g.registers.sp % 2 ^ 64 - 128 - g.frame_room; size = g.frame_room })
+frame-kin {p} {g} kin sp frame =
+    let at_g : Writable p.pages (record { start = g.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room }) =
+        subst (λ v. Writable p.pages (record { start = v - 128 - p.frame_room; size = p.frame_room })) (sym sp) frame in
+    subst (λ x. Writable x.pages (record { start = g.registers.sp % 2 ^ 64 - 128 - x.frame_room; size = x.frame_room }))
+      (sym kin) at_g
