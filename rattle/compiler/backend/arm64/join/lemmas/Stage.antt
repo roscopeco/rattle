@@ -213,22 +213,62 @@ pub path-bound : {start : Process} (n : ℕ) (now : Process) → Path n start no
 path-bound zero now Path.here = refl
 path-bound (suc n) now (Path.further {q = q} path step) = step-bound step ∙ path-bound n q path
 
+pub own-limit : {p after : Process} {which : Own} → OwnStep p which after → after.stack_limit ≡ p.stack_limit
+own-limit (OwnStep.gives_errno _ is) = ap (λ x. x.stack_limit) is
+own-limit (OwnStep.maps _ _ _ _ _ _ _ _ _ _ _ is) = ap (λ x. x.stack_limit) is
+own-limit (OwnStep.refuses_map _ _ _ _ _ is) = ap (λ x. x.stack_limit) is
+own-limit (OwnStep.unmaps _ _ _ is) = ap (λ x. x.stack_limit) is
+own-limit (OwnStep.waits_on _ is) = ap (λ x. x.stack_limit) is
+own-limit (OwnStep.stops_waiting _ _ _ _ is) = ap (λ x. x.stack_limit) is
+own-limit (OwnStep.wakes _ _ _ _ is) = ap (λ x. x.stack_limit) is
+own-limit (OwnStep.yields _ is) = ap (λ x. x.stack_limit) is
+own-limit OwnStep.exits = refl
+own-limit (OwnStep.ignores _ _ _ _ is) = ap (λ x. x.stack_limit) is
+own-limit (OwnStep.sizes_stack _ _ _ is) = ap (λ x. x.stack_limit) is
+own-limit (OwnStep.names_self _ is) = ap (λ x. x.stack_limit) is
+own-limit (OwnStep.gives_stack_top _ _ is) = ap (λ x. x.stack_limit) is
+own-limit (OwnStep.gives_stack_size _ _ is) = ap (λ x. x.stack_limit) is
+
+pub step-limit : {p q : Process} → Step p q → q.stack_limit ≡ p.stack_limit
+step-limit (Step.runs _ _ _ _ _ _ _) = refl
+step-limit (Step.panics _ _ _ _) = refl
+step-limit (Step.overflows _ _ _ _) = refl
+step-limit (Step.strays _ _ _) = refl
+step-limit (Step.faults _ _ _ _ _) = refl
+step-limit (Step.is_unknown _ _ _ _) = refl
+step-limit (Step.calls _ _ _ _ _ _ _ _ _) = refl
+step-limit (Step.calls_badly _ _ _ _ _ _) = refl
+step-limit (Step.replies _ _ _ _ _ _ _ _) = refl
+step-limit (Step.calls_unlisted _ _ _ _) = refl
+step-limit (Step.calls_own _ _ _ _ own) = own-limit own
+step-limit (Step.lacks_room _ _ _ _) = refl
+step-limit (Step.breaks_pipe _ _ _ _) = refl
+step-limit (Step.reports _ _ _ _ _ _) = refl
+step-limit (Step.reports_badly _ _ _) = refl
+step-limit (Step.calls_unknown _ _ _ _ _) = refl
+step-limit (Step.is_killed _) = refl
+
+pub path-limit : {start : Process} (n : ℕ) (now : Process) → Path n start now → now.stack_limit ≡ start.stack_limit
+path-limit zero now Path.here = refl
+path-limit (suc n) now (Path.further {q = q} path step) = step-limit step ∙ path-limit n q path
+
 -- A step from a matched process whose bindings are the start's, which every state that it reaches has (`path-bound`).
 abbrev pub FromBound : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
-    → Middle (processor_of arm64_chip abi) → (ℕ → Option Callee) → Type 0
-FromBound {abi} host A binds =
-    (p q : Process) → p.bound ≡ binds → Done host A p → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+    → Middle (processor_of arm64_chip abi) → (ℕ → Option Callee) → ℕ × ℕ → Type 0
+FromBound {abi} host A binds limits =
+    (p q : Process) → p.bound ≡ binds → p.stack_limit ≡ limits → Done host A p → Step p q
+    → (q.killed ≡ true) ⊎ Stage host A q
 
 pub stage-path-bound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A : Middle (processor_of arm64_chip abi)} {start : Process}
-    → FromBound host A start.bound → Stage host A start
+    → FromBound host A start.bound start.stack_limit → Stage host A start
     → (n : ℕ) (now : Process) → Path n start now
     → ((q : Process) × Reachable start q × (q.killed ≡ true)) ⊎ Stage host A now
 stage-path-bound from first zero now Path.here = inr first
 stage-path-bound {start = start} from first (suc n) now (Path.further {q = q} path step) =
     elim (stage-path-bound from first n q path) [
       | inl killed ↦ inl killed
-      | inr at_q ↦ elim (stage-step (λ d. from q now (path-bound n q path) d step) at_q step) [
+      | inr at_q ↦ elim (stage-step (λ d. from q now (path-bound n q path) (path-limit n q path) d step) at_q step) [
           | inl dead ↦ inl (q, (n, path), dead)
           | inr (inl dead_now) ↦ inl (now, (suc n, Path.further path step), dead_now)
           | inr (inr at_now) ↦ inr at_now
@@ -650,10 +690,10 @@ from-matched matched p q (B, reach, inr (inr (stuck, _, _, _, _))) step = inl (s
 
 -- `from-matched` for processes with these bindings.
 pub from-matched-bound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    {A : Middle (processor_of arm64_chip abi)} {binds : ℕ → Option Callee}
-    → ((p q : Process) (B : Middle (processor_of arm64_chip abi)) → p.bound ≡ binds → Reach host A B → Matches host p B
-        → Step p q → (q.killed ≡ true) ⊎ Stage host A q)
-    → FromBound host A binds
-from-matched-bound matched p q bound (B, reach, inl matches) step = matched p q B bound reach matches step
-from-matched-bound matched p q bound (B, reach, inr (inl (ended, _, _, _, _))) step = absurd (ended-no-step ended step)
-from-matched-bound matched p q bound (B, reach, inr (inr (stuck, _, _, _, _))) step = inl (stuck-step stuck step)
+    {A : Middle (processor_of arm64_chip abi)} {binds : ℕ → Option Callee} {limits : ℕ × ℕ}
+    → ((p q : Process) (B : Middle (processor_of arm64_chip abi)) → p.bound ≡ binds → p.stack_limit ≡ limits
+        → Reach host A B → Matches host p B → Step p q → (q.killed ≡ true) ⊎ Stage host A q)
+    → FromBound host A binds limits
+from-matched-bound matched p q bound lim (B, reach, inl matches) step = matched p q B bound lim reach matches step
+from-matched-bound matched p q bound lim (B, reach, inr (inl (ended, _, _, _, _))) step = absurd (ended-no-step ended step)
+from-matched-bound matched p q bound lim (B, reach, inr (inr (stuck, _, _, _, _))) step = inl (stuck-step stuck step)

@@ -150,6 +150,7 @@ is_trap _ = false
 -- to be its `-from` lemma once its facts are in `Laid`.
 pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image : Image) (loaded loaded_writable : ℕ → Bool)
     (limit : ℕ) (room : Range) (A : Middle (processor_of arm64_chip abi)) (binds : ℕ → Option Callee)
+    (limits : ℕ × ℕ)
     → Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A
     → KeepsSp image
     → Laid pieces image binds
@@ -158,9 +159,9 @@ pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image : Image) (loa
         → Matches (macos_host {abi = abi} pieces image loaded loaded_writable limit room) p B
         → pieces.at p.registers.pc ≡ some piece → is_trap piece ≡ false
         → Step p q → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q)
-    → FromBound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A binds
-matched-from {abi} pieces image loaded loaded_writable limit room A binds sound keeps laid others =
-    from-matched-bound (λ p q B bound reach matches step.
+    → FromBound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A binds limits
+matched-from {abi} pieces image loaded loaded_writable limit room A binds limits sound keeps laid others =
+    from-matched-bound (λ p q B bound lim reach matches step.
       elim (pieces.at p.registers.pc) as (λ o. pieces.at p.registers.pc ≡ o
           → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q) [
         | none ↦ λ at.
