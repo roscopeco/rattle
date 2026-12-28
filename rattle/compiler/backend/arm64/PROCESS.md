@@ -861,6 +861,12 @@ Next, in this order:
      subtree `next q step`, or from a node's leaf to the next phase's tree (one level lower: `Leaf2` to `Leaf1` to
      `Catches`). The progress lemma is then by induction on the level and the tree, generalised over the time,
      taking that relation as given at each step; a wait at the time instead gives (b) by `IsFair`.
+     Found for (c): a row's first model step is a chip step and threads' `enters` comes only with the request move, so
+     the advance isn't at the first step from a `Done` there. **Decided:** rows' root witness is threads' entered
+     state, as the blocks' is (`request-phase-steps` split after `enters`; the request move then goes from the entered
+     state to the asking state), so every piece's first step from a `Done` has the advance in its witness's reach, and
+     `stage-labels` with `tighten-labels` read it off the next tracking. The ordinary step's and the traps' `Done`
+     carry theirs in the `Done`'s own steps.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
