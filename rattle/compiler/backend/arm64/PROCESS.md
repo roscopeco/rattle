@@ -852,6 +852,15 @@ Next, in this order:
      (`enters` for every piece, the ordinary step's own), mostly by computation in each `-from` lemma. (d) Progress:
      by induction on a node's tree along the run, a run that keeps stepping reaches a `Done` again. With (c), thread 0
      advances infinitely often unless the run waits for good, where (b) and `IsFair` give `may_stay`.
+     **Done:** (a), as `Solo` (Matches' `others_stored`; `Witnessed`, `Explains`, `EndsAs`, `StuckAs` and `Tracking`
+     carry it), with `solo-stores` and `solo-others` giving `to_stores` and the other threads' `to_threads` at every
+     time. **Left: thread 0's `to_threads`.** For (d) the tracked run must follow the tree: `track (suc t)`'s stage is
+     the subtree that the step picked, but nothing states it, and the induction is on the tree at time `t`. So
+     `tracking-next` is to return a descent fact with the next tracking, an inductive relation between the two
+     stages: from a `Done` (the dispatch's step, whose labels hold an advance of thread 0, (c)), down a node to the
+     subtree `next q step`, or from a node's leaf to the next phase's tree (one level lower: `Leaf2` to `Leaf1` to
+     `Catches`). The progress lemma is then by induction on the level and the tree, generalised over the time,
+     taking that relation as given at each step; a wait at the time instead gives (b) by `IsFair`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
