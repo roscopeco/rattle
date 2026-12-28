@@ -36,7 +36,7 @@ from RattleMacos.Calls use Row
 from Arm64Process.Calls use Reading
 from RattleDenotation.Platform use Exchange, SystemCall
 from RattleThreads.Machine use Host as Executable, Label, Process as Middle, ProcessStep, Task, UserStep, with_task
-from RattleThreads.Runs use ProcessSteps
+from RattleThreads.Runs use IsSound, ProcessSteps
 from RattleThreads.Kernel use Service, Transfer, request_for, sent_from
 from RattleThreads.Buffers use seen_by
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
@@ -171,3 +171,18 @@ return-word {abi} {host} {A} {B} {p} {r} {it} find symbol fixed answer call b so
           (and-eq-true_iff _ _).1 ((leb-eq-true_iff _ _).1 lo, (ltb-eq-true_iff _ _).1 hi) in
       run.reading a (reads-allowed run.rights (some (Access.reads R 8)) a pass inside),
      allows-low run.rights R 8 pass)
+
+-- ## An ordinary step's soundness
+
+-- Where no service is at the registers, threads' thread begins there, and threads' soundness at that state is what
+-- `ordinary-from` asks.
+pub ordinary-sound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process}
+    → Sound host A → Reach host A B → Matches host p B → host.kernel.service_at p.registers ≡ none
+    → IsSound host (begun B p.registers) 0
+ordinary-sound {abi} {host} {A} {B} {p} sound reach matches quiet =
+    let (labels, steps) = reach in
+    let begins : ProcessStep host B 0 Label.other_step (begun B p.registers) =
+        ProcessStep.by_user matches.ready (UserStep.begins quiet) in
+    sound _ _ (steps-append steps (ProcessSteps.then_steps 0 matches.running.0 begins ProcessSteps.stays))
+      matches.running.0 0
