@@ -38,21 +38,10 @@ writes are run, and what they do is compared with what the model says that they 
 5. The join (3e): `IsCompiledFrom` for macOS, `MeetsClaim` from it, and `IsBuiltFrom.meets` on arm64. Then
    `beside` and `inlined` say on each target what they build.
 
-## Merging (decided 2026-12-28)
+## Review
 
-The work lands on `arm64-verified` as it is done. PR roscopeco/rattle#1 is the review window: its base, `review-base`,
-is where step 3 began, so its diff is all that is unreviewed, and merging it only moves `review-base` up, which marks
-`arm64-verified`'s head as a reviewed checkpoint. It is to merge once:
-
-1. the full check (`both-clean.sh`) is green at the PR's head: on arm64 only the six known failures (`runtime_theory`,
-   `assembler_theory`, `x64_routines`, `x64_encode`, `beside`, `inlined`), x86 every crate, the suite as before, and
-   the fixed point;
-2. the PR's title and description say what the whole range proves, what its theorems still take as hypotheses, and
-   what trusted files it changed (the process model's `Calls`/`Loading`, threads' `IsSound.accepted`);
-3. the review agent has reviewed the whole range for merge, not only its last commits, and nothing it found is open;
-4. the user has approved the merge.
-
-After it, a new review PR from `arm64-verified` into `review-base` covers the next step, small enough to review whole.
+The work lands on `arm64-verified` as it is done. PR roscopeco/rattle#1, from it into `review-base` (where step 3
+began), is the review window: the review agent reads its diff at each checkpoint. It isn't meant to merge.
 
 ## Found on the way
 
