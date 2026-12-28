@@ -284,7 +284,7 @@ narrow-own-call {image} {readable} {writable} {P} {core} Ends which host loading
       (request-x30 loading (host_slot host) start (view p) loads (omega low)) sp_q0
       (λ c k. let (above, below) = of-window S 128 c k in
         (subst (λ v. in_frame v q0.frame_room c ≡ false) (sym sp_q0) (above-frame S q0.frame_room c above),
-         room c above (omega (deep, below)))) in
+         agrees_q.errno_apart c (room c above (omega (deep, below))))) in
   let answering = λ (a : Process) (agrees_a : Agrees image R a) (pc_a : a.registers.pc ≡ start + 112)
       (sp_a : a.registers.sp % 2 ^ 64 ≡ S) (same_a : Same q0 a)
       (did : OwnStep q0 which a × OwnReturns (window S 128) q0 a).
@@ -379,7 +379,7 @@ wide-own-call {image} {readable} {writable} {P} {core} Ends which host loading a
       (request-x30 loading (host_slot host) start (view p) loads (omega low)) sp_q0
       (λ c k. let (above, below) = of-window S 128 c k in
         (subst (λ v. in_frame v q0.frame_room c ≡ false) (sym sp_q0) (above-frame S q0.frame_room c above),
-         room c above (omega (deep, below)))) in
+         agrees_q.errno_apart c (room c above (omega (deep, below))))) in
   let answering = λ (a : Process) (agrees_a : Agrees image R a) (pc_a : a.registers.pc ≡ start + 112)
       (sp_a : a.registers.sp % 2 ^ 64 ≡ S) (same_a : Same q0 a)
       (did : OwnStep q0 which a × OwnReturns (window S 128) q0 a).
@@ -563,7 +563,7 @@ write-call {image} {readable} {writable} {P} {core} it loading at start to funct
       (request-x30 loading 13 start (view p) loads (omega low)) sp_q0
       (λ c k. let (above, below) = of-window S 128 c k in
         (subst (λ v. in_frame v q0.frame_room c ≡ false) (sym sp_q0) (above-frame S q0.frame_room c above),
-         room c above (omega (deep, below)), misses c above (omega (deep, below)), omega (high, below))) in
+         agrees_q.errno_apart c (room c above (omega (deep, below))), misses c above (omega (deep, below)), omega (high, below))) in
   call-serves (RowDid q0 report_row it) (RowEnds q0 report_row it) WideSays (Callee.own Own.write) loading 44 T 13 start
     function p agrees (slot-decodes Write) lay.saves lay.moves lay.slot_words
     (subst (λ x. HasWords image x restore_words) len_is lay.restore) stands aligned (omega only) (omega low) deep high
@@ -636,7 +636,7 @@ ignored-own-call {image} {readable} {writable} {P} {core} Ends which host loadin
       (request-x30 loading (host_slot host) start (view p) loads (omega low)) sp_q0
       (λ c k. let (above, below) = of-window S 128 c k in
         (subst (λ v. in_frame v q0.frame_room c ≡ false) (sym sp_q0) (above-frame S q0.frame_room c above),
-         room c above (omega (deep, below)))) in
+         agrees_q.errno_apart c (room c above (omega (deep, below))))) in
   let answering = λ (a : Process) (agrees_a : Agrees image R a) (pc_a : a.registers.pc ≡ start + 112)
       (sp_a : a.registers.sp % 2 ^ 64 ≡ S) (same_a : Same q0 a)
       (did : OwnStep q0 which a × OwnReturns (window S 128) q0 a).
@@ -1074,7 +1074,8 @@ pub foreign-unsigned-call-returns : {image : Image} {readable writable : ℕ →
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) UnsignedSays
         ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
@@ -1131,7 +1132,8 @@ pub foreign-unsigned-call-serves : {image : Image} {readable writable : ℕ → 
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → ((a : Process) → RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a → ProcRuns P a)
     → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) UnsignedSays
@@ -1192,7 +1194,8 @@ pub foreign-unsigned-call : {image : Image} {readable writable : ℕ → Bool} {
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → ((a : Process) → RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a → ProcRuns P a)
     → ((a b f : Process) → RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a → UnsignedSays a b → b ≡ running_with a b.registers b.bytes
@@ -1256,7 +1259,8 @@ pub foreign-long-call-returns : {image : Image} {readable writable : ℕ → Boo
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) WideSays
         ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
@@ -1339,7 +1343,8 @@ pub foreign-long-call-serves : {image : Image} {readable writable : ℕ → Bool
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → ((a : Process) → RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a → ProcRuns P a)
     → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) WideSays
@@ -1411,7 +1416,8 @@ pub foreign-long-call : {image : Image} {readable writable : ℕ → Bool} {P : 
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → ((a : Process) → RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a → ProcRuns P a)
     → ((a b f : Process) → RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a → WideSays a b → b ≡ running_with a b.registers b.bytes
@@ -1477,7 +1483,8 @@ pub foreign-int-call-returns : {image : Image} {readable writable : ℕ → Bool
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (λ a. RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a × Extra a) NarrowSays
         ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
@@ -1562,7 +1569,8 @@ pub foreign-int-call-serves : {image : Image} {readable writable : ℕ → Bool}
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → ((a : Process) → RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a → ProcRuns P a)
     → ServedDone {image = image} {readable = readable} {writable = writable} {P = P} {core = core} (RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it) NarrowSays
@@ -1635,7 +1643,8 @@ pub foreign-int-call : {image : Image} {readable writable : ℕ → Bool} {P : P
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 96 - p.frame_room; size = p.frame_room })
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (writable c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → ((a : Process) → RowEnds (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a → ProcRuns P a)
     → ((a b f : Process) → RowDid (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p) r it a → NarrowSays a b → b ≡ running_with a b.registers b.bytes

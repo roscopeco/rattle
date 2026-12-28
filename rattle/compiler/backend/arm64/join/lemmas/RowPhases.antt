@@ -769,7 +769,8 @@ pub long-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r
     → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (piece_writable host B p c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → host.system_calls ≡ macos_calls
     → SendsItsReads (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it
@@ -894,7 +895,8 @@ pub int-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r
     → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (piece_writable host B p c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → host.system_calls ≡ macos_calls
     → SendsItsReads (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it
@@ -1018,7 +1020,8 @@ pub unsigned-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of 
     → row_for symbol (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some r
     → reading_of r (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
-    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false) × (piece_writable host B p c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (p.registers.sp % 2 ^ 64 - 96) p.frame_room c ≡ false)
+        × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → host.system_calls ≡ macos_calls
     → SendsItsReads (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it
@@ -1180,12 +1183,12 @@ report-from {abi} {host} {A} {B} {p} {q} it loading at start to function efun re
         frame_q0 matches.ready matches.running.0 service
         found_threads sends fine matches.trace in
     let keeps : (c : ℕ) → window S 128 c ≡ true → (in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room c ≡ false)
-        × (writable c ≡ true) × Misses c it.fills × (c < 2 ^ 64) = λ c inside.
+        × ((c < q0.errno_at) ⊎ (q0.errno_at + 4 ≤ c)) × Misses c it.fills × (c < 2 ^ 64) = λ c inside.
         let (lo_b, hi_b) = (and-eq-true_iff _ _).0 inside in
         let lo : S ≤ c = (leb-eq-true_iff _ _).0 lo_b in
         let hi : c < S + 128 = (ltb-eq-true_iff _ _).0 hi_b in
         let not_below : ltb c (q0.registers.sp % 2 ^ 64) ≡ false = (ltb-eq-false_iff _ _).1 (omega (sp_q0, lo)) in
-        (rw not_below refl, room c (omega lo) (omega (hi, deep)), misses c (omega lo) (omega (hi, deep)), omega (hi, high)) in
+        (rw not_below refl, agrees.errno_apart c (room c (omega lo) (omega (hi, deep))), misses c (omega lo) (omega (hi, deep)), omega (hi, high)) in
     let answering : E → (t : Process)
         → RowReplied host (asking_in (entered_in B p.registers (transfer_with report_row it)) p.registers report_row it) p.registers report_row it q0 t
         → (C : Middle (processor_of arm64_chip abi))

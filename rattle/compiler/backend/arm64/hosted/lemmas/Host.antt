@@ -555,7 +555,8 @@ pub row-replied : {image : Image} {readable writable : ℕ → Bool} (r : Row) (
     → AllWritable q.pages it.fills
     → Writable q.pages (record { start = q.registers.sp % 2 ^ 64 - q.frame_room; size = q.frame_room })
     → q.registers.x 30 % 2 ^ 64 ≡ back → q.registers.sp % 2 ^ 64 ≡ S
-    → ((c : ℕ) → K c ≡ true → (in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false) × (writable c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false)
+        × ((c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → (reply : Exchange) (registers : Registers) (bytes : Bytes) → MayReply r (asked q r it).trace reply
     → Answers r it reply q.errno_at q.frame_room q.registers q.bytes registers bytes
@@ -565,7 +566,7 @@ row-replied {image} {readable} {writable} r it back S K q agrees in_fills frame 
     let kept : (c : ℕ) → K c ≡ true → bytes c ≡ q.bytes c = λ c k.
         let (out, w, miss, small) = keeps c k in
         answers.memory c out
-        ∙ with-errno-outside q.errno_at answers.errno answers.filled c (agrees.errno_apart c w)
+        ∙ with-errno-outside q.errno_at answers.errno answers.filled c w
         ∙ filled-misses it.fills reply.received q.bytes answers.filled c answers.fills miss small in
     (agrees_a, answers.keeps.returns_to ∙ x30, answers.keeps.stack ∙ sp, kept,
       (refl, refl, refl, refl, refl, λ n _. refl), (reply, registers, bytes, refl, may, answers))
@@ -579,8 +580,9 @@ pub row-callee : {image : Image} {readable writable : ℕ → Bool} (symbol : St
     → AllReadable q.pages it.reads → AllWritable q.pages it.fills
     → Writable q.pages (record { start = q.registers.sp % 2 ^ 64 - q.frame_room; size = q.frame_room })
     → q.registers.x 30 % 2 ^ 64 ≡ back → q.registers.sp % 2 ^ 64 ≡ S
-    -- The bytes it keeps: outside its frame, which the thread may write, and that no buffer covers.
-    → ((c : ℕ) → K c ≡ true → (in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false) × (writable c ≡ true)
+    -- The bytes it keeps: outside its frame, apart from errno, and that no buffer covers.
+    → ((c : ℕ) → K c ≡ true → (in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false)
+        × ((c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → ProcRuns (λ a. Returns image readable writable back S K q (RowDid q r it) a ⊎ RowEnds q r it a) q
 row-callee {image} {readable} {writable} symbol r it back S K q agrees active bound row reading in_reads in_fills frame
@@ -653,7 +655,8 @@ pub own-callee : {image : Image} {readable writable : ℕ → Bool} (Ends : Proc
     → (after : Process) × OwnStep q which after
     → ((a : Process) → OwnStep q which a → OwnReturns K q a ⊎ Ends a)
     → q.registers.x 30 % 2 ^ 64 ≡ back → q.registers.sp % 2 ^ 64 ≡ S
-    → ((c : ℕ) → K c ≡ true → (in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false) × (writable c ≡ true))
+    → ((c : ℕ) → K c ≡ true → (in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false)
+        × ((c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c)))
     → ProcRuns (λ a. Returns image readable writable back S K q (λ a'. OwnStep q which a' × OwnReturns K q a') a ⊎ Ends a) q
 own-callee {image} {readable} {writable} Ends which back S K q agrees bound frame not_write some_step classify x30 sp keeping =
     own-call which agrees.is_running bound frame not_write some_step (λ a step. elim (classify a step) [
@@ -662,7 +665,7 @@ own-callee {image} {readable} {writable} Ends which back S K q agrees bound fram
           let (keeps, _, outside, _, _) = returned in
           let kept : (c : ℕ) → K c ≡ true → a.bytes c ≡ q.bytes c = λ c k.
               let (out, w) = keeping c k in
-              outside c out ∙ stored-error-outside q.errno_at error expected c (agrees.errno_apart c w) ∙ slots c k in
+              outside c out ∙ stored-error-outside q.errno_at error expected c w ∙ slots c k in
           ProcRuns.arrives (inl (own-returns-agrees agrees frame back, keeps.returns_to ∙ x30, keeps.stack ∙ sp, kept, same,
             (step, back)))
       | inr ends ↦ ProcRuns.arrives (inr ends)
@@ -988,7 +991,8 @@ pub write-callee : {image : Image} {readable writable : ℕ → Bool} (it : Read
     → AllReadable q.pages it.reads → AllWritable q.pages it.fills
     → Writable q.pages (record { start = q.registers.sp % 2 ^ 64 - q.frame_room; size = q.frame_room })
     → q.registers.x 30 % 2 ^ 64 ≡ back → q.registers.sp % 2 ^ 64 ≡ S
-    → ((c : ℕ) → K c ≡ true → (in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false) × (writable c ≡ true)
+    → ((c : ℕ) → K c ≡ true → (in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false)
+        × ((c < q.errno_at) ⊎ (q.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → ProcRuns (λ a. Returns image readable writable back S K q (RowDid q report_row it) a ⊎ RowEnds q report_row it a) q
 write-callee {image} {readable} {writable} it back S K q agrees bound two reading in_reads in_fills frame x30 sp keeps =
