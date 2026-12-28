@@ -35,7 +35,7 @@ from RattleThreads.Machine use
     Host as Executable, KernelStep, Label as Step_Label, Phase, Process as Middle, ProcessStep, Task, UserStep, stack_above,
     with_bytes, with_task
 from RattleThreads.Runs use ProcessSteps
-from native.Bool use eqb, eqb-eq-false_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Bool use eqb, eqb-eq-false_iff, leb, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from std.Bool use and-eq-true_iff
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌, false≢true
 from std.List use [], ◌∷◌
@@ -60,3 +60,42 @@ claim-keeps-others probe top core s pc0 pc1 p f st_p st_f kept n small keep =
     let writes : claim_writes r ≡ false = rw num tested in
     ap (λ k. f.registers.x k % 2 ^ 64) (sym num) ∙ st_f.register r hole ∙ kept r writes
       ∙ sym (st_p.register r hole) ∙ ap (λ k. p.registers.x k % 2 ^ 64) num
+
+-- Threads' claimed region lies in the host's room.
+pub above-in-room : {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (probe a : ℕ)
+    → probe ≡ host.stack_room.start → in_range (stack_above host probe) a ≡ true → in_range host.stack_room a ≡ true
+unfolding in_range end_of stack_above range
+above-in-room host probe a is_start inside =
+    let s0 = (probe / 4096 + 1) * 4096 in
+    let e = host.stack_room.start + host.stack_room.size in
+    let (lo, hi) = (and-eq-true_iff (leb s0 a) (ltb a (s0 + (e - s0)))).0 inside in
+    let lo_n : s0 ≤ a = (leb-eq-true_iff _ _).0 lo in
+    let hi_n : a < s0 + (e - s0) = (ltb-eq-true_iff _ _).0 hi in
+    let lo_r : leb host.stack_room.start a ≡ true = (leb-eq-true_iff _ _).1 (omega (lo_n, is_start)) in
+    let hi_r : ltb a e ≡ true = (ltb-eq-true_iff _ _).1 (omega (lo_n, hi_n)) in
+    rw (lo_r, hi_r) refl
+
+-- And it ends below the room under SP, 32 KiB below it.
+pub above-below : {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (probe a : ℕ)
+    → in_range (stack_above host probe) a ≡ true → a < end_of host.stack_room
+unfolding in_range end_of stack_above range
+above-below host probe a inside =
+    let s0 = (probe / 4096 + 1) * 4096 in
+    let e = host.stack_room.start + host.stack_room.size in
+    let (lo, hi) = (and-eq-true_iff (leb s0 a) (ltb a (s0 + (e - s0)))).0 inside in
+    let lo_n : s0 ≤ a = (leb-eq-true_iff _ _).0 lo in
+    let hi_n : a < s0 + (e - s0) = (ltb-eq-true_iff _ _).0 hi in
+    omega (lo_n, hi_n)
+
+-- A byte off the system's pages is apart from `errno`, which is on one, four bytes at a multiple of four.
+pub off-errno : (system : ℕ → Bool) (e a : ℕ) → e % 4 ≡ 0 → system (e / page_bytes) ≡ true
+    → system (a / page_bytes) ≡ false → (a < e) ⊎ (e + 4 ≤ a)
+off-errno system e a aligned errno_sys a_sys = cond-split (ltb a e)
+    (λ below. inl ((ltb-eq-true_iff _ _).0 below))
+    (λ above_e. cond-split (ltb a (e + 4))
+      (λ within.
+        let lo : e ≤ a = omega ((ltb-eq-false_iff _ _).0 above_e) in
+        let hi : a < e + 4 = (ltb-eq-true_iff _ _).0 within in
+        let same : a / page_bytes ≡ e / page_bytes = omega (lo, hi, aligned) in
+        absurd (false≢true (sym a_sys ∙ ap system same ∙ errno_sys)))
+      (λ above. inr (omega ((ltb-eq-false_iff _ _).0 above))))
