@@ -11,6 +11,7 @@ pub mod Blocks
 pub mod Limits
 pub mod Maps
 pub mod MapBlock
+pub mod UnmapBlock
 pub mod Rows
 pub mod RowSteps
 pub mod Replies

@@ -12,7 +12,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from RattleBehavior.Budget use bytes_for
 from RattleLanguage.Bytes use end_of, in_range, range
 from RattleThreads.Kernel use whole_pages
-from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Bool use leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, false≢true
 from std.Bool use and-eq-true_iff
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -113,3 +113,30 @@ zeroed-outside b start size c far = elim far [
       (λ below. rw below refl)
       (λ not_below. rw (not_below, (ltb-eq-false_iff c (start + size)).1 (omega above)) refl)
 ]
+
+-- ## The model's pages after an unmap of whole pages
+
+-- From a page's start and a whole number of pages, the model's pages removed are threads' range exactly.
+pub unmapped-exact : (start size c : ℕ) → start % page_bytes ≡ 0 → size % page_bytes ≡ 0
+    → in_pages (start / page_bytes) (pages_for size) (c / page_bytes) ≡ in_range (whole_pages (range start size)) c
+unfolding in_pages pages_for whole_pages in_range end_of range
+unmapped-exact start size c aligned whole = cond-split (leb start c)
+    (λ above. cond-split (ltb c (start + (size + 4095) / 4096 * 4096))
+      (λ below.
+        let lo : start ≤ c = (leb-eq-true_iff _ _).0 above in
+        let hi : c < start + (size + 4095) / 4096 * 4096 = (ltb-eq-true_iff _ _).0 below in
+        let not_before : ltb (c / page_bytes) (start / page_bytes) ≡ false = (ltb-eq-false_iff _ _).1 (omega (lo, aligned)) in
+        let within : ltb (c / page_bytes) (start / page_bytes + (size + page_bytes - 1) / page_bytes) ≡ true =
+            (ltb-eq-true_iff _ _).1 (omega (lo, hi, aligned, whole)) in
+        rw (above, below, not_before, within) refl)
+      (λ beyond.
+        let lo : start ≤ c = (leb-eq-true_iff _ _).0 above in
+        let hi : start + (size + 4095) / 4096 * 4096 ≤ c = (ltb-eq-false_iff _ _).0 beyond in
+        let not_before : ltb (c / page_bytes) (start / page_bytes) ≡ false = (ltb-eq-false_iff _ _).1 (omega (lo, aligned)) in
+        let past : ltb (c / page_bytes) (start / page_bytes + (size + page_bytes - 1) / page_bytes) ≡ false =
+            (ltb-eq-false_iff _ _).1 (omega (hi, aligned, whole)) in
+        rw (above, beyond, not_before, past) refl))
+    (λ below_start.
+      let lo : c < start = (leb-eq-false_iff _ _).0 below_start in
+      let before : ltb (c / page_bytes) (start / page_bytes) ≡ true = (ltb-eq-true_iff _ _).1 (omega (lo, aligned)) in
+      rw (below_start, before) refl)
