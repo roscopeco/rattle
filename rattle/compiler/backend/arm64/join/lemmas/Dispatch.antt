@@ -186,9 +186,10 @@ free-apart {abi} {host} {p} {B} matches c gone sys =
 
 -- ## The step
 
--- From a matched process of the macOS host: the ordinary step where no piece is at the registers, from threads'
--- soundness there; a trap's from what the link lays down. **The other pieces are a hypothesis here** (`others`), each
--- to be its `-from` lemma once its facts are in `Laid`.
+-- From a matched process of the macOS host, by the piece at its registers: the ordinary step where there is none, from
+-- threads' soundness there; each trap, block and row from its `-from` lemma with what the link lays down (`Laid`), and
+-- a block that names no service never reached (`quiet-piece`). **Two pieces are still hypotheses here**: the Unmap
+-- block (`unmaps`) and the claim of the stack (`claims`), each to be its lemma.
 pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image : Image) (loaded loaded_writable : ℕ → Bool)
     (limit : ℕ) (room : Range) (A : Middle (processor_of arm64_chip abi)) (binds : ℕ → Option Callee)
     (limits : ℕ × ℕ)
@@ -196,13 +197,18 @@ pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image : Image) (loa
     → KeepsSp image
     → limit ≡ limits.0 % 2 ^ 64
     → Laid pieces image binds
-    → ((B : Middle (processor_of arm64_chip abi)) (p q : Process) (piece : Piece) → p.bound ≡ binds
+    → ((B : Middle (processor_of arm64_chip abi)) (p q : Process) → p.bound ≡ binds
         → Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A B
         → Matches (macos_host {abi = abi} pieces image loaded loaded_writable limit room) p B
-        → pieces.at p.registers.pc ≡ some piece → is_trap piece ≡ false
+        → pieces.at p.registers.pc ≡ some (Piece.block Unmap)
+        → Step p q → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q)
+    → ((B : Middle (processor_of arm64_chip abi)) (p q : Process) (probe top length : ℕ) (deep : Bool) → p.bound ≡ binds
+        → Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A B
+        → Matches (macos_host {abi = abi} pieces image loaded loaded_writable limit room) p B
+        → pieces.at p.registers.pc ≡ some (Piece.claim probe top length deep)
         → Step p q → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q)
     → FromBound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A binds limits
-matched-from {abi} pieces image loaded loaded_writable limit room A binds limits sound keeps limit_is laid others =
+matched-from {abi} pieces image loaded loaded_writable limit room A binds limits sound keeps limit_is laid unmaps claims =
     from-matched-bound (λ p q B bound lim reach matches step.
       elim (pieces.at p.registers.pc) as (λ o. pieces.at p.registers.pc ≡ o
           → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q) [
@@ -452,7 +458,7 @@ matched-from {abi} pieces image loaded loaded_writable limit room A binds limits
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
                           absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Write) at_k)))
-                  | other ↦ λ at_o _. others B p q (Piece.block other) bound reach matches at_o refl step
+                  | Unmap ↦ λ at_o _. unmaps B p q bound reach matches at_o step
                 ] at_x l
             | Piece.row symbol fixed answer ↦ λ at_x.
                 elim answer as (λ a. pieces.at p.registers.pc ≡ some (Piece.row symbol fixed a)
@@ -473,6 +479,6 @@ matched-from {abi} pieces image loaded loaded_writable limit room A binds limits
                         (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.row symbol fixed Unsigned) result after at_r r)
                         (λ s pc_s. rw (pc_s, after_none) refl) refl step
                 ] at_x
-            | Piece.claim probe top length deep ↦ λ at_x. others B p q (Piece.claim probe top length deep) bound reach matches at_x refl step
+            | Piece.claim probe top length deep ↦ λ at_x. claims B p q probe top length deep bound reach matches at_x step
           ] at
       ] refl)
