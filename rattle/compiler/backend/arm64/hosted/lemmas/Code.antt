@@ -44,6 +44,11 @@ from Rattle.assembler.specs.Assembler use Is
 from Rattle.assembler.specs.Instructions use AluOp, Instruction, Mov, Rdi, Rsi, Source
 from Rattle.assembler.specs.Machine use subtract_with
 from Rattle.runtime.specs.Launch use ClaimsStack
+from Rattle.runtime.specs.Routines use offset_from
+from Rattle.assembler.specs.Assembler use RefersTo, label_address
+from Rattle.assembler.specs.Instructions use Condition, RelativeOp
+from native.Bool use ltb
+from native.Nat use add-zero
 from Rattle.assembler.specs.Assembler use Label
 from Rattle.runtime.types use ThreadSelf, StackTop, StackSize
 from Rattle.arm64_hosted.specs.Lemmas.Calling use claim_sp_words, claim-sp-runs, claim_sub_core, sub-r13-rax-runs, rdi-rax-runs, r13-rax-runs, rsi-r13-runs
@@ -2928,3 +2933,121 @@ claim-call {image} {readable} {writable} {P} {core} reserve failed at start to f
                                           (sym kin_g1p) (subst (λ v. in_frame (v - 128) p.frame_room c ≡ false) (sym sp_g1) out) in
                                       bytes_f c ∙ mem_3 c at_g2 out_g2 ∙ ap (λ d. d.bytes c) view_g2 ∙ mem_2 c at_g1 out_g1
                                       ∙ ap (λ d. d.bytes c) view_g1 ∙ mem_1 c apart out)))))))))
+
+-- ## The shallow claim's check and its jumps
+
+-- One instruction of the fragment from a process that stands at it: the process after stands where it goes, for
+-- what it gives.
+pub inst-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0}
+    (at : Placement) (i : Instruction) (from to : ℕ) (s : Core) (p : Process)
+    → HasCode image at.image → Is i at from to
+    → Stands no_hole s from (view p)
+    → ReadsImage image (plain readable writable) → CanExecute i to s
+    → Allows (plain readable writable) (Rattle.assembler.specs.Machine.access_of i s)
+    → Agrees image (plain readable writable) p
+    → ((q : Process) (result : ℕ) → Agrees image (plain readable writable) q
+        → Stands no_hole (Rattle.assembler.specs.Machine.execute i to result s)
+            (Rattle.assembler.specs.Machine.destination i to s) (view q)
+        → q ≡ running_with p q.registers q.bytes
+        → ProcRuns P q)
+    → ProcRuns P p
+inst-runs {image} {readable} {writable} {P} at i from to s p code is stands reads can allowed agrees done =
+    then-runs (is-runs at i from to s p code is (shows stands) (sym stands.bytes) reads can allowed agrees)
+      (λ q arrived.
+        let (agrees_q, executed, kin_q) = arrived in
+        let (result, _, shown, bytes_q) = executed in
+        done q result agrees_q (shows-stands shown bytes_q) kin_q)
+
+pub claim-shallow-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (reserve : ℤ) (failed : Label) (at : Placement) (start to fself ftop fsize : ℕ) (p : Process)
+    → HasCode image at.image → ClaimsStack reserve failed at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 556 < 2 ^ 47
+    → 32768 + 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 15) % 2 ^ 64) fself → fself < 2 ^ 64
+    → p.bound fself ≡ some (Callee.own Own.self)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 15) % 2 ^ 64) 8)))
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 16) % 2 ^ 64) ftop → ftop < 2 ^ 64
+    → p.bound ftop ≡ some (Callee.own Own.stack_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 16) % 2 ^ 64) 8)))
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 17) % 2 ^ 64) fsize → fsize < 2 ^ 64
+    → p.bound fsize ≡ some (Callee.own Own.stack_size)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 17) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → p.thread_self < 2 ^ 64 → p.stack_top < 2 ^ 64 → p.stack_bytes < 2 ^ 64
+    -- Where the check's jump goes, `failed`, holds `GivesUp`'s jump to `Overflow`; and the check fails, as the room
+    -- is too small: SP less 32 KiB is below the stack's start, the reserve and 4112 bytes more.
+    → (failed_at overflow_at g_to : ℕ) → label_address at failed ≡ failed_at
+    → RefersTo RelativeOp.Jump overflow_at at failed_at g_to → failed_at < 2 ^ 47 → overflow_at < 2 ^ 47
+    → ltb (p.registers.sp % 2 ^ 64 - 32768)
+        (Rattle.assembler.specs.Machine.wrap (Rattle.assembler.specs.Machine.wrap
+          ((p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64 + Rattle.assembler.specs.Machine.immediate_word reserve) + 4112))
+      ≡ true
+    → ((f : Process) (s : Core) → Agrees image (plain readable writable) f → Stands no_hole s overflow_at (view f)
+        → f ≡ running_with p f.registers f.bytes
+        → ProcRuns P f)
+    → ProcRuns P p
+claim-shallow-call {image} {readable} {writable} {P} {core} reserve failed at start to fself ftop fsize p code frag agrees
+    reads stands aligned low deep high room back h1 sm1 b1 al1 h2 sm2 b2 al2 h3 sm3 b3 al3 frame self_small top_small size_small
+    failed_at overflow_at g_to failed_is gives_up failed_low overflow_low shallow done =
+  let (d2, jump2_is, lands2) = gives_up in
+  let r1 = frag.rest in
+  let r2 = r1.rest in
+  let r3 = r2.rest in
+  let r4 = r3.rest in
+  let r5 = r4.rest in
+  let r6 = r5.rest in
+  let r7 = r6.rest in
+  let e1 : frag.middle ≡ start + 176 = ignored-ends {image = image} {at = at} {host = ThreadSelf} code refl (omega tt) frag.first in
+  let e2 : r1.middle ≡ frag.middle + 4 = is-text r1.first in
+  let e3 : r2.middle ≡ r1.middle + 176 = ignored-ends {image = image} {at = at} {host = StackTop} code refl (omega tt) r2.first in
+  let e4 : r3.middle ≡ r2.middle + 4 = is-text r3.first in
+  let e5 : r4.middle ≡ r3.middle + 176 = ignored-ends {image = image} {at = at} {host = StackSize} code refl (omega tt) r4.first in
+  let e6 : r5.middle ≡ r4.middle + 8 = is-text r5.first in
+  let (_, e7) = words-words {image = image} {at = at} code (are-words claim_sp_words refl) r6.first in
+  let e8' : r7.middle ≡ r6.middle + 4 = is-text r7.first in
+  let e8 : r7.middle ≡ start + 556 = omega (e1, e2, e3, e4, e5, e6, e7, e8') in
+  let r8 = r7.rest in
+  let r9 = r8.rest in
+  let r10 = r9.rest in
+  let (distance, jump_is, lands) = r10.rest in
+  claim-call {P = P} {core = core} reserve failed at start to fself ftop fsize p code frag agrees reads stands aligned low deep high
+    room back h1 sm1 b1 al1 h2 sm2 b2 al2 h3 sm3 b3 al3 frame self_small top_small size_small
+    (λ f0 s0 agrees_0 st_0 rsi r13 rsp kept sp_0 kin_0 mem_0.
+      inst-runs at (Instruction.Lea Rcx (offset_from R13 reserve)) _ r8.middle s0 f0 code r8.first
+        (subst (λ a. Stands no_hole s0 a (view f0)) (sym e8) st_0) reads tt tt agrees_0
+        (λ q1 res1 agrees_1 st_1 kin_1.
+          inst-runs at (Instruction.Alu AluOp.Add Rcx (Source.Imm (RattleIntegers.Integer.pos 4112))) r8.middle r9.middle _ q1 code r9.first st_1 reads tt tt
+            agrees_1
+            (λ q2 res2 agrees_2 st_2 kin_2.
+              inst-runs at (Instruction.Alu AluOp.Cmp Rcx (Source.Reg Rsp)) r9.middle r10.middle _ q2 code r10.first st_2 reads tt
+                tt agrees_2
+                (λ q3 res3 agrees_3 st_3 kin_3.
+                  let taken : Rattle.assembler.specs.Machine.test Condition.Above
+                      (Rattle.assembler.specs.Machine.execute (Instruction.Alu AluOp.Cmp Rcx (Source.Reg Rsp)) r10.middle res3
+                        (Rattle.assembler.specs.Machine.execute (Instruction.Alu AluOp.Add Rcx (Source.Imm (RattleIntegers.Integer.pos 4112))) r9.middle res2
+                          (Rattle.assembler.specs.Machine.execute (Instruction.Lea Rcx (offset_from R13 reserve)) r8.middle res1 s0))).flags
+                      ≡ true =
+                      rw (rsp, r13, add-zero (Rattle.assembler.specs.Machine.wrap ((p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64
+                        + Rattle.assembler.specs.Machine.immediate_word reserve) + 4112)) shallow in
+                  inst-runs at (Instruction.Relative (RelativeOp.JumpIf Condition.Above) distance) r10.middle to _ q3 code jump_is
+                    st_3 reads (rw (lands, failed_is) failed_low, refl) tt agrees_3
+                    (λ q4 res4 agrees_4 st_4 kin_4.
+                      let c3 = Rattle.assembler.specs.Machine.execute (Instruction.Alu AluOp.Cmp Rcx (Source.Reg Rsp)) r10.middle res3
+                          (Rattle.assembler.specs.Machine.execute (Instruction.Alu AluOp.Add Rcx (Source.Imm (RattleIntegers.Integer.pos 4112))) r9.middle res2
+                            (Rattle.assembler.specs.Machine.execute (Instruction.Lea Rcx (offset_from R13 reserve)) r8.middle res1 s0)) in
+                      let c4 = Rattle.assembler.specs.Machine.execute (Instruction.Relative (RelativeOp.JumpIf Condition.Above) distance) to res4 c3 in
+                      let goes : Rattle.assembler.specs.Machine.destination (Instruction.Relative (RelativeOp.JumpIf Condition.Above) distance) to c3
+                          ≡ failed_at = rw taken (lands ∙ failed_is) in
+                      let at_failed : Stands no_hole c4 failed_at (view q4) =
+                          subst (λ a. Stands no_hole c4 a (view q4)) goes st_4 in
+                      inst-runs at (Instruction.Relative RelativeOp.Jump d2) failed_at g_to _ q4 code jump2_is at_failed reads
+                        (rw lands2 overflow_low) tt agrees_4
+                        (λ q5 res5 agrees_5 st_5 kin_5.
+                          let c5 = Rattle.assembler.specs.Machine.execute (Instruction.Relative RelativeOp.Jump d2) g_to res5 c4 in
+                          done q5 c5 agrees_5 (subst (λ a. Stands no_hole c5 a (view q5)) lands2 st_5)
+                            (kin-trans {p = p} {f = q4} {g = q5} kin_5 (kin-trans {p = p} {f = q3} {g = q4} kin_4
+                              (kin-trans {p = p} {f = q2} {g = q3} kin_3 (kin-trans {p = p} {f = q1} {g = q2} kin_2
+                                (kin-trans {p = p} {f = f0} {g = q1} kin_1 kin_0)))))))))))
