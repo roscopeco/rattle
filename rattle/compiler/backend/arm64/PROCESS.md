@@ -721,6 +721,14 @@ Next, in this order:
      `claims_once` and `unclaimed` cover every matching process at a claim, and no new field is stronger than every
      step keeps. `ClaimLaid` is satisfiable from the linked image with `Starts` and dyld's bindings, not from the
      static file alone.
+     **The shallow claim, as planned.** threads ends the process at the claim (`ends_process overflowed`), while the
+     model runs on: the claim's 556 bytes (`claim-call`, as deep), then `ClaimsStack`'s check (`lea rcx, [r13 +
+     reserve]`, `add rcx, 4112`, `cmp rcx, rsp`, `ja failed`), which is taken when the room is too small, then at
+     `failed` `GivesUp`'s jump to `Overflow`, whose code is the breakpoint (`overflow_word`), and the trap. All of it
+     is one tree under `block-from` with the ending service, with `EndsAs` at its leaf, as `trap-from` builds it. The
+     check and the jumps run by `is-runs` (no SP needed after the claim). `ClaimLaid` for it adds: the check's
+     result is the jump's (the host's `deep` false is exactly `r13 + reserve + 4112 > rsp` with the claim's values),
+     `failed`'s place holding `GivesUp`, and `Overflow`'s address holding the breakpoint word, a trap of `Laid`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
