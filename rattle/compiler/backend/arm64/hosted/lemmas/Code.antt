@@ -2562,8 +2562,8 @@ pub ignored-plain-call : {image : Image} {readable writable : ℕ → Bool} {P :
     → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot host) % 2 ^ 64) 8)))
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
     -- The function's step where the request arrives, whose X0 is the caller's `rdi`, and what each step keeps.
-    → ((q : Process) → ((a : ℕ) → q.bytes a < 256) → Arm64.State.reg q.registers 0 ≡ p.registers.x 7 % 2 ^ 64
-        → (after : Process) × OwnStep q which after)
+    → ((q : Process) → q ≡ running_with p q.registers q.bytes → ((a : ℕ) → q.bytes a < 256)
+        → Arm64.State.reg q.registers 0 ≡ p.registers.x 7 % 2 ^ 64 → (after : Process) × OwnStep q which after)
     → ((K : ℕ → Bool) (q a : Process) → OwnStep q which a → OwnReturns K q a ⊎ Never a)
     → ((q a : Process) → OwnStep q which a
         → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
@@ -2589,7 +2589,7 @@ ignored-plain-call {image} {readable} {writable} {P} {core} which host answer at
       ∙ loads.stands.register Rax refl ∙ table-x0 (view p) in
   ignored-own-call Never which host loading at start to function p kind slot_small not_write
     code fragment agrees reads stands aligned low deep high room back holds small bound allowed frame loads
-    (λ agrees_q. step q0 agrees_q.holds_bytes x0) (λ a stepped. classify (window (p.registers.sp % 2 ^ 64 - 128) 128) q0 a stepped)
+    (λ agrees_q. step q0 refl agrees_q.holds_bytes x0) (λ a stepped. classify (window (p.registers.sp % 2 ^ 64 - 128) 128) q0 a stepped)
     (λ a never. absurd never)
     (λ a b f stepped _ says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
       let (same_a, x0_a, sp_q, outside_a) = keeping q0 a stepped in
