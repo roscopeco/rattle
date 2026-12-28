@@ -868,6 +868,38 @@ host-arrives {image} {readable} {writable} {core} h loading at start to function
     (λ q agrees_q view_q kin_q bound_q.
       ProcRuns.arrives (agrees_q, kin_q ∙ ap (λ c. running_with p c.registers c.bytes) view_q, bound_q))
 
+-- A foreign call's table load: ENTER and the fixed arguments' stores write only below SP, where the image has no byte,
+-- so the image is in memory after them, and the routine's load of the table's address does what `table-of` says.
+pub foreign-table : {image : Image} {readable writable : ℕ → Bool} {core : Core}
+    (at : Placement) (slot fixed : ℕ) (answer : Answer) (start to : ℕ) (p : Process)
+    → HasCode image at.image → (lay : ForeignLayout image at slot fixed answer start to)
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → lay.land + 8 < 2 ^ 47
+    → 96 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → (loading : Cpu Registers → Cpu Registers)
+      × LoadsTable image (plain readable writable) (at.image.address (Symbol.Marker LocalsEnd)) lay.land
+          (mid_of fixed (after_enter_moves (after_enter_saves (view p)))) (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p)))))
+foreign-table {image} {readable} {writable} {core} at slot fixed answer start to p code lay agrees reads stands aligned low deep
+    high room =
+  let c0 = after_enter_moves (after_enter_saves (view p)) in
+  let sp = p.registers.sp % 2 ^ 64 in
+  let c0_sp : c0.registers.sp % 2 ^ 64 ≡ sp - 96 = enter-sp (view p) deep in
+  let midrun = after-fixed {readable = readable} {writable = writable} fixed (start + 52) lay.midlen c0 lay.after_fixed
+      (omega (stands.is_at, low, lay.lands)) (omega aligned) (omega (low, lay.lands)) (omega (c0_sp, high))
+      (λ c above below. room c (omega (c0_sp, above)) (omega (c0_sp, below, deep))) in
+  let kept : HasImage image (mid_of fixed c0).bytes = λ a n holds.
+      let outside : (a < sp - 96) ⊎ (sp ≤ a) = cond-split (ltb a (sp - 96))
+          (λ below. inl ((ltb-eq-true_iff _ _).0 below))
+          (λ above. cond-split (ltb a sp)
+            (λ inside. absurd (none-ne-some n (sym ((agrees.writes a
+                (room a ((ltb-eq-false_iff _ _).0 above) ((ltb-eq-true_iff _ _).0 inside))).3) ∙ holds)))
+            (λ past. inr ((ltb-eq-false_iff _ _).0 past))) in
+      midrun.bytes a (elim outside [ | inl lower ↦ inl (omega (c0_sp, lower)) | inr upper ↦ inr (omega (c0_sp, upper, deep)) ])
+      ∙ enter-bytes-outside (view p) a deep high outside ∙ agrees-has-image agrees a n holds in
+  table-of {readable = readable} {writable = writable} (mid_of fixed c0) code lay.table kept reads
+    (midrun.pc ∙ omega (stands.is_at, lay.lands))
+
 -- Where a foreign call arrives at its function: its PC is the function, X30 the slot call's return, and SP ENTER's.
 pub foreign-arrival : {image : Image} {readable writable : ℕ → Bool} {core : Core}
     (loading : Cpu Registers → Cpu Registers) (at : Placement) (slot fixed : ℕ) (answer : Answer) (start to function : ℕ)
