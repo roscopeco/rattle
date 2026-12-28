@@ -820,6 +820,16 @@ Next, in this order:
      replied states, each leaf carrying its state; the arrival and the answer are hosted's quiet runs at `Still`, the
      answer's `M` saying its state is the replied one). Each tree node's witness now extends its parent's by the move's
      `ProcessSteps` (`moved-on`), which is what a fair threads run needs. Left: `is_allowed` from it.
+     **`is_allowed`, planned.** The dispatch (`matched-from`) is generic in its base state, given `Sound` there, and
+     `Sound` holds at every state reached from `A` (`sound-at`). So a run is tracked by a base state `Z`, the threads
+     state now, with `Stage host full Z q` tight at `Z` (a `Done` at `Z` itself, or a node whose witness is `Z`):
+     `stage-step` with `matched-from` at base `Z` gives the next `Stage` at base `Z`, which `tighten` moves to its own
+     witness state `Z'`, with `ProcessSteps` from `Z` to `Z'`. A run that waits keeps `Z`. By recursion on time this is
+     the `FairRun`'s states and steps, and `LooksLike` holds at each time. Then fairness: a run that keeps stepping
+     leaves each tree in finitely many steps (the trees are inductive), and each piece starts with threads' `enters`
+     and each ordinary step is threads' own, both advances of thread 0; a run that stands still from some time is
+     waiting where `IsFair` allows (a hanging call, stuck, ended), where threads' task may stay or threads has ended;
+     the buffers are drained at every tracked state.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
