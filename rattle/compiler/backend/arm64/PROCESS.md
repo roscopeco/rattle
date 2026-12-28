@@ -772,7 +772,16 @@ Next, in this order:
      `entered-explains` gives. Exit's, Map's (granted and refused), Unmap's and a stuck wait's own steps, the shallow
      claim's trap, and the rows' and the report's request (`asked-explains`) and reply each give threads' state after
      the same step, with `looks-running` for those that still run. A broken pipe can't happen in the reply phase (the
-     process ignores SIGPIPE there). Left: `is_explained` from `stage-path`, with `done-looks` at the leaves.
+     process ignores SIGPIPE there).
+     **Done (`is_explained`):** `Stage`'s tree nodes carry their witness, and so do the phases' leaves, which are the
+     next phases' roots (`phased-from`'s `leaf_seen`; `asked-explains` and the reply's witness for rows).
+     `tree-step-w` passes the witness down a step: by the step's `E`, by the snapshot for a quiet one, or through the
+     world's kill. Only `is_killed` sets `killed` (`step-killed`), and a killed process shows `running` with its
+     trace and ledger, which threads' state still shows (`kill-looks`; a stuck one's deadlocked state hasn't ended
+     either). `explained-path` follows a path with `Reached` (killed, explained and ended, or alive in `Stage`), and
+     `explained-shown` gives `RunsAs.is_explained` from threads' `FollowsSource.is_explained`. What it takes: the
+     dispatch's `FromDone` (from `Laid`), `Stage` at the start (`start-matches`), that the start isn't killed, and
+     threads' `FollowsSource` from `A`. `stage-path` and `QuietRuns` are gone.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,

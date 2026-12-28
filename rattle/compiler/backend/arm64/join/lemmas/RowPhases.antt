@@ -51,7 +51,7 @@ from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayRep
 from Arm64Process.Process use Own
 from Arm64.State use reg
 from Rattle.arm64_join.specs.Lemmas.Relation use Matches, code-image, pieces-apart
-from Rattle.arm64_join.specs.Lemmas.Stage use Done, Reach, Stage, Witnessed, looks-running, phased-from, reach-more
+from Rattle.arm64_join.specs.Lemmas.Stage use Done, Reach, Stage, Witnessed, looks-running, matched-looks, phased-from, reach-more
 from Rattle.arm64_hosted.specs.Lemmas.Steps use weaken-runs
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
 from Rattle.arm64_join.specs.Lemmas.Resume use long-row-gives, row-keeps
@@ -539,32 +539,22 @@ asked-not-root {r = r} {it = it} {p = p} running (_, _, is, _) =
     let calling : p.activity ≡ Activity.calling r it = ap (λ x. x.activity) is in
     false≢true (ap (λ a. elim a [ Activity.running ↦ true | _ ↦ false ]) (sym calling ∙ running))
 
--- So a step from a matched process at a row's start, given its later phases from each request's leaf.
-pub row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p q q0 : Process} {r : Row} {it : Reading}
-    → Matches host full p B
-    → ProcRuns (Witnessed host A) (RowAsked host B p.registers r it q0) p
-    → ((t : Process) → RowAsked host B p.registers r it q0 t → ProcRuns (Witnessed host A) (λ u. ProcRuns (Witnessed host A) (Done host full A) u) t)
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
-row-from {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} matches request later step =
-    phased-from (RowAsked host B p.registers r it q0) request later
-      (asked-not-root {host = host} {A = B} {s = p.registers} {r = r} {it = it} {q0 = q0} matches.running.1) matches.alive step
-
--- A row's later phases from the request's leaf: the reply's tree, then from each of its leaves the answer's, whose
--- leaves are matched from threads' first process.
+-- A row's later phases from the request's leaf: the reply's tree, then from each of its leaves, explained, the
+-- answer's, whose leaves are matched from threads' first process.
 pub row-later : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A Bask : Middle (processor_of arm64_chip abi)} {s : Registers} {r : Row} {it : Reading} {q0 : Process}
     → Reach host A Bask
     → ProcRuns (Witnessed host A) (RowReplied host Bask s r it q0) (asked q0 r it)
+    → ((t : Process) → RowReplied host Bask s r it q0 t → Witnessed host A t)
     → ((t : Process) → RowReplied host Bask s r it q0 t
         → (C : Middle (processor_of arm64_chip abi)) × Reach host Bask C × ProcRuns (Witnessed host A) (Catches host full C) t)
-    → ProcRuns (Witnessed host A) (λ u. ProcRuns (Witnessed host A) (Done host full A) u) (asked q0 r it)
-row-later {abi} {host} {full} {A} {Bask} reach replying answering =
+    → ProcRuns (Witnessed host A) (λ u. Witnessed host A u × ProcRuns (Witnessed host A) (Done host full A) u) (asked q0 r it)
+row-later {abi} {host} {full} {A} {Bask} reach replying replied_seen answering =
     weaken-runs (λ t leaf.
         let (C, (labels, to_C), tree) = answering t leaf in
         let reach_C = reach-more reach to_C in
-        weaken-runs (λ f caught.
-            let (more, D, steps, how) = caught in (D, reach-more reach_C steps, how)) tree)
+        (replied_seen t leaf, weaken-runs (λ f caught.
+            let (more, D, steps, how) = caught in (D, reach-more reach_C steps, how)) tree))
       replying
 
 -- ## From the request's leaf to the reply's tree
@@ -632,24 +622,28 @@ pub asked-run : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_ch
     → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
 asked-run {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} Held call reach matches kin request sends fine named calls accepted small set_up
     pipes answering step =
-    let later : (t : Process) → Held × RowAsked host B p.registers r it q0 t → ProcRuns (Witnessed host A) (λ u. ProcRuns (Witnessed host A) (Done host full A) u) t =
+    let later : (t : Process) → Held × RowAsked host B p.registers r it q0 t
+        → ProcRuns (Witnessed host A) (λ u. Witnessed host A u × ProcRuns (Witnessed host A) (Done host full A) u) t =
         λ t arrived.
           let (e, leaf) = arrived in
           let (labels, steps, is_t, _) = leaf in
-          subst (λ x. ProcRuns (Witnessed host A) (λ u. ProcRuns (Witnessed host A) (Done host full A) u) x) (sym is_t)
+          let replied_seen : (u : Process)
+              → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 u
+              → Witnessed host A u = λ u replied.
+              let (reply, registers, bytes, is_u, _, _, _, steps_u, trace_u) = replied in
+              let was : u ≡ answered (running_with p q0.registers q0.bytes) r it reply registers bytes =
+                  is_u ∙ ap (λ x. answered x r it reply registers bytes) kin in
+              (_, reach-more (reach-more reach steps) steps_u,
+                looks-running {a = u} matches refl refl trace_u (ap status_of was) (ap (λ x. x.mapped) was)
+                  (ap (λ x. x.unmappings) was) (ap (λ x. x.refused) was)) in
+          subst (λ x. ProcRuns (Witnessed host A) (λ u. Witnessed host A u × ProcRuns (Witnessed host A) (Done host full A) u) x) (sym is_t)
             (row-later {s = p.registers} {r = r} {it = it} {q0 = q0} (reach-more reach steps)
               (row-replies {q0 = q0} {t = t} {r = r} {it = it} call matches named calls accepted sends fine small set_up pipes leaf
-                (λ u replied.
-                  let (reply, registers, bytes, is_u, _, _, _, steps_u, trace_u) = replied in
-                  let was : u ≡ answered (running_with p q0.registers q0.bytes) r it reply registers bytes =
-                      is_u ∙ ap (λ x. answered x r it reply registers bytes) kin in
-                  (_, reach-more (reach-more reach steps) steps_u,
-                    looks-running {a = u} matches refl refl trace_u (ap status_of was) (ap (λ x. x.mapped) was)
-                      (ap (λ x. x.unmappings) was) (ap (λ x. x.refused) was))))
-              (answering e)) in
-    phased-from (λ t. Held × RowAsked host B p.registers r it q0 t) request later
+                replied_seen)
+              replied_seen (answering e)) in
+    phased-from (λ t. Held × RowAsked host B p.registers r it q0 t) request (asked-explains Held reach matches kin) later
       (λ at_root. asked-not-root {host = host} {A = B} {s = p.registers} {r = r} {it = it} {q0 = q0} matches.running.1 at_root.1)
-      matches.alive step
+      (B, reach, matched-looks matches) matches.alive step
 
 pub row-run : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p q q0 : Process} {r : Row} {it : Reading}
