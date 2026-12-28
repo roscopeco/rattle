@@ -45,6 +45,10 @@ cut_to wide a = a % 2 ^ bits_of wide
 abbrev pub low : (wide : Bool) → Registers → (number : ℕ) → ℕ
 low wide s number = cut_to wide (reg s number)
 
+-- A source register that is the stack pointer at 31, as an add or subtract of a constant reads it.
+abbrev pub low_or_sp : (wide : Bool) → Registers → (number : ℕ) → ℕ
+low_or_sp wide s number = cut_to wide (cond (eqb number 31) s.sp (reg s number))
+
 -- Each bit is the opposite.
 abbrev pub flipped : (count a : ℕ) → ℕ
 flipped count a = 2 ^ count - 1 - a
@@ -368,7 +372,7 @@ set_richer (sum_of_half wide subtracts sets signed d n m) _ s =
     added wide subtracts sets d (low wide s n)
       (cut_to wide (cond signed (extended 32 64 half) half)) (of_bool subtracts) s
 set_richer (sum_constant wide subtracts sets value d n) _ s =
-    added wide subtracts sets d (low wide s n) value (of_bool subtracts) s
+    added wide subtracts sets d (low_or_sp wide s n) value (of_bool subtracts) s
 set_richer (sum_carry wide subtracts sets d n m) _ s =
     added wide subtracts sets d (low wide s n) (low wide s m) (of_bool s.c) s
 set_richer (move_wide wide op value part d) _ s =

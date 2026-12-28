@@ -196,7 +196,9 @@ mod _ (w : ℕ) where
         && not (eqb n 31)
         && (bit w 29 || not (eqb d 31)))
       (sum_of_half wide (bit w 30) (bit w 29) (bit w 15) d n m),
-    only (eqb (at w 23 6) 0b100010 && not (eqb n 31) && (bit w 29 || not (eqb d 31)))
+    -- Register 31 as the source is the stack pointer here (`mov x4, sp` is `add x4, sp, #0`); as the destination
+    -- without flags it would be too, which the model leaves out.
+    only (eqb (at w 23 6) 0b100010 && (bit w 29 || not (eqb d 31)))
       (sum_constant wide (bit w 30) (bit w 29) (at w 10 12 * cond (bit w 22) 4096 1) d n),
     only (eqb (at w 21 8) 0b11010000 && eqb (at w 10 6) 0)
       (sum_carry wide (bit w 30) (bit w 29) d n m),
