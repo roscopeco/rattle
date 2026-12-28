@@ -782,6 +782,25 @@ Next, in this order:
      `explained-shown` gives `RunsAs.is_explained` from threads' `FollowsSource.is_explained`. What it takes: the
      dispatch's `FromDone` (from `Laid`), `Stage` at the start (`start-matches`), that the start isn't killed, and
      threads' `FollowsSource` from `A`. `stage-path` and `QuietRuns` are gone.
+     **`is_allowed`, analysed.** Threads' `is_allowed` takes one `FairRun`: a threads state at each time, with
+     `ProcessSteps` from each to the next (any number, so it may stutter), that `LooksLike` the model's snapshot then,
+     and fair. A witness per state isn't enough: consecutive ones must chain. Upstream's Linux join tracks the middle
+     state explicitly (`Follows/Stages.antt`: a `Stage` holds a `Summary` whose `process` is the middle state, and
+     each step gives `Next` with a `Link` of `ProcessSteps` from the old to the new). Every witness here does extend
+     its parent's: the phases' one changing step is reached from the phase's root (blocks from threads' entered state,
+     the request from the matched state, the reply from the asking state), and the leaves are reached through it.
+     But `ProcRuns`' `E : Process → Type 0` can't say so. **Decided:** hosted's trees take an index of threads'
+     state, generic in its type: `ProcRuns {S} (E : S → Process → S → Type 0) (Then : S → Process → Type 0) s p`,
+     where a quiet step keeps `s` and a changing one moves to an `s'` with `E s q s'`. The continuations quantify over
+     `s`, so a leaf must be built from whatever state reaches it: the join's `S` packs a threads state with what
+     builds the phase's leaves from it (its `Catches` from that state). `E s q s'` is `ProcessSteps` from `s`'s state
+     to `s'`'s with `LooksLike s'`'s state `(snapshot q)`. A phase's root is its entered state, whose leaf-builder is
+     today's `Catches`; each piece's `-follows` lemma adds the builder from the state after its changing step, by
+     splitting its threads steps there.
+     Then a step from a tracked state gives the next with its `ProcessSteps`, and the run follows by recursion on
+     time. Fairness: the trees are inductive, so a run that keeps stepping leaves each phase in finitely many steps,
+     where threads advances; a run that stands still waits on a hanging call, is stuck or has ended, which threads'
+     `may_stay` or its end allows.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,

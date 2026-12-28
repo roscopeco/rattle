@@ -18,7 +18,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from native.Bool use eqb
 from std.Bool use Bool, false, false≢true
 from std.Option use Option, none, some
-from Arm64Process.Runs use Path, Reachable
+from Arm64Process.Runs use Defined, Path, Reachable
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches, CatchesFrom, EndsAs, StuckAs, not-at-root
@@ -865,4 +865,78 @@ pub explained-shown : {abi : Abi arm64_chip} {host : Executable (processor_of ar
     → (now : Process) → Reachable start now → IsShown source (snapshot now)
 explained-shown follows from first alive now reached =
     let (B, (labels, steps), looks) = explained-path from first alive now reached in
+    follows.is_explained labels B steps (snapshot now) looks
+
+-- ## Nothing reached is undefined
+
+abbrev pub is_undefined : Activity → Bool
+is_undefined Activity.undefined = true
+is_undefined _ = false
+
+-- A process that steps, of its own or by the world's kill, runs, calls or is stuck, so isn't undefined.
+pub steps-defined : {p q : Process} → Step p q → p.activity ≡ Activity.undefined → ⊥
+steps-defined step u = elim (step-activity step) [
+  | inl run ↦ false≢true (ap is_undefined (sym run ∙ u))
+  | inr (inl (r, it, calling)) ↦ false≢true (ap is_undefined (sym calling ∙ u))
+  | inr (inr (stuck, _)) ↦ false≢true (ap is_undefined (sym stuck ∙ u))
+]
+
+-- A matched process runs, an ended one has ended, a stuck one is stuck.
+pub done-defined : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → Done host full A q → q.activity ≡ Activity.undefined → ⊥
+done-defined q (_, _, inl matches) u = false≢true (ap is_undefined (sym matches.running.1 ∙ u))
+done-defined q (_, _, inr (inl (ended, _, _, _, _))) u = false≢true (rw u at ended)
+done-defined q (_, _, inr (inr (stuck, _, _, _, _))) u = false≢true (ap is_undefined (sym stuck ∙ u))
+
+-- A node of a tree that the world hasn't killed is a leaf, or steps.
+pub runs-defined : {E P : Process → Type 0} {p : Process}
+    → (P p → p.activity ≡ Activity.undefined → ⊥) → p.killed ≡ false → ProcRuns E P p
+    → p.activity ≡ Activity.undefined → ⊥
+runs-defined leaf alive (ProcRuns.arrives here) u = leaf here u
+runs-defined leaf alive (ProcRuns.killed dead) u = false≢true (sym alive ∙ dead)
+runs-defined leaf alive (ProcRuns.advances (_, step) _ _) u = steps-defined step u
+
+pub level1-defined : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → q.killed ≡ false → Level1 host full A q
+    → q.activity ≡ Activity.undefined → ⊥
+level1-defined q alive (inl done) u = done-defined q done u
+level1-defined q alive (inr (_, tree)) u = runs-defined (done-defined q) alive tree u
+
+pub level2-defined : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → q.killed ≡ false → Level2 host full A q
+    → q.activity ≡ Activity.undefined → ⊥
+level2-defined q alive (inl done) u = done-defined q done u
+level2-defined q alive (inr (_, tree)) u = runs-defined (level1-defined q alive) alive tree u
+
+pub stage-defined : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → q.killed ≡ false → Stage host full A q
+    → q.activity ≡ Activity.undefined → ⊥
+stage-defined q alive (inl done) u = done-defined q done u
+stage-defined q alive (inr (_, tree)) u = runs-defined (level2-defined q alive) alive tree u
+
+pub reached-defined : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) → Reached host full A q
+    → q.activity ≡ Activity.undefined → ⊥
+reached-defined q (inl (_, _, ended)) u = false≢true (rw u at ended)
+reached-defined q (inr (alive, at_q)) u = stage-defined q alive at_q u
+
+-- So `RunsAs.is_defined`: nothing that the process reaches is undefined.
+pub defined-path-bound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} {start : Process}
+    → FromBound host full A start.bound start.stack_limit → Stage host full A start → start.killed ≡ false
+    → Defined start
+defined-path-bound {start = start} from first alive now (n, path) =
+    reached-defined now (reached-path
+      (λ p q reached done step. let (m, path_p) = reached in
+        from p q (path-bound m p path_p) (path-limit m p path_p) done step)
+      first alive n now path)
+
+-- And `RunsAs.is_explained`, for steps from matched processes with the start's bindings, which the dispatch gives.
+pub explained-shown-bound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} {start : Process} {source : Source}
+    → FollowsSource host source A
+    → FromBound host full A start.bound start.stack_limit → Stage host full A start → start.killed ≡ false
+    → (now : Process) → Reachable start now → IsShown source (snapshot now)
+explained-shown-bound follows from first alive now reached =
+    let (B, (labels, steps), looks) = explained-path-bound from first alive now reached in
     follows.is_explained labels B steps (snapshot now) looks
