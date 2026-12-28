@@ -8,7 +8,8 @@
 from Arm64Process.Process use Activity, Callee, Process, SIGILL, SIGTRAP, Step, status_of
 from Arm64Process.Calls use request_of
 from RattleBehavior.Behavior use Status
-from RattleThreads.Runs use HasStatus, is_stuck
+from RattleThreads.Runs use FairRun, FollowsSource, HasStatus, is_stuck
+from RattleInstances.Behavior use Allows, Source
 from RattleThreads.Machine use Phase, Task
 from RattleThreads.Kernel use Service
 from std.Option use none
@@ -389,3 +390,58 @@ progress pieces image full loaded loaded_writable limit room binds limits sound 
       let (later, after, fair0) = progress pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair (f q step) (suc t) at_f in
       let before : t ≤ later = omega in
       (later, before, fair0))
+
+-- ## Threads' fair run
+
+-- What `to_threads` asks: of thread 0 by its progress, of the others at once.
+pub fair-threads : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ)
+    {A : Middle (processor_of arm64_chip abi)} {start : Process}
+    → (sound : Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A)
+    → (keeps : KeepsSp image) → (limit_is : limit ≡ limits.0 % 2 ^ 64) → (laid : Laid pieces image full binds room)
+    → (bound : start.bound ≡ binds) → (lim : start.stack_limit ≡ limits)
+    → (run : Run start) → (alive : IsNeverKilled run)
+    → (first : Tracking (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A start)
+    → (may_hang : HangingCalls) → IsFair may_hang run
+    → (id now : ℕ) → (later : ℕ) × (now ≤ later)
+        × ((is_some (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first later).at.ended || any (is_advance_of id) (track-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first later).0 || may_stay may_hang ((track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first later).at.tasks id)) ≡ true)
+fair-threads pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair zero now =
+    progress pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair (stage-rank (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first now).stage) now refl
+fair-threads pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair (suc n) now =
+    (now, omega, solo-others may_hang (track-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first now).0 n (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first now).solo)
+
+-- So the tracked run is a fair run of threads' machine.
+pub fair-run : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ)
+    {A : Middle (processor_of arm64_chip abi)} {start : Process}
+    → (sound : Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A)
+    → (keeps : KeepsSp image) → (limit_is : limit ≡ limits.0 % 2 ^ 64) → (laid : Laid pieces image full binds room)
+    → (bound : start.bound ≡ binds) → (lim : start.stack_limit ≡ limits)
+    → (run : Run start) → (alive : IsNeverKilled run)
+    → (first : Tracking (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A start)
+    → (may_hang : HangingCalls) → IsFair may_hang run
+    → FairRun (macos_host {abi = abi} pieces image loaded loaded_writable limit room) may_hang
+fair-run pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair = record {
+  state = λ t. (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t).at;
+  labels = λ t. (track-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t).0;
+  steps = λ t. (track-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t).1;
+  to_threads = fair-threads pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair;
+  to_stores = λ id now. (now, omega, solo-stores (track-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first now).0 id (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first now).solo);
+}
+
+-- And `RunsAs.is_allowed`, where threads' machine from the tracking's first state follows the source.
+pub allowed : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ)
+    {A : Middle (processor_of arm64_chip abi)} {start : Process}
+    → (sound : Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A)
+    → (keeps : KeepsSp image) → (limit_is : limit ≡ limits.0 % 2 ^ 64) → (laid : Laid pieces image full binds room)
+    → (bound : start.bound ≡ binds) → (lim : start.stack_limit ≡ limits)
+    → (run : Run start) → (alive : IsNeverKilled run)
+    → (first : Tracking (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A start)
+    → {source : Source} → FollowsSource (macos_host {abi = abi} pieces image loaded loaded_writable limit room) source first.at
+    → (may_hang : HangingCalls) → IsFair may_hang run
+    → Allows source may_hang (λ time. snapshot (run.state time))
+unfolding track fair-run
+allowed pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first follows may_hang fair =
+    follows.is_allowed may_hang (fair-run pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair) (λ time. snapshot (run.state time)) refl
+      (λ time. (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first time).looks)
