@@ -595,12 +595,16 @@ Next, in this order:
      only below SP, apart from it by `Matches.stack`).
      Fixed-argument counts (done): the rows' cases took a fact over every `Row` value, which can't be given; it is
      now `FixedFits` over `rows`, a Bool, and `routines-fixed` checks it for every routine the runtime makes.
+     The return word (done): the word at X4 that LEAVE's `ldr x30, [x4], #8` reads after a row's piece.
+     `return-word` (`Return.antt`): threads' machine gets through the call by itself (the reply `can_answer` gives,
+     which fills nothing), resumes after the piece, and begins the load there; `IsSound.instruction` then gives its
+     rights, so the word is loaded or mapped and ends below 2^47. Hosted asked more: that the call keeps the word,
+     which needs the call's fills to miss it, and no fact of threads gives that. The join never used it (`row-done`
+     ignores it), so hosted now gives it only under `RetKept`, which only the path that runs LEAVE's tail supplies,
+     and K's bytes need only be apart from errno, not writable. The row cases take instead two layout facts: no
+     piece starts after the piece, and the image holds the load there.
      Left: the dispatch over `Pieces.at` with a record per piece of its layout facts (code, slots, bindings, the
-     words' bounds); the x86 return word's place (`stack_top`, `stack`, `ret_*`): the word at X4 that LEAVE's
-     `ldr x30, [x4], #8` reads after the piece. Its rights are threads' at the resumed state (the abstract machine
-     runs that load: `IsSound.instruction` after `resumes`), which threads' machine reaches by itself (an allowed
-     reply exists by `can_answer`); hosted's `keeps` asks K writable, more than the load's read gives, so either the
-     word is shown writable or hosted's K is relaxed to loaded memory. Then Unmap, the claim, and `QuietRuns`.
+     words' bounds); then Unmap, the claim, and `QuietRuns`.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
