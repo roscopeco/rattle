@@ -41,7 +41,11 @@ from Arm64Process.Process use unmap_pages
 from Rattle.arm64_theory.specs.Lemmas.Follows use arm64_follows
 from Rattle.assembler.specs.Follows use HasExecuted, Shows
 from Rattle.assembler.specs.Assembler use Is
-from Rattle.assembler.specs.Instructions use Instruction
+from Rattle.assembler.specs.Instructions use Instruction, Mov, Source
+from Rattle.arm64_theory.specs.Lemmas.Steps use shows
+from Rattle.arm64_hosted.specs.Lemmas.Calling use shows-stands
+from Rattle.arm64_hosted.specs.Lemmas.Steps use then-runs
+from Rattle.assembler.specs.Machine use set_register
 from Rattle.assembler.specs.Machine use CanExecute
 from Rattle.arm64_hosted.specs.Lemmas.Steps use bridge-keeps
 from Rattle.arm64_hosted.specs.Lemmas.Answer use agrees-has-image
@@ -2565,7 +2569,7 @@ pub ignored-plain-call : {image : Image} {readable writable : ℕ → Bool} {P :
     → ((q : Process) → q ≡ running_with p q.registers q.bytes → ((a : ℕ) → q.bytes a < 256)
         → Arm64.State.reg q.registers 0 ≡ p.registers.x 7 % 2 ^ 64 → (after : Process) × OwnStep q which after)
     → ((K : ℕ → Bool) (q a : Process) → OwnStep q which a → OwnReturns K q a ⊎ Never a)
-    → ((q a : Process) → OwnStep q which a
+    → ((q a : Process) → q ≡ running_with p q.registers q.bytes → OwnStep q which a
         → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
           × (a.registers.x 0 % 2 ^ 64 ≡ answer) × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
           × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → a.bytes c ≡ q.bytes c))
@@ -2592,7 +2596,7 @@ ignored-plain-call {image} {readable} {writable} {P} {core} which host answer at
     (λ agrees_q. step q0 refl agrees_q.holds_bytes x0) (λ a stepped. classify (window (p.registers.sp % 2 ^ 64 - 128) 128) q0 a stepped)
     (λ a never. absurd never)
     (λ a b f stepped _ says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
-      let (same_a, x0_a, sp_q, outside_a) = keeping q0 a stepped in
+      let (same_a, x0_a, sp_q, outside_a) = keeping q0 a refl stepped in
       let kin_f : f ≡ running_with p f.registers f.bytes =
           kept_f ∙ ap (λ x. running_with x f.registers f.bytes)
             (kin ∙ ap (λ x. running_with x b.registers b.bytes) same_a) in
@@ -2607,3 +2611,39 @@ ignored-plain-call {image} {readable} {writable} {P} {core} which host answer at
           ∙ pre c apart in
       done f agrees_f (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f)) (omega only) st_f)
         sp_f x0_f kin_f mem_f)
+
+-- ## The claim of the stack
+
+-- Where an instruction of the fragment ends: past its words.
+pub is-text : {i : Instruction} {at : Placement} {from to : ℕ} → Is i at from to
+    → to ≡ from + 4 * native.List.length (Rattle.assembler.specs.Encoding.words_of i)
+unfolding Rattle.assembler.specs.Encoding.encode
+is-text {i} is = omega only (is.ends, Rattle.assembler.specs.Lemmas.Words.length-words (Rattle.assembler.specs.Encoding.words_of i))
+
+-- Where a block whose answer is ignored ends: 176 bytes on.
+pub ignored-ends : {image : Image} {at : Placement} {host : Host} {from to : ℕ}
+    → HasCode image at.image → host_kind host ≡ Ignored → host_slot host < 4096 → CallsHost host at from to
+    → to ≡ from + 176
+ignored-ends {image} {at} {host} {from} {to} code kind small fragment =
+    let lay = host-layout {image = image} {at = at} {host = host} code small fragment in
+    let answers = subst (λ k. Answers k at (from + 112) lay.answer_end) kind lay.answers in
+    let len_is : lay.answer_end ≡ from + 112 + 0 = answers ∙ omega only in
+    lay.ends ∙ omega len_is
+
+-- A move of a register to another, from a process that stands at it: the process after stands past it.
+pub move-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0}
+    (at : Placement) (d r : Register) (from to : ℕ) (s : Core) (p : Process)
+    → HasCode image at.image → Is (Mov d (Source.Reg r)) at from to
+    → Stands no_hole s from (view p)
+    → ReadsImage image (plain readable writable) → Agrees image (plain readable writable) p
+    → ((q : Process) → Agrees image (plain readable writable) q
+        → Stands no_hole (set_register d (s.register r) s) to (view q)
+        → q ≡ running_with p q.registers q.bytes → q.bytes ≡ p.bytes
+        → ProcRuns P q)
+    → ProcRuns P p
+move-runs {image} {readable} {writable} {P} at d r from to s p code is stands reads agrees done =
+    then-runs (is-runs at (Mov d (Source.Reg r)) from to s p code is (shows stands) (sym stands.bytes) reads tt tt agrees)
+      (λ q arrived.
+        let (agrees_q, executed, kin_q) = arrived in
+        let (_, _, shown, bytes_q) = executed in
+        done q agrees_q (shows-stands shown bytes_q) kin_q (bytes_q ∙ sym stands.bytes))
