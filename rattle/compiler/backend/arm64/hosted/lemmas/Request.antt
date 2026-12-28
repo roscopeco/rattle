@@ -25,7 +25,7 @@ from std.Logic use ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-pub request-arrives : {image : RattleFunction.Processor.Image} {readable writable : ℕ → Bool}
+pub request-arrives : {E : Process → Type 0} {image : RattleFunction.Processor.Image} {readable writable : ℕ → Bool}
     {P : Process → Type 0} {core : Core}
     (loading : Cpu Registers → Cpu Registers) (table slot start function : ℕ) (callee : Callee) (p : Process)
     → Agrees image (plain readable writable) p
@@ -45,9 +45,9 @@ pub request-arrives : {image : RattleFunction.Processor.Image} {readable writabl
         → view q ≡ after_slot_call slot (before_slot loading (view p))
         → q ≡ running_with p q.registers q.bytes
         → q.bound q.registers.pc ≡ some callee
-        → ProcRuns P q)
-    → ProcRuns P p
-request-arrives {image} {readable} {writable} {P} {core} loading table slot start function callee p agrees decodes saving moving
+        → ProcRuns E P q)
+    → ProcRuns E P p
+request-arrives {E} {image} {readable} {writable} {P} {core} loading table slot start function callee p agrees decodes saving moving
     calling stands aligned low deep high room loads allowed holds small apart bound done =
     let L = before_slot loading (view p) in
     let slot_at = (table + 8 * slot) % 2 ^ 64 in

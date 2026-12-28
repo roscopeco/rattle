@@ -77,18 +77,24 @@ abbrev pub Done : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip
 Done {abi} host full A q =
     (B : Middle (processor_of arm64_chip abi)) × Reach host A B × (Matches host full q B ⊎ EndsAs q B ⊎ StuckAs q B)
 
+-- What explains a process's snapshot: threads' machine reaches a state that looks like it.
+abbrev pub Witnessed : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Witnessed {abi} host A q =
+    (B : Middle (processor_of arm64_chip abi)) × Reach host A B × LooksLike {processor = processor_of arm64_chip abi} B (snapshot q)
+
 abbrev pub Level1 : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Image
     → Middle (processor_of arm64_chip abi) → Process → Type 0
-Level1 {abi} host full A q = Done host full A q ⊎ ProcRuns (Done host full A) q
+Level1 {abi} host full A q = Done host full A q ⊎ ProcRuns (Witnessed host A) (Done host full A) q
 
 abbrev pub Level2 : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Image
     → Middle (processor_of arm64_chip abi) → Process → Type 0
-Level2 {abi} host full A q = Done host full A q ⊎ ProcRuns (Level1 host full A) q
+Level2 {abi} host full A q = Done host full A q ⊎ ProcRuns (Witnessed host A) (Level1 host full A) q
 
 -- The relation: matched, or in a tree of up to three phases.
 abbrev pub Stage : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Image
     → Middle (processor_of arm64_chip abi) → Process → Type 0
-Stage {abi} host full A q = Done host full A q ⊎ ProcRuns (Level2 host full A) q
+Stage {abi} host full A q = Done host full A q ⊎ ProcRuns (Witnessed host A) (Level2 host full A) q
 
 -- What a step from a matched process gives, which the pieces' lemmas are to: the world's kill, or the relation again.
 abbrev pub FromDone : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Image
@@ -96,10 +102,10 @@ abbrev pub FromDone : {abi : Abi arm64_chip} → Executable (processor_of arm64_
 FromDone {abi} host full A = (p q : Process) → Done host full A p → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
 
 -- A step down a tree: at its leaf already, the world's kill, or on its way.
-pub tree-step : {P : Process → Type 0} {p q : Process} → ProcRuns P p → Step p q → P p ⊎ (p.killed ≡ true) ⊎ ProcRuns P q
+pub tree-step : {E : Process → Type 0} {P : Process → Type 0} {p q : Process} → ProcRuns E P p → Step p q → P p ⊎ (p.killed ≡ true) ⊎ ProcRuns E P q
 tree-step (ProcRuns.arrives here) _ = inl here
 tree-step (ProcRuns.killed dead) _ = inr (inl dead)
-tree-step (ProcRuns.advances _ next) step = inr (inr (next _ step))
+tree-step (ProcRuns.advances _ _ next) step = inr (inr (next _ step))
 
 pub done-to-level1 : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} (q : Process) → Done host full A q → Level1 host full A q
@@ -380,7 +386,7 @@ ordinary-from {abi} {host} {full} {A} {B} {p} {q} reach matches quiet sound keep
 pub piece-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B B' : Middle (processor_of arm64_chip abi)} {p q : Process} {labels : List Label}
     → Reach host A B → ProcessSteps host B labels B'
-    → ProcRuns (CatchesFrom host full B' p) p → p.activity ≡ Activity.running → p.killed ≡ false
+    → ProcRuns (Witnessed host A) (CatchesFrom host full B' p) p → p.activity ≡ Activity.running → p.killed ≡ false
     → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
 piece-from {abi} {host} {full} {A} {B} {B'} {p} {q} reach entering tree running alive step =
     let reach' = reach-more reach entering in
@@ -401,11 +407,43 @@ pub enters-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64
 enters-steps service matches at =
     ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_user matches.ready (UserStep.enters at)) ProcessSteps.stays
 
+-- What a piece is given to explain what its steps show: from threads' entered state `C`, any state it reaches that
+-- looks like the process does.
+abbrev pub ExplainsFrom : {abi : Abi arm64_chip} → (E : Process → Type 0) → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → Type 0
+ExplainsFrom {abi} E host C = (labels : List Label) (D : Middle (processor_of arm64_chip abi)) → ProcessSteps host C labels D
+    → (a : Process) → LooksLike {processor = processor_of arm64_chip abi} D (snapshot a) → E a
+
+-- Which threads' entered state gives, as it is reached.
+pub entered-explains : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} (service : Service)
+    → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ some service
+    → ExplainsFrom (Witnessed host A) host
+        (with_task B 0 (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered))
+entered-explains service reach matches at = λ labels D steps a looks.
+    (D, reach-more (reach-more reach (enters-steps service matches at)) steps, looks)
+
+-- A process whose status is running, with a matched process's ledger, looks like threads' state with the matched
+-- state's ledger and ending, and the process's trace.
+pub looks-running : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {p a : Process} {B D : Middle (processor_of arm64_chip abi)}
+    → Matches host full p B
+    → D.ended ≡ B.ended → D.ledger ≡ B.ledger → D.trace ≡ a.trace → status_of a ≡ Status.running
+    → a.mapped ≡ p.mapped → a.unmappings ≡ p.unmappings → a.refused ≡ p.refused
+    → LooksLike {processor = processor_of arm64_chip abi} D (snapshot a)
+looks-running {abi} {host} {full} {p} {a} {B} {D} matches ended ledger trace status mapped unmappings refused = record {
+  status = subst (λ st. HasStatus {processor = processor_of arm64_chip abi} D st) (sym status) (ended ∙ matches.running.0);
+  trace = trace;
+  asked = λ res. rw (ledger, mapped, unmappings) (matches.ledger.asked res);
+  refused_maps = λ h. rw (ledger, refused) (matches.ledger.refused_maps h);
+  refused_threads = rw ledger matches.ledger.refused_threads;
+}
+
 -- So a step from a matched process at the start of a piece, given the piece's tree from threads' entered state.
 pub block-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p q : Process} (service : Service)
     → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ some service
-    → ProcRuns (CatchesFrom host full (with_task B 0 (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered)) p) p
+    → ProcRuns (Witnessed host A) (CatchesFrom host full (with_task B 0 (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered)) p) p
     → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
 block-from service reach matches at tree step =
     piece-from reach (enters-steps service matches at) tree matches.running.1 matches.alive step
@@ -416,8 +454,8 @@ block-from service reach matches at tree step =
 -- its root isn't a leaf of the first.
 pub phased-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process} (Leaf1 : Process → Type 0)
-    → ProcRuns Leaf1 p
-    → ((t : Process) → Leaf1 t → ProcRuns (λ u. ProcRuns (Done host full A) u) t)
+    → ProcRuns (Witnessed host A) Leaf1 p
+    → ((t : Process) → Leaf1 t → ProcRuns (Witnessed host A) (λ u. ProcRuns (Witnessed host A) (Done host full A) u) t)
     → (Leaf1 p → ⊥) → p.killed ≡ false
     → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
 phased-from {abi} {host} {full} {A} {p} {q} Leaf1 tree next not_root alive step =

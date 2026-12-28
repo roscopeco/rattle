@@ -51,13 +51,13 @@ Catches {abi} host full A f =
 
 -- Where a piece's run is, after a step of the process: at its end, which threads' machine catches up with; killed;
 -- or still on its way.
-pub piece-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+pub piece-step : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → ProcRuns (Catches host full A) p → Step p q
-    → Catches host full A p ⊎ (p.killed ≡ true) ⊎ ProcRuns (Catches host full A) q
+    → ProcRuns E (Catches host full A) p → Step p q
+    → Catches host full A p ⊎ (p.killed ≡ true) ⊎ ProcRuns E (Catches host full A) q
 piece-step (ProcRuns.arrives caught) _ = inl caught
 piece-step (ProcRuns.killed dead) _ = inr (inl dead)
-piece-step (ProcRuns.advances _ next) step = inr (inr (next _ step))
+piece-step (ProcRuns.advances _ _ next) step = inr (inr (next _ step))
 
 -- A leaf past its root: at another address, or no longer running. A piece's tree has none at its root.
 abbrev pub Past : Process → Process → Type 0

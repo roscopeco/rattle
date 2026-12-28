@@ -15,7 +15,8 @@ from RattleFunction.Processor use Cpu
 from Rattle.assembler.specs.Follows use HasImage, core_of
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
-from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, own-call
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, own-call, quiet-run
+from Arm64Process.Process use snapshot
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
 from std.Bool use and-eq-true_iff
 from Arm64.State use Registers
@@ -202,15 +203,15 @@ error-returns (OwnStep.stops_waiting _ _ which _ _) =
 error-returns (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ not-error _ refl is | inr is ↦ not-error _ refl is ])
 
 -- Where PC is `__error`, with room for its frame, the process calls it, and it returns with `errno`'s address in X0.
-pub error-call : {image : Image} {rights : Rights} {P : Process → Type 0} (e : Process)
+pub error-call : {E : Process → Type 0} {image : Image} {rights : Rights} {P : Process → Type 0} (e : Process)
     → Agrees image rights e
     → e.bound e.registers.pc ≡ some (Callee.own Own.error_address)
     → Writable e.pages (record { start = e.registers.sp % 2 ^ 64 - e.frame_room; size = e.frame_room })
     → e.errno_at < 2 ^ 64
     → ((g : Process) → Agrees image rights g → ReturnsFrom e e.bytes e.errno_at none g
-        → g ≡ record e { registers = g.registers; bytes = g.bytes; activity = running } → ProcRuns P g)
-    → ProcRuns P e
-error-call {image} {rights} {P} e agrees bound room small rest =
+        → g ≡ record e { registers = g.registers; bytes = g.bytes; activity = running } → ProcRuns E P g)
+    → ProcRuns E P e
+error-call {E} {image} {rights} {P} e agrees bound room small rest =
     let after0 = record e {
       registers = with_pc (e.registers.x 30 % 2 ^ 64) (with_reg 0 e.errno_at e.registers);
       activity = running;
@@ -226,6 +227,8 @@ error-call {image} {rights} {P} e agrees bound room small rest =
     let returned0 : ReturnsFrom e e.bytes e.errno_at none after0 = (keeps, omega small, λ a _. refl, refl, agrees.holds_bytes) in
     own-call Own.error_address agrees.is_running bound room (λ is. false≢true (sym (ap is_error is)))
       (after0, OwnStep.gives_errno returned0 refl)
+      (λ g step. let (_, same) = error-returns step in
+        inl (inl (ap snapshot same ∙ quiet-run e g.registers g.bytes agrees.is_running)))
       (λ g step. let (returned, same) = error-returns step in rest g (returns-agrees {error = none} agrees room returned same) returned same)
 
 -- ## `Wide`'s answer: `cmn x0, #1; b.ne` past the nine words that read `errno`

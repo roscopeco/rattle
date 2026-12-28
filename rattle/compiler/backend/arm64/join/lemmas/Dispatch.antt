@@ -22,7 +22,7 @@ from Rattle.arm64_join.specs.Lemmas.ClaimBlock use claim-follows, claim-shallow-
 from Rattle.assembler.specs.Assembler use RefersTo, label_address
 from Rattle.assembler.specs.Instructions use RelativeOp
 from RattleThreads.Kernel use ends_process
-from Rattle.arm64_join.specs.Lemmas.Stage use block-from, block-frame, block-room, piece_readable, piece_writable
+from Rattle.arm64_join.specs.Lemmas.Stage use block-from, entered-explains, block-frame, block-room, piece_readable, piece_writable
 from Rattle.runtime.specs.Launch use ClaimsStack
 from Rattle.assembler.specs.Assembler use Label
 from RattleIntegers.Integer use ℤ
@@ -605,7 +605,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                           l.holds2 l.small2 (bound_of l.ftop _ l.bound2) (slot-allowed matches l.holds2 l.slot2_low)
                           l.holds3 l.small3 (bound_of l.fsize _ l.bound3) (slot-allowed matches l.holds3 l.slot3_low)
                           (block-frame matches) sl.failed_at sl.overflow_at sl.gives_up_end sl.failed_is sl.gives_up sl.failed_low
-                          sl.overflow_low sl.trap_word sl.trap_aligned fails_p)
+                          sl.overflow_low sl.trap_word sl.trap_aligned fails_p (entered-explains _ reach matches service))
                         step
                 ] at_x
           ] at

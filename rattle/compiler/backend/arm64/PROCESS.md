@@ -766,6 +766,13 @@ Next, in this order:
      where `E` holds. Every hosted lemma is generic in `E` (its first implicit) and takes `E` facts as hypotheses for
      its few non-quiet steps; the join gives `E q` as a reachable threads state that `LooksLike` `q`'s snapshot. Then
      `is_explained` follows by induction over the trees from `done-looks`.
+     **Done (the trees):** `ProcRuns E Then` is in place in hosted and the join. The join's trees are in
+     `Witnessed host A` (a state `Reach`ed from the root that `LooksLike` the process's snapshot), from the pieces'
+     `ExplainsFrom` (any state reached from threads' entered state that looks like the process), which
+     `entered-explains` gives. Exit's, Map's (granted and refused), Unmap's and a stuck wait's own steps, the shallow
+     claim's trap, and the rows' and the report's request (`asked-explains`) and reply each give threads' state after
+     the same step, with `looks-running` for those that still run. A broken pipe can't happen in the reply phase (the
+     process ignores SIGPIPE there). Left: `is_explained` from `stage-path`, with `done-looks` at the leaves.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,

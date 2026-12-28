@@ -51,7 +51,7 @@ from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayRep
 from Arm64Process.Process use Own
 from Arm64.State use reg
 from Rattle.arm64_join.specs.Lemmas.Relation use Matches, code-image, pieces-apart
-from Rattle.arm64_join.specs.Lemmas.Stage use Done, Reach, Stage, phased-from, reach-more
+from Rattle.arm64_join.specs.Lemmas.Stage use Done, Reach, Stage, Witnessed, looks-running, phased-from, reach-more
 from Rattle.arm64_hosted.specs.Lemmas.Steps use weaken-runs
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
 from Rattle.arm64_join.specs.Lemmas.Resume use long-row-gives, row-keeps
@@ -72,7 +72,7 @@ from RattleFunction.Processor use Image
 from Rattle.assembler.specs.Machine use Core
 from Rattle.assembler.types use R12, R13, R14, R15, Rbp, Rbx, Rsp
 from Arm64Process.Calls use in_frame
-from Arm64Process.Process use running_with
+from Arm64Process.Process use running_with, status_of
 from RattleLanguage.Value use from_bits
 from RattleThreads.Kernel use filled_with
 from native.Bool use leb
@@ -83,7 +83,7 @@ from RattleThreads.Machine use code_bytes
 from RattleIntegers.Integer use ℤ
 from native.Bool use eqb, eqb-eq-false_iff
 from Prim.Native.Nat use suc, ◌/◌, ◌≤◌
-from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, answered, answers-cases, asked, asks-cases, reports-cases, then-runs
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, Quiet, answered, answers-on, asked, asks-on, reports-on, then-runs
 from Rattle.arm64_join.specs.Lemmas.RowReply use replied-buffers, replied-ram, replied-task, replied-trace, replied_in, reply-steps
 from Rattle.arm64_join.specs.Lemmas.Replies use may-reply-allows, received-fit
 from Rattle.arm64_join.specs.Lemmas.Resume use result-fits
@@ -148,10 +148,10 @@ RowAsked {abi} host A s r it q0 q =
     (labels : List Label) × ProcessSteps host A labels (asking_in (entered_in A s (transfer_with r it)) s r it)
     × (q ≡ asked q0 r it) × ((asking_in (entered_in A s (transfer_with r it)) s r it).trace ≡ q.trace)
 
-pub request-phase-with : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    (E : Type 0) (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer)
+pub request-phase-with : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (Held : Type 0) (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer)
     (symbol : String) (r : Row) (it : Reading)
-    → ProcRuns (λ q. E × (q ≡ q0)) p
+    → ProcRuns E (λ q. Held × (q ≡ q0)) p
     → q0.activity ≡ Activity.running → q0.bound q0.registers.pc ≡ some (Callee.system symbol)
     → row_for symbol q0.registers q0.bytes ≡ some r → reading_of r q0.registers q0.bytes ≡ some it
     → AllReadable q0.pages it.reads → AllWritable q0.pages it.fills
@@ -161,37 +161,20 @@ pub request-phase-with : {abi : Abi arm64_chip} {host : Executable (processor_of
     → find (seen_by A.memory 0) ≡ some (transfer_with r it)
     → SendsItsReads q0.bytes it → RangesFine (seen_by A.memory 0) q0.bytes it.reads
     → A.trace ≡ q0.trace
-    → ProcRuns (λ t. E × RowAsked host A p.registers r it q0 t) p
-request-phase-with {abi} {host} E A p q0 find symbol r it to_q0 active bound row reading reads fills room ready running service
-    found sends fine trace =
+    -- The request shows the process calling: `E` explains its leaves.
+    → ((t : Process) → Held × RowAsked host A p.registers r it q0 t → E t)
+    → ProcRuns E (λ t. Held × RowAsked host A p.registers r it q0 t) p
+request-phase-with {E} {abi} {host} Held A p q0 find symbol r it to_q0 active bound row reading reads fills room ready running service
+    found sends fine trace explain =
     let (steps, events) = request-phase-steps {host = host} A p.registers find r it q0.bytes ready running service found sends fine in
     let leaf : RowAsked host A p.registers r it q0 (asked q0 r it) =
         (_, steps, refl, events ∙ ap (λ t. t ++ [ Event.requested 0 (request_of r it) ]) trace) in
-    let at_q0 : E → ProcRuns (λ t. E × RowAsked host A p.registers r it q0 t) q0 = λ e.
+    let at_q0 : Held → ProcRuns E (λ t. Held × RowAsked host A p.registers r it q0 t) q0 = λ e.
         ProcRuns.advances (asked q0 r it, Step.calls symbol r it active bound row reading reads fills)
-          (λ t step. asks-cases symbol r it active bound row reading reads fills room (ProcRuns.arrives (e, leaf)) step) in
+          (λ t step. asks-on {F = λ t. Quiet q0 t ⊎ E t} symbol r it active bound row reading reads fills room (inr (explain _ (e, leaf))) (λ t dead. inl (inr dead)) step)
+          (λ t step. asks-on {F = ProcRuns E (λ t. Held × RowAsked host A p.registers r it q0 t)} symbol r it active bound row reading reads fills room (ProcRuns.arrives (e, leaf)) (λ t dead. ProcRuns.killed dead) step) in
     then-runs to_q0 (λ q arrived. let (e, is) = arrived in
-      subst (λ x. ProcRuns (λ t. E × RowAsked host A p.registers r it q0 t) x) (sym is) (at_q0 e))
-
-pub request-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer)
-    (symbol : String) (r : Row) (it : Reading)
-    → ProcRuns (λ q. q ≡ q0) p
-    → q0.activity ≡ Activity.running → q0.bound q0.registers.pc ≡ some (Callee.system symbol)
-    → row_for symbol q0.registers q0.bytes ≡ some r → reading_of r q0.registers q0.bytes ≡ some it
-    → AllReadable q0.pages it.reads → AllWritable q0.pages it.fills
-    → Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room })
-    → A.tasks 0 ≡ Task.ready p.registers → A.ended ≡ none
-    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
-    → find (seen_by A.memory 0) ≡ some (transfer_with r it)
-    → SendsItsReads q0.bytes it → RangesFine (seen_by A.memory 0) q0.bytes it.reads
-    → A.trace ≡ q0.trace
-    → ProcRuns (RowAsked host A p.registers r it q0) p
-request-phase {abi} {host} A p q0 find symbol r it to_q0 active bound row reading reads fills room ready running service
-    found sends fine trace =
-    weaken-runs (λ t leaf. leaf.1)
-      (request-phase-with {host = host} Unit A p q0 find symbol r it (weaken-runs (λ q is. (tt, is)) to_q0) active bound row
-        reading reads fills room ready running service found sends fine trace)
+      subst (λ x. ProcRuns E (λ t. Held × RowAsked host A p.registers r it q0 t) x) (sym is) (at_q0 e))
 
 -- ## The reply, in both: the model's `replies`, with threads caught up after it
 
@@ -205,7 +188,7 @@ RowReplied {abi} host B s r it q0 t =
     × (labels : List Label) × ProcessSteps host B labels (replied_in B s (transfer_with r it) reply)
     × ((replied_in B s (transfer_with r it) reply).trace ≡ t.trace)
 
-pub reply-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub reply-phase : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     (B : Middle (processor_of arm64_chip abi)) (s : Registers) (sent : List (List ℕ)) (q0 : Process) (r : Row) (it : Reading)
     (call : SystemCall)
     → B.tasks 0 ≡ Task.in_kernel s (transfers (transfer_with r it)) (Phase.asking sent) → B.ended ≡ none
@@ -216,21 +199,28 @@ pub reply-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     → ((a : ℕ) → in_ranges (map ranged it.fills) a ≡ true → B.memory.ram a < 256)
     → B.trace ≡ (asked q0 r it).trace
     → q0.ignores_broken_pipes ≡ true
-    → ProcRuns (RowReplied host B s r it q0) (asked q0 r it)
-reply-phase {abi} {host} B s sent q0 r it call at running drained named calls accepted request small trace ignores =
+    -- The reply shows the process answered: `E` explains its leaves.
+    → ((t : Process) → RowReplied host B s r it q0 t → E t)
+    → ProcRuns E (RowReplied host B s r it q0) (asked q0 r it)
+reply-phase {E} {abi} {host} B s sent q0 r it call at running drained named calls accepted request small trace ignores explain =
     let q = asked q0 r it in
-    let answer = λ (reply : Exchange) (registers : Registers) (bytes : Bytes) (may : MayReply r q.trace reply)
-        (answers : Answers r it reply q0.errno_at q0.frame_room q0.registers q0.bytes registers bytes).
+    let answer : (reply : Exchange) (registers : Registers) (bytes : Bytes) → MayReply r q.trace reply
+        → Answers r it reply q0.errno_at q0.frame_room q0.registers q0.bytes registers bytes
+        → RowReplied host B s r it q0 (answered q0 r it reply registers bytes) = λ reply registers bytes may answers.
       let asked_is : reply.request ≡ request_for (transfer_with r it) sent = answers.is_its_reply ∙ sym request in
       let accepts : call.accepts reply.request.sent ≡ true = rw answers.is_its_reply accepted in
       let allows : call.allows B.trace reply ≡ true = rw trace (may-reply-allows r q.trace reply call calls accepts may) in
       let fits : fits i64 reply.result ≡ true = rw answers.result (result-fits (answer_of r.result) (registers.x 0) answers.errno) in
       let fit : fits_buffers (map ranged it.fills) reply.received ≡ true = sym (received-fit it.fills reply.received) ∙ answers.received_fit in
       let steps = reply-steps {host = host} B s (transfer_with r it) sent call reply at running drained named asked_is allows fits fit small in
-      ProcRuns.arrives (reply, registers, bytes, refl, may, answers, _, steps,
+      (reply, registers, bytes, refl, may, answers, _, steps,
         replied-trace B s (transfer_with r it) reply ∙ ap (λ x. x ++ [ Event.replied 0 reply ]) trace) in
     ProcRuns.advances (record q { activity = Activity.signalled 9; killed = true }, Step.is_killed (inr (inl (r, it, refl))))
-      (λ t step. answers-cases r it refl answer (λ never. absurd (false≢true (sym never ∙ ignores))) step)
+      (λ t step. answers-on {F = λ t. Quiet q t ⊎ E t} r it refl
+        (λ reply registers bytes may answers. inr (explain _ (answer reply registers bytes may answers)))
+        (λ never. absurd (false≢true (sym never ∙ ignores))) (λ t dead. inl (inr dead)) step)
+      (λ t step. answers-on {F = ProcRuns E (RowReplied host B s r it q0)} r it refl (λ reply registers bytes may answers. ProcRuns.arrives (answer reply registers bytes may answers))
+        (λ never. absurd (false≢true (sym never ∙ ignores))) (λ t dead. ProcRuns.killed dead) step)
 
 -- ## The piece's end: threads' thread resumes, and the two match again
 
@@ -325,7 +315,7 @@ resumed-matches {abi} {host} {full} {p} {f} {A} {C} service result matches at ot
 -- ## The answer, in both: from the world's reply to LEAVE's eighth word, then threads' resume
 
 -- What follows a row's answer, given the answer's own `Gives`: threads' thread resumes, and the two match.
-pub row-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+pub row-done : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {image : Image} {readable writable : ℕ → Bool} {core : Core}
     (A C : Middle (processor_of arm64_chip abi)) (p q0 t : Process) (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer)
     (r : Row) (it : Reading) (reply : Exchange) (service : Service)
@@ -354,11 +344,11 @@ pub row-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chi
     → core.register Rbp ≡ p.registers.x 5 % 2 ^ 64 → core.register R12 ≡ p.registers.x 12 % 2 ^ 64
     → core.register R13 ≡ p.registers.x 13 % 2 ^ 64 → core.register R14 ≡ p.registers.x 14 % 2 ^ 64
     → core.register R15 ≡ p.registers.x 15 % 2 ^ 64
-    → ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host full C} {core = core}
+    → ServedDone {E = E} {image = image} {readable = readable} {writable = writable} {P = Catches host full C} {core = core}
         (λ a. RowDid q0 r it a × (a ≡ t)) Says
         ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c)
         Ret land len p
-row-done {abi} {host} {full} {image} {readable} {writable} {core} A C p q0 t symbol fixed answer r it reply service Says Ret land len
+row-done {E} {abi} {host} {full} {image} {readable} {writable} {core} A C p q0 t symbol fixed answer r it reply service Says Ret land len
     matches at others drained mapped ledger leaving ended has_c ram trace set_up q0_kin answers t_is q0_sp low unfilled gives
     resumes_here next c3 c4 c5 c12 c13 c14 c15
     w al lo a b f did says kin_b agrees_f kin_f is_f pc_f rsp_f ret_f k3 k5 k12 k13 k14 k15 x0_f pre post sp_f =
@@ -407,30 +397,30 @@ row-done {abi} {host} {full} {image} {readable} {writable} {core} A C p q0 t sym
 -- The answer phase: given the routine from where its function returns (`foreign-*-call-returns`, with `Extra` being
 -- the answered process `t`), and what follows it (`row-done`), every way of the process from `t` ends with threads'
 -- thread resumed and the two matching.
-pub answer-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+pub answer-phase : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {image : Image} {readable writable : ℕ → Bool} {core : Core}
     (C : Middle (processor_of arm64_chip abi)) (p q0 : Process) (r : Row) (it : Reading) (reply : Exchange)
     (registers : Registers) (bytes : Bytes) (Says : Process → Process → Type 0) (Pre Ret : Type 0) (land len S : ℕ) (K : ℕ → Bool)
-    → (ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host full C} {core = core}
+    → (ServedDone {E = E} {image = image} {readable = readable} {writable = writable} {P = Catches host full C} {core = core}
           (λ a. RowDid q0 r it a × (a ≡ answered q0 r it reply registers bytes)) Says Pre Ret land len p
         → (a : Process) → Returns image readable writable (land + 8) S K q0
             (λ a. RowDid q0 r it a × (a ≡ answered q0 r it reply registers bytes)) a
-        → ProcRuns (Catches host full C) a)
-    → ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host full C} {core = core}
+        → ProcRuns E (Catches host full C) a)
+    → ServedDone {E = E} {image = image} {readable = readable} {writable = writable} {P = Catches host full C} {core = core}
         (λ a. RowDid q0 r it a × (a ≡ answered q0 r it reply registers bytes)) Says Pre Ret land len p
     → Returns image readable writable (land + 8) S K q0 (RowDid q0 r it) (answered q0 r it reply registers bytes)
-    → ProcRuns (Catches host full C) (answered q0 r it reply registers bytes)
-answer-phase {abi} {host} {full} {image} {readable} {writable} {core} C p q0 r it reply registers bytes Says Pre Ret land len S K
+    → ProcRuns E (Catches host full C) (answered q0 r it reply registers bytes)
+answer-phase {E} {abi} {host} {full} {image} {readable} {writable} {core} C p q0 r it reply registers bytes Says Pre Ret land len S K
     returned done back =
     let (agrees_t, pc_t, sp_t, kept_t, same_t, did_t) = back in
     returned done (answered q0 r it reply registers bytes) (agrees_t, pc_t, sp_t, kept_t, same_t, (did_t, refl))
 
 -- ## The report, as a row: its request phase, by the model's `reports`
 
-pub report-request-phase-with : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    (E : Type 0) (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer) (it : Reading)
-    → ProcRuns (λ q. E × (q ≡ q0)) p
-    → q0.activity ≡ Activity.running → (E → q0.bound q0.registers.pc ≡ some (Callee.own Own.write))
+pub report-request-phase-with : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    (Held : Type 0) (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer) (it : Reading)
+    → ProcRuns E (λ q. Held × (q ≡ q0)) p
+    → q0.activity ≡ Activity.running → (Held → q0.bound q0.registers.pc ≡ some (Callee.own Own.write))
     → reg q0.registers 0 % 2 ^ 32 ≡ 2 → report_reading q0.registers q0.bytes ≡ some it
     → AllReadable q0.pages it.reads
     → Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room })
@@ -439,40 +429,24 @@ pub report-request-phase-with : {abi : Abi arm64_chip} {host : Executable (proce
     → find (seen_by A.memory 0) ≡ some (transfer_with report_row it)
     → SendsItsReads q0.bytes it → RangesFine (seen_by A.memory 0) q0.bytes it.reads
     → A.trace ≡ q0.trace
-    → ProcRuns (λ t. E × RowAsked host A p.registers report_row it q0 t) p
-report-request-phase-with {abi} {host} E A p q0 find it to_q0 active bound two reading reads room ready running service found sends
-    fine trace =
+    -- The request shows the process calling: `E` explains its leaves.
+    → ((t : Process) → Held × RowAsked host A p.registers report_row it q0 t → E t)
+    → ProcRuns E (λ t. Held × RowAsked host A p.registers report_row it q0 t) p
+report-request-phase-with {E} {abi} {host} Held A p q0 find it to_q0 active bound two reading reads room ready running service found sends
+    fine trace explain =
     let (steps, events) = request-phase-steps {host = host} A p.registers find report_row it q0.bytes ready running service found sends fine in
     let leaf : RowAsked host A p.registers report_row it q0 (asked q0 report_row it) =
         (_, steps, refl, events ∙ ap (λ t. t ++ [ Event.requested 0 (request_of report_row it) ]) trace) in
-    let at_q0 : E → ProcRuns (λ t. E × RowAsked host A p.registers report_row it q0 t) q0 = λ e.
+    let at_q0 : Held → ProcRuns E (λ t. Held × RowAsked host A p.registers report_row it q0 t) q0 = λ e.
         ProcRuns.advances (asked q0 report_row it, Step.reports it active (bound e) two reading reads)
-          (λ t step. reports-cases it active (bound e) two reading reads room (ProcRuns.arrives (e, leaf)) step) in
+          (λ t step. reports-on {F = λ t. Quiet q0 t ⊎ E t} it active (bound e) two reading reads room (inr (explain _ (e, leaf))) (λ t dead. inl (inr dead)) step)
+          (λ t step. reports-on {F = ProcRuns E (λ t. Held × RowAsked host A p.registers report_row it q0 t)} it active (bound e) two reading reads room (ProcRuns.arrives (e, leaf)) (λ t dead. ProcRuns.killed dead) step) in
     then-runs to_q0 (λ q arrived. let (e, is) = arrived in
-      subst (λ x. ProcRuns (λ t. E × RowAsked host A p.registers report_row it q0 t) x) (sym is) (at_q0 e))
-
-pub report-request-phase : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer) (it : Reading)
-    → ProcRuns (λ q. q ≡ q0) p
-    → q0.activity ≡ Activity.running → q0.bound q0.registers.pc ≡ some (Callee.own Own.write)
-    → reg q0.registers 0 % 2 ^ 32 ≡ 2 → report_reading q0.registers q0.bytes ≡ some it
-    → AllReadable q0.pages it.reads
-    → Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room })
-    → A.tasks 0 ≡ Task.ready p.registers → A.ended ≡ none
-    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
-    → find (seen_by A.memory 0) ≡ some (transfer_with report_row it)
-    → SendsItsReads q0.bytes it → RangesFine (seen_by A.memory 0) q0.bytes it.reads
-    → A.trace ≡ q0.trace
-    → ProcRuns (RowAsked host A p.registers report_row it q0) p
-report-request-phase {abi} {host} A p q0 find it to_q0 active bound two reading reads room ready running service found sends
-    fine trace =
-    weaken-runs (λ t leaf. leaf.1)
-      (report-request-phase-with {host = host} Unit A p q0 find it (weaken-runs (λ q is. (tt, is)) to_q0) active (λ _. bound) two
-        reading reads room ready running service found sends fine trace)
+      subst (λ x. ProcRuns E (λ t. Held × RowAsked host A p.registers report_row it q0 t) x) (sym is) (at_q0 e))
 
 -- ## The report's answer: from the world's reply to the block's restore, then threads' resume
 
-pub report-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+pub report-done : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {image : Image} {readable writable : ℕ → Bool}
     (A C : Middle (processor_of arm64_chip abi)) (p q0 t : Process) (it : Reading) (reply : Exchange) (service : Service)
     (start : ℕ)
@@ -505,8 +479,8 @@ pub report-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
         → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c)
         → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 128) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
         → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
-        → ProcRuns (Catches host full C) f
-report-done {abi} {host} {full} {image} {readable} {writable} A C p q0 t it reply service start
+        → ProcRuns E (Catches host full C) f
+report-done {E} {abi} {host} {full} {image} {readable} {writable} A C p q0 t it reply service start
     matches at others drained mapped ledger leaving ended has_c ram trace set_up q0_kin answers t_is q0_sp low unfilled
     errno_small errno_out resumes_here start_is
     a b f did says kin_b agrees_f kin_f is_f st_f sp_f pre post sp_a =
@@ -569,8 +543,8 @@ asked-not-root {r = r} {it = it} {p = p} running (_, _, is, _) =
 pub row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p q q0 : Process} {r : Row} {it : Reading}
     → Matches host full p B
-    → ProcRuns (RowAsked host B p.registers r it q0) p
-    → ((t : Process) → RowAsked host B p.registers r it q0 t → ProcRuns (λ u. ProcRuns (Done host full A) u) t)
+    → ProcRuns (Witnessed host A) (RowAsked host B p.registers r it q0) p
+    → ((t : Process) → RowAsked host B p.registers r it q0 t → ProcRuns (Witnessed host A) (λ u. ProcRuns (Witnessed host A) (Done host full A) u) t)
     → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
 row-from {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} matches request later step =
     phased-from (RowAsked host B p.registers r it q0) request later
@@ -581,10 +555,10 @@ row-from {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} matches request later
 pub row-later : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A Bask : Middle (processor_of arm64_chip abi)} {s : Registers} {r : Row} {it : Reading} {q0 : Process}
     → Reach host A Bask
-    → ProcRuns (RowReplied host Bask s r it q0) (asked q0 r it)
+    → ProcRuns (Witnessed host A) (RowReplied host Bask s r it q0) (asked q0 r it)
     → ((t : Process) → RowReplied host Bask s r it q0 t
-        → (C : Middle (processor_of arm64_chip abi)) × Reach host Bask C × ProcRuns (Catches host full C) t)
-    → ProcRuns (λ u. ProcRuns (Done host full A) u) (asked q0 r it)
+        → (C : Middle (processor_of arm64_chip abi)) × Reach host Bask C × ProcRuns (Witnessed host A) (Catches host full C) t)
+    → ProcRuns (Witnessed host A) (λ u. ProcRuns (Witnessed host A) (Done host full A) u) (asked q0 r it)
 row-later {abi} {host} {full} {A} {Bask} reach replying answering =
     weaken-runs (λ t leaf.
         let (C, (labels, to_C), tree) = answering t leaf in
@@ -598,7 +572,7 @@ row-later {abi} {host} {full} {A} {Bask} reach replying answering =
 -- At a leaf of the request's tree, the reply's tree, from threads' machine after `sends`. What is left to give is
 -- that MIR's call accepts what was sent, that threads' memory holds bytes where the call fills, and that the process
 -- was set up (so ignores SIGPIPE).
-pub row-replies : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+pub row-replies : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {B : Middle (processor_of arm64_chip abi)} {p q0 t : Process} {r : Row} {it : Reading} (call : SystemCall)
     → Matches host full p B
     → host.system_calls r.name ≡ some call → macos_calls r.name ≡ some call
@@ -607,59 +581,82 @@ pub row-replies : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     → ((a : ℕ) → in_ranges (map ranged it.fills) a ≡ true → B.memory.ram a < 256)
     → B.is_set_up ≡ true → q0.ignores_broken_pipes ≡ p.ignores_broken_pipes
     → RowAsked host B p.registers r it q0 t
-    → ProcRuns (RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0)
+    → ((u : Process) → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 u → E u)
+    → ProcRuns E (RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0)
         (asked q0 r it)
-row-replies {abi} {host} {full} {B} {p} {q0} {t} {r} {it} call matches named calls accepted sends fine small set_up pipes leaf =
+row-replies {E} {abi} {host} {full} {B} {p} {q0} {t} {r} {it} call matches named calls accepted sends fine small set_up pipes leaf explain =
     let (labels, steps, is_t, trace_t) = leaf in
     let T = transfer_with r it in
     let sent = sent_from (seen_by B.memory 0) T in
     reply-phase {host = host} (asking_in (entered_in B p.registers T) p.registers r it) p.registers sent q0 r it call
       refl matches.running.0 matches.drained named calls accepted (request-same (seen_by B.memory 0) q0.bytes r it sends fine)
-      small (trace_t ∙ ap (λ x. x.trace) is_t) (pipes ∙ matches.pipes set_up)
+      small (trace_t ∙ ap (λ x. x.trace) is_t) (pipes ∙ matches.pipes set_up) explain
 
 -- ## A row as a case of the simulation's step
+
+-- A request's leaf is explained: threads' machine, after the request, looks like the asked process.
+pub asked-explains : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A B : Middle (processor_of arm64_chip abi)} {p q0 : Process} {r : Row} {it : Reading} (Held : Type 0)
+    → Reach host A B → Matches host full p B → q0 ≡ running_with p q0.registers q0.bytes
+    → (t : Process) → Held × RowAsked host B p.registers r it q0 t → Witnessed host A t
+asked-explains {abi} {host} {full} {A} {B} {p} {q0} {r} {it} Held reach matches kin t arrived =
+    let (_, leaf) = arrived in
+    let (_, steps, is_t, trace_t) = leaf in
+    let was : t ≡ asked (running_with p q0.registers q0.bytes) r it = is_t ∙ ap (λ x. asked x r it) kin in
+    (_, reach-more reach steps,
+      looks-running {a = t} matches refl refl trace_t (ap status_of was) (ap (λ x. x.mapped) was) (ap (λ x. x.unmappings) was)
+        (ap (λ x. x.refused) was))
 
 -- At a matched process where a row's routine starts and arrives at the call as `q0`, the process's step keeps the
 -- relation, but for the kill: the request's tree (`request-phase`), at each of its leaves the reply's (`row-replies`),
 -- and at each of those the answer's, which `answering` gives.
--- From a request's tree, whose leaves carry E: at each leaf the reply's tree (`row-replies`), and at each of those the
+-- From a request's tree, whose leaves carry Held: at each leaf the reply's tree (`row-replies`), and at each of those the
 -- answer's, which `answering` gives. A row's request tree is `request-phase-with`'s, the report's
 -- `report-request-phase-with`'s.
 pub asked-run : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p q q0 : Process} {r : Row} {it : Reading}
-    (E : Type 0) (call : SystemCall)
+    (Held : Type 0) (call : SystemCall)
     → Reach host A B → Matches host full p B
-    → ProcRuns (λ t. E × RowAsked host B p.registers r it q0 t) p
+    → q0 ≡ running_with p q0.registers q0.bytes
+    → ProcRuns (Witnessed host A) (λ t. Held × RowAsked host B p.registers r it q0 t) p
     → SendsItsReads q0.bytes it → RangesFine (seen_by B.memory 0) q0.bytes it.reads
     → host.system_calls r.name ≡ some call → macos_calls r.name ≡ some call
     → call.accepts (request_of r it).sent ≡ true
     → ((a : ℕ) → in_ranges (map ranged it.fills) a ≡ true → B.memory.ram a < 256)
     → B.is_set_up ≡ true → q0.ignores_broken_pipes ≡ p.ignores_broken_pipes
-    → (E → (t : Process)
+    → (Held → (t : Process)
         → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
         → (C : Middle (processor_of arm64_chip abi))
           × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
-          × ProcRuns (Catches host full C) t)
+          × ProcRuns (Witnessed host A) (Catches host full C) t)
     → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
-asked-run {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} E call reach matches request sends fine named calls accepted small set_up
+asked-run {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} Held call reach matches kin request sends fine named calls accepted small set_up
     pipes answering step =
-    let later : (t : Process) → E × RowAsked host B p.registers r it q0 t → ProcRuns (λ u. ProcRuns (Done host full A) u) t =
+    let later : (t : Process) → Held × RowAsked host B p.registers r it q0 t → ProcRuns (Witnessed host A) (λ u. ProcRuns (Witnessed host A) (Done host full A) u) t =
         λ t arrived.
           let (e, leaf) = arrived in
           let (labels, steps, is_t, _) = leaf in
-          subst (λ x. ProcRuns (λ u. ProcRuns (Done host full A) u) x) (sym is_t)
+          subst (λ x. ProcRuns (Witnessed host A) (λ u. ProcRuns (Witnessed host A) (Done host full A) u) x) (sym is_t)
             (row-later {s = p.registers} {r = r} {it = it} {q0 = q0} (reach-more reach steps)
-              (row-replies {q0 = q0} {t = t} {r = r} {it = it} call matches named calls accepted sends fine small set_up pipes leaf)
+              (row-replies {q0 = q0} {t = t} {r = r} {it = it} call matches named calls accepted sends fine small set_up pipes leaf
+                (λ u replied.
+                  let (reply, registers, bytes, is_u, _, _, _, steps_u, trace_u) = replied in
+                  let was : u ≡ answered (running_with p q0.registers q0.bytes) r it reply registers bytes =
+                      is_u ∙ ap (λ x. answered x r it reply registers bytes) kin in
+                  (_, reach-more (reach-more reach steps) steps_u,
+                    looks-running {a = u} matches refl refl trace_u (ap status_of was) (ap (λ x. x.mapped) was)
+                      (ap (λ x. x.unmappings) was) (ap (λ x. x.refused) was))))
               (answering e)) in
-    phased-from (λ t. E × RowAsked host B p.registers r it q0 t) request later
+    phased-from (λ t. Held × RowAsked host B p.registers r it q0 t) request later
       (λ at_root. asked-not-root {host = host} {A = B} {s = p.registers} {r = r} {it = it} {q0 = q0} matches.running.1 at_root.1)
       matches.alive step
 
 pub row-run : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p q q0 : Process} {r : Row} {it : Reading}
-    (E : Type 0) (find : (ℕ → ℕ) → Option Transfer) (symbol : String) (call : SystemCall)
+    (Held : Type 0) (find : (ℕ → ℕ) → Option Transfer) (symbol : String) (call : SystemCall)
     → Reach host A B → Matches host full p B
-    → ProcRuns (λ u. E × (u ≡ q0)) p
+    → q0 ≡ running_with p q0.registers q0.bytes
+    → ProcRuns (Witnessed host A) (λ u. Held × (u ≡ q0)) p
     → q0.activity ≡ Activity.running → q0.bound q0.registers.pc ≡ some (Callee.system symbol)
     → row_for symbol q0.registers q0.bytes ≡ some r → reading_of r q0.registers q0.bytes ≡ some it
     → AllReadable q0.pages it.reads → AllWritable q0.pages it.fills
@@ -672,17 +669,17 @@ pub row-run : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip
     → call.accepts (request_of r it).sent ≡ true
     → ((a : ℕ) → in_ranges (map ranged it.fills) a ≡ true → B.memory.ram a < 256)
     → B.is_set_up ≡ true → q0.ignores_broken_pipes ≡ p.ignores_broken_pipes
-    → (E → (t : Process)
+    → (Held → (t : Process)
         → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
         → (C : Middle (processor_of arm64_chip abi))
           × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
-          × ProcRuns (Catches host full C) t)
+          × ProcRuns (Witnessed host A) (Catches host full C) t)
     → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
-row-run {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} E find symbol call reach matches arrive active bound row reading reads fills
+row-run {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} Held find symbol call reach matches kin arrive active bound row reading reads fills
     room service found sends fine trace named calls accepted small set_up pipes answering step =
-    asked-run {q0 = q0} {r = r} {it = it} E call reach matches
-      (request-phase-with {host = host} E B p q0 find symbol r it arrive active bound row reading reads fills room
-        matches.ready matches.running.0 service found sends fine trace)
+    asked-run {q0 = q0} {r = r} {it = it} Held call reach matches kin
+      (request-phase-with {host = host} Held B p q0 find symbol r it arrive active bound row reading reads fills room
+        matches.ready matches.running.0 service found sends fine trace (asked-explains Held reach matches kin))
       sends fine named calls accepted small set_up pipes answering step
 
 -- ## A row's answer, at each of the reply's leaves
@@ -691,7 +688,7 @@ row-run {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} E find symbol call rea
 -- caller gives hosted's answer for the row's kind (`returns`, `foreign-*-call-returns` partially applied, at threads'
 -- state `C` and the answered process `t`), the reply's `Returns` (`replied`, hosted's `row-replied`), and what the
 -- answer's words give (`gives`, `*-row-gives`).
-pub row-answering : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+pub row-answering : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {image : Image} {readable writable : ℕ → Bool} {core : Core}
     {B : Middle (processor_of arm64_chip abi)} {p q0 : Process} {r : Row} {it : Reading}
     (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer) (Says : Process → Process → Type 0) (Ret : Type 0) (land len S : ℕ) (K : ℕ → Bool)
@@ -712,12 +709,12 @@ pub row-answering : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → core.register R13 ≡ p.registers.x 13 % 2 ^ 64 → core.register R14 ≡ p.registers.x 14 % 2 ^ 64
     → core.register R15 ≡ p.registers.x 15 % 2 ^ 64
     → ((C : Middle (processor_of arm64_chip abi)) (t : Process)
-        → ServedDone {image = image} {readable = readable} {writable = writable} {P = Catches host full C} {core = core}
+        → ServedDone {E = E} {image = image} {readable = readable} {writable = writable} {P = Catches host full C} {core = core}
             (λ a. RowDid q0 r it a × (a ≡ t)) Says
             ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c)
             Ret land len p
         → (a : Process) → Returns image readable writable (land + 8) S K q0 (λ a. RowDid q0 r it a × (a ≡ t)) a
-        → ProcRuns (Catches host full C) a)
+        → ProcRuns E (Catches host full C) a)
     → ((reply : Exchange) (registers : Registers) (bytes : Bytes) → MayReply r (asked q0 r it).trace reply
         → Answers r it reply q0.errno_at q0.frame_room q0.registers q0.bytes registers bytes
         → Returns image readable writable (land + 8) S K q0 (RowDid q0 r it) (answered q0 r it reply registers bytes))
@@ -725,8 +722,8 @@ pub row-answering : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
     → (C : Middle (processor_of arm64_chip abi))
       × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
-      × ProcRuns (Catches host full C) t
-row-answering {abi} {host} {full} {image} {readable} {writable} {core} {B} {p} {q0} {r} {it} symbol fixed answer Says Ret land len S K
+      × ProcRuns E (Catches host full C) t
+row-answering {E} {abi} {host} {full} {image} {readable} {writable} {core} {B} {p} {q0} {r} {it} symbol fixed answer Says Ret land len S K
     matches q0_kin q0_sp low unfilled gives resumes_here next c3 c4 c5 c12 c13 c14 c15 returns replied t leaf =
     let (reply, registers, bytes, is_t, may, answers, labels, steps, trace_t) = leaf in
     let T = transfer_with r it in
@@ -742,7 +739,7 @@ row-answering {abi} {host} {full} {image} {readable} {writable} {core} {B} {p} {
         (trace_t ∙ ap (λ x. x.trace) is_t) refl q0_kin answers refl q0_sp low unfilled
         (gives reply registers bytes answers) (resumes_here reply.result) next c3 c4 c5 c12 c13 c14 c15 in
     (C, (labels, steps),
-      subst (λ x. ProcRuns (Catches host full C) x) (sym is_t)
+      subst (λ x. ProcRuns E (Catches host full C) x) (sym is_t)
         (answer-phase {host = host} {image = image} {readable = readable} {writable = writable} {core = core}
           C p q0 r it reply registers bytes Says
           ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c) → q0.bytes c ≡ p.bytes c)
