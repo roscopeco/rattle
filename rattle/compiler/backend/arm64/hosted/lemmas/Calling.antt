@@ -976,3 +976,37 @@ restored-stands {core} {start} now back stands deep high lower kept end finish s
     }
 
 
+
+-- ## The claim's two words: `rsp` (X4) at SP less 32 KiB
+
+abbrev pub claim_sp_words : List ℕ
+claim_sp_words = [ 0x9100_03E4, 0xD140_2084 ]
+
+abbrev pub after_claim_sp : Cpu Registers → Cpu Registers
+after_claim_sp now =
+    left (Instr.richer (Richer.sum_constant true true false 32768 4 4))
+      (left (Instr.richer (Richer.sum_constant true false false 0 4 31)) now)
+
+pub claim-sp-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core} (pc : ℕ)
+    (now : Cpu Registers) → HasWords image pc claim_sp_words → Stands no_hole core pc now → pc % 4 ≡ 0 → pc + 8 < 2 ^ 47
+    → 32768 ≤ now.registers.sp % 2 ^ 64
+    → (Stands no_hole (set_register Rsp (now.registers.sp % 2 ^ 64 - 32768) (set_register Rsp (now.registers.sp % 2 ^ 64) core))
+          (pc + 8) (after_claim_sp now)
+        → Then (after_claim_sp now))
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+claim-sp-runs {image} {readable} {writable} {Then} {core} pc now words stands aligned low deep done =
+    let eight : pc + 4 + 4 ≡ pc + 8 = omega in
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let i0 = Instr.richer (Richer.sum_constant true false false 0 4 31) in
+    let i1 = Instr.richer (Richer.sum_constant true true false 32768 4 4) in
+    let s0 = sets Rsp (now.registers.sp % 2 ^ 64) _ refl (omega low) (omega tt) stands in
+    let s1 = sets Rsp (now.registers.sp % 2 ^ 64 - 32768) _ refl (omega low) (omega (deep, s0.register Rsp refl)) s0 in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now i0 (word_at stands.is_at w0.0)
+      (omega (stands.is_at, aligned)) refl refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} (left i0 now) i1
+        (word_at s0.is_at w1.0) (omega (s0.is_at, aligned)) refl refl tt
+        (Runs.arrives {now = after_claim_sp now}
+          (done (subst (λ a. Stands no_hole (set_register Rsp (now.registers.sp % 2 ^ 64 - 32768)
+              (set_register Rsp (now.registers.sp % 2 ^ 64) core)) a (after_claim_sp now)) eight s1))))
