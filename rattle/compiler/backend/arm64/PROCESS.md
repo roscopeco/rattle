@@ -619,10 +619,15 @@ Next, in this order:
      `reading-sends` and `entered-reads-fine` (the reads agree with threads' memory: they are pinned, so loaded or
      mapped, and start below 2^64), `entered-reads-readable` and `entered-fills-writable` (the process's rights over
      them). hosted's `foreign-arrival` gives the arrival's memory (ENTER and the stores write only below SP).
-     Left of it: `Write` (the report: its table load from `host-table`, X0 at the arrival, its reading), the rows
-     (the row and the reading at the arrival: `Sound` makes threads' kernel find a transfer by `IsFound`, so the
-     model's lookup succeeds, which is `enters-transfer` read the other way), and the claim, still `others`; then
-     Unmap, and `QuietRuns`.
+     Done since: the rows and the report. `entered-finds` (threads' kernel always finds a transfer, by `IsFound` over
+     its own memory) and `entered-sent-agrees` give the model's row and reading at the arrival (`arrival-transfer`,
+     `enters-transfer` read the other way; `row-at-arrival`, `report-at-arrival`). `RowLaid` is a row piece's facts;
+     `long-`, `int-` and `unsigned-row-case` derive the rest: the table's load (hosted's `foreign-table`), the
+     slot's word after the stores (`foreign-keeps-image`, `image-slot-holds`), the bytes kept (the save's window,
+     apart from the frame, errno and the fills: `entered-fills-miss`), and the answer's kind (`AnswerFits`, checked
+     for the runtime's table by `routines-answer`). The report's case is in `matched-from` itself.
+     Left of it: two named hypotheses of `matched-from`, `unmaps` (the Unmap block) and `claims` (the claim of the
+     stack); then `QuietRuns`, and `Laid` proved of the linked file as the macOS `HasProgram`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
