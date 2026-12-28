@@ -7,7 +7,12 @@ from RattleFunction.Processor use Image
 from Arm64.Decode use decode
 from Arm64.State use Registers
 from Arm64Process.Process use Activity, Process, SIGILL, SIGTRAP, Step, overflow_word, panic_word, with_activity, word_at
-from Prim.Native.Nat use ℕ, ◌%◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌/◌, ◌^◌
+from Arm64Process.Process use CanFetch, can_execute, in_system
+from Arm64.Execute use load, wrap
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees
+from std.Bool use false, true, ◌||◌
+from std.Path use subst
 from Rattle.arm64_join.specs.Lemmas.Relation use
     Matches, fetches-at, killed_at, overflow-unknown, panic-unknown, running≢calling
 from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip
@@ -25,6 +30,54 @@ from std.Option use none, some, none-ne-some
 from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
 
 -- At a word that decodes to nothing, the process's step is the trap's, or the kill.
+pub trap-steps-of : {p q : Process} (w : ℕ)
+    → CanFetch p × (word_at p ≡ w) × (p.bound p.registers.pc ≡ none)
+      × ((in_system p p.registers.pc || in_system p (wrap (p.registers.pc + 3))) ≡ false)
+    → p.activity ≡ Activity.running → decode w ≡ none
+    → (w ≡ panic_word) ⊎ (w ≡ overflow_word)
+    → Step p q
+    → ((w ≡ panic_word) × (q ≡ with_activity p (Activity.signalled SIGILL)))
+      ⊎ ((w ≡ overflow_word) × (q ≡ with_activity p (Activity.signalled SIGTRAP)))
+      ⊎ (q ≡ killed_at p)
+trap-steps-of {p} {q} w fetched running unknown trap step =
+    by_step step
+  where
+    by_step : {q : Process} → Step p q
+        → ((w ≡ panic_word) × (q ≡ with_activity p (Activity.signalled SIGILL)))
+          ⊎ ((w ≡ overflow_word) × (q ≡ with_activity p (Activity.signalled SIGTRAP)))
+          ⊎ (q ≡ killed_at p)
+    by_step (Step.runs i _ _ _ means _ _) =
+        absurd (none-ne-some _ (sym unknown ∙ ap decode (sym fetched.1) ∙ means))
+    by_step (Step.panics _ _ _ zero) = inl (sym fetched.1 ∙ zero, refl)
+    by_step (Step.overflows _ _ _ trap) = inr (inl (sym fetched.1 ∙ trap, refl))
+    by_step (Step.strays _ _ strays) = absurd (elim strays [
+      | inl fetching ↦ false≢true (sym fetched.3 ∙ fetching)
+      | inr (i, means, _) ↦ none-ne-some _ (sym unknown ∙ ap decode (sym fetched.1) ∙ means)
+    ])
+    by_step (Step.faults _ _ _ _ either) = absurd (elim either [
+      | inl cannot ↦ cannot fetched.0
+      | inr (i, means) ↦ none-ne-some _ (sym unknown ∙ ap decode (sym fetched.1) ∙ means)
+    ])
+    by_step (Step.is_unknown _ _ _ unknown_here) = absurd (elim unknown_here [
+      | inl (_, not_panic, not_overflow) ↦ elim trap [
+          | inl is ↦ not_panic (fetched.1 ∙ is)
+          | inr is ↦ not_overflow (fetched.1 ∙ is)
+        ]
+      | inr (i, means, _) ↦ none-ne-some _ (sym unknown ∙ ap decode (sym fetched.1) ∙ means)
+    ])
+    by_step (Step.calls _ _ _ _ is _ _ _ _) = absurd (none-ne-some _ (sym fetched.2 ∙ is))
+    by_step (Step.calls_badly _ _ _ is _ _) = absurd (none-ne-some _ (sym fetched.2 ∙ is))
+    by_step (Step.replies _ _ _ _ _ calling _ _) = absurd (running≢calling (sym running ∙ calling))
+    by_step (Step.calls_unlisted _ _ is _) = absurd (none-ne-some _ (sym fetched.2 ∙ is))
+    by_step (Step.calls_own _ _ _ is _) = absurd (none-ne-some _ (sym fetched.2 ∙ is))
+    by_step (Step.lacks_room _ _ is _) = absurd (none-ne-some _ (sym fetched.2 ∙ is))
+    by_step (Step.breaks_pipe _ _ calling _) = absurd (running≢calling (sym running ∙ calling))
+    by_step (Step.reports _ _ is _ _ _) = absurd (none-ne-some _ (sym fetched.2 ∙ is))
+    by_step (Step.reports_badly _ is _) = absurd (none-ne-some _ (sym fetched.2 ∙ is))
+    by_step (Step.calls_unknown _ _ is _ _) = absurd (none-ne-some _ (sym fetched.2 ∙ is))
+    by_step (Step.is_killed _) = inr (inr refl)
+
+
 pub trap-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p q : Process}
     {A : Middle (processor_of arm64_chip abi)} (w : ℕ)
     → Matches host full p A → HasWord full p.registers.pc w → p.registers.pc % 4 ≡ 0 → decode w ≡ none
@@ -34,43 +87,32 @@ pub trap-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_c
       ⊎ ((w ≡ overflow_word) × (q ≡ with_activity p (Activity.signalled SIGTRAP)))
       ⊎ (q ≡ killed_at p)
 trap-steps {abi} {host} {full} {p} {q} {A} w matches hw aligned unknown trap step =
-    let (fetch, word, bound, apart) = fetches-at w matches hw aligned in
-    by_step step
-  where
-    by_step : {q : Process} → Step p q
-        → ((w ≡ panic_word) × (q ≡ with_activity p (Activity.signalled SIGILL)))
-          ⊎ ((w ≡ overflow_word) × (q ≡ with_activity p (Activity.signalled SIGTRAP)))
-          ⊎ (q ≡ killed_at p)
-    by_step (Step.runs i _ _ _ means _ _) =
-        absurd (none-ne-some _ (sym unknown ∙ ap decode (sym (fetches-at w matches hw aligned).1) ∙ means))
-    by_step (Step.panics _ _ _ zero) = inl (sym (fetches-at w matches hw aligned).1 ∙ zero, refl)
-    by_step (Step.overflows _ _ _ trap) = inr (inl (sym (fetches-at w matches hw aligned).1 ∙ trap, refl))
-    by_step (Step.strays _ _ strays) = absurd (elim strays [
-      | inl fetching ↦ false≢true (sym (fetches-at w matches hw aligned).3 ∙ fetching)
-      | inr (i, means, _) ↦ none-ne-some _ (sym unknown ∙ ap decode (sym (fetches-at w matches hw aligned).1) ∙ means)
-    ])
-    by_step (Step.faults _ _ _ _ either) = absurd (elim either [
-      | inl cannot ↦ cannot (fetches-at w matches hw aligned).0
-      | inr (i, means) ↦ none-ne-some _ (sym unknown ∙ ap decode (sym (fetches-at w matches hw aligned).1) ∙ means)
-    ])
-    by_step (Step.is_unknown _ _ _ unknown_here) = absurd (elim unknown_here [
-      | inl (_, not_panic, not_overflow) ↦ elim trap [
-          | inl is ↦ not_panic ((fetches-at w matches hw aligned).1 ∙ is)
-          | inr is ↦ not_overflow ((fetches-at w matches hw aligned).1 ∙ is)
-        ]
-      | inr (i, means, _) ↦ none-ne-some _ (sym unknown ∙ ap decode (sym (fetches-at w matches hw aligned).1) ∙ means)
-    ])
-    by_step (Step.calls _ _ _ _ is _ _ _ _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
-    by_step (Step.calls_badly _ _ _ is _ _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
-    by_step (Step.replies _ _ _ _ _ calling _ _) = absurd (running≢calling (sym matches.running.1 ∙ calling))
-    by_step (Step.calls_unlisted _ _ is _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
-    by_step (Step.calls_own _ _ _ is _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
-    by_step (Step.lacks_room _ _ is _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
-    by_step (Step.breaks_pipe _ _ calling _) = absurd (running≢calling (sym matches.running.1 ∙ calling))
-    by_step (Step.reports _ _ is _ _ _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
-    by_step (Step.reports_badly _ is _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
-    by_step (Step.calls_unknown _ _ is _ _) = absurd (none-ne-some _ (sym (fetches-at w matches hw aligned).2 ∙ is))
-    by_step (Step.is_killed _) = inr (inr refl)
+    trap-steps-of w (fetches-at w matches hw aligned) matches.running.1 unknown trap step
+
+-- From a process that agrees, as the trap's word gives the facts the steps need.
+pub agrees-fetches-at : {image : Image} {rights : RattleFunction.Processor.Rights} {p : Process} (w : ℕ)
+    → Agrees image rights p → HasWord image p.registers.pc w → p.registers.pc % 4 ≡ 0
+    → CanFetch p × (word_at p ≡ w) × (p.bound p.registers.pc ≡ none)
+      × ((in_system p p.registers.pc || in_system p (wrap (p.registers.pc + 3))) ≡ false)
+unfolding load
+agrees-fetches-at {image} {rights} {p} w agrees hw aligned =
+    let pc = p.registers.pc in
+    let facts = λ (k : ℕ) (small : k < 4). agrees.fetch (pc + k) (hw.is_code k small) in
+    let byte = λ (k : ℕ) (small : k < 4).
+        let m : p.bytes (pc + k) % 256 ≡ w / 256 ^ k % 256 = agrees.code (pc + k) _ (hw.byte k small) in
+        let is : p.bytes (pc + k) ≡ w / 256 ^ k % 256 = omega (m, agrees.holds_bytes (pc + k)) in is in
+    let low : pc + 3 < 2 ^ 47 = (facts 3 omega).4 in
+    let fetch : CanFetch p = (aligned, λ k small.
+        subst (λ a. can_execute p.pages a ≡ true) (omega (low, small)) (facts k small).0) in
+    let b0 : p.bytes pc ≡ w / 256 ^ 0 % 256 = ap p.bytes (omega) ∙ byte 0 omega in
+    let b1 : p.bytes (pc + 1) ≡ w / 256 ^ 1 % 256 = byte 1 omega in
+    let b2 : p.bytes (pc + 1 + 1) ≡ w / 256 ^ 2 % 256 = ap p.bytes (omega) ∙ byte 2 omega in
+    let b3 : p.bytes (pc + 1 + 1 + 1) ≡ w / 256 ^ 3 % 256 = ap p.bytes (omega) ∙ byte 3 omega in
+    let word : word_at p ≡ w = omega (b0, b1, b2, b3, hw.is_word) in
+    let bound : p.bound pc ≡ none = ap p.bound (omega) ∙ (facts 0 omega).3 in
+    let s0 : in_system p pc ≡ false = ap (in_system p) (omega) ∙ (facts 0 omega).1 in
+    let s3 : in_system p (wrap (pc + 3)) ≡ false = (facts 3 omega).2 in
+    (fetch, word, bound, rw (s0, s3) refl)
 
 -- threads' machine enters the service, and ends the process.
 abbrev pub ended_at : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Registers → Status
