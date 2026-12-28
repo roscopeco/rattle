@@ -115,8 +115,10 @@ from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 from std.List use List
 from Rattle.arm64_join.specs.Lemmas.Return use return-word
-from Rattle.arm64_join.specs.Lemmas.Entered use entered-fills-writable, entered-reads-fine, entered-reads-readable
-from Rattle.arm64_join.specs.Lemmas.Found use reading-read-starts, reading-sends, report-read-starts, report-sends
+from Rattle.arm64_join.specs.Kernel use arrival_of
+from Rattle.arm64_hosted.specs.Lemmas.Calling use after_slot_call
+from Rattle.arm64_join.specs.Lemmas.Entered use entered-finds, entered-sent-agrees, entered-fills-writable, entered-reads-fine, entered-reads-readable
+from Rattle.arm64_join.specs.Lemmas.Found use arrival-transfer, entered_with, slot-arrival-regs, reading-read-starts, reading-sends, report-read-starts, report-sends
 from Rattle.arm64_join.specs.Lemmas.RowPhases use asked-run, request-phase-with, report-request-phase-with, row-answering, row-run, report-done, RowReplied, entered_in
 
 -- ## A row whose answer is long, as a case of the simulation's step
@@ -630,3 +632,33 @@ report-from {abi} {host} {A} {B} {p} {q} it loading at start to function efun re
         (entered-accepted find (transfer_with report_row it) sound reach matches service found_threads call named))
       (entered-fills-bytes find (transfer_with report_row it) sound reach matches service found_threads)
       (entered-set-up find sound reach matches service) refl answering step
+
+-- ## The row and its reading at the arrival, from threads
+
+-- At a matched process where a row's piece starts, the model finds a row at hosted's arrival, and its reading:
+-- threads' kernel finds a transfer (`entered-finds`), and the model's memory agrees with threads' on what it sends.
+pub row-at-arrival : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} {image : Image} {rights : RattleFunction.Processor.Rights}
+    {table land : ℕ} (symbol : String) (fixed slot : ℕ) (loading : Cpu Registers → Cpu Registers)
+    → Sound host A → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
+    → LoadsTable image rights table land (arrival_of fixed p.registers p.bytes) (loading (arrival_of fixed p.registers p.bytes))
+    → all rows (FixedFits symbol fixed) ≡ true
+    → (entered_with p.registers p.bytes).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
+    → (r : Row) × (it : Reading)
+      × (row_for symbol (arrival_at slot (loading (arrival_of fixed p.registers p.bytes)) p).registers
+          (arrival_at slot (loading (arrival_of fixed p.registers p.bytes)) p).bytes ≡ some r)
+      × (reading_of r (arrival_at slot (loading (arrival_of fixed p.registers p.bytes)) p).registers
+          (arrival_at slot (loading (arrival_of fixed p.registers p.bytes)) p).bytes ≡ some it)
+row-at-arrival {abi} {host} {A} {B} {p} symbol fixed slot loading sound reach matches service loads fixed_ok fits =
+    let M = arrival_of fixed p.registers p.bytes in
+    let X = after_slot_call slot (loading M) in
+    let (T, found) = entered-finds (transfer_of symbol fixed p.registers) sound reach matches service in
+    let (r, it, row_M, read_M, T_is) =
+        arrival-transfer symbol fixed p.registers p.bytes (seen_by B.memory 0) X.registers T
+          (slot-arrival-regs slot M (loading M) loads) loads.sp fixed_ok fits found
+          (entered-sent-agrees (transfer_of symbol fixed p.registers) T sound reach matches service found) in
+    let bytes_X : X.bytes ≡ M.bytes = loads.bytes in
+    (r, it,
+     subst (λ m. row_for symbol X.registers m ≡ some r) (sym bytes_X) row_M,
+     subst (λ m. reading_of r X.registers m ≡ some it) (sym bytes_X) read_M)
