@@ -830,6 +830,16 @@ Next, in this order:
      and each ordinary step is threads' own, both advances of thread 0; a run that stands still from some time is
      waiting where `IsFair` allows (a hanging call, stuck, ended), where threads' task may stay or threads has ended;
      the buffers are drained at every tracked state.
+     **Done:** `Track.antt`: `sound-at`, `tighten` (with what the state shows), `tracked-step` (the dispatch run from the
+     current state), `Tracking`, `tracking-next` (a step or a wait), `track` and `track-steps` (the run's states and
+     threads' steps between them). **Left, fairness**, in three parts. (1) Drained buffers at every tracked state:
+     `Explains` and the ending and stuck leaves to carry `buffers 0 ≡ []` (each site's state is a task or ledger update
+     of a drained one), and the other tasks absent (`Matches.alone`), so `to_stores` holds at every time. (2) Progress:
+     by induction on the tree at a node (the tracked stage at the next time is the subtree that `tree-step-w` picked,
+     so the induction follows the run), a run that keeps stepping reaches a `Done` again; from a `Done`, the dispatch's
+     first threads step is an advance of thread 0 (`enters`, or the ordinary step's own). (3) Waiting: a run that stands
+     still from some time waits where `IsFair` allows, and threads' task there may stay (`may_stay`: the asking call
+     that may hang, the deadlocked sleep) or threads has ended.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
