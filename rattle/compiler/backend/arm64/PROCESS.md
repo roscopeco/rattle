@@ -709,7 +709,12 @@ Next, in this order:
      from `Starts`; and, while threads' machine has no stack, that it has mapped nothing and the model's pages over
      dyld's region are as `Starts` gives them. Each step keeps both: no step before the claim changes pages. Then
      `matched-from`'s claim case is a lemma like the others, from `claims_once` at the entered state, with no
-     start phase apart and no re-entry argument: a second claim is ruled out by `has_stack`.
+     start phase apart and no re-entry argument: a second claim is ruled out by `has_stack`. **The fields are in (a491e8b1a,
+     412cba755)**: `sp_room`, `room_start`, `claim_words`, `unclaimed` and `frame_bound`, kept by every step (Map and
+     Unmap by `IsSound.has_stack`), and taken at the start as hypotheses of `start-matches`/`begin-matches`, to be
+     given where the host is built from `Starts`. Next: `claim-from`, with threads' `grants_stack` filling the region
+     with the model's bytes, and a `ClaimLaid` in `Laid` (the piece's `probe` and `top` the room's ends, its length
+     556, its slots). A shallow stack (`deep` false) stays a hypothesis for now.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
