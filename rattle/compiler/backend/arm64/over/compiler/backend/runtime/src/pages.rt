@@ -74,7 +74,7 @@ pub fn unmap() -> Code
 /// the start is rounded up and what is left down: what it keeps the program has unmapped, and may not touch.
 pub fn unmap_whole(asm: &mut Assembler)
     ensures appends { Appends asm.old asm.new spec.UnmapsWhole }
-    ensures settles { SettlesWithin asm.old asm.new 1024 }
+    ensures settles { SettlesWithin asm.old asm.new 2048 }
 {
     let done = asm.new_label();
     let to_done = done.label();

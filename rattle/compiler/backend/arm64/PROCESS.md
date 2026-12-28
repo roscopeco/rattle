@@ -652,7 +652,11 @@ Next, in this order:
      give a start that is only 4 KiB-aligned, so even freeing exactly what was mapped can fail the guard, and
      `Sound` covers every such prefix. So macOS's `pages::unmap` rounds inward before the block: the start up to
      16 KiB, the leading gap taken from the size first so nothing overflows, then the rest down, skipping an empty
-     interior (`unmap_whole`, 89becdf30). Unmapping less refines
+     interior (`unmap_whole`, 89becdf30). Its proof: `unmap_whole`'s appends by the default tactic, its size bound
+     2048, and `pages::unmap`'s proof rewritten (`proofs/Answers/Pages.antt`); `release`, `make_room` and thread's
+     `unmap` got larger bounds for it. The full check after 89becdf30 found `runtime`'s theorem failing: its contracts
+     are proved by the theorem step, which that commit's message wrongly said they weren't (a planted wrong spec
+     passes `contracts`, which doesn't read the proofs, and is refused by `theorem`). Unmapping less refines
      MIR, where touching unmapped memory is undefined. Left to the runtime's threads-level proof: that the kept
      fragments meet the upstream memory and resource contracts. The direct `Host::Unmap` uses in `slots.rt` and
      `thread.rt` go through it too. The join's side: `Same` keeps only the callee's
@@ -697,6 +701,15 @@ Next, in this order:
      indirect jumps or resumptions. The shallow path needs the check and the branch to the overflow, not a return.
      It also found `claim-call` gave no kept registers, which `Resumes.keeps_others` needs (X12 above all, which
      `RecordsSettings` stores): now `claim-keeps` says every register the claim doesn't write is the entry core's.
+     **The plan, then (decided)**: threads' soundness already says a claim is entered only without a stack
+     (`IsSound.claims_once`: `has_stack ≡ false`), and that pages change only with one (`IsSound.has_stack`:
+     `maps` and `unmaps` need `has_stack ≡ true`). And SP never leaves dyld's entry SP but inside a piece
+     (`KeepsSp`, and every piece restores it), while `thread_self`, `stack_top` and `stack_bytes` are the
+     process's constants. So `Matches` is to carry, always, that SP and those three are the values the host knows
+     from `Starts`; and, while threads' machine has no stack, that it has mapped nothing and the model's pages over
+     dyld's region are as `Starts` gives them. Each step keeps both: no step before the claim changes pages. Then
+     `matched-from`'s claim case is a lemma like the others, from `claims_once` at the entered state, with no
+     start phase apart and no re-entry argument: a second claim is ruled out by `has_stack`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
