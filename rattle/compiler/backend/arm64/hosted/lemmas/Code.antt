@@ -301,7 +301,8 @@ narrow-own-call {image} {readable} {writable} {P} {core} Ends which host loading
         (subst (λ x. HasWords image x [ 0xB980_0000, 0xCB00_03E0 ]) (omega only) lay_e.read)
         pc_a aligned (omega low) sp_a reads allowed0 (slot-holds agrees_a holds0 small0) small0
         (ap (λ f. f efun) bound_a ∙ bound0)
-        (subst (λ q. Writable a.pages (record { start = S - q; size = q })) (sym room_a) (writable-kept keep_a frame))
+        (subst (λ q. Writable a.pages (record { start = S - q; size = q })) (sym room_a)
+          (subst (λ v. Writable a.pages (record { start = v - p.frame_room; size = p.frame_room })) sp_q0 (keep_a frame_q)))
         (omega (errno_a, errno_small))
         (λ i small_i. subst (λ e. in_frame S a.frame_room (e + i) ≡ false) (sym errno_a)
           (subst (λ r. in_frame S r (p.errno_at + i) ≡ false) (sym room_a) (errno_out i small_i)))) in
@@ -395,7 +396,8 @@ wide-own-call {image} {readable} {writable} {P} {core} Ends which host loading a
         (subst (λ x. HasWords image x [ 0xB980_0000, 0xCB00_03E0 ]) (omega only) lay_e.read)
         pc_a aligned (omega low) sp_a reads allowed0 (slot-holds agrees_a holds0 small0) small0
         (ap (λ f. f efun) bound_a ∙ bound0)
-        (subst (λ q. Writable a.pages (record { start = S - q; size = q })) (sym room_a) (writable-kept keep_a frame))
+        (subst (λ q. Writable a.pages (record { start = S - q; size = q })) (sym room_a)
+          (subst (λ v. Writable a.pages (record { start = v - p.frame_room; size = p.frame_room })) sp_q0 (keep_a frame_q)))
         (omega (errno_a, errno_small))
         (λ i small_i. subst (λ e. in_frame S a.frame_room (e + i) ≡ false) (sym errno_a)
           (subst (λ r. in_frame S r (p.errno_at + i) ≡ false) (sym room_a) (errno_out i small_i)))) in
@@ -486,7 +488,8 @@ write-call-returns {image} {readable} {writable} {P} {core} it loading at start 
         (subst (λ x. HasWords image x [ 0xB980_0000, 0xCB00_03E0 ]) (omega only) lay_e.read)
         pc_a aligned (omega low) sp_a reads allowed0 (slot-holds agrees_a holds0 small0) small0
         (ap (λ f. f efun) bound_a ∙ bound0)
-        (subst (λ q. Writable a.pages (record { start = S - q; size = q })) (sym room_a) (writable-kept keep_a frame))
+        (subst (λ q. Writable a.pages (record { start = S - q; size = q })) (sym room_a)
+          (subst (λ v. Writable a.pages (record { start = v - p.frame_room; size = p.frame_room })) sp_q0 (keep_a frame_q)))
         (omega (errno_a, errno_small))
         (λ i small_i. subst (λ e. in_frame S a.frame_room (e + i) ≡ false) (sym errno_a)
           (subst (λ r. in_frame S r (p.errno_at + i) ≡ false) (sym room_a) (errno_out i small_i)))) in
@@ -1386,8 +1389,8 @@ foreign-long-call-returns {image} {readable} {writable} {P} {core} symbol r it l
         (omega (pc_a, past)) (omega (lay.lands, aligned, midrun.length, past)) (omega (e_ans, low, past)) sp_a reads
         allowed0 (slot-holds agrees_a holds0 small0) small0 (ap (λ f. f efun) bound_a ∙ bound0)
         (subst (λ q. Writable a.pages (record { start = S - q; size = q })) (sym room_a)
-          (writable-kept keep_a (subst (λ v. Writable p.pages (record { start = v - p.frame_room; size = p.frame_room }))
-            refl frame)))
+          (subst (λ v. Writable a.pages (record { start = v - p.frame_room; size = p.frame_room })) sp_A
+            (keep_a (subst (λ v. Writable p.pages (record { start = v - p.frame_room; size = p.frame_room })) (sym sp_A) frame))))
         (omega (errno_a, errno_small))
         (λ i small_i. subst (λ e. in_frame S a.frame_room (e + i) ≡ false) (sym errno_a)
           (subst (λ q. in_frame S q (p.errno_at + i) ≡ false) (sym room_a) (errno_out i small_i)))) in
@@ -1612,8 +1615,8 @@ foreign-int-call-returns {image} {readable} {writable} {P} {core} symbol r it lo
         (omega (pc_a, past)) (omega (lay.lands, aligned, midrun.length, past)) (omega (e_ans, low, past)) sp_a reads
         allowed0 (slot-holds agrees_a holds0 small0) small0 (ap (λ f. f efun) bound_a ∙ bound0)
         (subst (λ q. Writable a.pages (record { start = S - q; size = q })) (sym room_a)
-          (writable-kept keep_a (subst (λ v. Writable p.pages (record { start = v - p.frame_room; size = p.frame_room }))
-            refl frame)))
+          (subst (λ v. Writable a.pages (record { start = v - p.frame_room; size = p.frame_room })) sp_A
+            (keep_a (subst (λ v. Writable p.pages (record { start = v - p.frame_room; size = p.frame_room })) (sym sp_A) frame))))
         (omega (errno_a, errno_small))
         (λ i small_i. subst (λ e. in_frame S a.frame_room (e + i) ≡ false) (sym errno_a)
           (subst (λ q. in_frame S q (p.errno_at + i) ≡ false) (sym room_a) (errno_out i small_i)))) in

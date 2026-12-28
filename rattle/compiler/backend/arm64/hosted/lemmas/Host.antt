@@ -10,6 +10,7 @@ from Arm64.State use Registers
 from Arm64Process.Calls use Answers, Reading, in_frame, reading_of
 from RattleBehavior.Budget use bytes_for
 from Arm64Process.Process use Writable
+from Arm64Process.Calls use Range
 from Arm64Process.Process use
     Activity, AllReadable, AllWritable, Callee, MayReply, Process, Writable, row_for, running_with, with_activity
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
@@ -305,15 +306,26 @@ narrow-answer {image} {readable} {writable} table start S function a agrees word
 abbrev pub KeepsPages : Pages → Pages → Type 0
 KeepsPages old new = (n : ℕ) → (old n ≡ none → ⊥) → new n ≡ old n
 
--- What a call of the runtime's own keeps of the process, beyond its registers and memory.
-abbrev pub Same : Process → Process → Type 0
-Same q a =
+-- What a call of the runtime's own keeps of the process, beyond its registers and memory: all of its pages.
+abbrev pub SameAll : Process → Process → Type 0
+SameAll q a =
     (a.activity ≡ Activity.running) × (a.system ≡ q.system) × (a.bound ≡ q.bound) × (a.errno_at ≡ q.errno_at)
     × (a.frame_room ≡ q.frame_room) × KeepsPages q.pages a.pages
 
+-- The callee's frame below SP, which the block's answer uses.
+abbrev pub frame_of : Process → Range
+frame_of q = record { start = q.registers.sp % 2 ^ 64 - q.frame_room; size = q.frame_room }
+
+-- What a block's answer needs kept of a call: as `SameAll`, but of the pages only that its frame stays writable. An
+-- unmap keeps no more, as it removes pages.
+abbrev pub Same : Process → Process → Type 0
+Same q a =
+    (a.activity ≡ Activity.running) × (a.system ≡ q.system) × (a.bound ≡ q.bound) × (a.errno_at ≡ q.errno_at)
+    × (a.frame_room ≡ q.frame_room) × (Writable q.pages (frame_of q) → Writable a.pages (frame_of q))
+
 pub same-of : {q a : Process} {v : Bool}
     → a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running; ignores_broken_pipes = v }
-    → Same q a
+    → SameAll q a
 same-of is = (ap (λ x. x.activity) is, ap (λ x. x.system) is, ap (λ x. x.bound) is, ap (λ x. x.errno_at) is,
     ap (λ x. x.frame_room) is, λ n _. ap (λ x. x.pages n) is)
 
@@ -336,6 +348,12 @@ kept-write keep address mapped = ap (λ o. elim o as (λ _. Bool) [ some it ↦ 
 pub kept-execute : {old new : Pages} → KeepsPages old new → (address : ℕ) → (old (address / page_bytes) ≡ none → ⊥)
     → can_execute new address ≡ can_execute old address
 kept-execute keep address mapped = ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.execute | none ↦ false ]) (keep _ mapped)
+
+-- All of the pages kept, the frame is.
+pub same-all-same : {q a : Process} → SameAll q a → Same q a
+same-all-same {q} {a} same =
+    let (running, system, bound, errno, room, keep) = same in
+    (running, system, bound, errno, room, λ w i small. kept-write keep _ (mapped-write q.pages _ (w i small)) ∙ w i small)
 
 -- An address at S or above isn't in a frame below S.
 pub above-frame : (S room c : ℕ) → S ≤ c → in_frame S room c ≡ false
@@ -569,7 +587,7 @@ row-replied {image} {readable} {writable} r it back S K q agrees in_fills frame 
         ∙ with-errno-outside q.errno_at answers.errno answers.filled c w
         ∙ filled-misses it.fills reply.received q.bytes answers.filled c answers.fills miss small in
     (agrees_a, answers.keeps.returns_to ∙ x30, answers.keeps.stack ∙ sp, kept,
-      (refl, refl, refl, refl, refl, λ n _. refl), (reply, registers, bytes, refl, may, answers))
+      (refl, refl, refl, refl, refl, λ w. w), (reply, registers, bytes, refl, may, answers))
 
 pub row-callee : {image : Image} {readable writable : ℕ → Bool} (symbol : String) (r : Row) (it : Reading)
     (back S : ℕ) (K : ℕ → Bool) (q : Process)
@@ -596,7 +614,7 @@ row-callee {image} {readable} {writable} symbol r it back S K q agrees active bo
 
 abbrev pub OwnReturns : (K : ℕ → Bool) → Process → Process → Type 0
 OwnReturns K q a =
-    (expected : Bytes) × (x0 : ℕ) × (error : Option ℕ) × ReturnsFrom q expected x0 error a × Same q a
+    (expected : Bytes) × (x0 : ℕ) × (error : Option ℕ) × ReturnsFrom q expected x0 error a × SameAll q a
     -- What it writes, the thread could write, and it leaves the save's bytes.
     × ((c : ℕ) → c < 2 ^ 64 → can_read q.pages c ≡ true → can_write q.pages c ≡ false → expected c ≡ q.bytes c)
     × ((c : ℕ) → K c ≡ true → expected c ≡ q.bytes c)
@@ -666,7 +684,8 @@ own-callee {image} {readable} {writable} Ends which back S K q agrees bound fram
           let kept : (c : ℕ) → K c ≡ true → a.bytes c ≡ q.bytes c = λ c k.
               let (out, w) = keeping c k in
               outside c out ∙ stored-error-outside q.errno_at error expected c w ∙ slots c k in
-          ProcRuns.arrives (inl (own-returns-agrees agrees frame back, keeps.returns_to ∙ x30, keeps.stack ∙ sp, kept, same,
+          ProcRuns.arrives (inl (own-returns-agrees agrees frame back, keeps.returns_to ∙ x30, keeps.stack ∙ sp, kept,
+            same-all-same {q = q} {a = a} same,
             (step, back)))
       | inr ends ↦ ProcRuns.arrives (inr ends)
     ])
