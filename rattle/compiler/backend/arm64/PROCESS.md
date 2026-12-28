@@ -877,6 +877,16 @@ Next, in this order:
      next stage is a subtree of this one, a lower level's tree at its leaf, or came through a `Done` (whose dispatch
      step advances thread 0: claim the advance there too). Well-founded induction along the run then gives, from any
      time, a later time that steps from a `Done` (an advance), or waits (then (b)), or has ended.
+     **Done, all of fairness and `is_allowed` (Track.antt):** (b) `WaitShape` rides in every witness (`asked-shape`
+     at the request, `calls-not` elsewhere) and in `Tracking`; `waits-fair` gives `to_threads` for thread 0 where the
+     model may wait (a hanging call by `WaitShape`, stuck and ended by `LooksLike`'s status, undefined by
+     `stage-defined`). (d) Instead of an accessibility predicate, a Brouwer-style `Rank` (`up p (λ q step. …)`):
+     `stage-rank` ranks a stage by its tree, a tree arrived at a lower tree as that tree, a `Done` or caught leaf at
+     the base; `stage-step` and `tracked-step` say each step advances thread 0 or lands at an immediate subtree's
+     rank (`Lt`), and `progress` is structural induction on the rank. `fair-run` is threads' `FairRun`, and
+     `allowed` is `RunsAs.is_allowed`, given `FollowsSource` from the first tracking's state. **Left for
+     `is_allowed`:** the first `Tracking` at threads' initial state, from the start (with task 3d), and the
+     hypotheses that every lemma here shares (`Sound`, `KeepsSp`, `Laid` and the start's bindings and limits).
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
