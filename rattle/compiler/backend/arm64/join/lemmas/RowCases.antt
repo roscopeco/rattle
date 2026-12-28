@@ -118,7 +118,14 @@ from Rattle.arm64_join.specs.Lemmas.Return use return-word
 from Rattle.arm64_join.specs.Lemmas.Rows use AnswerFits, answer-from, row-named-symbol, row_in-has
 from Rattle.arm64_hosted.specs.Lemmas.Code use foreign-keeps-image, foreign-table, image-slot-holds
 from Rattle.arm64_hosted.specs.Lemmas.Host use above-frame, in-window, of-window, window
-from Rattle.arm64_join.specs.Lemmas.Entered use entered-fills-miss
+from Rattle.arm64_join.specs.Lemmas.Entered use entered-fills-miss, entered-seen, entered-sent-loaded
+from Rattle.arm64_join.specs.Lemmas.Found use AgreesOn, agrees-on-of, read_all-agrees
+from Rattle.arm64_join.specs.Lemmas.Rows use read_all-same
+from Arm64Process.Calls use argument, nothing_read
+from RattleThreads.Kernel use in_ranges
+from RattleLanguage.Options use bind
+from Rattle.arm64_join.specs.Services use c_registers
+from std.Option use none-ne-some, some-injective
 from Rattle.arm64_join.specs.Kernel use answer_length
 from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
 from Rattle.assembler.specs.Follows use ReadsImage
@@ -913,3 +920,43 @@ unsigned-row-case {abi} {host} {A} {B} {p} {q} {binds} symbol fixed l sound reac
     unsigned-row-from symbol r it loading K l.at l.slot fixed p.registers.pc l.to l.function reach matches service l.fixed_ok
       resumes_here l.lay l.next l.code l.decodes refl l.aligned l.low loads (slot-allowed matches l.holds l.slot_low)
       held l.small bound_f in_K next_none l.word row reading keeps system sound long step
+
+-- ## The report's reading at the arrival, from threads
+
+-- At a matched process where the report's block starts, the model reads a report at the arrival: threads' kernel finds
+-- a transfer (`entered-finds`), which is the report's reading at `c_registers` over threads' memory, and the arrival
+-- has those registers and agrees with threads' memory on what it reads (the save writes only below SP).
+pub report-at-arrival : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} {image : Image} {rights : RattleFunction.Processor.Rights}
+    {table : ℕ} (loading : Cpu Registers → Cpu Registers) (start : ℕ)
+    → Sound host A → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (report_transfer p.registers))
+    → LoadsTable image rights table (start + 104) (before_table (view p)) (before_slot loading (view p))
+    → (it : Reading) × (report_reading (arrival loading 13 p).registers (arrival loading 13 p).bytes ≡ some it)
+unfolding Rattle.arm64_join.specs.Lemmas.Rows.kinds_end
+report-at-arrival {abi} {host} {A} {B} {p} loading start sound reach matches service loads =
+    let s = p.registers in
+    let seen = seen_by B.memory 0 in
+    let q0 = arrival loading 13 p in
+    let deep : 128 ≤ s.sp % 2 ^ 64 = omega matches.deep.0 in
+    let high : s.sp % 2 ^ 64 < 2 ^ 47 = matches.deep.1 in
+    let q0_bytes : (a : ℕ) → (host.is_loaded a || B.mapped a) ≡ true → q0.bytes a ≡ p.bytes a = λ a mem.
+        let apart : (a < s.sp % 2 ^ 64 - 128) ⊎ (s.sp % 2 ^ 64 ≤ a) =
+            elim (matches.stack a mem) [ | inl lo ↦ inl (omega lo) | inr hi ↦ inr hi ] in
+        ap (λ f. f a) loads.bytes ∙ save-outside (view p) a deep high apart in
+    let (T, found) = entered-finds (report_transfer s) sound reach matches service in
+    elim (report_reading (c_registers s) seen) as (λ o. report_reading (c_registers s) seen ≡ o
+        → bind o (λ it. some (transfer_with report_row it)) ≡ some T
+        → (it : Reading) × (report_reading q0.registers q0.bytes ≡ some it)) [
+      | none ↦ λ _ never. absurd (none-ne-some _ never)
+      | some it ↦ λ read_c is.
+          let T_is : T ≡ transfer_with report_row it = sym (some-injective _ _ is) in
+          let read_q : report_reading q0.registers seen ≡ some it =
+              read_all-same 1 report_row.kinds (argument none q0.registers seen) (argument none (c_registers s) seen) seen
+                nothing_read (report-args loading (view p) seen seen loads) (omega tt) (omega tt) ∙ read_c in
+          let agree : AgreesOn it.reads seen q0.bytes = agrees-on-of it.reads seen q0.bytes (λ a inside.
+              let sent : in_ranges T.sent a ≡ true = subst (λ x. in_ranges x.sent a ≡ true) (sym T_is) inside in
+              let mem = entered-sent-loaded (report_transfer s) T sound reach matches service found a sent in
+              (entered-seen matches a mem ∙ sym (q0_bytes a mem), matches.low a mem)) in
+          (it, read_all-agrees 1 report_row.kinds (argument none q0.registers seen) seen q0.bytes nothing_read it read_q agree)
+    ] refl found
