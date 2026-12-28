@@ -133,7 +133,7 @@ from Rattle.arm64_join.specs.Kernel use arrival_of
 from Rattle.arm64_hosted.specs.Lemmas.Calling use after_slot_call
 from Rattle.arm64_join.specs.Lemmas.Entered use entered-finds, entered-sent-agrees, entered-fills-writable, entered-reads-fine, entered-reads-readable
 from Rattle.arm64_join.specs.Lemmas.Found use arrival-transfer, entered_with, slot-arrival-regs, reading-read-starts, reading-sends, report-read-starts, report-sends
-from Rattle.arm64_join.specs.Lemmas.RowPhases use asked-looks, asked-run, request-phase-with, report-request-phase-with, row-answering, row-run, report-done, RowReplied, entered_in
+from Rattle.arm64_join.specs.Lemmas.RowPhases use asked-looks, row-enters, asked-run, request-phase-with, report-request-phase-with, row-answering, row-run, report-done, RowReplied, entered_in
 
 -- ## A row whose answer is long, as a case of the simulation's step
 
@@ -203,7 +203,7 @@ long-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot 
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
     let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Long start to function p lay stands aligned land_low deep high room loads holds small in
-    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) B p =
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) (entered_in B p.registers (transfer_with r it)) p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Long start to p
           lay decodes agrees stands aligned land_low deep high room loads allowed in
     let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
@@ -334,7 +334,7 @@ int-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot f
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
     let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Int start to function p lay stands aligned land_low deep high room loads holds small in
-    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) B p =
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) (entered_in B p.registers (transfer_with r it)) p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Int start to p
           lay decodes agrees stands aligned land_low deep high room loads allowed in
     let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
@@ -455,7 +455,7 @@ unsigned-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at s
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
     let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Unsigned start to function p lay stands aligned land_low deep high room loads holds small in
-    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) B p =
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) (entered_in B p.registers (transfer_with r it)) p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Unsigned start to p
           lay decodes agrees stands aligned land_low deep high room loads allowed in
     let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
@@ -588,7 +588,7 @@ report-from {abi} {host} {full} {A} {B} {p} {q} it loading at start to function 
     let (call, calls) = named-call report_row report-named in
     let named : host.system_calls report_row.name ≡ some call = ap (λ f. f report_row.name) system ∙ calls in
     let Held = Agrees full R q0 × (q0.bound q0.registers.pc ≡ some (Callee.own Own.write)) in
-    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Held × (u ≡ q0)) B p =
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Held × (u ≡ q0)) (entered_in B p.registers (transfer_with report_row it)) p =
         weaken-runs (λ _ u arrived. let (agrees_u, is, bound_u) = arrived in
             ((subst (λ x. Agrees full R x) is agrees_u, subst (λ x. x.bound x.registers.pc ≡ some (Callee.own Own.write)) is bound_u), is))
           (host-arrives {readable = readable} {writable = writable} {core = core} Write loading at start to function
@@ -633,7 +633,8 @@ report-from {abi} {host} {full} {A} {B} {p} {q} it loading at start to function 
                    row-replied {image = full} {readable = readable} {writable = writable} report_row it (start + 112) S
                      (window S 128) q0 agrees_q0 in_fills frame_q0 x30_q0 sp_q0 keeps reply registers bytes may answers in
                (agrees_a, pc_a, sp_a, kept_a, same_a, (did_a, refl))))) in
-    asked-run {q0 = q0} {r = report_row} {it = it} Held call reach matches refl request sends fine named calls
+    asked-run {q0 = q0} {r = report_row} {it = it} Held call reach matches refl
+      (row-enters B p.registers find report_row it matches.ready matches.running.0 service found_threads) request sends fine named calls
       (subst (λ req. call.accepts req.sent ≡ true) (request-same (seen_by B.memory 0) q0.bytes report_row it sends fine)
         (entered-accepted find (transfer_with report_row it) sound reach matches service found_threads call named))
       (entered-fills-bytes find (transfer_with report_row it) sound reach matches service found_threads)
