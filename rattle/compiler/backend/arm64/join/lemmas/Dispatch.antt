@@ -17,6 +17,7 @@ from Rattle.runtime.types use macos-Host as Host, Map, Unmap, Wait, WaitAtMost, 
 from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
 from Rattle.arm64_theory.specs.Chip use wanted
 from RattleFunction.Processor use plain
+from Rattle.arm64_join.specs.Lemmas.MapBlock use map-from
 from Rattle.arm64_join.specs.Lemmas.Blocks use limit-from, exit-from, signal-from, timed-wait-from, wait-from, wake-from, yield-from
 from Rattle.arm64_hosted.specs.Lemmas.Host use wait-at-most-keeps, wait-at-most-step, wait-at-most-steps, wake-all-keeps, wake-all-step, wake-all-steps, wake-one-keeps, wake-one-step, wake-one-steps
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
@@ -25,7 +26,11 @@ from RattleThreads.Kernel use Size
 from RattleLanguage.Bytes use in_range
 from Rattle.arm64_join.specs.Lemmas.Retire use in-range-of
 from native.Bool use leb-eq-true_iff, ltb, ltb-eq-true_iff
-from Arm64Process.Process use Writable
+from Arm64Process.Process use Writable, page_bytes
+from Arm64Process.Calls use in_frame
+from Rattle.arm64_hosted.specs.Lemmas.Host use mapped-write
+from Rattle.arm64_join.specs.Lemmas.Begin use errno-apart
+from native.Bool use ltb-eq-false_iff
 from Arm64.Execute use wrap
 from Prim.Native.Nat use ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
@@ -149,6 +154,37 @@ slot-allowed {abi} {host} {p} {B} {a} {w} matches holds low = record {
 abbrev pub is_trap : Piece → Bool
 is_trap (Piece.trap _) = true
 is_trap _ = false
+
+-- ## A page the process doesn't have
+
+-- It is apart from the room below SP, which the process may write, and so from the save and libSystem's frame; and,
+-- where it isn't the system's, from `errno`, whose page is.
+pub free-apart : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {B : Middle (processor_of arm64_chip abi)} → Matches host p B
+    → (c : ℕ) → p.pages (c / page_bytes) ≡ none → p.system (c / page_bytes) ≡ false
+    → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
+      × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false)
+      × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
+free-apart {abi} {host} {p} {B} matches c gone sys =
+    let sp = p.registers.sp % 2 ^ 64 in
+    let (aligned_e, system_e, _) = matches.errno_word in
+    let outside : (c < sp - 128 - p.frame_room) ⊎ (sp ≤ c) =
+        cond-split (ltb c (sp - 128 - p.frame_room))
+          (λ lt. inl ((ltb-eq-true_iff _ _).0 lt))
+          (λ not_lt. cond-split (ltb c sp)
+            (λ in_sp.
+              let (w, _, _, _) = matches.room c (omega ((ltb-eq-false_iff _ _).0 not_lt)) ((ltb-eq-true_iff _ _).0 in_sp) in
+              absurd (mapped-write p.pages c w gone))
+            (λ over. inr (omega ((ltb-eq-false_iff _ _).0 over)))) in
+    let first : (c < sp - 128) ⊎ (sp ≤ c) = elim outside [ | inl lo ↦ inl (omega lo) | inr hi ↦ inr hi ] in
+    let frame : in_frame (sp - 128) p.frame_room c ≡ false = elim outside [
+        | inl lo ↦
+            let a : ltb c (sp - 128) ≡ true = (ltb-eq-true_iff _ _).1 (omega lo) in
+            let b : ltb c (sp - 128 - p.frame_room) ≡ true = (ltb-eq-true_iff _ _).1 lo in
+            rw (a, b) refl
+        | inr hi ↦ rw ((ltb-eq-false_iff _ _).1 (omega hi)) refl
+      ] in
+    (first, frame, errno-apart p c aligned_e system_e sys)
 
 -- ## The step
 
@@ -358,6 +394,30 @@ matched-from {abi} pieces image loaded loaded_writable limit room A binds limits
                   | StackSize ↦ λ at_k _.
                       let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
                       absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block StackSize) at_k))
+                  | Map ↦ λ at_k l.
+                      let guard = ltb 0 (p.registers.x 6 % 2 ^ 64) && eqb (p.registers.x 2 % 2 ^ 64) 3
+                          && eqb (p.registers.x 10 % 2 ^ 64) 0x1002 && eqb (p.registers.x 8 % 2 ^ 64 % 2 ^ 32) (2 ^ 32 - 1)
+                          && eqb (p.registers.x 9 % 2 ^ 64) 0 in
+                      cond-split guard
+                        (λ yes.
+                          let (g4, offset_b) = (and-eq-true_iff _ _).0 yes in
+                          let (g3, descriptor_b) = (and-eq-true_iff _ _).0 g4 in
+                          let (g2, flags_b) = (and-eq-true_iff _ _).0 g3 in
+                          let (_, prot_b) = (and-eq-true_iff _ _).0 g2 in
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some (Service.maps (p.registers.x 6 % 2 ^ 64)) =
+                              rw (at_k, yes) refl in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.map) = ap (λ f. f l.function) bound ∙ l.bound in
+                          let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+                          map-from l.at p.registers.pc l.to l.function l.efun p reach matches refl
+                            (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.block Map) result after at_k r)
+                            (free-apart matches)
+                            l.code l.fragment (reads-image matches) l.aligned (omega l.low) l.holds l.small bound_f l.holds0 l.small0
+                            bound_e (slot-allowed matches l.holds l.slot_low) (slot-allowed matches l.holds0 l.slot0_low)
+                            ((eqb-eq-true_iff _ _).0 prot_b) ((eqb-eq-true_iff _ _).0 flags_b)
+                            ((eqb-eq-true_iff _ _).0 descriptor_b) ((eqb-eq-true_iff _ _).0 offset_b) service step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
+                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Map) at_k)))
                   | other ↦ λ at_o _. others B p q (Piece.block other) bound reach matches at_o refl step
                 ] at_x l
             | Piece.row symbol fixed answer ↦ λ at_x. others B p q (Piece.row symbol fixed answer) bound reach matches at_x refl step
