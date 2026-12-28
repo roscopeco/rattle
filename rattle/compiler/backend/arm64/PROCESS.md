@@ -714,7 +714,10 @@ Next, in this order:
      Unmap by `IsSound.has_stack`), and taken at the start as hypotheses of `start-matches`/`begin-matches`, to be
      given where the host is built from `Starts`. Next: `claim-from`, with threads' `grants_stack` filling the region
      with the model's bytes, and a `ClaimLaid` in `Laid` (the piece's `probe` and `top` the room's ends, its length
-     556, its slots). A shallow stack (`deep` false) stays a hypothesis for now.
+     556, its slots). A shallow stack (`deep` false) stays a hypothesis for now. **Done (the claim with a deep
+     enough stack)**: `claim-follows` (`lemmas/ClaimBlock.antt`) and `matched-from`'s case, from `claims_once` at the
+     entered state, with `ClaimLaid` in `Laid` (which now takes the host's room). `matched-from`'s one hypothesis
+     left is the shallow claim, which ends the process with an overflow.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,

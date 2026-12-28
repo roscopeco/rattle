@@ -18,6 +18,13 @@ from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
 from Rattle.arm64_theory.specs.Chip use wanted
 from RattleFunction.Processor use plain
 from Rattle.arm64_join.specs.Lemmas.MapBlock use map-from
+from Rattle.arm64_join.specs.Lemmas.ClaimBlock use claim-follows
+from Rattle.arm64_join.specs.Lemmas.Stage use block-from, block-frame, block-room, piece_readable, piece_writable
+from Rattle.runtime.specs.Launch use ClaimsStack
+from Rattle.assembler.specs.Assembler use Label
+from RattleIntegers.Integer use ℤ
+from RattleLanguage.Bytes use Range, end_of
+from RattleThreads.Kernel use claims_stack
 from Rattle.arm64_join.specs.Lemmas.UnmapBlock use unmap-from
 from Rattle.arm64_join.specs.Lemmas.Entered use entered-sound, entered-unmaps-mapped
 from Rattle.arm64_join.specs.Lemmas.RowCases use report-at-arrival, report-from, RowLaid, int-row-case, long-row-case, reads-image, slot-allowed, unsigned-row-case
@@ -133,10 +140,43 @@ pub record BlockLaid (image : Image) (binds : ℕ → Option Callee) (h : Host) 
   pub bound0 : binds efun ≡ some (Callee.own Own.error_address)
   pub slot0_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64 + 8 < 2 ^ 47
 
+-- The start's claim at its place: its code, the room's ends as the piece's probe and top, its length, and the slots of
+-- the three questions it asks, each in the image and bound as the start binds it.
+pub record ClaimLaid (image : Image) (binds : ℕ → Option Callee) (room : Range) (start probe top length : ℕ) : Type 0 where
+  pub at : Placement
+  pub reserve : ℤ
+  pub failed : Label
+  pub to : ℕ
+  pub code : HasCode image at.image
+  pub fragment : ClaimsStack reserve failed at start to
+  pub aligned : start % 4 ≡ 0
+  pub low : start + 556 < 2 ^ 47
+  pub length_is : length ≡ 556
+  pub probe_is : probe ≡ room.start
+  pub top_is : top ≡ end_of room
+  pub room_high : 128 ≤ end_of room
+  pub fself : ℕ
+  pub holds1 : ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 15) % 2 ^ 64) fself
+  pub small1 : fself < 2 ^ 64
+  pub bound1 : binds fself ≡ some (Callee.own Own.self)
+  pub slot1_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * 15) % 2 ^ 64 + 8 < 2 ^ 47
+  pub ftop : ℕ
+  pub holds2 : ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 16) % 2 ^ 64) ftop
+  pub small2 : ftop < 2 ^ 64
+  pub bound2 : binds ftop ≡ some (Callee.own Own.stack_address)
+  pub slot2_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * 16) % 2 ^ 64 + 8 < 2 ^ 47
+  pub fsize : ℕ
+  pub holds3 : ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 17) % 2 ^ 64) fsize
+  pub small3 : fsize < 2 ^ 64
+  pub bound3 : binds fsize ≡ some (Callee.own Own.stack_size)
+  pub slot3_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * 17) % 2 ^ 64 + 8 < 2 ^ 47
+
 -- For each place where `pieces` names a piece, what its lemma takes of the images: of the full image (`full`, the
 -- loaded program), the piece's own words and slots; of threads' image (`masked`, the full one without the pieces'
 -- words), the row's return word after it, and that the piece's first byte is not there.
-pub record Laid (pieces : Pieces) (masked full : Image) (binds : ℕ → Option Callee) : Type 0 where
+pub record Laid (pieces : Pieces) (masked full : Image) (binds : ℕ → Option Callee) (room : Range) : Type 0 where
+  pub claims : (pc probe top length : ℕ) → pieces.at pc ≡ some (Piece.claim probe top length true)
+      → ClaimLaid full binds room pc probe top length
   pub traps : (pc : ℕ) (status : Status) → pieces.at pc ≡ some (Piece.trap status) → TrapLaid full pc status
   pub blocks : (pc : ℕ) (h : Host) → pieces.at pc ≡ some (Piece.block h) → BlockLaid full binds h pc
   pub rows : (pc : ℕ) (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer)
@@ -197,19 +237,20 @@ free-apart {abi} {host} {full} {p} {B} matches c gone sys =
 
 -- From a matched process of the macOS host, by the piece at its registers: the ordinary step where there is none, from
 -- threads' soundness there; each trap, block and row from its `-from` lemma with what the link lays down (`Laid`), and
--- a block that names no service never reached (`quiet-piece`). **One piece is still a hypothesis here**: the claim of
--- the stack (`claims`), to be its lemma.
+-- a block that names no service never reached (`quiet-piece`); the claim from `claim-follows` with threads' soundness
+-- at the entered state (`claims_once`: no stack yet). **One case is still a hypothesis here**: the claim on a stack too
+-- shallow for it (`claims`, the piece's `deep` false), which ends the process with an overflow.
 pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
     (limit : ℕ) (room : Range) (A : Middle (processor_of arm64_chip abi)) (binds : ℕ → Option Callee)
     (limits : ℕ × ℕ)
     → Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A
     → KeepsSp image
     → limit ≡ limits.0 % 2 ^ 64
-    → Laid pieces image full binds
-    → ((B : Middle (processor_of arm64_chip abi)) (p q : Process) (probe top length : ℕ) (deep : Bool) → p.bound ≡ binds
+    → Laid pieces image full binds room
+    → ((B : Middle (processor_of arm64_chip abi)) (p q : Process) (probe top length : ℕ) → p.bound ≡ binds
         → Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A B
         → Matches (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full p B
-        → pieces.at p.registers.pc ≡ some (Piece.claim probe top length deep)
+        → pieces.at p.registers.pc ≡ some (Piece.claim probe top length false)
         → Step p q → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q)
     → FromBound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A binds limits
 matched-from {abi} pieces image full loaded loaded_writable limit room A binds limits sound keeps limit_is laid claims =
@@ -504,7 +545,29 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                         (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.row symbol fixed Unsigned) result after at_r r)
                         (λ s pc_s. rw (pc_s, after_none) refl) refl step
                 ] at_x
-            | Piece.claim probe top length deep ↦ λ at_x. claims B p q probe top length deep bound reach matches at_x step
+            | Piece.claim probe top length deep ↦ λ at_x.
+                elim deep as (λ d. pieces.at p.registers.pc ≡ some (Piece.claim probe top length d)
+                    → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
+                  | true ↦ λ at_c.
+                      let l = laid.claims p.registers.pc probe top length at_c in
+                      let at_556 : pieces.at p.registers.pc ≡ some (Piece.claim probe top 556 true) =
+                          subst (λ n. pieces.at p.registers.pc ≡ some (Piece.claim probe top n true)) l.length_is at_c in
+                      let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some (claims_stack probe) = rw at_556 refl in
+                      let (no_stack, _) = (entered-sound _ sound reach matches service).claims_once p.registers probe refl in
+                      let bound_of = λ (fn : ℕ) (c : Callee) (b : binds fn ≡ some c). ap (λ f. f fn) bound ∙ b in
+                      block-from (claims_stack probe) reach matches service
+                        (claim-follows {readable = piece_readable (macos_host {abi = abi} pieces image loaded loaded_writable limit room) B p} {writable = piece_writable (macos_host {abi = abi} pieces image loaded loaded_writable limit room) B p}
+                          l.reserve l.failed l.at p.registers.pc l.to l.fself l.ftop l.fsize probe top p matches no_stack refl
+                          (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.claim probe top 556 true) result after at_556 r)
+                          l.probe_is l.top_is l.room_high l.code l.fragment (matches-agrees matches) (reads-image matches)
+                          l.aligned l.low (block-room matches).0 (block-room matches).1
+                          l.holds1 l.small1 (bound_of l.fself _ l.bound1) (slot-allowed matches l.holds1 l.slot1_low)
+                          l.holds2 l.small2 (bound_of l.ftop _ l.bound2) (slot-allowed matches l.holds2 l.slot2_low)
+                          l.holds3 l.small3 (bound_of l.fsize _ l.bound3) (slot-allowed matches l.holds3 l.slot3_low)
+                          (block-frame matches))
+                        step
+                  | false ↦ λ at_c. claims B p q probe top length bound reach matches at_c step
+                ] at_x
           ] at
       ] refl)
 
@@ -526,10 +589,10 @@ abbrev pub status_of : Option Piece → Status
 status_of (some (Piece.trap status)) = status
 status_of _ = Status.panicked
 
-pub one-trap-laid : (base : Image) (binds : ℕ → Option Callee) → ((i : ℕ) → i < 4 → in_range base.code i ≡ true)
-    → Laid one_trap (trap_masked base) (trap_full base) binds × KeepsSp (trap_masked base)
+pub one-trap-laid : (base : Image) (binds : ℕ → Option Callee) (room : Range) → ((i : ℕ) → i < 4 → in_range base.code i ≡ true)
+    → Laid one_trap (trap_masked base) (trap_full base) binds room × KeepsSp (trap_masked base)
 unfolding one_trap trap_full trap_masked status_of is_trap
-one-trap-laid base binds code =
+one-trap-laid base binds room code =
     let at_zero : (pc : ℕ) (piece : Piece) → one_trap.at pc ≡ some piece → pc ≡ 0 = λ pc piece at.
         cond-split (eqb pc 0)
           (λ yes. (eqb-eq-true_iff _ _).0 yes)
@@ -541,7 +604,12 @@ one-trap-laid base binds code =
             let zero : 0 / 256 ^ i % 256 ≡ 0 = ap (λ v. v % 256) (zero-div (256 ^ i)) in
             rw (lt, zero) refl;
         is_code = λ i small. code (0 + i) (omega small) } in
-    let laid : Laid one_trap (trap_masked base) (trap_full base) binds = record {
+    let laid : Laid one_trap (trap_masked base) (trap_full base) binds room = record {
+        claims = λ pc probe top length at.
+            let same : one_trap.at 0 ≡ some (Piece.claim probe top length true) = sym (ap one_trap.at (at_zero pc _ at)) ∙ at in
+            let piece : Piece.trap Status.panicked ≡ Piece.claim probe top length true = some-injective _ _ same in
+            let flag : true ≡ false = ap is_trap piece in
+            absurd (false≢true (sym flag));
         traps = λ pc status at.
             let zero : pc ≡ 0 = at_zero pc (Piece.trap status) at in
             let from_at : Status.panicked ≡ status = ap status_of (sym (ap one_trap.at zero) ∙ at) in
