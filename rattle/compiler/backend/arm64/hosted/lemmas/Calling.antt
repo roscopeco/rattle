@@ -32,6 +32,9 @@ from native.Bool use eqb, eqb-eq-false_iff
 from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
 from Rattle.assembler.specs.Machine use Core
 from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
+from Rattle.assembler.specs.Machine use Flags
+from Rattle.arm64_theory.specs.Lemmas.Steps use register-lt, writes_aside
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from Rattle.assembler.specs.Encoding use number
 from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, ends, first_step, on, then, word_at
@@ -1060,3 +1063,49 @@ rsi-r13-runs {image} {readable} {writable} {Then} {core} pc now words stands ali
     runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.logic Logic.orr 6 31 13)
       (word_at stands.is_at w0.0) (omega (stands.is_at, aligned)) refl refl tt
       (Runs.arrives {now = left (Instr.logic Logic.orr 6 31 13) now} (done s0))
+
+-- `r13 -= rax`: `rax` into X17, which is none of ours, then `subs x13, x13, x17`. Nothing in the claim reads the
+-- flags after it, so the core forgets them.
+abbrev pub after_claim_sub : Cpu Registers → Cpu Registers
+after_claim_sub now = left (Instr.sum Sum.subs 13 13 17) (left (Instr.logic Logic.orr 17 31 0) now)
+
+abbrev pub claim_sub_core : Core → Core
+claim_sub_core core = record (set_register R13 ((core.register R13 + 2 ^ 64 - core.register Rax) % 2 ^ 64) core) {
+  flags = Flags.unknown_flags;
+}
+
+pub sub-r13-rax-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core} (pc : ℕ)
+    (now : Cpu Registers) → HasWords image pc [ 0xAA00_03F1, 0xEB11_01AD ] → Stands no_hole core pc now → pc % 4 ≡ 0
+    → pc + 8 < 2 ^ 47
+    → (Stands no_hole (claim_sub_core core) (pc + 8) (after_claim_sub now) → Then (after_claim_sub now))
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+sub-r13-rax-runs {image} {readable} {writable} {Then} {core} pc now words stands aligned low done =
+    let w0 = split words in
+    let w1 = split w0.1 in
+    let i0 = Instr.logic Logic.orr 17 31 0 in
+    let i1 = Instr.sum Sum.subs 13 13 17 in
+    let n1 = left i0 now in
+    let aside : (r : Register) → eqb (number r) no_hole ≡ false → eqb (number r) 17 ≡ false =
+        λ r _. (eqb-eq-false_iff _ _).1 (omega (number-lt r)) in
+    let s1 : Stands no_hole core (pc + 4) n1 =
+        subst (λ a. Stands no_hole core a n1) (omega (stands.is_at, low))
+          (writes_aside 17 _ (wrap (now.registers.pc + 4)) aside stands) in
+    let x17 : n1.registers.x 17 % 2 ^ 64 ≡ core.register Rax =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ stands.register Rax refl in
+    let x13 : n1.registers.x 13 % 2 ^ 64 ≡ core.register R13 = s1.register R13 refl in
+    let s2 : Stands no_hole (claim_sub_core core) (pc + 8) (after_claim_sub now) = record {
+      is_at = omega (s1.is_at, low);
+      register = λ r ours. cond-split (eqb (number r) 13)
+        (λ is13. rw is13 (omega (x13, x17, register-lt R13 stands, register-lt Rax stands)))
+        (λ not13. rw not13 (s1.register r ours));
+      xmm = s1.xmm;
+      wide = s1.wide;
+      flags = λ c never. absurd (false≢true never);
+      bytes = s1.bytes;
+    } in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now i0 (word_at stands.is_at w0.0)
+      (omega (stands.is_at, aligned)) refl refl tt
+      (runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} n1 i1 (word_at s1.is_at w1.0)
+        (omega (s1.is_at, aligned)) refl refl tt
+        (Runs.arrives {now = after_claim_sub now} (done s2)))
