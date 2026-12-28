@@ -717,7 +717,10 @@ Next, in this order:
      556, its slots). A shallow stack (`deep` false) stays a hypothesis for now. **Done (the claim with a deep
      enough stack)**: `claim-follows` (`lemmas/ClaimBlock.antt`) and `matched-from`'s case, from `claims_once` at the
      entered state, with `ClaimLaid` in `Laid` (which now takes the host's room). `matched-from`'s one hypothesis
-     left is the shallow claim, which ends the process with an overflow.
+     left is the shallow claim, which ends the process with an overflow. The review of 9b7a710c6..2cea73e55 found no new blocker:
+     `claims_once` and `unclaimed` cover every matching process at a claim, and no new field is stronger than every
+     step keeps. `ClaimLaid` is satisfiable from the linked image with `Starts` and dyld's bindings, not from the
+     static file alone.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
