@@ -651,7 +651,10 @@ Next, in this order:
      pages. To be decided with that proof: round the range inward to whole 16 KiB pages in the runtime (unmapping
      less refines MIR, where touching unmapped memory is undefined). The join's side: `Same` keeps only the callee's
      frame writable (f5dc21a5c), hosted's `unmap-block` (6f58c9dfc), and `Matches.mapped_apart` (f1d6eb55c), as the
-     pages removed must miss the loaded program and the code's range.
+     pages removed must miss the loaded program and the code's range. **Done (b6247e4b0)**: `unmap-follows` and `unmap-from`
+     (`lemmas/UnmapBlock.antt`), at the block's rights less threads' range (`agrees-fewer`), with the model's pages
+     removed exactly threads' range (`unmapped-exact`) and what is unmapped threads' mapped memory from threads'
+     soundness (`entered-unmaps-mapped`). The dispatch's one open case is now the claim of the stack (`claims`).
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
