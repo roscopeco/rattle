@@ -1177,3 +1177,27 @@ pub stack-size-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → q.st
     → Arm64.State.reg q.registers 0 ≡ q.thread_self → (after : Process) × OwnStep q Own.stack_size after
 stack-size-step q bytes small named =
     let (after, returned, same) = plain-return q q.stack_bytes small bytes in (after, OwnStep.gives_stack_size named returned same)
+
+pub self-keeps : {q a : Process} → OwnStep q Own.self a
+    → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+      × (a.registers.x 0 % 2 ^ 64 ≡ q.thread_self) × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+      × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → a.bytes c ≡ q.bytes c)
+self-keeps (OwnStep.names_self returned same) = let (keeps, x0, outside, _, _) = returned in (same, x0, keeps.stack, outside)
+self-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+self-keeps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub stack-top-keeps : {q a : Process} → OwnStep q Own.stack_address a
+    → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+      × (a.registers.x 0 % 2 ^ 64 ≡ q.stack_top) × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+      × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → a.bytes c ≡ q.bytes c)
+stack-top-keeps (OwnStep.gives_stack_top _ returned same) = let (keeps, x0, outside, _, _) = returned in (same, x0, keeps.stack, outside)
+stack-top-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+stack-top-keeps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub stack-size-keeps : {q a : Process} → OwnStep q Own.stack_size a
+    → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+      × (a.registers.x 0 % 2 ^ 64 ≡ q.stack_bytes) × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+      × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → a.bytes c ≡ q.bytes c)
+stack-size-keeps (OwnStep.gives_stack_size _ returned same) = let (keeps, x0, outside, _, _) = returned in (same, x0, keeps.stack, outside)
+stack-size-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+stack-size-keeps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])

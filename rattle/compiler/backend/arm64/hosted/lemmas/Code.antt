@@ -2543,3 +2543,67 @@ is-runs {image} {readable} {writable} at i from to s p code is shown same reads 
     let cpu : Cpu Registers = record { registers = p.registers; bytes = s.bytes } in
     let viewed : view p ≡ cpu = ap (λ b. record { registers = p.registers; bytes = b }) (sym same) in
     bridge-keeps cpu (Runs.advances may rest) p viewed agrees
+
+-- ## A block for an own function of kind `Ignored` that returns plainly: the start's three questions
+
+-- As `signal-call`, for a function that keeps the process but for registers and memory, and returns `answer` in X0,
+-- which the block leaves there.
+pub ignored-plain-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (which : Own) (host : Host) (answer : ℕ) (at : Placement) (start to function : ℕ) (p : Process)
+    → host_kind host ≡ Ignored → host_slot host < 4096 → (which ≡ Own.write → ⊥)
+    → HasCode image at.image → CallsHost host at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 176 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot host) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own which)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot host) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    -- The function's step where the request arrives, whose X0 is the caller's `rdi`, and what each step keeps.
+    → ((q : Process) → ((a : ℕ) → q.bytes a < 256) → Arm64.State.reg q.registers 0 ≡ p.registers.x 7 % 2 ^ 64
+        → (after : Process) × OwnStep q which after)
+    → ((K : ℕ → Bool) (q a : Process) → OwnStep q which a → OwnReturns K q a ⊎ Never a)
+    → ((q a : Process) → OwnStep q which a
+        → (a ≡ record q { registers = a.registers; bytes = a.bytes; activity = Activity.running })
+          × (a.registers.x 0 % 2 ^ 64 ≡ answer) × (a.registers.sp % 2 ^ 64 ≡ q.registers.sp % 2 ^ 64)
+          × ((c : ℕ) → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false → a.bytes c ≡ q.bytes c))
+    → ((f : Process) → Agrees image (plain readable writable) f
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 176) (view f)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → f.registers.x 0 % 2 ^ 64 ≡ answer
+        → f ≡ running_with p f.registers f.bytes
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false → f.bytes c ≡ p.bytes c)
+        → ProcRuns P f)
+    → ProcRuns P p
+ignored-plain-call {image} {readable} {writable} {P} {core} which host answer at start to function p kind slot_small not_write
+    code fragment agrees reads stands aligned low deep high room back holds small bound allowed frame step classify keeping
+    done =
+  let lay = host-layout {host = host} code slot_small fragment in
+  let (loading, loads) = host-table p code lay agrees stands (omega low) deep high room reads in
+  let q0 = arrival loading (host_slot host) p in
+  let x0 : Arm64.State.reg q0.registers 0 ≡ p.registers.x 7 % 2 ^ 64 =
+      ap (λ v. v % 2 ^ 64) (slot-call-x (host_slot host) (before_slot loading (view p)) 0 refl refl)
+      ∙ loads.stands.register Rax refl ∙ table-x0 (view p) in
+  ignored-own-call Never which host loading at start to function p kind slot_small not_write
+    code fragment agrees reads stands aligned low deep high room back holds small bound allowed frame loads
+    (λ agrees_q. step q0 agrees_q.holds_bytes x0) (λ a stepped. classify (window (p.registers.sp % 2 ^ 64 - 128) 128) q0 a stepped)
+    (λ a never. absurd never)
+    (λ a b f stepped _ says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
+      let (same_a, x0_a, sp_q, outside_a) = keeping q0 a stepped in
+      let kin_f : f ≡ running_with p f.registers f.bytes =
+          kept_f ∙ ap (λ x. running_with x f.registers f.bytes)
+            (kin ∙ ap (λ x. running_with x b.registers b.bytes) same_a) in
+      let x0_f : f.registers.x 0 % 2 ^ 64 ≡ answer =
+          ap (λ d. d.registers.x 0 % 2 ^ 64) is_f ∙ ap (λ v. v % 2 ^ 64) (restored-other (view b)).0
+          ∙ ap (λ d. d.registers.x 0 % 2 ^ 64) says ∙ x0_a in
+      let frame_a : a.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) same_a in
+      let mem_f : (c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+          → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false → f.bytes c ≡ p.bytes c = λ c apart out.
+          post c (subst (λ r. in_frame (p.registers.sp % 2 ^ 64 - 128) r c ≡ false) (sym frame_a) out)
+          ∙ outside_a c (subst (λ v. in_frame v p.frame_room c ≡ false) (sym (sym sp_q ∙ sp_a)) out)
+          ∙ pre c apart in
+      done f agrees_f (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f)) (omega only) st_f)
+        sp_f x0_f kin_f mem_f)
