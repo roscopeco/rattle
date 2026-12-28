@@ -18,10 +18,21 @@ from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
 from Rattle.arm64_theory.specs.Chip use wanted
 from RattleFunction.Processor use plain
 from Rattle.arm64_join.specs.Lemmas.MapBlock use map-from
-from Rattle.arm64_join.specs.Lemmas.RowCases use RowLaid, int-row-case, long-row-case, reads-image, slot-allowed, unsigned-row-case
+from Rattle.arm64_join.specs.Lemmas.RowCases use report-at-arrival, report-from, RowLaid, int-row-case, long-row-case, reads-image, slot-allowed, unsigned-row-case
 from Rattle.runtime.types use macos-Answer as RuntimeAnswer, Int, Long, Unsigned
 from Prim.Native.String use String
 from Rattle.arm64_join.specs.Kernel use piece_length
+from Rattle.arm64_join.specs.Services use report_transfer, transfer_with
+from Arm64Process.Process use report_row
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use host-layout
+from Rattle.arm64_hosted.specs.Lemmas.Code use host-table
+from Rattle.arm64_hosted.specs.Lemmas.Answer use Misses, stands-self
+from Rattle.arm64_hosted.specs.Lemmas.Host use arrival
+from Rattle.arm64_hosted.specs.Lemmas.Steps use view
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.arm64_join.specs.Lemmas.Found use report-args, report-starts
+from Rattle.arm64_join.specs.Lemmas.Entered use entered-fills-loaded, entered-fills-miss, fills-low
+from Rattle.arm64_join.specs.Lemmas.Stage use matches-agrees, room-at
 from Rattle.arm64_join.specs.Lemmas.Blocks use limit-from, exit-from, signal-from, timed-wait-from, wait-from, wake-from, yield-from
 from Rattle.arm64_hosted.specs.Lemmas.Host use wait-at-most-keeps, wait-at-most-step, wait-at-most-steps, wake-all-keeps, wake-all-step, wake-all-steps, wake-one-keeps, wake-one-step, wake-one-steps
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
@@ -405,6 +416,42 @@ matched-from {abi} pieces image loaded loaded_writable limit room A binds limits
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
                           absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Map) at_k)))
+                  | Write ↦ λ at_k l.
+                      let guard = eqb (p.registers.x 7 % 2 ^ 64 % 2 ^ 32) 2 in
+                      cond-split guard
+                        (λ yes.
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers
+                              ≡ some (Service.finds_transfer (report_transfer p.registers)) = rw (at_k, yes) refl in
+                          let readable = piece_readable (macos_host {abi = abi} pieces image loaded loaded_writable limit room) B p in
+                          let writable = piece_writable (macos_host {abi = abi} pieces image loaded loaded_writable limit room) B p in
+                          let (room, _) = room-at 128 (omega tt) matches in
+                          let lay = host-layout {host = Write} l.code (omega tt) l.fragment in
+                          let (loading, loads) = host-table {readable = readable} {writable = writable}
+                              {core = core_of arm64_chip (view p)} p l.code lay (matches-agrees matches)
+                              (stands-self (view p) p.registers.pc refl) (omega l.low) (omega matches.deep.0) matches.deep.1 room
+                              (reads-image matches) in
+                          let (it, reading, found_t) = report-at-arrival loading p.registers.pc sound reach matches service loads in
+                          let q0 = arrival loading 13 p in
+                          let two : Arm64.State.reg q0.registers 0 % 2 ^ 32 ≡ 2 =
+                              ap (λ v. v % 2 ^ 32) (report-args loading (view p) q0.bytes q0.bytes loads 0 (omega tt))
+                              ∙ omega ((eqb-eq-true_iff _ _).0 yes) in
+                          let fills_low = fills-low it.fills
+                              (λ a inside. matches.low a (entered-fills-loaded (report_transfer p.registers) (transfer_with report_row it)
+                                sound reach matches service found_t a inside))
+                              (report-starts q0.registers q0.bytes it reading) in
+                          let misses : (c : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ c → c < p.registers.sp % 2 ^ 64 → Misses c it.fills =
+                              λ c lo hi. entered-fills-miss (report_transfer p.registers) report_row it sound reach matches service
+                                found_t fills_low c (omega lo) hi in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.write) = ap (λ f. f l.function) bound ∙ l.bound in
+                          let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+                          report-from it loading l.at p.registers.pc l.to l.function l.efun reach matches service
+                            (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.block Write) result after at_k r)
+                            l.code l.fragment (reads-image matches) refl l.aligned (omega l.low) l.holds l.small bound_f
+                            l.holds0 l.small0 bound_e (slot-allowed matches l.holds l.slot_low) (slot-allowed matches l.holds0 l.slot0_low)
+                            loads two reading misses refl sound step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
+                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Write) at_k)))
                   | other ↦ λ at_o _. others B p q (Piece.block other) bound reach matches at_o refl step
                 ] at_x l
             | Piece.row symbol fixed answer ↦ λ at_x.

@@ -933,6 +933,7 @@ pub report-at-arrival : {abi : Abi arm64_chip} {host : Executable (processor_of 
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (report_transfer p.registers))
     → LoadsTable image rights table (start + 104) (before_table (view p)) (before_slot loading (view p))
     → (it : Reading) × (report_reading (arrival loading 13 p).registers (arrival loading 13 p).bytes ≡ some it)
+      × (report_transfer p.registers (seen_by B.memory 0) ≡ some (transfer_with report_row it))
 unfolding Rattle.arm64_join.specs.Lemmas.Rows.kinds_end
 report-at-arrival {abi} {host} {A} {B} {p} loading start sound reach matches service loads =
     let s = p.registers in
@@ -947,7 +948,8 @@ report-at-arrival {abi} {host} {A} {B} {p} loading start sound reach matches ser
     let (T, found) = entered-finds (report_transfer s) sound reach matches service in
     elim (report_reading (c_registers s) seen) as (λ o. report_reading (c_registers s) seen ≡ o
         → bind o (λ it. some (transfer_with report_row it)) ≡ some T
-        → (it : Reading) × (report_reading q0.registers q0.bytes ≡ some it)) [
+        → (it : Reading) × (report_reading q0.registers q0.bytes ≡ some it)
+          × (report_transfer s seen ≡ some (transfer_with report_row it))) [
       | none ↦ λ _ never. absurd (none-ne-some _ never)
       | some it ↦ λ read_c is.
           let T_is : T ≡ transfer_with report_row it = sym (some-injective _ _ is) in
@@ -958,5 +960,6 @@ report-at-arrival {abi} {host} {A} {B} {p} loading start sound reach matches ser
               let sent : in_ranges T.sent a ≡ true = subst (λ x. in_ranges x.sent a ≡ true) (sym T_is) inside in
               let mem = entered-sent-loaded (report_transfer s) T sound reach matches service found a sent in
               (entered-seen matches a mem ∙ sym (q0_bytes a mem), matches.low a mem)) in
-          (it, read_all-agrees 1 report_row.kinds (argument none q0.registers seen) seen q0.bytes nothing_read it read_q agree)
+          (it, read_all-agrees 1 report_row.kinds (argument none q0.registers seen) seen q0.bytes nothing_read it read_q agree,
+           subst (λ x. report_transfer s seen ≡ some x) T_is found)
     ] refl found
