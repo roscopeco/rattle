@@ -455,7 +455,7 @@ then-runs (ProcRuns.killed dead) more = ProcRuns.killed dead
 then-runs (ProcRuns.advances may move next) more = ProcRuns.advances may move (λ q step. then-runs (next q step) more)
 
 -- What holds where it arrives can be weakened.
-pub weaken-runs : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P Q : Sv → Process → Type 0} {sv : Sv} {p : Process}
+unfoldable pub weaken-runs : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P Q : Sv → Process → Type 0} {sv : Sv} {p : Process}
     → ((sv' : Sv) (q : Process) → P sv' q → Q sv' q) → ProcRuns E P sv p → ProcRuns E Q sv p
 weaken-runs less (ProcRuns.arrives here) = ProcRuns.arrives (less _ _ here)
 weaken-runs less (ProcRuns.killed dead) = ProcRuns.killed dead

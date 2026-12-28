@@ -37,7 +37,7 @@ from RattleIntegers.Integer use ℤ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees
 from Rattle.arm64_join.specs.Lemmas.Begin use errno-apart
 from Arm64.Execute use wrap
-from std.Path use subst
+from std.Path use fun_ext, subst
 from RattleFunction.Processor use plain
 from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from Arm64Process.Process use Writable
@@ -465,35 +465,76 @@ killed-witnessed {abi} {host} {A} {p} {q} (B, reach, looks, solo, _) alive step 
       (subst (λ x. Witnessed host A x) (sym is_q) (B, reach, kill-looks {p = p} looks which, solo, calls-none {q = record p { activity = Activity.signalled SIGKILL; killed = true }} (λ r it calling. false≢true (ap is_calling calling))), dead, rw is_q refl)
 ]
 
+-- ## How far a stage is from its next advance
+
+-- A stage at a node of a tree ranks above the stage at each of its subtrees; a stage whose tree has arrived at a
+-- lower tree ranks as that tree; one that is done, or caught, at the base.
+pub data Rank : Type 0 where
+  base : Rank
+  up : (p : Process) → ((q : Process) → Step p q → Rank) → Rank
+
+abbrev pub Lt : Rank → Rank → Type 0
+Lt s Rank.base = ⊥
+Lt s (Rank.up p f) = (q : Process) × (step : Step p q) × (s ≡ f q step)
+
+pub runs-rank : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P : Sv → Process → Type 0} {sv : Sv} {p : Process}
+    → ((sv' : Sv) (u : Process) → P sv' u → Rank) → ProcRuns E P sv p → Rank
+runs-rank leaf (ProcRuns.arrives here) = leaf _ _ here
+runs-rank leaf (ProcRuns.killed _) = Rank.base
+runs-rank {p = p} leaf (ProcRuns.advances _ move next) = Rank.up p (λ q step. runs-rank leaf (next q step))
+
+-- Weakening a tree's leaves keeps its rank, if it keeps theirs.
+pub weaken-rank : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P Q : Sv → Process → Type 0} {sv : Sv} {p : Process}
+    (lp : (sv' : Sv) (u : Process) → P sv' u → Rank) (lq : (sv' : Sv) (u : Process) → Q sv' u → Rank)
+    (less : (sv' : Sv) (u : Process) → P sv' u → Q sv' u)
+    → ((sv' : Sv) (u : Process) (x : P sv' u) → lq sv' u (less sv' u x) ≡ lp sv' u x)
+    → (t : ProcRuns E P sv p) → runs-rank lq (weaken-runs less t) ≡ runs-rank lp t
+unfolding runs-rank weaken-runs
+weaken-rank lp lq less same (ProcRuns.arrives here) = same _ _ here
+weaken-rank lp lq less same (ProcRuns.killed _) = refl
+weaken-rank {p = p} lp lq less same (ProcRuns.advances _ move next) =
+    ap (Rank.up p) (fun_ext (λ q. fun_ext (λ step. weaken-rank lp lq less same (next q step))))
+
 -- Where a step from an explained node goes: the world's kill, or a node explained by the step's state.
 pub moved-on : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    {A : Middle (processor_of arm64_chip abi)} {P : Middle (processor_of arm64_chip abi) → Process → Type 0} {p q : Process}
+    {A : Middle (processor_of arm64_chip abi)} {p q : Process}
     → (w : Witnessed host A p) → p.killed ≡ false → Step p q → (m : Move (Explains host) w.0 p q)
-    → ProcRuns (Explains host) P m.to q
-    → KilledAt host A q ⊎ ((w' : Witnessed host A q) × ProcRuns (Explains host) P w'.0 q × (Advanced0 w.1.0 → Advanced0 w'.1.0))
-moved-on {abi} {host} {A} {P} {p} {q} w alive step m rest = elim m.how [
+    → KilledAt host A q
+      ⊎ ((seen : Reach host A m.to × LooksLike {processor = processor_of arm64_chip abi} m.to (snapshot q) × Solo m.to
+            × WaitShape m.to q)
+          × (Advanced0 w.1.0 → Advanced0 seen.0.0))
+moved-on {abi} {host} {A} {p} {q} w alive step m = elim m.how [
   | inl (quiet, kept) ↦ elim quiet [
       | inl same ↦
           let looks_q : LooksLike {processor = processor_of arm64_chip abi} w.0 (snapshot q) =
               subst (λ sn. LooksLike {processor = processor_of arm64_chip abi} w.0 sn) (sym same) w.2 in
-          inr ((m.to, (w.1.0, subst (λ x. ProcessSteps host A w.1.0 x) (sym kept) w.1.1),
+          inr (((w.1.0, subst (λ x. ProcessSteps host A w.1.0 x) (sym kept) w.1.1),
             subst (λ x. LooksLike {processor = processor_of arm64_chip abi} x (snapshot q)) (sym kept) looks_q,
-            subst (λ x. Solo x) (sym kept) w.3, calls-not (quiet-not-calling step same)), rest, λ h. h)
+            subst (λ x. Solo x) (sym kept) w.3, calls-not (quiet-not-calling step same)), λ h. h)
       | inr dead ↦ inl (killed-witnessed {p = p} {q = q} w alive step dead)
     ]
-  | inr e ↦ inr ((m.to, (w.1.0 ++ e.0, steps-append w.1.1 e.1), e.2, e.3, e.4), rest, λ h. any-append-left w.1.0 e.0 h)
+  | inr e ↦ inr (((w.1.0 ++ e.0, steps-append w.1.1 e.1), e.2, e.3, e.4), λ h. any-append-left w.1.0 e.0 h)
 ]
 
 -- So a step down a tree from an explained node that the world hasn't killed: at its leaf already, or killed, or on
 -- its way at a node that the step's state explains.
 pub tree-step-w : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A : Middle (processor_of arm64_chip abi)} {P : Middle (processor_of arm64_chip abi) → Process → Type 0} {p q : Process}
-    → (w : Witnessed host A p) → p.killed ≡ false → ProcRuns (Explains host) P w.0 p → Step p q
-    → P w.0 p ⊎ KilledAt host A q ⊎ ((w' : Witnessed host A q) × ProcRuns (Explains host) P w'.0 q × (Advanced0 w.1.0 → Advanced0 w'.1.0))
-tree-step-w w alive (ProcRuns.arrives here) _ = inl here
-tree-step-w w alive (ProcRuns.killed dead) _ = absurd (false≢true (sym alive ∙ dead))
-tree-step-w {p = p} {q = q} w alive (ProcRuns.advances _ move next) step =
-    inr (moved-on {p = p} {q = q} w alive step (move q step) (next q step))
+    (leaf : (sv' : Middle (processor_of arm64_chip abi)) (u : Process) → P sv' u → Rank)
+    → (w : Witnessed host A p) → p.killed ≡ false → (tree : ProcRuns (Explains host) P w.0 p) → Step p q
+    → ((here : P w.0 p) × (runs-rank leaf tree ≡ leaf w.0 p here))
+      ⊎ KilledAt host A q
+      ⊎ ((w' : Witnessed host A q) × (later : ProcRuns (Explains host) P w'.0 q) × (Advanced0 w.1.0 → Advanced0 w'.1.0)
+          × Lt (runs-rank leaf later) (runs-rank leaf tree))
+unfolding runs-rank
+tree-step-w leaf w alive (ProcRuns.arrives here) _ = inl (here, refl)
+tree-step-w leaf w alive (ProcRuns.killed dead) _ = absurd (false≢true (sym alive ∙ dead))
+tree-step-w {p = p} {q = q} leaf w alive (ProcRuns.advances _ move next) step =
+    elim (moved-on {p = p} {q = q} w alive step (move q step)) [
+      | inl dead ↦ inr (inl dead)
+      | inr (seen, keep) ↦
+          inr (inr (((move q step).to, seen.0, seen.1, seen.2, seen.3), next q step, keep, (q, step, refl)))
+    ]
 
 -- A leaf where threads' machine catches up is matched again, from the root.
 pub catches-done : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
@@ -506,50 +547,105 @@ pub leaf1-to-leaf2 : {abi : Abi arm64_chip} {host : Executable (processor_of arm
 leaf1-to-leaf2 sv u (inl c) = inl c
 leaf1-to-leaf2 sv u (inr t) = inr (weaken-runs (λ sv' w c. inl c) t)
 
+-- The ranks of the levels' leaves and stages.
+pub leaf1-rank : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    (sv : Middle (processor_of arm64_chip abi)) (u : Process) → Leaf1 host full sv u → Rank
+leaf1-rank sv u (inl _) = Rank.base
+leaf1-rank sv u (inr t) = runs-rank (λ _ _ _. Rank.base) t
+
+pub leaf2-rank : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    (sv : Middle (processor_of arm64_chip abi)) (u : Process) → Leaf2 host full sv u → Rank
+leaf2-rank sv u (inl _) = Rank.base
+leaf2-rank {host = host} {full = full} sv u (inr t) = runs-rank (leaf1-rank {host = host} {full = full}) t
+
+unfoldable pub stage-rank : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} {q : Process} → Stage host full A q → Rank
+stage-rank (inl _) = Rank.base
+stage-rank {host = host} {full = full} (inr (_, t)) = runs-rank (leaf2-rank {host = host} {full = full}) t
+
+pub leaf1-to-leaf2-rank : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    (sv : Middle (processor_of arm64_chip abi)) (u : Process) (l : Leaf1 host full sv u)
+    → leaf2-rank sv u (leaf1-to-leaf2 sv u l) ≡ leaf1-rank sv u l
+unfolding leaf1-to-leaf2 leaf2-rank leaf1-rank
+leaf1-to-leaf2-rank sv u (inl _) = refl
+leaf1-to-leaf2-rank {host = host} {full = full} sv u (inr t) =
+    weaken-rank (λ _ _ _. Rank.base) (leaf1-rank {host = host} {full = full}) (λ sv' w c. inl c) (λ _ _ _. refl) t
+
+-- A step from a stage advances threads' first thread, or lands at a stage of lower rank.
+abbrev pub Descends : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} {q : Process} → Rank → Stage host full A q → Type 0
+Descends r at_q = Advanced0 (stage-labels at_q) ⊎ Lt (stage-rank at_q) r
+
 -- A step from a matched process, explained where the world kills it.
 pub done-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
     → (Done host full A p → (q.killed ≡ true) ⊎ Advanced host full A q)
-    → p.killed ≡ false → Done host full A p → Step p q → KilledAt host A q ⊎ Stage host full A q
-done-step {p = p} from_p alive done step = elim (from_p done) [
+    → p.killed ≡ false → Done host full A p → Step p q
+    → (r : Rank) → KilledAt host A q ⊎ ((at_q : Stage host full A q) × Descends r at_q)
+done-step {p = p} from_p alive done step r = elim (from_p done) [
   | inl dead ↦ inl (killed-witnessed (done-looks p done) alive step dead)
-  | inr at_q ↦ inr at_q.0
+  | inr at_q ↦ inr (at_q.0, inl at_q.1)
 ]
 
 -- So a step of the process keeps the relation, but for the world's kill, which is explained.
 pub level1-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
     → (Done host full A p → (q.killed ≡ true) ⊎ Advanced host full A q)
-    → p.killed ≡ false → Level1 host full A p → Step p q → KilledAt host A q ⊎ Stage host full A q
-level1-step from_p alive (inl done) step = done-step from_p alive done step
-level1-step from_p alive (inr (w, tree)) step = elim (tree-step-w w alive tree step) [
-  | inl caught ↦ done-step from_p alive (catches-done w caught) step
+    → p.killed ≡ false → (w : Witnessed host A p) → (tree : ProcRuns (Explains host) (λ sv u. Catches host full sv u) w.0 p)
+    → Step p q
+    → KilledAt host A q ⊎ ((at_q : Stage host full A q) × Descends (runs-rank (λ _ _ _. Rank.base) tree) at_q)
+unfolding leaf2-rank stage-rank runs-rank
+level1-step {host = host} {full = full} from_p alive w tree step = elim (tree-step-w (λ _ _ _. Rank.base) w alive tree step) [
+  | inl (caught, _) ↦ done-step from_p alive (catches-done w caught) step (runs-rank (λ _ _ _. Rank.base) tree)
   | inr (inl dead) ↦ inl dead
-  | inr (inr (seen, later, _)) ↦ inr (inr (seen, weaken-runs (λ sv u c. inl c) later))
+  | inr (inr (seen, later, _, lower)) ↦
+      inr (inr (seen, weaken-runs (λ sv u c. inl c) later),
+        inr (subst (λ x. Lt x (runs-rank (λ _ _ _. Rank.base) tree))
+          (sym (weaken-rank (λ _ _ _. Rank.base) (leaf2-rank {host = host} {full = full}) (λ sv u c. inl c) (λ _ _ _. refl) later))
+          lower))
 ]
 
 pub level2-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
     → (Done host full A p → (q.killed ≡ true) ⊎ Advanced host full A q)
-    → p.killed ≡ false → Level2 host full A p → Step p q → KilledAt host A q ⊎ Stage host full A q
-level2-step from_p alive (inl done) step = done-step from_p alive done step
-level2-step from_p alive (inr (w, tree)) step = elim (tree-step-w w alive tree step) [
-  | inl (inl caught) ↦ done-step from_p alive (catches-done w caught) step
-  | inl (inr inner) ↦ level1-step from_p alive (inr (w, inner)) step
+    → p.killed ≡ false → (w : Witnessed host A p) → (tree : ProcRuns (Explains host) (Leaf1 host full) w.0 p)
+    → Step p q
+    → KilledAt host A q ⊎ ((at_q : Stage host full A q) × Descends (runs-rank (leaf1-rank {host = host} {full = full}) tree) at_q)
+unfolding leaf1-rank runs-rank stage-rank
+level2-step {host = host} {full = full} from_p alive w tree step =
+    elim (tree-step-w (leaf1-rank {host = host} {full = full}) w alive tree step) [
+  | inl (inl caught, _) ↦ done-step from_p alive (catches-done w caught) step (runs-rank (leaf1-rank {host = host} {full = full}) tree)
+  | inl (inr inner, at_leaf) ↦ elim (level1-step from_p alive w inner step) [
+      | inl dead ↦ inl dead
+      | inr (at_q, inl adv) ↦ inr (at_q, inl adv)
+      | inr (at_q, inr lower) ↦ inr (at_q, inr (subst (λ x. Lt (stage-rank at_q) x) (sym at_leaf) lower))
+    ]
   | inr (inl dead) ↦ inl dead
-  | inr (inr (seen, later, _)) ↦ inr (inr (seen, weaken-runs leaf1-to-leaf2 later))
+  | inr (inr (seen, later, _, lower)) ↦
+      inr (inr (seen, weaken-runs leaf1-to-leaf2 later),
+        inr (subst (λ x. Lt x (runs-rank (leaf1-rank {host = host} {full = full}) tree))
+          (sym (weaken-rank (leaf1-rank {host = host} {full = full}) (leaf2-rank {host = host} {full = full}) leaf1-to-leaf2
+            leaf1-to-leaf2-rank later))
+          lower))
 ]
 
 pub stage-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
     → (Done host full A p → (q.killed ≡ true) ⊎ Advanced host full A q)
-    → p.killed ≡ false → Stage host full A p → Step p q → KilledAt host A q ⊎ Stage host full A q
-stage-step from_p alive (inl done) step = done-step from_p alive done step
-stage-step from_p alive (inr (w, tree)) step = elim (tree-step-w w alive tree step) [
-  | inl (inl caught) ↦ done-step from_p alive (catches-done w caught) step
-  | inl (inr inner) ↦ level2-step from_p alive (inr (w, inner)) step
+    → p.killed ≡ false → (at_p : Stage host full A p) → Step p q
+    → KilledAt host A q ⊎ ((at_q : Stage host full A q) × Descends (stage-rank at_p) at_q)
+unfolding stage-rank leaf2-rank
+stage-step from_p alive (inl done) step = done-step from_p alive done step Rank.base
+stage-step {host = host} {full = full} from_p alive (inr (w, tree)) step =
+    elim (tree-step-w (leaf2-rank {host = host} {full = full}) w alive tree step) [
+  | inl (inl caught, _) ↦ done-step from_p alive (catches-done w caught) step (runs-rank (leaf2-rank {host = host} {full = full}) tree)
+  | inl (inr inner, at_leaf) ↦ elim (level2-step from_p alive w inner step) [
+      | inl dead ↦ inl dead
+      | inr (at_q, inl adv) ↦ inr (at_q, inl adv)
+      | inr (at_q, inr lower) ↦ inr (at_q, inr (subst (λ x. Lt (stage-rank at_q) x) (sym at_leaf) lower))
+    ]
   | inr (inl dead) ↦ inl dead
-  | inr (inr (seen, later, _)) ↦ inr (inr (seen, later))
+  | inr (inr (seen, later, _, lower)) ↦ inr (inr (seen, later), inr lower)
 ]
 
 -- A node of the relation is explained.
@@ -673,10 +769,10 @@ pub piece-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_c
     → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 piece-from {abi} {host} {full} {A} {B} {B'} {p} {q} {labels} reach looks solo entering adv tree running alive step =
     let w0 : Witnessed host A p = (B', (reach.0 ++ labels, steps-append reach.1 entering), looks, solo, calls-not (ap is_calling running)) in
-    elim (tree-step-w w0 alive tree step) [
-      | inl at_root ↦ absurd (not-at-root p running at_root)
+    elim (tree-step-w (λ _ _ _. Rank.base) w0 alive tree step) [
+      | inl (at_root, _) ↦ absurd (not-at-root p running at_root)
       | inr (inl (_, dead, _)) ↦ inl dead
-      | inr (inr (seen_q, later, keeps)) ↦ inr (inr (seen_q, weaken-runs (λ sv f caught. inl caught.0) later), keeps (any-append-right reach.0 labels adv))
+      | inr (inr (seen_q, later, keeps, _)) ↦ inr (inr (seen_q, weaken-runs (λ sv f caught. inl caught.0) later), keeps (any-append-right reach.0 labels adv))
     ]
 
 -- threads' thread enters the service that starts at the process's registers.
@@ -742,10 +838,10 @@ pub phased-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
 phased-from {abi} {host} {full} {A} {p} {q} L1 w tree next not_root adv alive step =
     let lift : (sv : Middle (processor_of arm64_chip abi)) (t : Process) → L1 sv t → Leaf2 host full sv t = λ sv t leaf.
         inr (weaken-runs (λ sv' u inner. inr inner) (next sv t leaf)) in
-    elim (tree-step-w w alive tree step) [
-      | inl at_root ↦ absurd (not_root at_root)
+    elim (tree-step-w (λ _ _ _. Rank.base) w alive tree step) [
+      | inl (at_root, _) ↦ absurd (not_root at_root)
       | inr (inl (_, dead, _)) ↦ inl dead
-      | inr (inr (seen_q, later, keeps)) ↦ inr (inr (seen_q, weaken-runs lift later), keeps adv)
+      | inr (inr (seen_q, later, keeps, _)) ↦ inr (inr (seen_q, weaken-runs lift later), keeps adv)
     ]
 
 -- ## What the pieces' lemmas ask of the process, from Matches
@@ -1036,7 +1132,7 @@ reached-step {abi} {host} {full} {A} {p} {q} from_p (inr (alive, at_p)) step = e
   | inl dead ↦ inl dead
   | inr at_q ↦ elim q.killed as (λ b. q.killed ≡ b → Reached host full A q) [
       | true ↦ λ dead. inl (killed-witnessed (stage-witnessed p at_p) alive step dead)
-      | false ↦ λ alive_q. inr (alive_q, at_q)
+      | false ↦ λ alive_q. inr (alive_q, at_q.0)
     ] refl
 ]
 

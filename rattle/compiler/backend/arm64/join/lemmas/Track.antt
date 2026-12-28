@@ -5,7 +5,14 @@
 -- tight (`Stage` at that state, matched there or a node whose witness it is), and each state reached from the last.
 -- This is what threads' fair run is built from, for `RunsAs.is_allowed`.
 
-from Arm64Process.Process use Callee, Process, Step
+from Arm64Process.Process use Activity, Callee, Process, SIGILL, SIGTRAP, Step, status_of
+from Arm64Process.Calls use request_of
+from RattleBehavior.Behavior use Status
+from RattleThreads.Runs use HasStatus, is_stuck
+from RattleThreads.Machine use Phase, Task
+from RattleThreads.Kernel use Service
+from std.Option use none
+from std.Bool use cond
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleFunction.Processor use Image
@@ -14,11 +21,11 @@ from Rattle.arm64_join.specs.Kernel use Pieces, macos_host
 from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp
 from Rattle.arm64_join.specs.Lemmas.Entered use Sound
 from Rattle.arm64_join.specs.Lemmas.Dispatch use Laid, matched-from
-from Rattle.arm64_join.specs.Lemmas.Stage use Advanced0, KilledAt, done-looks, killed-witnessed, stage-labels, Reach, Stage, done-looks-at, done-shape-at, done-solo-at, reach-more, stage-step, step-bound, step-limit, steps-append
+from Rattle.arm64_join.specs.Lemmas.Stage use Lt, stage-rank, Advanced0, KilledAt, done-looks, killed-witnessed, stage-labels, Reach, Stage, done-looks-at, done-shape-at, done-solo-at, reach-more, stage-step, step-bound, step-limit, steps-append
 from RattleThreads.Runs use LooksLike
 from Rattle.arm64_join.specs.Lemmas.Pieces use Solo, WaitShape
 from Arm64Process.Process use snapshot
-from Arm64Process.Runs use CanWait, IsNeverKilled, Run
+from Arm64Process.Runs use CanWait, IsFair, IsNeverKilled, MayWait, Run
 from RattleThreads.Machine use Host as Executable, Process as Middle
 from RattleThreads.Runs use ProcessSteps, is_advance_of, is_landing_of, may_stay
 from RattleBehavior.Behavior use HangingCalls
@@ -59,11 +66,13 @@ unfolding tighten
 tighten-labels (inl (B, reach, how)) = refl
 tighten-labels (inr (w, tree)) = refl
 
--- A stage at a matched (or ended, or stuck) state.
-abbrev pub IsDone : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {Z : Middle (processor_of arm64_chip abi)} {q : Process} → Stage host full Z q → Type 0
-IsDone (inl _) = Unit
-IsDone (inr _) = ⊥
+-- And the stage's rank.
+pub tighten-rank : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {Z : Middle (processor_of arm64_chip abi)} {q : Process} (st : Stage host full Z q)
+    → stage-rank (tighten st).2 ≡ stage-rank st
+unfolding tighten stage-rank
+tighten-rank (inl (B, reach, how)) = refl
+tighten-rank (inr (w, tree)) = refl
 
 -- A step of a process in the relation at `Z`, where threads' soundness holds: the world's kill, or the relation at a
 -- state that `Z` reaches. The dispatch runs from `Z`.
@@ -76,25 +85,21 @@ pub tracked-step : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image)
     → (at_p : Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full Z p) → Step p q
     → KilledAt (macos_host {abi = abi} pieces image loaded loaded_writable limit room) Z q
       ⊎ ((Z' : Middle (processor_of arm64_chip abi)) × (reach : Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) Z Z')
-          × Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full Z' q
+          × (st : Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full Z' q)
           × LooksLike {processor = processor_of arm64_chip abi} Z' (snapshot q) × Solo Z' × WaitShape Z' q
-          -- From a matched state, threads' steps advance its first thread.
-          × (IsDone at_p → Advanced0 reach.0))
+          -- Threads' steps advance its first thread, or the stage's rank falls.
+          × (Advanced0 reach.0 ⊎ Lt (stage-rank st) (stage-rank at_p)))
 tracked-step {abi} pieces image full loaded loaded_writable limit room binds limits {Z} {p} {q} sound keeps limit_is laid bound
-    lim alive (inl done) step =
-    elim (matched-from pieces image full loaded loaded_writable limit room Z binds limits sound keeps limit_is laid p q bound lim done
-        step) [
-      | inl dead ↦ inl (killed-witnessed (done-looks p done) alive step dead)
-      | inr (st, adv) ↦
-          let (Z', reach, st', looks, solo, shape) = tighten st in
-          inr (Z', reach, st', looks, solo, shape, λ _. subst (λ l. Advanced0 l) (sym (tighten-labels st)) adv)
-    ]
-tracked-step {abi} pieces image full loaded loaded_writable limit room binds limits {Z} {p} {q} sound keeps limit_is laid bound
-    lim alive (inr node) step =
+    lim alive at_p step =
     elim (stage-step (λ done. matched-from pieces image full loaded loaded_writable limit room Z binds limits sound keeps limit_is
-        laid p q bound lim done step) alive (inr node) step) [
+        laid p q bound lim done step) alive at_p step) [
       | inl dead ↦ inl dead
-      | inr at_q ↦ let (Z', reach, st', looks, solo, shape) = tighten at_q in inr (Z', reach, st', looks, solo, shape, λ never. absurd never)
+      | inr (at_q, descends) ↦
+          let (Z', reach, st', looks, solo, shape) = tighten at_q in
+          inr (Z', reach, st', looks, solo, shape, elim descends [
+            | inl adv ↦ inl (subst (λ l. Advanced0 l) (sym (tighten-labels at_q)) adv)
+            | inr lower ↦ inr (subst (λ x. Lt x (stage-rank at_p)) (sym (tighten-rank at_q)) lower)
+          ])
     ]
 
 -- ## Along a run
@@ -127,8 +132,8 @@ pub tracking-next : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image
     → (moving : Step p q ⊎ (CanWait p × (q ≡ p)))
     → (next : Tracking (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q)
       × (reach : Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) now.at next.at)
-      -- A step from a matched state advances threads' first thread.
-      × (IsStep moving → IsDone now.stage → Advanced0 reach.0)
+      -- A step advances threads' first thread, or the stage's rank falls.
+      × (IsStep moving → Advanced0 reach.0 ⊎ Lt (stage-rank next.stage) (stage-rank now.stage))
 tracking-next {abi} pieces image full loaded loaded_writable limit room binds limits {A} {p} {q} sound keeps limit_is laid bound lim
     alive alive_q now (inl step) =
     elim (tracked-step pieces image full loaded loaded_writable limit room binds limits (sound-at sound now.reach) keeps limit_is
@@ -136,7 +141,7 @@ tracking-next {abi} pieces image full loaded loaded_writable limit room binds li
       | inl (_, dead, _) ↦ absurd (false≢true (sym alive_q ∙ dead))
       | inr (Z', reach, at_q, looks, solo, shape, adv) ↦
           (record { at = Z'; reach = reach-more now.reach reach.1; stage = at_q; looks = looks; solo = solo; shape = shape },
-            reach, λ _ done. adv done)
+            reach, λ _. adv)
     ]
 tracking-next {abi} pieces image full loaded loaded_writable limit room binds limits {A} {p} {q} sound keeps limit_is laid bound lim
     alive alive_q now (inr (_, same)) =
@@ -147,7 +152,7 @@ tracking-next {abi} pieces image full loaded loaded_writable limit room binds li
         looks = subst (λ x. LooksLike {processor = processor_of arm64_chip abi} now.at (snapshot x)) (sym same) now.looks;
         solo = now.solo;
         shape = subst (λ x. WaitShape now.at x) (sym same) now.shape;
-      }, ([], ProcessSteps.stays), λ never _. absurd never)
+      }, ([], ProcessSteps.stays), λ never. absurd never)
 
 -- A run keeps its bindings and stack limit.
 pub run-bound : {start : Process} (run : Run start) (t : ℕ) → (run.state t).bound ≡ start.bound
@@ -237,3 +242,73 @@ pub solo-others : {abi : Abi arm64_chip} {Z : Middle (processor_of arm64_chip ab
     → (is_some Z.ended || any (is_advance_of (suc n)) labels || may_stay may_hang (Z.tasks (suc n))) ≡ true
 solo-others {Z = Z} may_hang labels n solo =
     rw (solo.alone n) (or3-third (is_some Z.ended) (any (is_advance_of (suc n)) labels))
+
+-- ## Thread 0 where the run waits
+
+-- A stuck task may stay.
+pub stuck-stays : {abi : Abi arm64_chip} (may_hang : HangingCalls) (t : Task (processor_of arm64_chip abi))
+    → is_stuck t ≡ true → may_stay may_hang t ≡ true
+stuck-stays may_hang Task.absent _ = refl
+stuck-stays may_hang (Task.in_kernel _ (Service.waits _ _ none) (Phase.asleep false)) _ = refl
+stuck-stays may_hang t never = absurd (false≢true never)
+
+-- The statuses of an ending.
+abbrev pub is_ending : Status → Bool
+is_ending Status.running = false
+is_ending Status.deadlocked = false
+is_ending _ = true
+
+pub ending-ended : {abi : Abi arm64_chip} (Z : Middle (processor_of arm64_chip abi)) (st : Status)
+    → HasStatus {processor = processor_of arm64_chip abi} Z st → is_ending st ≡ true → is_some Z.ended ≡ true
+ending-ended Z Status.running _ never = absurd (false≢true never)
+ending-ended Z Status.deadlocked _ never = absurd (false≢true never)
+ending-ended Z Status.panicked has _ = ap is_some has
+ending-ended Z Status.overflowed has _ = ap is_some has
+ending-ended Z (Status.exited _) has _ = ap is_some has
+ending-ended Z Status.crashed has _ = ap is_some has
+
+pub signal-ending : (signal : ℕ)
+    → is_ending (cond (eqb signal SIGILL) Status.panicked (cond (eqb signal SIGTRAP) Status.overflowed Status.crashed)) ≡ true
+signal-ending signal = elim (eqb signal SIGILL) as (λ b. is_ending (cond b Status.panicked
+    (cond (eqb signal SIGTRAP) Status.overflowed Status.crashed)) ≡ true) [
+  | true ↦ refl
+  | false ↦ elim (eqb signal SIGTRAP) as (λ b. is_ending (cond false Status.panicked (cond b Status.overflowed Status.crashed)) ≡ true) [
+      | true ↦ refl
+      | false ↦ refl
+    ]
+]
+
+-- What `MayWait` asks, by the activity.
+abbrev pub MayWaitAt : HangingCalls → Activity → Type 0
+MayWaitAt may_hang Activity.running = ⊥
+MayWaitAt may_hang (Activity.calling r it) = may_hang (request_of r it).name (request_of r it).arguments ≡ true
+MayWaitAt may_hang _ = Unit
+
+pub may-wait-at : (may_hang : HangingCalls) (q : Process) → MayWait may_hang q → MayWaitAt may_hang q.activity
+may-wait-at may_hang q h = h
+
+-- Where the model may wait, what `to_threads` asks of thread 0 holds.
+pub waits-fair : {abi : Abi arm64_chip} {Z : Middle (processor_of arm64_chip abi)} {q : Process} (may_hang : HangingCalls)
+    (labels : List Label) → q.killed ≡ false → (q.activity ≡ Activity.undefined → ⊥)
+    → LooksLike {processor = processor_of arm64_chip abi} Z (snapshot q) → WaitShape Z q
+    → MayWaitAt may_hang q.activity
+    → (is_some Z.ended || any (is_advance_of 0) labels || may_stay may_hang (Z.tasks 0)) ≡ true
+waits-fair {abi} {Z} {q} may_hang labels alive defined looks shape may =
+    elim q.activity as (λ a. q.activity ≡ a → (is_some Z.ended || any (is_advance_of 0) labels || may_stay may_hang (Z.tasks 0))
+        ≡ true) [
+  | Activity.running ↦ λ is. absurd (subst (MayWaitAt may_hang) is may)
+  | Activity.calling r it ↦ λ is.
+      let (s, sent, asks) = shape.asking r it is in
+      let hangs : may_hang r.name it.arguments ≡ true = subst (MayWaitAt may_hang) is may in
+      rw (asks, hangs) (or3-third (is_some Z.ended) (any (is_advance_of 0) labels))
+  | Activity.stuck ↦ λ is.
+      let shown : status_of q ≡ Status.deadlocked = rw is refl in
+      let has : HasStatus {processor = processor_of arm64_chip abi} Z Status.deadlocked =
+        subst (λ st. HasStatus {processor = processor_of arm64_chip abi} Z st) shown looks.status in
+      rw (stuck-stays may_hang (Z.tasks 0) (has.1 0)) (or3-third (is_some Z.ended) (any (is_advance_of 0) labels))
+  | Activity.exited code ↦ λ is.
+      rw (ending-ended Z (status_of q) looks.status (rw is refl)) refl
+  | Activity.signalled signal ↦ λ is.
+      rw (ending-ended Z (status_of q) looks.status (rw (is, alive) (signal-ending signal))) refl
+  | Activity.undefined ↦ λ is. absurd (defined is)
+] refl
