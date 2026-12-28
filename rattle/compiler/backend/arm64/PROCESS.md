@@ -628,6 +628,15 @@ Next, in this order:
      for the runtime's table by `routines-answer`). The report's case is in `matched-from` itself.
      Left of it: two named hypotheses of `matched-from`, `unmaps` (the Unmap block) and `claims` (the claim of the
      stack); then `QuietRuns`, and `Laid` proved of the linked file as the macOS `HasProgram`.
+     **Found by the review of a6b11cdb1..45e5b672a, blocking: `Laid` is unsatisfiable.** `matched-from` used one image
+     for two things: threads' masked image, which has none of the pieces' words (`Sound`, `quiet-piece`, `KeepsSp`,
+     `Laid.absent`), and the image that holds them (`TrapLaid.has_word`, `BlockLaid.code`/`fragment`, `RowLaid.lay`,
+     the hosted lemmas' `Agrees`). So `absent` contradicts every piece's own words, and `KeepsSp` fails on the
+     saves' pre-indexed stores, which move SP. The theorem was vacuous for any layout with a piece. The fix
+     (decided): `Matches host full p A`, with `full` the loaded image: its code and image fields are about `full`,
+     with a field that every byte of the masked image is `full`'s; the pieces' lemmas run on `full`; `Laid`'s code
+     facts are about `full`, and `absent` and `KeepsSp` about the masked image. Then a check that one block's
+     premises hold with its save words only in the full image.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
