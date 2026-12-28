@@ -739,6 +739,16 @@ Next, in this order:
      derived** from `Starts` (dyld's stack readable and writable, system pages unmapped, the stack apart from what is
      loaded: `LoaderAgrees.off_stack`), given two hypotheses for the host and the link: the host's room is from
      dyld's stack's start to 32 KiB below SP, and the code's range is loaded.
+     **`is_explained`, analysed.** `RunsAs.is_explained` asks it of every reachable state, so of every node inside a
+     piece's tree, where threads' machine hasn't caught up. `LooksLike` asks the model's asked ledger within threads'
+     and threads' refusals within the model's, with the same trace and status. So a node is explained by the tree's
+     root's threads state while its snapshot is the root's, and only then. Plan (decided): the trees become
+     `QuietRuns`, every step of which keeps the snapshot or reaches a leaf. Inside the blocks, the chip's steps keep it
+     (`runs-quiet`), the own calls but Map's, Unmap's and Exit's keep it, the world's kill is a `killed` node; Map's and
+     Unmap's own steps change the ledger, so their trees end right after that step, as the rows' do at their request,
+     with a phase after it in `Stage`'s levels, and threads' kernel caught up there. Work: a quiet `bridge-keeps`,
+     `own-call` and `call-runs` in hosted, giving `QuietRuns`; the blocks' and rows' lemmas on them; Map's and Unmap's
+     phases; then `is_explained` from `stage-path` with `done-looks` at the leaves and `quiet-step` within.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
