@@ -26,3 +26,4 @@ pub mod Entered
 pub mod RowPhases
 pub mod Return
 pub mod RowCases
+pub mod Dispatch

@@ -1,0 +1,84 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The step from a matched process, by the piece at its registers (`Pieces.at`): the ordinary step where there is
+-- none, and each piece's `-from` lemma where there is one, with the facts that the link lays down for it (`Laid`,
+-- the linker's obligation, as `IsLinkedAt` is on Linux).
+
+from Arm64Process.Process use Process, Step, overflow_word, panic_word
+from Arm64.Decode use decode
+from Prim.Native.Nat use ℕ, ◌%◌
+from RattleBehavior.Behavior use Status
+from RattleLanguage.Bytes use Range
+from RattleFunction.Processor use Image
+from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from Rattle.arm64_join.specs.Kernel use Piece, Pieces, macos_host
+from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, Matches
+from Rattle.arm64_join.specs.Lemmas.Stage use FromDone, Reach, Stage, from-matched, ordinary-from, trap-from
+from Rattle.arm64_join.specs.Lemmas.Entered use Sound
+from Rattle.arm64_join.specs.Lemmas.Return use ordinary-sound
+from RattleThreads.Machine use Process as Middle
+from RattleThreads.Kernel use Service
+from std.Bool use Bool, false, true
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- ## What the link lays down
+
+-- A trap's word, at its place.
+pub record TrapLaid (image : Image) (pc : ℕ) (status : Status) : Type 0 where
+  pub word : ℕ
+  pub has_word : HasWord image pc word
+  pub aligned : pc % 4 ≡ 0
+  pub unknown : decode word ≡ none
+  pub is_trap : (word ≡ panic_word) ⊎ (word ≡ overflow_word)
+  pub panic_status : word ≡ panic_word → status ≡ Status.panicked
+  pub overflow_status : word ≡ overflow_word → status ≡ Status.overflowed
+
+-- For each place where `pieces` names a piece, what its lemma takes of the image. So far the traps'.
+pub record Laid (pieces : Pieces) (image : Image) : Type 0 where
+  pub traps : (pc : ℕ) (status : Status) → pieces.at pc ≡ some (Piece.trap status) → TrapLaid image pc status
+
+abbrev pub is_trap : Piece → Bool
+is_trap (Piece.trap _) = true
+is_trap _ = false
+
+-- ## The step
+
+-- From a matched process of the macOS host: the ordinary step where no piece is at the registers, from threads'
+-- soundness there; a trap's from what the link lays down. **The other pieces are a hypothesis here** (`others`), each
+-- to be its `-from` lemma once its facts are in `Laid`.
+pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (A : Middle (processor_of arm64_chip abi))
+    → Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A
+    → KeepsSp image
+    → Laid pieces image
+    → ((B : Middle (processor_of arm64_chip abi)) (p q : Process) (piece : Piece)
+        → Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A B
+        → Matches (macos_host {abi = abi} pieces image loaded loaded_writable limit room) p B
+        → pieces.at p.registers.pc ≡ some piece → is_trap piece ≡ false
+        → Step p q → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q)
+    → FromDone (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A
+matched-from {abi} pieces image loaded loaded_writable limit room A sound keeps laid others =
+    from-matched (λ p q B reach matches step.
+      elim (pieces.at p.registers.pc) as (λ o. pieces.at p.registers.pc ≡ o
+          → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q) [
+        | none ↦ λ at.
+            let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none =
+                rw at refl in
+            ordinary-from reach matches quiet (ordinary-sound sound reach matches quiet) keeps step
+        | some piece ↦ λ at. elim piece as (λ x. pieces.at p.registers.pc ≡ some x
+              → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q) [
+            | Piece.trap status ↦ λ at_trap.
+                let l = laid.traps p.registers.pc status at_trap in
+                let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers
+                    ≡ some (Service.ends_process status) = rw at_trap refl in
+                trap-from l.word status reach matches l.has_word l.aligned l.unknown l.is_trap service
+                  l.panic_status l.overflow_status step
+            | Piece.block h ↦ λ at_x. others B p q (Piece.block h) reach matches at_x refl step
+            | Piece.row symbol fixed answer ↦ λ at_x. others B p q (Piece.row symbol fixed answer) reach matches at_x refl step
+            | Piece.claim probe top length deep ↦ λ at_x. others B p q (Piece.claim probe top length deep) reach matches at_x refl step
+          ] at
+      ] refl)
