@@ -21,6 +21,7 @@ from std.Bool use and-eq-true_iff
 from std.List use all, map
 from Rattle.arm64_join.specs.Services use ranged, transfer_with
 from Rattle.arm64_join.specs.Lemmas.Rows use RangesFine
+from Rattle.arm64_join.specs.Lemmas.Found use AgreesOn, agrees-on-of
 from RattleMacos.Calls use Row
 from Arm64Process.Calls use Reading
 from Rattle.arm64_join.specs.Lemmas.Retire use in-range-of
@@ -337,3 +338,35 @@ entered-fills-writable {abi} {host} {A} {B} {p} find r it sound reach matches at
     all-writable p.pages it.fills (λ a inside.
         let may = entered-may-write find (transfer_with r it) sound reach matches at found a inside in
         (matches.writable a may, omega (matches.low a (writable-loaded-or-mapped matches a may))))
+
+-- ## The transfer that threads' kernel finds
+
+-- It always finds one: `IsFound` over its own memory.
+pub entered-finds : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer)
+    → Sound host A → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → (T : Transfer) × (find (seen_by B.memory 0) ≡ some T)
+entered-finds {abi} {host} {A} {B} {p} find sound reach matches at =
+    let it = Option.get_or (find (seen_by B.memory 0))
+        (record { name = ""; arguments = []; sent = []; unshown = 0; filled = []; lent = none }) in
+    let sound_e = entered-sound (Service.finds_transfer find) sound reach matches at in
+    (it, sound_e.is_found p.registers it find refl at (seen_by B.memory 0) (λ a _. refl))
+
+-- And its memory agrees with the model's on what it sends, which it pins.
+pub entered-sent-agrees : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
+    → Sound host A → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by B.memory 0) ≡ some T
+    → (r : Row) (it : Reading) → T ≡ transfer_with r it → AgreesOn it.reads (seen_by B.memory 0) p.bytes
+entered-sent-agrees {abi} {host} {A} {B} {p} find T sound reach matches at found r it T_is =
+    let sound_e = entered-sound (Service.finds_transfer find) sound reach matches at in
+    let ram : seen_by B.memory 0 ≡ B.memory.ram = rw matches.drained refl in
+    agrees-on-of it.reads (seen_by B.memory 0) p.bytes (λ a inside.
+        let sent : in_ranges T.sent a ≡ true = subst (λ x. in_ranges x.sent a ≡ true) (sym T_is) inside in
+        let pinned : is_pinned {processor = processor_of arm64_chip abi}
+            (Task.in_kernel p.registers (found_in (seen_by B.memory 0) (Service.finds_transfer find)) Phase.entered) a ≡ true =
+            rw (found, sent) refl in
+        let mem = (sound_e.pins a pinned).is_mapped in
+        (ap (λ f. f a) ram ∙ matches.bytes a mem, matches.low a mem))

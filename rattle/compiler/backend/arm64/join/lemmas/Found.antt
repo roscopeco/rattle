@@ -45,7 +45,11 @@ from std.Bool use cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from RattleLanguage.Options use bind
-from RattleThreads.Kernel use Transfer
+from RattleThreads.Kernel use Transfer, in_ranges
+from RattleLanguage.Bytes use in_range
+from Rattle.arm64_join.specs.Services use ranged
+from Rattle.arm64_join.specs.Lemmas.Retire use in-range-of
+from std.List use map
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
 -- Two memories agree on `count` bytes from `address`, as `bytes_at` and `string_at` step through them.
@@ -703,3 +707,29 @@ arrival-transfer symbol fixed s pb seen q T regs sp fixed_ok fits found agree =
               (r, it, chosen_q, read_q, T_is)
         ] refl
     ] refl found_P
+
+-- ## Agreement, byte by byte
+
+pub agrees-at-of : (n a : ℕ) (b c : Bytes) → (0 < n → a + n ≤ 2 ^ 47)
+    → ((k : ℕ) → k < n → b (a + k) ≡ c (a + k)) → AgreesAt n a b c
+agrees-at-of zero a b c _ _ = tt
+agrees-at-of (suc n) a b c low each =
+    let end : a + suc n ≤ 2 ^ 47 = low (omega tt) in
+    let next : wrap (a + 1) ≡ a + 1 = omega end in
+    let here : b a ≡ c a = subst (λ x. b x ≡ c x) (omega tt) (each 0 (omega tt)) in
+    (here, subst (λ x. AgreesAt n x b c) (sym next)
+      (agrees-at-of n (a + 1) b c (λ _. omega end)
+        (λ k small. subst (λ x. b x ≡ c x) (omega tt) (each (suc k) (omega small)))))
+
+pub agrees-on-of : (rs : List Range) (b c : Bytes)
+    → ((a : ℕ) → in_ranges (map ranged rs) a ≡ true → (b a ≡ c a) × (a < 2 ^ 47))
+    → AgreesOn rs b c
+agrees-on-of [] b c _ = tt
+agrees-on-of (x ∷ xs) b c each =
+    let in_x : (k : ℕ) → k < x.size → in_ranges (map ranged (x ∷ xs)) (x.start + k) ≡ true = λ k small.
+        rw (in-range-of x.start x.size (x.start + k), (leb-eq-true_iff _ _).1 (omega tt), (ltb-eq-true_iff _ _).1 (omega small)) refl in
+    (agrees-at-of x.size x.start b c
+       (λ pos. let (_, low) = each (x.start + (x.size - 1)) (in_x (x.size - 1) (omega pos)) in omega (low, pos))
+       (λ k small. let (same, _) = each (x.start + k) (in_x k small) in same),
+     agrees-on-of xs b c
+       (λ a inside. each a (cond-split (in_range (ranged x) a) (λ y. rw y refl) (λ n. rw (n, inside) refl))))
