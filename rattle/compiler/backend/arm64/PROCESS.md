@@ -840,6 +840,18 @@ Next, in this order:
      first threads step is an advance of thread 0 (`enters`, or the ordinary step's own). (3) Waiting: a run that stands
      still from some time waits where `IsFair` allows, and threads' task there may stay (`may_stay`: the asking call
      that may hang, the deadlocked sleep) or threads has ended.
+     **Fairness, decided in detail.** (a) `Solo Z`: thread 0's buffer is empty, and every other task is absent with
+     an empty buffer. Matches gains the other buffers (`alone` has the tasks; about 12 sites build a Matches, most by
+     computation from the last one's, the ordinary step through `settled.buffers`, `resumed-matches` from the
+     state's buffers), and every `Explains` target and tree witness carries `Solo`. Then `to_stores` and
+     `to_threads` for the other threads hold at the same time (`is_stuck absent`, `length [] = 0`), or the run has
+     ended. (b) A waiting shape: where the model's process calls (the asked process), threads' task 0 asks for the
+     same request, so `may_stay` is the model's `MayWait`; where it is stuck, threads' task is the deadlocked sleep;
+     carried by `Explains` at the rows' request and Wait's stuck step, and by `Done`'s `StuckAs` and `EndsAs`.
+     (c) The dispatch states that its first threads steps from a matched state contain an advance of thread 0
+     (`enters` for every piece, the ordinary step's own), mostly by computation in each `-from` lemma. (d) Progress:
+     by induction on a node's tree along the run, a run that keeps stepping reaches a `Done` again. With (c), thread 0
+     advances infinitely often unless the run waits for good, where (b) and `IsFair` give `may_stay`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
