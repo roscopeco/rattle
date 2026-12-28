@@ -22,7 +22,7 @@ from Rattle.arm64_join.specs.Lemmas.ClaimBlock use claim-follows, claim-shallow-
 from Rattle.assembler.specs.Assembler use RefersTo, label_address
 from Rattle.assembler.specs.Instructions use RelativeOp
 from RattleThreads.Kernel use ends_process
-from Rattle.arm64_join.specs.Lemmas.Stage use block-from, block-frame, block-room, piece_readable, piece_writable
+from Rattle.arm64_join.specs.Lemmas.Stage use Advanced, block-from, block-frame, block-room, piece_readable, piece_writable
 from Rattle.runtime.specs.Launch use ClaimsStack
 from Rattle.assembler.specs.Assembler use Label
 from RattleIntegers.Integer use ℤ
@@ -275,13 +275,13 @@ pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image)
 matched-from {abi} pieces image full loaded loaded_writable limit room A binds limits sound keeps limit_is laid =
     from-matched-bound (λ p q B bound lim reach matches step.
       elim (pieces.at p.registers.pc) as (λ o. pieces.at p.registers.pc ≡ o
-          → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
+          → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
         | none ↦ λ at.
             let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none =
                 rw at refl in
             ordinary-from reach matches quiet (ordinary-sound sound reach matches quiet) keeps step
         | some piece ↦ λ at. elim piece as (λ x. pieces.at p.registers.pc ≡ some x
-              → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
+              → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
             | Piece.trap status ↦ λ at_trap.
                 let l = laid.traps p.registers.pc status at_trap in
                 let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers
@@ -291,7 +291,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
             | Piece.block h ↦ λ at_x.
                 let l = laid.blocks p.registers.pc h at_x in
                 elim h as (λ x. pieces.at p.registers.pc ≡ some (Piece.block x) → BlockLaid full binds x p.registers.pc
-                    → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
+                    → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
                   | Yield ↦ λ at_y l.
                       let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some Service.yields = rw at_y refl in
                       let bound_f : p.bound l.function ≡ some (Callee.own Own.yield) = ap (λ f. f l.function) bound ∙ l.bound in
@@ -547,7 +547,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                 ] at_x l
             | Piece.row symbol fixed answer ↦ λ at_x.
                 elim answer as (λ a. pieces.at p.registers.pc ≡ some (Piece.row symbol fixed a)
-                    → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
+                    → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
                   | Long ↦ λ at_r.
                       let (l, after_none) = laid.rows p.registers.pc symbol fixed Long at_r in
                       long-row-case symbol fixed l sound reach matches bound (rw at_r refl)
@@ -566,7 +566,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                 ] at_x
             | Piece.claim probe top length deep ↦ λ at_x.
                 elim deep as (λ d. pieces.at p.registers.pc ≡ some (Piece.claim probe top length d)
-                    → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
+                    → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
                   | true ↦ λ at_c.
                       let l = laid.claims p.registers.pc probe top length at_c in
                       let at_556 : pieces.at p.registers.pc ≡ some (Piece.claim probe top 556 true) =

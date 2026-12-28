@@ -16,7 +16,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter
 from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds, foreign-arrival, foreign-arrives, foreign-long-call-returns, mid_of
 from Rattle.arm64_hosted.specs.Lemmas.Answer use Misses, stands-self
 from Rattle.arm64_hosted.specs.Lemmas.Host use row-replied
-from Rattle.arm64_join.specs.Lemmas.Stage use errno-at, frame-at, matches-agrees, piece_readable, piece_writable, room-at
+from Rattle.arm64_join.specs.Lemmas.Stage use Advanced, errno-at, frame-at, matches-agrees, piece_readable, piece_writable, room-at
 from Rattle.runtime.types use Int, Long, Unsigned
 from Rattle.arm64_join.specs.Lemmas.Entered use Sound, entered-accepted, entered-found-at, entered-fills-apart, entered-fills-bytes, entered-fills-loaded, entered-found, entered-set-up, fills-low
 from Rattle.arm64_join.specs.Lemmas.Found use agrees-on-same, reading-starts, report-args, report-starts, report-transfer-found
@@ -177,7 +177,7 @@ pub long-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → host.system_calls ≡ macos_calls
     → Sound host A
     → answer_of r.result ≡ ModelAnswer.long
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 long-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot fixed start to function efun
     reach matches service fixed_is resumes_here lay next code decodes at_pc aligned low four loads allowed holds small bound
     reads_img holds0 small0 bound0 allowed0 in_K next_none word row reading
@@ -305,7 +305,7 @@ pub int-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64
     → host.system_calls ≡ macos_calls
     → Sound host A
     → answer_of r.result ≡ ModelAnswer.int
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 int-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot fixed start to function efun
     reach matches service fixed_is resumes_here lay next code decodes at_pc aligned low four loads allowed holds small bound
     reads_img holds0 small0 bound0 allowed0 in_K next_none word row reading
@@ -432,7 +432,7 @@ pub unsigned-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of 
     → host.system_calls ≡ macos_calls
     → Sound host A
     → answer_of r.result ≡ ModelAnswer.unsigned
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 unsigned-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot fixed start to function
     reach matches service fixed_is resumes_here lay next code decodes at_pc aligned low loads allowed holds small bound
     in_K next_none word row reading
@@ -543,7 +543,7 @@ pub report-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     → ((c : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ c → c < p.registers.sp % 2 ^ 64 → Misses c it.fills)
     → host.system_calls ≡ macos_calls
     → Sound host A
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 report-from {abi} {host} {full} {A} {B} {p} {q} it loading at start to function efun reach matches service
     resumes_here code fragment reads_img at_pc aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 loads two
     reading misses system sound step =
@@ -733,7 +733,7 @@ pub long-row-case : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
         → host.kernel.Resumes p.registers result after)
     → ((s : Registers) → s.pc ≡ p.registers.pc + piece_length (Piece.row symbol fixed Long) → host.kernel.service_at s ≡ none)
     → host.system_calls ≡ macos_calls
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 long-row-case {abi} {host} {full} {A} {B} {p} {q} {binds} symbol fixed l sound reach matches bound service resumes_here next_none
     system step =
     let find = transfer_of symbol fixed p.registers in
@@ -798,7 +798,7 @@ pub int-row-case : {abi : Abi arm64_chip} {host : Executable (processor_of arm64
         → host.kernel.Resumes p.registers result after)
     → ((s : Registers) → s.pc ≡ p.registers.pc + piece_length (Piece.row symbol fixed Int) → host.kernel.service_at s ≡ none)
     → host.system_calls ≡ macos_calls
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 int-row-case {abi} {host} {full} {A} {B} {p} {q} {binds} symbol fixed l sound reach matches bound service resumes_here next_none
     system step =
     let find = transfer_of symbol fixed p.registers in
@@ -866,7 +866,7 @@ pub unsigned-row-case : {abi : Abi arm64_chip} {host : Executable (processor_of 
         → host.kernel.Resumes p.registers result after)
     → ((s : Registers) → s.pc ≡ p.registers.pc + piece_length (Piece.row symbol fixed Unsigned) → host.kernel.service_at s ≡ none)
     → host.system_calls ≡ macos_calls
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 unsigned-row-case {abi} {host} {full} {A} {B} {p} {q} {binds} symbol fixed l sound reach matches bound service resumes_here next_none
     system step =
     let find = transfer_of symbol fixed p.registers in

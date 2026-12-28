@@ -35,7 +35,8 @@ from std.Bool use false, true, ◌||◌
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleThreads.Buffers use assigned
 from RattleThreads.Machine use Host as Executable, Label, Process as Middle, ProcessStep, Task, UserStep, with_action, with_task
-from RattleThreads.Runs use IsSound, ProcessSteps
+from RattleLanguage.Options use any
+from RattleThreads.Runs use is_advance_of, IsSound, ProcessSteps
 from std.List use List, []
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none
@@ -171,7 +172,7 @@ pub ordinary-follows : {abi : Abi arm64_chip} {host : Executable (processor_of a
     → Step p q
     → (q ≡ killed_at p)
       ⊎ ((labels : List Label) × (B : Middle (processor_of arm64_chip abi)) × ProcessSteps host A labels B
-          × Matches host full q B)
+          × Matches host full q B × (any (is_advance_of 0) labels ≡ true))
 ordinary-follows {abi} {host} {full} {p} {q} {A} matches quiet sound keeps_sp step =
     let run = runnable sound in
     let i = run.instruction in
@@ -254,5 +255,5 @@ ordinary-follows {abi} {host} {full} {p} {q} {A} matches quiet sound keeps_sp st
               deep = rw sp_kept matches.deep;
               low = λ c mem. matches.low c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem);
             } in
-          inr (Label.other_step ∷ Label.advancing 0 ∷ labels, Y, steps, subst (λ x. Matches host full x Y) (sym is_q) matched)
+          inr (Label.other_step ∷ Label.advancing 0 ∷ labels, Y, steps, subst (λ x. Matches host full x Y) (sym is_q) matched, refl)
     ]

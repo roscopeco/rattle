@@ -16,7 +16,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter
 from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds, foreign-arrival, foreign-arrives, foreign-long-call-returns, mid_of
 from Rattle.arm64_hosted.specs.Lemmas.Answer use Misses, stands-self
 from Rattle.arm64_hosted.specs.Lemmas.Host use row-replied
-from Rattle.arm64_join.specs.Lemmas.Stage use errno-at, frame-at, matches-agrees, piece_readable, piece_writable, room-at
+from Rattle.arm64_join.specs.Lemmas.Stage use Advanced, errno-at, frame-at, matches-agrees, piece_readable, piece_writable, room-at
 from Rattle.runtime.types use Int, Long, Unsigned
 from Rattle.arm64_join.specs.Lemmas.Entered use Sound, entered-accepted, entered-found-at, entered-fills-apart, entered-fills-bytes, entered-fills-loaded, entered-found, entered-set-up, fills-low
 from Rattle.arm64_join.specs.Lemmas.Found use agrees-on-same, reading-starts, report-args, report-starts, report-transfer-found
@@ -51,7 +51,7 @@ from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayRep
 from Arm64Process.Process use Own
 from Arm64.State use reg
 from Rattle.arm64_join.specs.Lemmas.Relation use Matches, code-image, pieces-apart
-from Rattle.arm64_join.specs.Lemmas.Stage use Done, Explains, entered-looks, matches-solo, Reach, Stage, Witnessed, at-still, looks-running, matched-looks, phased-from, reach-more, still-explains
+from Rattle.arm64_join.specs.Lemmas.Stage use Done, Explains, any-append-right, steps-append, entered-looks, matches-solo, Reach, Stage, Witnessed, at-still, looks-running, matched-looks, phased-from, reach-more, still-explains
 from RattleThreads.Runs use LooksLike
 from Arm64Process.Process use snapshot
 from Rattle.arm64_hosted.specs.Lemmas.Steps use weaken-runs
@@ -656,7 +656,7 @@ pub asked-run : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_ch
     → B.is_set_up ≡ true → q0.ignores_broken_pipes ≡ p.ignores_broken_pipes
     → (Held → (t : Process) (rr : RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t)
         → ProcRuns (Explains host) (λ sv g. Catches host full sv g) (replied_in (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers (transfer_with r it) rr.0) t)
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 asked-run {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} Held call reach matches kin entering request sends fine named calls accepted small set_up
     pipes answering step =
     let next : (sv : Middle (processor_of arm64_chip abi)) (t : Process) → Held × RowAsked host B p.registers r it q0 t × (sv ≡ (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it))
@@ -669,10 +669,10 @@ asked-run {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} Held call reach matc
                 subst (λ x. ProcRuns (Explains host) (λ sv g. Catches host full sv g) x u) (sym at_c) (answering e u rr))
               (row-replies {q0 = q0} {t = t} {r = r} {it = it} call matches kin named calls accepted sends fine small set_up
                 pipes leaf))) in
-    phased-from (λ sv t. Held × RowAsked host B p.registers r it q0 t × (sv ≡ (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it))) ((entered_in B p.registers (transfer_with r it)), reach-more reach entering, entered-looks (Task.in_kernel p.registers (transfers (transfer_with r it)) Phase.entered) matches,
+    phased-from (λ sv t. Held × RowAsked host B p.registers r it q0 t × (sv ≡ (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it))) ((entered_in B p.registers (transfer_with r it)), (reach.0 ++ (Label.advancing 0 ∷ []), steps-append reach.1 entering), entered-looks (Task.in_kernel p.registers (transfers (transfer_with r it)) Phase.entered) matches,
         solo-with {Z = B} (Task.in_kernel p.registers (transfers (transfer_with r it)) Phase.entered) (matches-solo matches)) request next
       (λ at_root. asked-not-root {host = host} {A = B} {s = p.registers} {r = r} {it = it} {q0 = q0} matches.running.1 at_root.1)
-      matches.alive step
+      (any-append-right reach.0 (Label.advancing 0 ∷ []) refl) matches.alive step
 
 pub row-run : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p q q0 : Process} {r : Row} {it : Reading}
@@ -694,7 +694,7 @@ pub row-run : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip
     → B.is_set_up ≡ true → q0.ignores_broken_pipes ≡ p.ignores_broken_pipes
     → (Held → (t : Process) (rr : RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t)
         → ProcRuns (Explains host) (λ sv g. Catches host full sv g) (replied_in (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers (transfer_with r it) rr.0) t)
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 row-run {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} Held find symbol call reach matches kin arrive active bound row reading reads fills
     room service found sends fine trace named calls accepted small set_up pipes answering step =
     asked-run {q0 = q0} {r = r} {it = it} Held call reach matches kin

@@ -11,7 +11,8 @@ from Arm64Process.Process use Callee, Own, OwnStep
 from Arm64.State use Registers
 from Arm64.Execute use Bytes
 from RattleBehavior.Behavior use Status
-from RattleThreads.Runs use FollowsSource, HasStatus, IsShown, LooksLike
+from RattleThreads.Runs use FollowsSource, HasStatus, IsShown, LooksLike, is_advance_of
+from RattleLanguage.Options use any
 from RattleInstances.Behavior use Source
 from Rattle.arm64_join.specs.Lemmas.Pieces use ended-stopped, has_ended, stuck-stopped
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
@@ -169,10 +170,37 @@ abbrev pub Stage : {abi : Abi arm64_chip} → Executable (processor_of arm64_chi
     → Middle (processor_of arm64_chip abi) → Process → Type 0
 Stage {abi} host full A q = Done host full A q ⊎ ((w : Witnessed host A q) × ProcRuns (Explains host) (Leaf2 host full) w.0 q)
 
+-- threads' steps that advance its first thread.
+abbrev pub Advanced0 : List Label → Type 0
+Advanced0 labels = any (is_advance_of 0) labels ≡ true
+
+pub any-append-left : (xs ys : List Label) → Advanced0 xs → Advanced0 (xs ++ ys)
+any-append-left [] ys never = absurd (false≢true never)
+any-append-left (x ∷ xs) ys h = cond-split (is_advance_of 0 x)
+    (λ yes. rw yes refl)
+    (λ no. rw no (any-append-left xs ys (rw no at h)))
+
+pub any-append-right : (xs ys : List Label) → Advanced0 ys → Advanced0 (xs ++ ys)
+any-append-right [] ys h = h
+any-append-right (x ∷ xs) ys h = cond-split (is_advance_of 0 x)
+    (λ yes. rw yes refl)
+    (λ no. rw no (any-append-right xs ys h))
+
+-- The labels of threads' steps from the base to a stage's state.
+abbrev pub stage-labels : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} {q : Process} → Stage host full A q → List Label
+stage-labels (inl (B, (labels, _), _)) = labels
+stage-labels (inr (w, _)) = w.1.0
+
+-- A stage whose steps from the base advance threads' first thread: where a step from a matched process lands.
+abbrev pub Advanced : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Image
+    → Middle (processor_of arm64_chip abi) → Process → Type 0
+Advanced {abi} host full A q = (st : Stage host full A q) × Advanced0 (stage-labels st)
+
 -- What a step from a matched process gives, which the pieces' lemmas are to: the world's kill, or the relation again.
 abbrev pub FromDone : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Image
     → Middle (processor_of arm64_chip abi) → Type 0
-FromDone {abi} host full A = (p q : Process) → Done host full A p → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+FromDone {abi} host full A = (p q : Process) → Done host full A p → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 
 -- ## What threads' machine shows of a matched process
 
@@ -370,18 +398,18 @@ pub moved-on : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chi
     {A : Middle (processor_of arm64_chip abi)} {P : Middle (processor_of arm64_chip abi) → Process → Type 0} {p q : Process}
     → (w : Witnessed host A p) → p.killed ≡ false → Step p q → (m : Move (Explains host) w.0 p q)
     → ProcRuns (Explains host) P m.to q
-    → KilledAt host A q ⊎ ((w' : Witnessed host A q) × ProcRuns (Explains host) P w'.0 q)
+    → KilledAt host A q ⊎ ((w' : Witnessed host A q) × ProcRuns (Explains host) P w'.0 q × (Advanced0 w.1.0 → Advanced0 w'.1.0))
 moved-on {abi} {host} {A} {P} {p} {q} w alive step m rest = elim m.how [
   | inl (quiet, kept) ↦ elim quiet [
       | inl same ↦
           let looks_q : LooksLike {processor = processor_of arm64_chip abi} w.0 (snapshot q) =
               subst (λ sn. LooksLike {processor = processor_of arm64_chip abi} w.0 sn) (sym same) w.2 in
-          inr ((m.to, subst (λ x. Reach host A x) (sym kept) w.1,
+          inr ((m.to, (w.1.0, subst (λ x. ProcessSteps host A w.1.0 x) (sym kept) w.1.1),
             subst (λ x. LooksLike {processor = processor_of arm64_chip abi} x (snapshot q)) (sym kept) looks_q,
-            subst (λ x. Solo x) (sym kept) w.3), rest)
+            subst (λ x. Solo x) (sym kept) w.3), rest, λ h. h)
       | inr dead ↦ inl (killed-witnessed {p = p} {q = q} w alive step dead)
     ]
-  | inr e ↦ inr ((m.to, reach-more w.1 e.1, e.2, e.3), rest)
+  | inr e ↦ inr ((m.to, (w.1.0 ++ e.0, steps-append w.1.1 e.1), e.2, e.3), rest, λ h. any-append-left w.1.0 e.0 h)
 ]
 
 -- So a step down a tree from an explained node that the world hasn't killed: at its leaf already, or killed, or on
@@ -389,7 +417,7 @@ moved-on {abi} {host} {A} {P} {p} {q} w alive step m rest = elim m.how [
 pub tree-step-w : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A : Middle (processor_of arm64_chip abi)} {P : Middle (processor_of arm64_chip abi) → Process → Type 0} {p q : Process}
     → (w : Witnessed host A p) → p.killed ≡ false → ProcRuns (Explains host) P w.0 p → Step p q
-    → P w.0 p ⊎ KilledAt host A q ⊎ ((w' : Witnessed host A q) × ProcRuns (Explains host) P w'.0 q)
+    → P w.0 p ⊎ KilledAt host A q ⊎ ((w' : Witnessed host A q) × ProcRuns (Explains host) P w'.0 q × (Advanced0 w.1.0 → Advanced0 w'.1.0))
 tree-step-w w alive (ProcRuns.arrives here) _ = inl here
 tree-step-w w alive (ProcRuns.killed dead) _ = absurd (false≢true (sym alive ∙ dead))
 tree-step-w {p = p} {q = q} w alive (ProcRuns.advances _ move next) step =
@@ -409,47 +437,47 @@ leaf1-to-leaf2 sv u (inr t) = inr (weaken-runs (λ sv' w c. inl c) t)
 -- A step from a matched process, explained where the world kills it.
 pub done-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → (Done host full A p → (q.killed ≡ true) ⊎ Stage host full A q)
+    → (Done host full A p → (q.killed ≡ true) ⊎ Advanced host full A q)
     → p.killed ≡ false → Done host full A p → Step p q → KilledAt host A q ⊎ Stage host full A q
 done-step {p = p} from_p alive done step = elim (from_p done) [
   | inl dead ↦ inl (killed-witnessed (done-looks p done) alive step dead)
-  | inr at_q ↦ inr at_q
+  | inr at_q ↦ inr at_q.0
 ]
 
 -- So a step of the process keeps the relation, but for the world's kill, which is explained.
 pub level1-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → (Done host full A p → (q.killed ≡ true) ⊎ Stage host full A q)
+    → (Done host full A p → (q.killed ≡ true) ⊎ Advanced host full A q)
     → p.killed ≡ false → Level1 host full A p → Step p q → KilledAt host A q ⊎ Stage host full A q
 level1-step from_p alive (inl done) step = done-step from_p alive done step
 level1-step from_p alive (inr (w, tree)) step = elim (tree-step-w w alive tree step) [
   | inl caught ↦ done-step from_p alive (catches-done w caught) step
   | inr (inl dead) ↦ inl dead
-  | inr (inr (seen, later)) ↦ inr (inr (seen, weaken-runs (λ sv u c. inl c) later))
+  | inr (inr (seen, later, _)) ↦ inr (inr (seen, weaken-runs (λ sv u c. inl c) later))
 ]
 
 pub level2-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → (Done host full A p → (q.killed ≡ true) ⊎ Stage host full A q)
+    → (Done host full A p → (q.killed ≡ true) ⊎ Advanced host full A q)
     → p.killed ≡ false → Level2 host full A p → Step p q → KilledAt host A q ⊎ Stage host full A q
 level2-step from_p alive (inl done) step = done-step from_p alive done step
 level2-step from_p alive (inr (w, tree)) step = elim (tree-step-w w alive tree step) [
   | inl (inl caught) ↦ done-step from_p alive (catches-done w caught) step
   | inl (inr inner) ↦ level1-step from_p alive (inr (w, inner)) step
   | inr (inl dead) ↦ inl dead
-  | inr (inr (seen, later)) ↦ inr (inr (seen, weaken-runs leaf1-to-leaf2 later))
+  | inr (inr (seen, later, _)) ↦ inr (inr (seen, weaken-runs leaf1-to-leaf2 later))
 ]
 
 pub stage-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → (Done host full A p → (q.killed ≡ true) ⊎ Stage host full A q)
+    → (Done host full A p → (q.killed ≡ true) ⊎ Advanced host full A q)
     → p.killed ≡ false → Stage host full A p → Step p q → KilledAt host A q ⊎ Stage host full A q
 stage-step from_p alive (inl done) step = done-step from_p alive done step
 stage-step from_p alive (inr (w, tree)) step = elim (tree-step-w w alive tree step) [
   | inl (inl caught) ↦ done-step from_p alive (catches-done w caught) step
   | inl (inr inner) ↦ level2-step from_p alive (inr (w, inner)) step
   | inr (inl dead) ↦ inl dead
-  | inr (inr (seen, later)) ↦ inr (inr (seen, later))
+  | inr (inr (seen, later, _)) ↦ inr (inr (seen, later))
 ]
 
 -- A node of the relation is explained.
@@ -544,7 +572,7 @@ abbrev pub FromBound : {abi : Abi arm64_chip} → Executable (processor_of arm64
     → Middle (processor_of arm64_chip abi) → (ℕ → Option Callee) → ℕ × ℕ → Type 0
 FromBound {abi} host full A binds limits =
     (p q : Process) → p.bound ≡ binds → p.stack_limit ≡ limits → Done host full A p → Step p q
-    → (q.killed ≡ true) ⊎ Stage host full A q
+    → (q.killed ≡ true) ⊎ Advanced host full A q
 
 -- ## A step from a matched process, by the ordinary step
 
@@ -554,11 +582,11 @@ pub ordinary-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
     → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ none
     → IsSound host (begun B p.registers) 0 → KeepsSp host.image
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 ordinary-from {abi} {host} {full} {A} {B} {p} {q} reach matches quiet sound keeps step =
     elim (ordinary-follows matches quiet sound keeps step) [
       | inl is_killed ↦ inl (ap (λ x. x.killed) is_killed)
-      | inr (labels, C, steps, matched) ↦ inr (inl (C, reach-more reach steps, inl matched))
+      | inr (labels, C, steps, matched, adv) ↦ inr (inl (C, (reach.0 ++ labels, steps-append reach.1 steps), inl matched), any-append-right reach.0 labels adv)
     ]
 
 -- ## A step from a matched process, by a piece
@@ -568,14 +596,15 @@ ordinary-from {abi} {host} {full} {A} {B} {p} {q} reach matches quiet sound keep
 pub piece-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B B' : Middle (processor_of arm64_chip abi)} {p q : Process} {labels : List Label}
     → Reach host A B → LooksLike {processor = processor_of arm64_chip abi} B' (snapshot p) → Solo B' → ProcessSteps host B labels B'
+    → Advanced0 labels
     → ProcRuns (Explains host) (λ sv f. CatchesFrom host full sv p f) B' p → p.activity ≡ Activity.running → p.killed ≡ false
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
-piece-from {abi} {host} {full} {A} {B} {B'} {p} {q} reach looks solo entering tree running alive step =
-    let w0 : Witnessed host A p = (B', reach-more reach entering, looks, solo) in
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
+piece-from {abi} {host} {full} {A} {B} {B'} {p} {q} {labels} reach looks solo entering adv tree running alive step =
+    let w0 : Witnessed host A p = (B', (reach.0 ++ labels, steps-append reach.1 entering), looks, solo) in
     elim (tree-step-w w0 alive tree step) [
       | inl at_root ↦ absurd (not-at-root p running at_root)
       | inr (inl (_, dead, _)) ↦ inl dead
-      | inr (inr (seen_q, later)) ↦ inr (inr (seen_q, weaken-runs (λ sv f caught. inl caught.0) later))
+      | inr (inr (seen_q, later, keeps)) ↦ inr (inr (seen_q, weaken-runs (λ sv f caught. inl caught.0) later), keeps (any-append-right reach.0 labels adv))
     ]
 
 -- threads' thread enters the service that starts at the process's registers.
@@ -621,11 +650,11 @@ pub block-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_c
     → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ some service
     → ProcRuns (Explains host) (λ sv f. CatchesFrom host full sv p f)
         (with_task B 0 (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered)) p
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 block-from {B = B} {p = p} service reach matches at tree step =
     piece-from reach (entered-looks (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered) matches)
       (solo-with {Z = B} (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered) (matches-solo matches))
-      (enters-steps service matches at) tree matches.running.1 matches.alive step
+      (enters-steps service matches at) refl tree matches.running.1 matches.alive step
 
 -- ## A step from a matched process at a row's start
 
@@ -636,15 +665,15 @@ pub phased-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     → (w : Witnessed host A p) → ProcRuns (Explains host) L1 w.0 p
     → ((sv : Middle (processor_of arm64_chip abi)) (t : Process) → L1 sv t
         → ProcRuns (Explains host) (λ sv' u. ProcRuns (Explains host) (λ sv'' x. Catches host full sv'' x) sv' u) sv t)
-    → (L1 w.0 p → ⊥) → p.killed ≡ false
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
-phased-from {abi} {host} {full} {A} {p} {q} L1 w tree next not_root alive step =
+    → (L1 w.0 p → ⊥) → Advanced0 w.1.0 → p.killed ≡ false
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
+phased-from {abi} {host} {full} {A} {p} {q} L1 w tree next not_root adv alive step =
     let lift : (sv : Middle (processor_of arm64_chip abi)) (t : Process) → L1 sv t → Leaf2 host full sv t = λ sv t leaf.
         inr (weaken-runs (λ sv' u inner. inr inner) (next sv t leaf)) in
     elim (tree-step-w w alive tree step) [
       | inl at_root ↦ absurd (not_root at_root)
       | inr (inl (_, dead, _)) ↦ inl dead
-      | inr (inr (seen_q, later)) ↦ inr (inr (seen_q, weaken-runs lift later))
+      | inr (inr (seen_q, later, keeps)) ↦ inr (inr (seen_q, weaken-runs lift later), keeps adv)
     ]
 
 -- ## What the pieces' lemmas ask of the process, from Matches
@@ -830,13 +859,13 @@ pub trap-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_ch
     → (w ≡ panic_word) ⊎ (w ≡ overflow_word)
     → host.kernel.service_at p.registers ≡ some (ends_process status)
     → (w ≡ panic_word → status ≡ Status.panicked) → (w ≡ overflow_word → status ≡ Status.overflowed)
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 trap-from {abi} {host} {full} {A} {B} {p} {q} w status reach matches hw aligned unknown trap service panic_status overflow_status step =
     let C = ended_at B p.registers status in
-    let reach_C = reach-more reach (traps-follow status matches service) in
+    let reach_C : Reach host A C = (reach.0 ++ (Label.advancing 0 ∷ Label.other_step ∷ []), steps-append reach.1 (traps-follow status matches service)) in
     let ledger : LedgerWithin q C → LedgerWithin q C = λ l. l in
     let ends : (signal : ℕ) → q ≡ with_activity p (Activity.signalled signal) → status_of q ≡ status
-        → (q.killed ≡ true) ⊎ Stage host full A q = λ signal is_q shown.
+        → (q.killed ≡ true) ⊎ Advanced host full A q = λ signal is_q shown.
         let killed_q : q.killed ≡ false = ap (λ x. x.killed) is_q ∙ matches.alive in
         let ended_q : has_ended q.activity ≡ true = rw (ap (λ x. x.activity) is_q) refl in
         let trace_q : C.trace ≡ q.trace = matches.trace ∙ sym (ap (λ x. x.trace) is_q) in
@@ -847,7 +876,8 @@ trap-from {abi} {host} {full} {A} {B} {p} {q} w status reach matches hw aligned 
           refused_threads = subst (λ L. C.ledger.refused_threads ≤ L.refused_threads) (sym (ap ledger_of is_q))
             matches.ledger.refused_threads;
         } in
-        inr (inl (C, reach_C, inr (inl (ended_q, killed_q, ap some (sym shown), trace_q, within, ended-solo (matches-solo matches))))) in
+        inr (inl (C, reach_C, inr (inl (ended_q, killed_q, ap some (sym shown), trace_q, within, ended-solo (matches-solo matches)))),
+          any-append-right reach.0 (Label.advancing 0 ∷ Label.other_step ∷ []) refl) in
     elim (trap-steps w matches hw aligned unknown trap step) [
       | inl (panics, is_q) ↦ ends SIGILL is_q (rw (is_q, matches.alive) (sym (panic_status panics)))
       | inr (inl (overflows, is_q)) ↦ ends SIGTRAP is_q (rw (is_q, matches.alive) (sym (overflow_status overflows)))
@@ -901,7 +931,7 @@ stuck-step {p} stuck step = elim (step-activity step) [
 pub from-matched : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)}
     → ((p q : Process) (B : Middle (processor_of arm64_chip abi)) → Reach host A B → Matches host full p B → Step p q
-        → (q.killed ≡ true) ⊎ Stage host full A q)
+        → (q.killed ≡ true) ⊎ Advanced host full A q)
     → FromDone host full A
 from-matched matched p q (B, reach, inl matches) step = matched p q B reach matches step
 from-matched matched p q (B, reach, inr (inl (ended, _, _, _, _, _))) step = absurd (ended-no-step ended step)
@@ -911,7 +941,7 @@ from-matched matched p q (B, reach, inr (inr (stuck, _, _, _, _, _))) step = inl
 pub from-matched-bound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {binds : ℕ → Option Callee} {limits : ℕ × ℕ}
     → ((p q : Process) (B : Middle (processor_of arm64_chip abi)) → p.bound ≡ binds → p.stack_limit ≡ limits
-        → Reach host A B → Matches host full p B → Step p q → (q.killed ≡ true) ⊎ Stage host full A q)
+        → Reach host A B → Matches host full p B → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q)
     → FromBound host full A binds limits
 from-matched-bound matched p q bound lim (B, reach, inl matches) step = matched p q B bound lim reach matches step
 from-matched-bound matched p q bound lim (B, reach, inr (inl (ended, _, _, _, _, _))) step = absurd (ended-no-step ended step)
@@ -927,7 +957,7 @@ Reached {abi} host full A q = KilledAt host A q ⊎ ((q.killed ≡ false) × Sta
 -- A step keeps it, given what a step from a matched process gives.
 pub reached-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → (Done host full A p → (q.killed ≡ true) ⊎ Stage host full A q)
+    → (Done host full A p → (q.killed ≡ true) ⊎ Advanced host full A q)
     → Reached host full A p → Step p q → Reached host full A q
 reached-step from_p (inl (_, _, ended)) step = absurd (ended-no-step ended step)
 reached-step {abi} {host} {full} {A} {p} {q} from_p (inr (alive, at_p)) step = elim (stage-step from_p alive at_p step) [
@@ -941,7 +971,7 @@ reached-step {abi} {host} {full} {A} {p} {q} from_p (inr (alive, at_p)) step = e
 -- So does a path, from a start in the relation that the world hasn't killed.
 pub reached-path : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {start : Process}
-    → ((p q : Process) → Reachable start p → Done host full A p → Step p q → (q.killed ≡ true) ⊎ Stage host full A q)
+    → ((p q : Process) → Reachable start p → Done host full A p → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q)
     → Stage host full A start → start.killed ≡ false
     → (n : ℕ) (now : Process) → Path n start now → Reached host full A now
 reached-path from first alive zero now Path.here = inr (alive, first)

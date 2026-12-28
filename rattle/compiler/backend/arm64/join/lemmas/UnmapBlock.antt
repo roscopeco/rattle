@@ -20,7 +20,7 @@ from Rattle.arm64_join.specs.Kernel use Piece, Resumes
 from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
 from Rattle.arm64_join.specs.Lemmas.Maps use unmapped-exact
 from Rattle.arm64_join.specs.Lemmas.Pieces use CatchesFrom
-from Rattle.arm64_join.specs.Lemmas.Stage use Aimed, Explains, aimed-explains, moved-aimed
+from Rattle.arm64_join.specs.Lemmas.Stage use Advanced, Aimed, Explains, aimed-explains, moved-aimed
 from Rattle.arm64_hosted.specs.Lemmas.Host use unmap-keeps
 from RattleIntegers.Integer use pos
 from Rattle.arm64_join.specs.Lemmas.Stage use
@@ -349,7 +349,7 @@ pub unmap-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_c
     → (at.image.address (Symbol.Marker LocalsEnd) + 8 * 2) % 2 ^ 64 + 8 < 2 ^ 47
     → (at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64 + 8 < 2 ^ 47
     → host.kernel.service_at p.registers ≡ some (unmaps (range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64)))
-    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 unmap-from {abi} {host} {full} {A} {B} {q} at start to function efun p reach matches has_stack at_pc resumes_here aligned_start positive
  whole inside_mapped code fragment aligned low holds7 small7 bound7 holds0 small0 bound0 slot7_low slot0_low service the_step =
     let W = whole_pages (range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64)) in
