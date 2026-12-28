@@ -230,6 +230,26 @@ done-looks q (B, reach, inr (inr (stuck, running, all_stuck, trace, ledger))) = 
     refused_threads = ledger.refused_threads;
   })
 
+-- And what threads' state there shows, at the state itself.
+pub done-looks-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) (d : Done host full A q)
+    → LooksLike {processor = processor_of arm64_chip abi} d.0 (snapshot q)
+done-looks-at q (B, reach, inl matches) = matched-looks matches
+done-looks-at q (B, reach, inr (inl (ended, killed, at_end, trace, ledger))) = record {
+    status = ended-status B (status_of q) (ended-final q ended killed) at_end;
+    trace = trace;
+    asked = ledger.asked;
+    refused_maps = ledger.refused_maps;
+    refused_threads = ledger.refused_threads;
+  }
+done-looks-at q (B, reach, inr (inr (stuck, running, all_stuck, trace, ledger))) = record {
+    status = rw stuck (running, all_stuck);
+    trace = trace;
+    asked = ledger.asked;
+    refused_maps = ledger.refused_maps;
+    refused_threads = ledger.refused_threads;
+  }
+
 -- ## The world's kill
 
 pub own-killed : {p after : Process} {which : Own} → OwnStep p which after → after.killed ≡ p.killed
