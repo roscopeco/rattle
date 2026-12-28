@@ -37,7 +37,8 @@ from RattleThreads.Machine use
 from RattleThreads.Runs use ProcessSteps
 from native.Bool use eqb, eqb-eq-false_iff, leb, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from std.Bool use and-eq-true_iff
-from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌, false≢true
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌, false≢true, true≢false
+from Rattle.arm64_join.specs.Lemmas.Begin use or-false-true
 from std.List use [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
@@ -99,3 +100,182 @@ off-errno system e a aligned errno_sys a_sys = cond-split (ltb a e)
         let same : a / page_bytes ≡ e / page_bytes = omega (lo, hi, aligned) in
         absurd (false≢true (sym a_sys ∙ ap system same ∙ errno_sys)))
       (λ above. inr (omega ((ltb-eq-false_iff _ _).0 above))))
+
+-- ## The claim's piece, from a matched process with no stack yet
+
+pub or-false-left' : (a b : Bool) → (a || b) ≡ false → a ≡ false
+or-false-left' true b never = absurd (true≢false never)
+or-false-left' false b _ = refl
+
+pub claim-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} {readable writable : ℕ → Bool}
+    (reserve : ℤ) (failed : Label) (at : Placement) (start to fself ftop fsize probe top : ℕ) (p : Process)
+    → Matches host full p A → A.has_stack ≡ false → p.registers.pc ≡ start
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.claim probe top 556 true) p.registers result after
+        → host.kernel.Resumes p.registers result after)
+    → probe ≡ host.stack_room.start → top ≡ end_of host.stack_room → 128 ≤ end_of host.stack_room
+    → HasCode full at.image → ClaimsStack reserve failed at start to
+    → Agrees full (plain readable writable) p → ReadsImage full (plain readable writable)
+    → start % 4 ≡ 0 → start + 556 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds full ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 15) % 2 ^ 64) fself → fself < 2 ^ 64
+    → p.bound fself ≡ some (Callee.own Own.self)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 15) % 2 ^ 64) 8)))
+    → ImageHolds full ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 16) % 2 ^ 64) ftop → ftop < 2 ^ 64
+    → p.bound ftop ≡ some (Callee.own Own.stack_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 16) % 2 ^ 64) 8)))
+    → ImageHolds full ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 17) % 2 ^ 64) fsize → fsize < 2 ^ 64
+    → p.bound fsize ≡ some (Callee.own Own.stack_size)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 17) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → ProcRuns (CatchesFrom host full (with_task A 0 (Task.in_kernel p.registers (claims_stack probe) Phase.entered)) p) p
+claim-follows {abi} {host} {full} {A} {readable} {writable} reserve failed at start to fself ftop fsize probe top p matches
+ unclaimed_a at_pc resumes_here probe_is top_is room_high code frag agrees reads aligned low room back h1 sm1 b1 al1 h2 sm2 b2
+ al2 h3 sm3 b3 al3 frame =
+    let S = p.registers.sp % 2 ^ 64 in
+    let apart = pieces-apart 128 omega matches in
+    let A1 = with_task A 0 (Task.in_kernel p.registers (claims_stack probe) Phase.entered) in
+    let R = stack_above host probe in
+    let (unmapped, room_pages) = matches.unclaimed unclaimed_a in
+    let (self_small, top_small, size_small) = matches.claim_words in
+    let deep : 32768 + 128 ≤ S = omega (matches.sp_room, room_high) in
+    claim-call {P = CatchesFrom host full A1 p} {core = core_of arm64_chip (view p)} reserve failed at start to fself ftop fsize p
+      code frag agrees reads (stands-self (view p) start at_pc) aligned low deep matches.deep.1 room back h1 sm1 b1 al1 h2 sm2 b2
+      al2 h3 sm3 b3 al3 frame self_small top_small size_small
+      (λ f s agrees_f st_f rsi r13 rsp kept sp_f kin_f mem_f.
+        let pages : f.pages ≡ p.pages = ap (λ x. x.pages) kin_f in
+        let system : f.system ≡ p.system = ap (λ x. x.system) kin_f in
+        let bound : f.bound ≡ p.bound = ap (λ x. x.bound) kin_f in
+        let trace : f.trace ≡ p.trace = ap (λ x. x.trace) kin_f in
+        let frame_f : f.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) kin_f in
+        let in_room = λ (a : ℕ) (inside : in_range R a ≡ true). above-in-room host probe a probe_is inside in
+        let below_end = λ (a : ℕ) (inside : in_range R a ≡ true). above-below host probe a inside in
+        let loaded_out : (a : ℕ) → host.is_loaded a ≡ true → in_range R a ≡ false = λ a l.
+            cond-split (in_range R a)
+              (λ inside. absurd (false≢true (sym (room_pages a (in_room a inside)).3 ∙ l)))
+              (λ out. out) in
+        -- Where threads' machine has memory after the claim: what is loaded, or the claimed region.
+        let either : (c : ℕ) → (host.is_loaded c || in_range R c) ≡ true
+            → ((host.is_loaded c ≡ true) × (in_range R c ≡ false)) ⊎ (in_range R c ≡ true) = λ c mem.
+            cond-split (in_range R c)
+              (λ inside. inr inside)
+              (λ out. inl (or-false-true (host.is_loaded c) (rw out at mem), out)) in
+        let either_w : (c : ℕ) → (host.is_loaded_writable c || in_range R c) ≡ true
+            → ((host.is_loaded_writable c ≡ true) × (in_range R c ≡ false)) ⊎ (in_range R c ≡ true) = λ c mem.
+            cond-split (in_range R c)
+              (λ inside. inr inside)
+              (λ out. inl (or-false-true (host.is_loaded_writable c) (rw out at mem), out)) in
+        let mem_of : (c : ℕ) → host.is_loaded c ≡ true → (host.is_loaded c || A.mapped c) ≡ true = λ c l. rw l refl in
+        let same : (c : ℕ) → host.is_loaded c ≡ true → f.bytes c ≡ p.bytes c = λ c l.
+            let (save, frame_c, _) = apart c (mem_of c l) in mem_f c save frame_c in
+        let r = negsuc 21 in
+        let probe_v : (p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64 ≡ probe = matches.room_start ∙ sym probe_is in
+        let resumed : Resumes (Piece.claim probe top 556 true) p.registers r f.registers = record {
+          is_next = st_f.is_at ∙ ap (λ v. v + 556) (sym at_pc);
+          gives = (refl, st_f.register Rattle.assembler.types.Rsi refl ∙ rsi ∙ probe_v,
+                   st_f.register Rattle.assembler.types.R13 refl ∙ r13 ∙ probe_v,
+                   st_f.register Rattle.assembler.types.Rsp refl ∙ rsp ∙ omega (matches.sp_room, top_is));
+          keeps_others = claim-keeps-others probe top (core_of arm64_chip (view p)) s start (start + 556) (view p) (view f)
+            (stands-self (view p) start at_pc) st_f kept;
+          keeps_sp = sp_f;
+        } in
+        let A2 = record A1 {
+            mapped = in_range R;
+            stable = λ other address. in_range R address && A1.stable other address;
+            memory.ram = with_bytes R f.bytes A1.memory.ram;
+            has_stack = true;
+            main_stack = R;
+          } in
+        let A3 = with_task A2 0 (Task.in_kernel p.registers (claims_stack probe) (Phase.answered r)) in
+        let B = with_task A3 0 (Task.ready f.registers) in
+        let steps : ProcessSteps host A1 (Step_Label.other_step ∷ Step_Label.other_step ∷ []) B =
+            ProcessSteps.then_steps 0 matches.running.0
+              (ProcessStep.by_kernel refl (KernelStep.grants_stack f.bytes
+                (λ a inside. ((room_pages a (in_room a inside)).3, agrees_f.holds_bytes a))))
+              (ProcessSteps.then_steps 0 matches.running.0
+                (ProcessStep.by_user refl (UserStep.resumes (resumes_here r f.registers resumed))) ProcessSteps.stays) in
+        let region_low : (a : ℕ) → in_range R a ≡ true → a < S - 128 - p.frame_room = λ a inside.
+            omega (below_end a inside, matches.sp_room, matches.frame_bound) in
+        let matched : Matches host full f B = record {
+          alone = λ n.
+            let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in
+            rw (other, matches.alone n) refl;
+          ready = refl;
+          drained = matches.drained;
+          bytes = λ c mem. elim (either c mem) [
+            | inl (l, out) ↦ rw out (matches.bytes c (mem_of c l) ∙ sym (same c l))
+            | inr inside ↦ rw inside refl
+          ];
+          image = λ a x has.
+            let (byte, unwritten, loaded, fixed, low_a) = matches.image a x has in
+            let out = loaded_out a loaded in
+            let no_w : host.is_loaded_writable a ≡ false = or-false-left' (host.is_loaded_writable a) (A.mapped a) fixed in
+            (same a loaded ∙ byte, rw pages unwritten, loaded, rw (no_w, out) refl, low_a);
+          readable = λ c mem. elim (either c mem) [
+            | inl (l, _) ↦ rw pages (matches.readable c (mem_of c l))
+            | inr inside ↦ rw pages (room_pages c (in_room c inside)).0
+          ];
+          writable = λ c mem. elim (either_w c mem) [
+            | inl (lw, _) ↦ rw pages (matches.writable c (rw lw refl))
+            | inr inside ↦ rw pages (room_pages c (in_room c inside)).1
+          ];
+          apart = λ c mem. ap (λ s'. s' (c / page_bytes)) system ∙ elim (either c mem) [
+            | inl (l, _) ↦ matches.apart c (mem_of c l)
+            | inr inside ↦ (room_pages c (in_room c inside)).2
+          ];
+          code = λ c n has.
+            let (exec, byte, sys) = matches.code c n has in
+            let loaded : host.is_loaded c ≡ true = matches.code_loaded c (rw has refl) in
+            (rw pages exec, same c loaded ∙ byte, ap (λ s'. s' (c / page_bytes)) system ∙ sys);
+          unbound = λ c is_code. ap (λ b. b c) bound ∙ matches.unbound c is_code;
+          code_low = matches.code_low;
+          writable_loaded = matches.writable_loaded;
+          code_fixed = λ c is_code.
+            let fixed = matches.code_fixed c is_code in
+            let no_w : host.is_loaded_writable c ≡ false = or-false-left' (host.is_loaded_writable c) (A.mapped c) fixed in
+            rw (no_w, loaded_out c (matches.code_loaded c is_code)) refl;
+          holds_bytes = agrees_f.holds_bytes;
+          code_loaded = matches.code_loaded;
+          trace = matches.trace ∙ sym trace;
+          running = (matches.running.0, agrees_f.is_running);
+          ledger = record {
+            asked = λ res. rw (ap (λ x. x.mapped) kin_f, ap (λ x. x.unmappings) kin_f) (matches.ledger.asked res);
+            refused_maps = λ h. rw (ap (λ x. x.refused) kin_f) (matches.ledger.refused_maps h);
+            refused_threads = matches.ledger.refused_threads;
+          };
+          quiet = matches.quiet;
+          alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
+          pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
+          stack = λ c mem. rw (sp_f, frame_f) (elim (either c mem) [
+            | inl (l, _) ↦ matches.stack c (mem_of c l)
+            | inr inside ↦ inl (region_low c inside)
+          ]);
+          errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (elim (either c mem) [
+            | inl (l, _) ↦ matches.errno c (mem_of c l)
+            | inr inside ↦ off-errno p.system p.errno_at c matches.errno_word.0 matches.errno_word.1
+                (room_pages c (in_room c inside)).2
+          ]);
+          room = λ a lo hi.
+            let (w, rr, sys, lw) = matches.room a (omega (lo, sp_f, frame_f)) (omega (hi, sp_f)) in
+            (rw pages w, rw pages rr, ap (λ s'. s' (a / page_bytes)) system ∙ sys, lw);
+          mapped_apart = λ c inside. let (_, _, _, nl, nc) = room_pages c (in_room c inside) in (nl, nc);
+          frame_bound = rw frame_f matches.frame_bound;
+          sp_room = sp_f ∙ matches.sp_room;
+          room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
+          claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
+          unclaimed = λ none. absurd (true≢false none);
+          masked = matches.masked;
+          masked_code = matches.masked_code;
+          fetch = λ a inside.
+            let (e, sys, unb, lw) = matches.fetch a inside in
+            (rw pages e, ap (λ s'. s' (a / page_bytes)) system ∙ sys, ap (λ b. b a) bound ∙ unb, lw);
+          low = λ c mem. elim (either c mem) [
+            | inl (l, _) ↦ matches.low c (mem_of c l)
+            | inr inside ↦ omega (region_low c inside, matches.deep.1)
+          ];
+          errno_word = rw (ap (λ x. x.errno_at) kin_f, system) matches.errno_word;
+          deep = (omega (sp_f, frame_f, matches.deep.0), omega (sp_f, matches.deep.1));
+        } in
+        ProcRuns.arrives ((Step_Label.other_step ∷ Step_Label.other_step ∷ [], B, steps, inl matched),
+          inl (λ same_pc. omega (resumed.is_next, same_pc))))
