@@ -38,7 +38,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load8-same
 from RattleFunction.Processor use Cpu
 from RattleMacos.Calls use Row
-from Rattle.arm64_join.specs.Lemmas.Rows use FixedFits, fixed-from, row_in-has, ArgsBelow, reading-same, row-named-symbol, row_for-same, row_in-bytes, row_in-low, row_in-stored, rows-low, rows-stored, stored_end, kinds_end, read_all-same, row-kinds, row-kinds-end, row_end
+from Rattle.arm64_join.specs.Lemmas.Rows use SendsItsReads, read_all-sends, FixedFits, fixed-from, row_in-has, ArgsBelow, reading-same, row-named-symbol, row_for-same, row_in-bytes, row_in-low, row_in-stored, rows-low, rows-stored, stored_end, kinds_end, read_all-same, row-kinds, row-kinds-end, row_end
 from Prim.Native.Nat use ◌≤◌
 from native.List use length
 from std.Bool use cond, false, true, ◌&&◌, ◌||◌
@@ -564,3 +564,90 @@ report-args loading now b c loads i small =
     by_index (suc zero) _ = table-x1 now ∙ omega
     by_index (suc (suc zero)) _ = table-x2 now ∙ omega
     by_index (suc (suc (suc n))) big = absurd (omega big)
+
+-- ## The model's reads start below 2^64 too
+
+abbrev pub ReadsLow : Reading → Type 0
+ReadsLow it = all it.reads (λ x. ltb x.start (2 ^ 64)) ≡ true
+
+pub shown-read-starts : (kind : Kind) (it : Reading) → ReadsLow it → ReadsLow (cond (may_be_null kind) (with_argument 1 it) it)
+shown-read-starts kind it ok = cond-split (may_be_null kind) (λ y. rw y ok) (λ n. rw n ok)
+
+pub sent-starts : (word size : ℕ) (b : Bytes) (it : Reading) → word < 2 ^ 64 → ReadsLow it
+    → ReadsLow (with_sent (record { start = word; size = size }) b it)
+sent-starts word size b it small ok = all-snoc it.reads (record { start = word; size = size }) (λ x. ltb x.start (2 ^ 64)) ok
+    ((ltb-eq-true_iff _ _).1 small)
+
+pub read_one-read-starts : (kind : Kind) (word : ℕ) (f : ℕ → ℕ) (b : Bytes) (it next : Reading)
+    → word < 2 ^ 64 → read_one kind word f b it ≡ some next → ReadsLow it → ReadsLow next
+read_one-read-starts Kind.narrow word f b it next small read ok = subst ReadsLow (some-injective _ _ read) ok
+read_one-read-starts Kind.wide word f b it next small read ok = subst ReadsLow (some-injective _ _ read) ok
+read_one-read-starts Kind.unknown word f b it next small never _ = absurd (none-ne-some _ never)
+read_one-read-starts Kind.path word f b it next small read ok = elim (string_at 4096 word b) as
+    (λ o. elim o [ some string ↦ some (with_sent (record { start = word; size = length string }) b it) | none ↦ none ] ≡ some next
+      → ReadsLow next) [
+  | some string ↦ λ is. subst ReadsLow (some-injective _ _ is) (sent-starts word (length string) b it small ok)
+  | none ↦ λ never. absurd (none-ne-some _ never)
+] read
+read_one-read-starts (Kind.input extent counted) word f b it next small read ok =
+    cond-split (may_be_null (Kind.input extent counted) && eqb word 0)
+      (λ null. subst ReadsLow (some-injective _ _ (rw null at read)) ok)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+          → ReadsLow next) [
+        | some size ↦ λ is. subst ReadsLow (some-injective _ _ is)
+            (sent-starts word size b (cond (may_be_null (Kind.input extent counted)) (with_argument 1 it) it) small
+              (shown-read-starts (Kind.input extent counted) it ok))
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+read_one-read-starts (Kind.output extent counted) word f b it next small read ok =
+    cond-split (may_be_null (Kind.output extent counted) && eqb word 0)
+      (λ null. subst ReadsLow (some-injective _ _ (rw null at read)) ok)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (cond (may_be_null (Kind.output extent counted)) (with_argument 1 it) it)) | none ↦ none ] ≡ some next
+          → ReadsLow next) [
+        | some size ↦ λ is. subst ReadsLow (some-injective _ _ is)
+            (shown-read-starts (Kind.output extent counted) it ok)
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+read_one-read-starts (Kind.updated extent form) word f b it next small read ok =
+    cond-split (may_be_null (Kind.updated extent form) && eqb word 0)
+      (λ null. subst ReadsLow (some-injective _ _ (rw null at read)) ok)
+      (λ not_null. elim (size_in extent f) as
+        (λ o. elim o [ some size ↦ some (with_filled (record { start = word; size = size }) (with_sent (record { start = word; size = size }) b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it))) | none ↦ none ] ≡ some next
+          → ReadsLow next) [
+        | some size ↦ λ is. subst ReadsLow (some-injective _ _ is)
+            (sent-starts word size b (cond (may_be_null (Kind.updated extent form)) (with_argument 1 it) it) small
+              (shown-read-starts (Kind.updated extent form) it ok))
+        | none ↦ λ never. absurd (none-ne-some _ never)
+      ] (rw not_null at read))
+
+pub read_all-read-starts : (index : ℕ) (kinds : List Kind) (f : ℕ → ℕ) (b : Bytes) (it last : Reading)
+    → ((i : ℕ) → f i < 2 ^ 64) → read_all index kinds f b it ≡ some last → ReadsLow it → ReadsLow last
+unfolding read_all
+read_all-read-starts index [] f b it last small done ok = subst ReadsLow (some-injective _ _ done) ok
+read_all-read-starts index (kind ∷ kinds) f b it last small done ok = elim (read_one kind (f index) f b it) as
+    (λ o. read_one kind (f index) f b it ≡ o
+      → elim o [ some next ↦ read_all (suc index) kinds f b next | none ↦ none ] ≡ some last
+      → ReadsLow last) [
+  | some next ↦ λ one rest.
+      read_all-read-starts (suc index) kinds f b next last small rest (read_one-read-starts kind (f index) f b it next (small index) one ok)
+  | none ↦ λ _ never. absurd (none-ne-some _ never)
+] refl done
+
+pub reading-read-starts : (r : Row) (s : Registers) (b : Bytes) (it : Reading) → reading_of r s b ≡ some it → ReadsLow it
+unfolding all
+reading-read-starts r s b it read =
+    read_all-read-starts 0 r.kinds (argument r.fixed s b) b nothing_read it (argument-small r.fixed s b) read refl
+
+pub report-read-starts : (s : Registers) (b : Bytes) (it : Reading) → report_reading s b ≡ some it → ReadsLow it
+unfolding all
+report-read-starts s b it read =
+    read_all-read-starts 1 report_row.kinds (argument none s b) b nothing_read it (argument-small none s b) read refl
+
+-- And a reading sends what it reads.
+pub reading-sends : (r : Row) (s : Registers) (b : Bytes) (it : Reading) → reading_of r s b ≡ some it → SendsItsReads b it
+reading-sends r s b it read = read_all-sends 0 r.kinds (argument r.fixed s b) b nothing_read it refl read
+
+pub report-sends : (s : Registers) (b : Bytes) (it : Reading) → report_reading s b ≡ some it → SendsItsReads b it
+report-sends s b it read = read_all-sends 1 report_row.kinds (argument none s b) b nothing_read it refl read
