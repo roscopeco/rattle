@@ -130,6 +130,6 @@ pub begin-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
 begin-matches {abi} {host} {full} p A start starts loaded writable small image registers unmapped memory refused_maps
     refused_threads set_up room_is code_in =
     start-matches p A starts (start-loader p starts loaded writable small image)
-      (rw registers at start.is_ready) start.is_new.no_others start.no_stores unmapped memory start.is_new.no_trace
+      (rw registers at start.is_ready) start.is_new.no_others start.no_stores start.is_new.no_other_stores unmapped memory start.is_new.no_trace
       start.is_new.is_running start.is_new.asks_nothing refused_maps refused_threads start.none_leaving set_up
       small room_is code_in

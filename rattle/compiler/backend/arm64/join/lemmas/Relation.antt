@@ -92,6 +92,8 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   pub alone : (n : ℕ) → A.tasks (suc n) ≡ Task.absent
   pub ready : A.tasks 0 ≡ Task.ready p.registers
   pub drained : A.memory.buffers 0 ≡ []
+  -- The other threads have stored nothing either.
+  pub others_stored : (n : ℕ) → A.memory.buffers (suc n) ≡ []
   pub bytes : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → A.memory.ram a ≡ p.bytes a
   pub readable : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → can_read p.pages a ≡ true
   pub writable : (a : ℕ) → (host.is_loaded_writable a || A.mapped a) ≡ true → can_write p.pages a ≡ true

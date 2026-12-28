@@ -87,6 +87,7 @@ pub start-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → Starts file launch room p
     → LoaderAgrees host full p
     → A.tasks 0 ≡ Task.ready p.registers → ((n : ℕ) → A.tasks (suc n) ≡ Task.absent) → A.memory.buffers 0 ≡ []
+    → ((n : ℕ) → A.memory.buffers (suc n) ≡ [])
     → ((a : ℕ) → A.mapped a ≡ false)
     → ((a : ℕ) → host.is_loaded a ≡ true → A.memory.ram a ≡ p.bytes a)
     → A.trace ≡ [] → A.ended ≡ none → ((r : Resource) → A.ledger.asked r ≡ 0)
@@ -98,7 +99,7 @@ pub start-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → host.stack_room ≡ record { start = p.stack_top - p.stack_bytes; size = p.registers.sp - 32768 - (p.stack_top - p.stack_bytes) }
     → ((a : ℕ) → in_range full.code a ≡ true → host.is_loaded a ≡ true)
     → Matches host full p A
-start-matches {abi} {host} {full} p A starts loader ready others drained unmapped memory trace ended asked refused_maps
+start-matches {abi} {host} {full} p A starts loader ready others drained others_stored unmapped memory trace ended asked refused_maps
     refused_threads leaving set_up small room_is code_in =
   let (running, killed, trace_p, ignores, mapped_p, unmappings_p, refused_p) = starts.is_new in
   let (_, _, bytes_le, sp_lt, _, top_le) = starts.dyld_stack in
@@ -135,6 +136,7 @@ start-matches {abi} {host} {full} p A starts loader ready others drained unmappe
     alone = others;
     ready = ready;
     drained = drained;
+    others_stored = others_stored;
     bytes = λ a mem. memory a (loaded a mem);
     readable = λ a mem. loader.readable a (loaded a mem);
     writable = λ a mem. loader.writable a (loaded_w a mem);

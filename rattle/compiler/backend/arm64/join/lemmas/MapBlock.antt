@@ -163,6 +163,7 @@ map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to fu
             rw other (matches.alone n);
           ready = refl;
           drained = matches.drained;
+          others_stored = matches.others_stored;
           image = λ a x has.
             let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
             let held : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
@@ -298,6 +299,7 @@ map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to fu
             rw other (matches.alone n);
           ready = refl;
           drained = matches.drained;
+          others_stored = matches.others_stored;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
           image = λ a x has.
             let (byte, unwritten, loaded, fixed, low) = matches.image a x has in

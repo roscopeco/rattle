@@ -216,6 +216,7 @@ claim-follows {abi} {host} {full} {A} {readable} {writable} reserve failed at st
             rw (other, matches.alone n) refl;
           ready = refl;
           drained = matches.drained;
+          others_stored = matches.others_stored;
           bytes = λ c mem. elim (either c mem) [
             | inl (l, out) ↦ rw out (matches.bytes c (mem_of c l) ∙ sym (same c l))
             | inr inside ↦ rw inside refl

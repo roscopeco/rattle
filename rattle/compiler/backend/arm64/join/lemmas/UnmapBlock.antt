@@ -177,6 +177,7 @@ unmap-follows {abi} {host} {full} {A} {readable} {writable} at start to function
             rw (other, matches.alone n) refl;
           ready = refl;
           drained = matches.drained;
+          others_stored = matches.others_stored;
           bytes = λ c mem. let (held, _) = shrunk c mem in matches.bytes c held ∙ sym (same c held);
           image = λ a x has.
             let (byte, unwritten, loaded, fixed, low_a) = matches.image a x has in

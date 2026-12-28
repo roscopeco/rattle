@@ -205,6 +205,7 @@ ordinary-follows {abi} {host} {full} {p} {q} {A} matches quiet sound keeps_sp st
                 ap (λ t. t (suc n)) settled.tasks ∙ rw other (matches.alone n);
               ready = ap (λ t. t 0) settled.tasks;
               drained = ap (λ b. b 0) settled.buffers ∙ matches.drained;
+              others_stored = λ n. ap (λ b. b (suc n)) settled.buffers ∙ matches.others_stored n;
               bytes = λ c mem. ram c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem);
               readable = λ c mem. matches.readable c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem);
               writable = λ c mem. matches.writable c (subst (λ m. (host.is_loaded_writable c || m c) ≡ true) settled.mapped mem);

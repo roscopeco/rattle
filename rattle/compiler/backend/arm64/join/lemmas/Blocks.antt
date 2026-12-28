@@ -172,6 +172,7 @@ yield-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to 
             rw other (matches.alone n);
           ready = refl;
           drained = matches.drained;
+          others_stored = matches.others_stored;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
           image = λ a x has.
             let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
@@ -342,6 +343,7 @@ signal-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to
             rw other (matches.alone n);
           ready = refl;
           drained = matches.drained;
+          others_stored = matches.others_stored;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
           image = λ a x has.
             let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
@@ -472,6 +474,7 @@ wake-follows {abi} {host} {full} {A} {image} {readable} {writable} which h addre
             rw (other, matches.alone n) refl;
           ready = refl;
           drained = matches.drained;
+          others_stored = matches.others_stored;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
           image = λ a x has.
             let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
@@ -600,6 +603,7 @@ timed-wait-follows {abi} {host} {full} {A} {image} {readable} {writable} which h
             rw other (matches.alone n);
           ready = refl;
           drained = matches.drained;
+          others_stored = matches.others_stored;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
           image = λ a x has.
             let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
@@ -767,6 +771,9 @@ limit-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to 
             rw other (matches.alone n);
           ready = refl;
           drained = refl;
+          others_stored = λ n.
+            let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in
+            rw other (matches.others_stored n);
           bytes = ram;
           image = λ a x has.
             let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
@@ -901,6 +908,7 @@ wait-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to f
             rw other (matches.alone n);
           ready = refl;
           drained = matches.drained;
+          others_stored = matches.others_stored;
           bytes = λ c mem. matches.bytes c mem ∙ sym (same c mem);
           image = λ a x has.
             let (byte, unwritten, loaded, fixed, low) = matches.image a x has in
