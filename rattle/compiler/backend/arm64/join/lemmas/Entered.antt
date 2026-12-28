@@ -14,13 +14,14 @@ from RattleThreads.Machine use Host as Executable, Label, Phase, Process as Midd
 from RattleThreads.Runs use is_being_filled, is_pinned
 from RattleThreads.Kernel use in_lent, in_ranges
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
-from Prim.Native.Nat use ◌<◌, ◌-◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use ◌%◌, ◌<◌, ◌-◌, ◌≤◌, ◌^◌
 from std.Bool use false, false≢true
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
 from std.Bool use and-eq-true_iff
 from std.List use all, map
 from Rattle.arm64_join.specs.Services use ranged, transfer_with
 from Rattle.arm64_join.specs.Lemmas.Rows use RangesFine
+from Rattle.arm64_hosted.specs.Lemmas.Answer use Misses
 from Rattle.arm64_join.specs.Lemmas.Found use AgreesOn, agrees-on-of
 from RattleMacos.Calls use Row
 from Arm64Process.Calls use Reading
@@ -370,3 +371,38 @@ entered-sent-agrees {abi} {host} {A} {B} {p} find T sound reach matches at found
             rw (found, sent) refl in
         let mem = (sound_e.pins a pinned).is_mapped in
         (ap (λ f. f a) ram ∙ matches.bytes a mem, matches.low a mem))
+
+-- ## The fills miss the room below SP
+
+pub misses-of : (a : ℕ) (rs : List Arm64Process.Calls.Range)
+    → all rs (λ x. leb (x.start + x.size) (2 ^ 64)) ≡ true
+    → ((b : ℕ) → in_ranges (map ranged rs) b ≡ true → b ≡ a → ⊥)
+    → Misses a rs
+unfolding all
+misses-of a [] _ _ = Misses.none_left
+misses-of a (x ∷ xs) low apart =
+    let (low_x, low_xs) = (and-eq-true_iff _ _).0 low in
+    let end : x.start + x.size ≤ 2 ^ 64 = (leb-eq-true_iff _ _).0 low_x in
+    Misses.one_more
+      (λ j small same.
+        let at : wrap (x.start + j) ≡ x.start + j = omega (end, small) in
+        let inside : in_ranges (map ranged (x ∷ xs)) (x.start + j) ≡ true =
+            rw (in-range-of x.start x.size (x.start + j), (leb-eq-true_iff _ _).1 (omega tt), (ltb-eq-true_iff _ _).1 (omega small)) refl in
+        apart (x.start + j) inside (sym at ∙ same))
+      (misses-of a xs low_xs (λ b inside. apart b (cond-split (in_range (ranged x) b) (λ y. rw y refl) (λ n. rw (n, inside) refl))))
+
+-- Where a call fills is the program's memory, so it misses the room below SP, where the pieces save.
+pub entered-fills-miss : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (r : Row) (it : Reading)
+    → Sound host A → Reach host A B → Matches host p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by B.memory 0) ≡ some (transfer_with r it)
+    → all it.fills (λ x. leb (x.start + x.size) (2 ^ 64)) ≡ true
+    → (a : ℕ) → p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a → a < p.registers.sp % 2 ^ 64 → Misses a it.fills
+entered-fills-miss {abi} {host} {A} {B} {p} find r it sound reach matches at found low a lo hi =
+    misses-of a it.fills low (λ b inside same.
+        let mem = entered-fills-loaded find (transfer_with r it) sound reach matches at found b inside in
+        elim (matches.stack b mem) [
+          | inl below ↦ omega (below, same, lo)
+          | inr above ↦ omega (above, same, hi)
+        ])
