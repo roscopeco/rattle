@@ -1903,7 +1903,8 @@ pub limit-call : {image : Image} {readable writable : ℕ → Bool} {P : Process
     -- RLIMIT_STACK, and 16 writable bytes at `rsi`, apart from the save.
     → p.registers.x 7 % 2 ^ 64 % 2 ^ 32 ≡ 3
     → Writable p.pages (record { start = p.registers.x 6 % 2 ^ 64; size = 16 })
-    → p.registers.x 6 % 2 ^ 64 + 16 ≤ p.registers.sp % 2 ^ 64 - 128
+    → (p.registers.x 6 % 2 ^ 64 + 16 ≤ p.registers.sp % 2 ^ 64 - 128)
+        ⊎ ((p.registers.sp % 2 ^ 64 ≤ p.registers.x 6 % 2 ^ 64) × (p.registers.x 6 % 2 ^ 64 + 16 ≤ 2 ^ 47))
     → p.errno_at < 2 ^ 64
     → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
     → ((f : Process) → Agrees image (plain readable writable) f
@@ -1935,7 +1936,11 @@ limit-call {image} {readable} {writable} {P} {core} at start to function efun p 
   narrow-own-call Never Own.stack_limit Limit loading at start to function efun p refl (omega only) (λ is. omega (own-apart is))
     code fragment agrees reads stands aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
     allowed0 frame errno_small errno_out loads (λ agrees_q. stack-limit-step q0 agrees_q.holds_bytes x0 (subst (λ s. Writable q0.pages (record { start = s; size = 16 })) (sym x1) limits))
-    (λ a step. stack-limit-steps (omega (x1, below, high)) (λ c k. let (lo, _) = of-window _ _ c k in inr (omega (x1, below, lo))) step)
+    (λ a step. stack-limit-steps
+      (elim below [ | inl under ↦ omega (x1, under, high) | inr (_, top) ↦ omega (x1, top) ])
+      (λ c k. let (lo, hi) = of-window _ _ c k in
+        elim below [ | inl under ↦ inr (omega (x1, under, lo)) | inr (over, _) ↦ inl (omega (x1, over, hi)) ])
+      step)
     (λ a never. absurd never)
     (λ a b f step _ says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
       let (same_a, x0_a, sp_q, outside_a) = stack-limit-keeps step in

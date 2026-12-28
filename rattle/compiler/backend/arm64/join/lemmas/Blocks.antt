@@ -611,7 +611,8 @@ pub limit-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     -- RLIMIT_STACK, and 16 writable bytes at `rsi`, apart from the save.
     → p.registers.x 7 % 2 ^ 64 % 2 ^ 32 ≡ 3
     → Writable p.pages (record { start = p.registers.x 6 % 2 ^ 64; size = 16 })
-    → p.registers.x 6 % 2 ^ 64 + 16 ≤ p.registers.sp % 2 ^ 64 - 128
+    → (p.registers.x 6 % 2 ^ 64 + 16 ≤ p.registers.sp % 2 ^ 64 - 128)
+        ⊎ ((p.registers.sp % 2 ^ 64 ≤ p.registers.x 6 % 2 ^ 64) × (p.registers.x 6 % 2 ^ 64 + 16 ≤ 2 ^ 47))
     → p.errno_at < 2 ^ 64
     → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
     → ProcRuns (CatchesFrom host (with_task A 0 (Task.in_kernel p.registers (reads_size stack_limit (p.registers.x 6 % 2 ^ 64)) Phase.entered)) p) p
@@ -622,7 +623,7 @@ limit-follows {abi} {host} {A} {image} {readable} {writable} at start to functio
         λ c mem. let (s1, f1, _) = pieces-apart 128 omega matches c mem in (s1, f1) in
     let A1 = (with_task A 0 (Task.in_kernel p.registers (reads_size stack_limit (p.registers.x 6 % 2 ^ 64)) Phase.entered)) in
     let place = (p.registers.x 6 % 2 ^ 64) in
-    let fits : place + 16 ≤ 2 ^ 64 = omega (below, high) in
+    let fits : place + 16 ≤ 2 ^ 64 = elim below [ | inl under ↦ omega (under, high) | inr (_, top) ↦ omega top ] in
     let W = stored 8 (wrap (place + 8)) p.stack_limit.1 (stored 8 place p.stack_limit.0 p.bytes) in
     let W_bytes : (c : ℕ) → W c < 256 = λ c.
         stored-bytes 8 (wrap (place + 8)) _ _ c (λ d. stored-bytes 8 place _ p.bytes d matches.holds_bytes) in
@@ -1054,7 +1055,8 @@ pub limit-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_c
     → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
     → p.registers.x 7 % 2 ^ 64 % 2 ^ 32 ≡ 3
     → Writable p.pages (record { start = p.registers.x 6 % 2 ^ 64; size = 16 })
-    → p.registers.x 6 % 2 ^ 64 + 16 ≤ p.registers.sp % 2 ^ 64 - 128
+    → (p.registers.x 6 % 2 ^ 64 + 16 ≤ p.registers.sp % 2 ^ 64 - 128)
+        ⊎ ((p.registers.sp % 2 ^ 64 ≤ p.registers.x 6 % 2 ^ 64) × (p.registers.x 6 % 2 ^ 64 + 16 ≤ 2 ^ 47))
     → host.kernel.service_at p.registers ≡ some (reads_size stack_limit (p.registers.x 6 % 2 ^ 64))
     → Step p q → (q.killed ≡ true) ⊎ Stage host A q
 limit-from {abi} {host} {A} {B} {q} at start to function efun p reach matches at_pc resumes_here host_limit place_writable code fragment reads aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 is_stack limits below service the_step =
