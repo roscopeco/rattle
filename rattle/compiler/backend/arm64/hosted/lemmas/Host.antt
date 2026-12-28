@@ -1147,3 +1147,33 @@ unmap-callee {image} {readable} {writable} back S K q agrees bound frame aligned
           (running, ap (λ x. x.system) same, ap (λ x. x.bound) same, ap (λ x. x.errno_at) same, ap (λ x. x.frame_room) same,
            frame_a),
           step)))
+
+-- ## The start's three questions: `pthread_self`, then its stack's end and size. Each returns, memory as it was.
+
+pub self-steps : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.self a → OwnReturns K q a ⊎ Never a
+self-steps {K} {q} {a} (OwnStep.names_self returned same) = inl (plain-returns {K = K} {x0 = q.thread_self} {error = none} {q = q} {a = a} returned same)
+self-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+self-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub self-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → q.thread_self < 2 ^ 64 → (after : Process) × OwnStep q Own.self after
+self-step q bytes small = let (after, returned, same) = plain-return q q.thread_self small bytes in (after, OwnStep.names_self returned same)
+
+pub stack-top-steps : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.stack_address a → OwnReturns K q a ⊎ Never a
+stack-top-steps {K} {q} {a} (OwnStep.gives_stack_top _ returned same) = inl (plain-returns {K = K} {x0 = q.stack_top} {error = none} {q = q} {a = a} returned same)
+stack-top-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+stack-top-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub stack-top-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → q.stack_top < 2 ^ 64
+    → Arm64.State.reg q.registers 0 ≡ q.thread_self → (after : Process) × OwnStep q Own.stack_address after
+stack-top-step q bytes small named =
+    let (after, returned, same) = plain-return q q.stack_top small bytes in (after, OwnStep.gives_stack_top named returned same)
+
+pub stack-size-steps : {K : ℕ → Bool} {q a : Process} → OwnStep q Own.stack_size a → OwnReturns K q a ⊎ Never a
+stack-size-steps {K} {q} {a} (OwnStep.gives_stack_size _ returned same) = inl (plain-returns {K = K} {x0 = q.stack_bytes} {error = none} {q = q} {a = a} returned same)
+stack-size-steps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+stack-size-steps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub stack-size-step : (q : Process) → ((a : ℕ) → q.bytes a < 256) → q.stack_bytes < 2 ^ 64
+    → Arm64.State.reg q.registers 0 ≡ q.thread_self → (after : Process) × OwnStep q Own.stack_size after
+stack-size-step q bytes small named =
+    let (after, returned, same) = plain-return q q.stack_bytes small bytes in (after, OwnStep.gives_stack_size named returned same)
