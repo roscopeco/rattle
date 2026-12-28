@@ -603,8 +603,18 @@ Next, in this order:
      ignores it), so hosted now gives it only under `RetKept`, which only the path that runs LEAVE's tail supplies,
      and K's bytes need only be apart from errno, not writable. The row cases take instead two layout facts: no
      piece starts after the piece, and the image holds the load there.
-     Left: the dispatch over `Pieces.at` with a record per piece of its layout facts (code, slots, bindings, the
-     words' bounds); then Unmap, the claim, and `QuietRuns`.
+     `ordinary-sound` (done): where no service is at the registers, `UserStep.begins` and `Sound` give the
+     `IsSound` that `ordinary-from` asks.
+     Left: the dispatch over `Pieces.at`; then Unmap, the claim, and `QuietRuns`.
+     The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
+     Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
+     those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
+     `CallsHost`, `ForeignLayout` from `ForeignCode`, the words' bounds, that no piece starts after one, LEAVE's
+     load there), from the runtime's spec and `link`. dyld's binding: each slot's word in the abstract image
+     (`ImageHolds`, which holds dyld's addresses) and what `p.bound` binds it to, from the loader
+     (`arm64_macho_reads`' `loads`) carried by `Matches` (`p.bound` doesn't change). The dispatch is then one lemma
+     from `Sound`, `KeepsSp` and `Laid` to `FromDone`, and `Laid` is proved of the linked file as the macOS
+     `HasProgram`.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
