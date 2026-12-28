@@ -38,6 +38,20 @@ writes are run, and what they do is compared with what the model says that they 
 5. The join (3e): `IsCompiledFrom` for macOS, `MeetsClaim` from it, and `IsBuiltFrom.meets` on arm64. Then
    `beside` and `inlined` say on each target what they build.
 
+## Merging (decided 2026-12-28)
+
+PR roscopeco/rattle#1 merges `arm64-verified` into `review-base`, where step 3 began. It is to merge once:
+
+1. the full check (`both-clean.sh`) is green at the PR's head: on arm64 only the six known failures (`runtime_theory`,
+   `assembler_theory`, `x64_routines`, `x64_encode`, `beside`, `inlined`), x86 every crate, the suite as before, and
+   the fixed point;
+2. the PR's title and description say what the whole range proves, what its theorems still take as hypotheses, and
+   what trusted files it changed (the process model's `Calls`/`Loading`, threads' `IsSound.accepted`);
+3. the review agent has reviewed the whole range for merge, not only its last commits, and nothing it found is open;
+4. the user has approved the merge.
+
+After it, `review-base` moves with each merge, and each later PR is one step of this plan, small enough to review whole.
+
 ## Found on the way
 
 - **A panic's report looked like a `write`.** The runtime sent a panic's message through the same function of
