@@ -21,7 +21,8 @@ from std.Path use subst
 from Arm64.State use Registers, reg
 from RattleCallTable.Linux.External.Signature use Extent
 from RattleLinux.Translation use Kind
-from RattleMacos.Calls use Row, Test, rows
+from RattleMacos.Calls use Row, Test, every_row, rows
+from Rattle.runtime.specs.Macos use fixed_of
 from native.Bool use eqb-eq-true_iff
 from native.Bool use eqb, leb, leb-eq-true_iff
 from std.Bool use Bool, false, true, ◌&&◌, and-eq-true_iff
@@ -438,3 +439,9 @@ row-named-symbol (first ∷ rest) symbol s b r picked =
 -- The report is one of MIR's calls too.
 pub report-named : is_named report_row ≡ true
 report-named = refl
+
+-- Every routine that the runtime makes (`Macos.routines`, one for each row of `every_row`, with `fixed_of` its count of
+-- fixed arguments) has no other count among `rows`: so each row piece's `FixedFits`.
+pub routines-fixed : all every_row (λ R. all rows (FixedFits R.symbol (fixed_of R.fixed))) ≡ true
+unfolding all
+routines-fixed = refl
