@@ -6,6 +6,7 @@
 -- visible steps, of the next phase. A row's piece has three phases, so three levels.
 
 from Arm64Process.Process use Activity, Process, Step, running_with, snapshot, status_of
+from Arm64Process.Process use Own, OwnStep
 from Arm64.State use Registers
 from Arm64.Execute use Bytes
 from RattleBehavior.Behavior use Status
@@ -579,3 +580,45 @@ pub from-matched : {abi : Abi arm64_chip} {host : Executable (processor_of arm64
 from-matched matched p q (B, reach, inl matches) step = matched p q B reach matches step
 from-matched matched p q (B, reach, inr (inl (ended, _, _, _, _))) step = absurd (ended-no-step ended step)
 from-matched matched p q (B, reach, inr (inr (stuck, _, _, _, _))) step = inl (stuck-step stuck step)
+
+-- ## The bindings don't change
+
+-- dyld binds the imports once, and no step of the model changes what is bound.
+pub own-bound : {p after : Process} {which : Own} → OwnStep p which after → after.bound ≡ p.bound
+own-bound (OwnStep.gives_errno _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.maps _ _ _ _ _ _ _ _ _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.refuses_map _ _ _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.unmaps _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.waits_on _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.stops_waiting _ _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.wakes _ _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.yields _ is) = ap (λ x. x.bound) is
+own-bound OwnStep.exits = refl
+own-bound (OwnStep.ignores _ _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.sizes_stack _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.names_self _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.gives_stack_top _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.gives_stack_size _ _ is) = ap (λ x. x.bound) is
+
+pub step-bound : {p q : Process} → Step p q → q.bound ≡ p.bound
+step-bound (Step.runs _ _ _ _ _ _ _) = refl
+step-bound (Step.panics _ _ _ _) = refl
+step-bound (Step.overflows _ _ _ _) = refl
+step-bound (Step.strays _ _ _) = refl
+step-bound (Step.faults _ _ _ _ _) = refl
+step-bound (Step.is_unknown _ _ _ _) = refl
+step-bound (Step.calls _ _ _ _ _ _ _ _ _) = refl
+step-bound (Step.calls_badly _ _ _ _ _ _) = refl
+step-bound (Step.replies _ _ _ _ _ _ _ _) = refl
+step-bound (Step.calls_unlisted _ _ _ _) = refl
+step-bound (Step.calls_own _ _ _ _ own) = own-bound own
+step-bound (Step.lacks_room _ _ _ _) = refl
+step-bound (Step.breaks_pipe _ _ _ _) = refl
+step-bound (Step.reports _ _ _ _ _ _) = refl
+step-bound (Step.reports_badly _ _ _) = refl
+step-bound (Step.calls_unknown _ _ _ _ _) = refl
+step-bound (Step.is_killed _) = refl
+
+pub path-bound : {start : Process} (n : ℕ) (now : Process) → Path n start now → now.bound ≡ start.bound
+path-bound zero now Path.here = refl
+path-bound (suc n) now (Path.further {q = q} path step) = step-bound step ∙ path-bound n q path
