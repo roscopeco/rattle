@@ -662,3 +662,13 @@ order. arm64's is weaker. So the first theorem is for programs with one thread: 
 program that spawns isn't covered. Threads need either a proof that the code that the compiler writes keeps
 x86's order where it matters, or a theorem for arm64's own order. That is step 5, and it needs a choice that
 costs speed or proof; it comes with a comparison of the two.
+
+Thread locals (checked 2026-12-28, after punnerud's port found the case): threads' `Loaded` asks that their size and
+alignment are multiples of 4 KiB, which fit macOS's 16 KiB pages. What macOS can't keep is an alignment above 16 KiB:
+dyld slides the image by whole pages, and the main thread uses the executable's own copy. `mac.rt` refuses an ELF
+whose loads ask for more than a page's alignment, so a `HasProgram` for macOS is to get `locals_fit` from that
+refusal; it is to be stated there, not assumed. Spawned threads' locals come with threads.
+
+Other premises from that port's list, to check when their piece comes: a stack limit below 128 KiB (`Starts` asks
+64 KiB below SP at the start, which a low `ulimit -s` may not give), statics whose tables the start builds (`dyn`
+pointers), `munmap` of 0 bytes (for Unmap), and that the arguments' and environment's strings lie one after another.
