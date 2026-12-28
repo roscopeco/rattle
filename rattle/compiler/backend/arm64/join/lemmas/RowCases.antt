@@ -115,6 +115,8 @@ from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 from std.List use List
 from Rattle.arm64_join.specs.Lemmas.Return use return-word
+from Rattle.arm64_join.specs.Lemmas.Entered use entered-reads-fine
+from Rattle.arm64_join.specs.Lemmas.Found use reading-read-starts, reading-sends
 from Rattle.arm64_join.specs.Lemmas.RowPhases use asked-run, request-phase-with, report-request-phase-with, row-answering, row-run, report-done, RowReplied, entered_in
 
 -- ## A row whose answer is long, as a case of the simulation's step
@@ -158,15 +160,13 @@ pub long-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
         × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → host.system_calls ≡ macos_calls
-    → SendsItsReads (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it
-    → RangesFine (seen_by B.memory 0) (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it.reads
     → Sound host A
     → answer_of r.result ≡ ModelAnswer.long
     → Step p q → (q.killed ≡ true) ⊎ Stage host A q
 long-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed start to function efun
     reach matches service fixed_is resumes_here lay next code decodes at_pc aligned low four loads allowed holds small bound
     reads_img holds0 small0 bound0 allowed0 in_K next_none word row reading in_reads in_fills
-    keeps system sends fine sound long step =
+    keeps system sound long step =
     let find = transfer_of symbol fixed p.registers in
     let readable = piece_readable host B p in
     let writable = piece_writable host B p in
@@ -186,7 +186,7 @@ long-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed s
     let errno_out = errno-at 96 (omega tt) matches in
     let e_ans : lay.answer_end ≡ lay.land + 8 + 44 = (reads-error-layout {image = host.image} code lay.answers).ends in
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
-    let (pc_q0, x30_q0, sp_q0) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
+    let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Long start to function p lay stands aligned land_low deep high room loads holds small in
     let arrive : ProcRuns (λ u. Agrees host.image R u × (u ≡ q0)) p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Long start to p
@@ -200,6 +200,10 @@ long-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed s
     let found_threads = entered-found find (transfer_with r it) sound reach matches service
         (row-transfer symbol fixed slot p.registers p.bytes loading r it loads row reading fixed_is
           (omega (enter-sp (view p) deep, high))) in
+    let sends = reading-sends r q0.registers q0.bytes it reading in
+    let fine = entered-reads-fine find r it q0.bytes sound reach matches service found_threads
+        (λ a mem. q0_bytes a (elim (matches.stack a mem) [ | inl lo ↦ inl (omega lo) | inr hi ↦ inr hi ]))
+        (reading-read-starts r q0.registers q0.bytes it reading) in
     let (call, calls) = call-of-row symbol q0.registers q0.bytes r row in
     let named : host.system_calls r.name ≡ some call = ap (λ f. f r.name) system ∙ calls in
     let (ret_loaded, stack_top) = return-word {host = host} {A = A} {B = B} {p = p} {r = r} {it = it} find symbol fixed Long call q0.bytes sound reach matches service found_threads
@@ -285,15 +289,13 @@ pub int-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64
         × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → host.system_calls ≡ macos_calls
-    → SendsItsReads (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it
-    → RangesFine (seen_by B.memory 0) (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it.reads
     → Sound host A
     → answer_of r.result ≡ ModelAnswer.int
     → Step p q → (q.killed ≡ true) ⊎ Stage host A q
 int-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed start to function efun
     reach matches service fixed_is resumes_here lay next code decodes at_pc aligned low four loads allowed holds small bound
     reads_img holds0 small0 bound0 allowed0 in_K next_none word row reading in_reads in_fills
-    keeps system sends fine sound long step =
+    keeps system sound long step =
     let find = transfer_of symbol fixed p.registers in
     let readable = piece_readable host B p in
     let writable = piece_writable host B p in
@@ -316,7 +318,7 @@ int-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed st
         (reads-error-layout {image = host.image} code (subst (λ x. ReadsErrorIfFailed at x lay.answer_end) e_sx lay.answers.rest)).ends
         ∙ omega e_sx in
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
-    let (pc_q0, x30_q0, sp_q0) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
+    let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Int start to function p lay stands aligned land_low deep high room loads holds small in
     let arrive : ProcRuns (λ u. Agrees host.image R u × (u ≡ q0)) p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Int start to p
@@ -330,6 +332,10 @@ int-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed st
     let found_threads = entered-found find (transfer_with r it) sound reach matches service
         (row-transfer symbol fixed slot p.registers p.bytes loading r it loads row reading fixed_is
           (omega (enter-sp (view p) deep, high))) in
+    let sends = reading-sends r q0.registers q0.bytes it reading in
+    let fine = entered-reads-fine find r it q0.bytes sound reach matches service found_threads
+        (λ a mem. q0_bytes a (elim (matches.stack a mem) [ | inl lo ↦ inl (omega lo) | inr hi ↦ inr hi ]))
+        (reading-read-starts r q0.registers q0.bytes it reading) in
     let (call, calls) = call-of-row symbol q0.registers q0.bytes r row in
     let named : host.system_calls r.name ≡ some call = ap (λ f. f r.name) system ∙ calls in
     let (ret_loaded, stack_top) = return-word {host = host} {A = A} {B = B} {p = p} {r = r} {it = it} find symbol fixed Int call q0.bytes sound reach matches service found_threads
@@ -411,15 +417,13 @@ pub unsigned-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of 
         × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
         × Misses c it.fills × (c < 2 ^ 64))
     → host.system_calls ≡ macos_calls
-    → SendsItsReads (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it
-    → RangesFine (seen_by B.memory 0) (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes it.reads
     → Sound host A
     → answer_of r.result ≡ ModelAnswer.unsigned
     → Step p q → (q.killed ≡ true) ⊎ Stage host A q
 unsigned-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed start to function
     reach matches service fixed_is resumes_here lay next code decodes at_pc aligned low loads allowed holds small bound
     in_K next_none word row reading in_reads in_fills
-    keeps system sends fine sound long step =
+    keeps system sound long step =
     let find = transfer_of symbol fixed p.registers in
     let readable = piece_readable host B p in
     let writable = piece_writable host B p in
@@ -436,7 +440,7 @@ unsigned-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fix
     let frame = frame-at 96 (omega tt) matches in
     let (_, e_ans) = words-words {image = host.image} {at = at} code (are-words [ 0x2A00_03E0 ] refl) lay.answers in
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
-    let (pc_q0, x30_q0, sp_q0) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
+    let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Unsigned start to function p lay stands aligned land_low deep high room loads holds small in
     let arrive : ProcRuns (λ u. Agrees host.image R u × (u ≡ q0)) p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Unsigned start to p
@@ -448,6 +452,10 @@ unsigned-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fix
     let found_threads = entered-found find (transfer_with r it) sound reach matches service
         (row-transfer symbol fixed slot p.registers p.bytes loading r it loads row reading fixed_is
           (omega (enter-sp (view p) deep, high))) in
+    let sends = reading-sends r q0.registers q0.bytes it reading in
+    let fine = entered-reads-fine find r it q0.bytes sound reach matches service found_threads
+        (λ a mem. q0_bytes a (elim (matches.stack a mem) [ | inl lo ↦ inl (omega lo) | inr hi ↦ inr hi ]))
+        (reading-read-starts r q0.registers q0.bytes it reading) in
     let (call, calls) = call-of-row symbol q0.registers q0.bytes r row in
     let named : host.system_calls r.name ≡ some call = ap (λ f. f r.name) system ∙ calls in
     let (ret_loaded, stack_top) = return-word {host = host} {A = A} {B = B} {p = p} {r = r} {it = it} find symbol fixed Unsigned call q0.bytes sound reach matches service found_threads

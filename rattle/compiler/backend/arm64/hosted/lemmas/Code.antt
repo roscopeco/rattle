@@ -16,7 +16,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Host use
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use AfterWords, ForeignLayout, are-words, host-layout, reads-error-layout, words-words
 from Rattle.arm64_hosted.specs.Lemmas.Request use request-arrives
-from Rattle.arm64_hosted.specs.Lemmas.Routine use LeftDone, RetKept, ServedDone, arrival-pc, leave-tail-done, routine-arrives, routine-returns, routine-serves,
+from Rattle.arm64_hosted.specs.Lemmas.Routine use LeftDone, RetKept, ServedDone, arrival-pc, enter-bytes-outside, leave-tail-done, routine-arrives, routine-returns, routine-serves,
     c_arguments, enter-moves-stands, enter-saves-stands, unsigned-answer, zero_extend, after_enter_moves, after_enter_saves, after_leave, arrival_at, enter-sp, leave_words, routine-runs, after_three, after_three_words, after_two, after_two_words, after-three-runs, after-two-runs
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use richer-stored-outside
 from Rattle.arm64_hosted.specs.Lemmas.Calling use left
@@ -881,6 +881,8 @@ pub foreign-arrival : {image : Image} {readable writable : ℕ → Bool} {core :
     → ((arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers.pc ≡ function)
       × ((arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers.x 30 % 2 ^ 64 ≡ lay.land + 8)
       × ((arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 96)
+      × ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 96) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+          → (arrival_at slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p).bytes c ≡ p.bytes c)
 foreign-arrival {image} {readable} {writable} {core} loading at slot fixed answer start to function p lay stands aligned low
     deep high room loads holds small =
   let c0 = after_enter_moves (after_enter_saves (view p)) in
@@ -893,7 +895,10 @@ foreign-arrival {image} {readable} {writable} {core} loading at slot fixed answe
   (arrival-pc (at.image.address (Symbol.Marker LocalsEnd)) lay.land slot function (mid_of fixed c0) (loading (mid_of fixed c0))
      loads holds small,
    omega (pc_L, low),
-   ap (λ v. v % 2 ^ 64) (loads.sp ∙ midrun.sp) ∙ c0_sp)
+   ap (λ v. v % 2 ^ 64) (loads.sp ∙ midrun.sp) ∙ c0_sp,
+   λ c apart. ap (λ f. f c) loads.bytes
+     ∙ midrun.bytes c (elim apart [ | inl lower ↦ inl (omega (c0_sp, lower)) | inr upper ↦ inr (omega (c0_sp, upper, deep)) ])
+     ∙ enter-bytes-outside (view p) c deep high apart)
 
 -- A foreign call's words up to its arrival at the function: ENTER, the fixed arguments' moves, the table's address and
 -- the slot's load, to the process that the request starts from. The row's request phase starts here.
