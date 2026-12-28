@@ -237,6 +237,7 @@ ordinary-follows {abi} {host} {full} {p} {q} {A} matches quiet sound keeps_sp st
               stack = λ c mem. rw sp_kept (matches.stack c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem));
               errno = λ c mem. matches.errno c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem);
               room = λ a lo hi. matches.room a (rw sp_kept at lo) (rw sp_kept at hi);
+              mapped_apart = λ c m. matches.mapped_apart c (subst (λ x. x c ≡ true) settled.mapped m);
               masked = matches.masked;
               masked_code = matches.masked_code;
               fetch = matches.fetch;

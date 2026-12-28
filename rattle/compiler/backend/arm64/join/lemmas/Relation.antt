@@ -129,6 +129,9 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   -- The image's code, the pieces' words with it, may be run, off the system's pages, unbound, below 2^47.
   pub fetch : (a : ℕ) → in_range full.code a ≡ true
       → (can_execute p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (p.bound a ≡ none) × (a < 2 ^ 47)
+  -- What threads' thread has mapped is apart from the loaded program and from the code's range: maps take pages that
+  -- were free, and unmaps only shrink it.
+  pub mapped_apart : (a : ℕ) → A.mapped a ≡ true → (host.is_loaded a ≡ false) × (in_range full.code a ≡ false)
   -- The program's memory is below 2^47.
   pub low : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → a < 2 ^ 47
   -- `errno` is an `int` on a system page.

@@ -119,6 +119,7 @@ start-matches {abi} {host} {full} p A starts loader ready others drained unmappe
     pipes = λ set. absurd (false≢true (sym set_up ∙ set));
     stack = λ a mem. loader.stack a (loaded a mem);
     room = loader.room;
+    mapped_apart = λ a m. absurd (false≢true (sym (unmapped a) ∙ m));
     masked = loader.masked;
     masked_code = loader.masked_code;
     fetch = loader.fetch;
