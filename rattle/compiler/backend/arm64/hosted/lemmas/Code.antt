@@ -49,6 +49,9 @@ from Rattle.runtime.types use ThreadSelf, StackTop, StackSize
 from Rattle.arm64_hosted.specs.Lemmas.Calling use claim_sp_words, claim-sp-runs, claim_sub_core, sub-r13-rax-runs, rdi-rax-runs, r13-rax-runs, rsi-r13-runs
 from Rattle.arm64_hosted.specs.Lemmas.Host use self-step, self-steps, self-keeps, stack-top-step, stack-top-steps, stack-top-keeps, stack-size-step, stack-size-steps, stack-size-keeps
 from RattleIntegers.Integer use ℤ
+from std.Bool use ◌||◌
+from Rattle.assembler.types use Rax, Rcx, Rdx, R8, R9, R10, R11
+from native.Bool use eqb
 from Rattle.arm64_theory.specs.Lemmas.Steps use shows
 from Rattle.arm64_hosted.specs.Lemmas.Calling use shows-stands
 from Rattle.arm64_hosted.specs.Lemmas.Steps use then-runs
@@ -2727,6 +2730,42 @@ frame-kin {p} {g} kin sp frame =
     subst (λ x. Writable x.pages (record { start = g.registers.sp % 2 ^ 64 - 128 - x.frame_room; size = x.frame_room }))
       (sym kin) at_g
 
+-- What the claim writes of x86's registers.
+abbrev pub claim_writes : Register → Bool
+claim_writes r = let n = number r in eqb n 0 || eqb n 1 || eqb n 11 || eqb n 7 || eqb n 6 || eqb n 4 || eqb n 13
+
+-- The claim's final core keeps the rest of the core it began with.
+abbrev pub claim_core : (x1 x2 x3 : ℕ) (o1 o2 o3 : Core) (sp : ℕ) (core : Core) → Core
+claim_core x1 x2 x3 o1 o2 o3 sp core =
+    let s1 = returned x1 o1 core in
+    let s3 = returned x2 o2 (set_register Rdi (s1.register Rax) s1) in
+    let s5 = returned x3 o3 (set_register R13 (s3.register Rax) s3) in
+    let c7 = set_register Rsp (sp - 32768) (set_register Rsp sp (claim_sub_core s5)) in
+    set_register Rsi (c7.register R13) c7
+
+pub claim-keeps : (r : Register) (x1 x2 x3 : ℕ) (o1 o2 o3 : Core) (sp : ℕ) (core : Core) → claim_writes r ≡ false
+    → (claim_core x1 x2 x3 o1 o2 o3 sp core).register r ≡ core.register r
+unfolding claim_writes
+claim-keeps r x1 x2 x3 o1 o2 o3 sp core = elim r as (λ r. claim_writes r ≡ false
+    → (claim_core x1 x2 x3 o1 o2 o3 sp core).register r ≡ core.register r) [
+  | Rax ↦ λ writes. absurd (false≢true (sym writes))
+  | Rcx ↦ λ writes. absurd (false≢true (sym writes))
+  | Rdx ↦ λ writes. refl
+  | Rbx ↦ λ writes. refl
+  | Rsp ↦ λ writes. absurd (false≢true (sym writes))
+  | Rbp ↦ λ writes. refl
+  | Rsi ↦ λ writes. absurd (false≢true (sym writes))
+  | Rdi ↦ λ writes. absurd (false≢true (sym writes))
+  | R8 ↦ λ writes. refl
+  | R9 ↦ λ writes. refl
+  | R10 ↦ λ writes. refl
+  | R11 ↦ λ writes. absurd (false≢true (sym writes))
+  | R12 ↦ λ writes. refl
+  | R13 ↦ λ writes. absurd (false≢true (sym writes))
+  | R14 ↦ λ writes. refl
+  | R15 ↦ λ writes. refl
+]
+
 -- The start's claim of its stack, from the call of `pthread_self` to the move of the probe to `rsi`: `rsi` and `r13`
 -- are the stack's end less its size, the region's start, and `rsp` is SP less 32 KiB.
 pub claim-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
@@ -2752,6 +2791,8 @@ pub claim-call : {image : Image} {readable writable : ℕ → Bool} {P : Process
         → s.register Rsi ≡ (p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64
         → s.register R13 ≡ (p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64
         → s.register Rsp ≡ p.registers.sp % 2 ^ 64 - 32768
+        -- What it doesn't write is as it was: all but `rax`, `rcx`, `r11`, `rdi`, `rsi`, `rsp` and `r13`.
+        → ((r : Register) → claim_writes r ≡ false → s.register r ≡ core.register r)
         → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
         → f ≡ running_with p f.registers f.bytes
         → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
@@ -2873,7 +2914,11 @@ claim-call {image} {readable} {writable} {P} {core} reserve failed at start to f
                                       ap (λ d. d.bytes c) view_f ∙ ap (λ d. d.bytes c) view_g4 ∙ ap (λ d. d.bytes c) view_g3 in
                                   done f (set_register Rsi (c7.register R13) c7) agrees_f
                                     (subst (λ a. Stands no_hole (set_register Rsi (c7.register R13) c7) a (view f)) (omega (e1, e2, e3, e4, e5, e6, e7, e8)) st_f)
-                                    probe probe (ap (λ v. v - 32768) sp_g3) sp_f kin_fp
+                                    probe probe (ap (λ v. v - 32768) sp_g3)
+                                    (λ r writes. claim-keeps r (f1.registers.x 0 % 2 ^ 64) (f2.registers.x 0 % 2 ^ 64)
+                                      (f3.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f1)) (core_of arm64_chip (view f2))
+                                      (core_of arm64_chip (view f3)) (g3.registers.sp % 2 ^ 64) core writes)
+                                    sp_f kin_fp
                                     (λ c apart out.
                                       let at_g2 = subst (λ v. (c < v - 128) ⊎ (v ≤ c)) (sym sp_g2) apart in
                                       let out_g2 = subst (λ x. in_frame (x.registers.sp % 2 ^ 64 - 128) x.frame_room c ≡ false)

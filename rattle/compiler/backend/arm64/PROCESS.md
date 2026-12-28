@@ -650,11 +650,12 @@ Next, in this order:
      passes the caller's start and size straight to `munmap`, so today it holds only where the callers ask for whole
      pages. **Decided, after the review of 45e5b672a..25130a5b5**: threads' `grants_pages` may
      give a start that is only 4 KiB-aligned, so even freeing exactly what was mapped can fail the guard, and
-     `Sound` covers every such prefix. So macOS's `pages::unmap` rounds inward before the block: the start up and
-     the end down to 16 KiB, from the end so nothing overflows, skipping an empty interior. Unmapping less refines
+     `Sound` covers every such prefix. So macOS's `pages::unmap` rounds inward before the block: the start up to
+     16 KiB, the leading gap taken from the size first so nothing overflows, then the rest down, skipping an empty
+     interior (`unmap_whole`, 89becdf30). Unmapping less refines
      MIR, where touching unmapped memory is undefined. Left to the runtime's threads-level proof: that the kept
      fragments meet the upstream memory and resource contracts. The direct `Host::Unmap` uses in `slots.rt` and
-     `thread.rt` are to be checked the same way. The join's side: `Same` keeps only the callee's
+     `thread.rt` go through it too. The join's side: `Same` keeps only the callee's
      frame writable (f5dc21a5c), hosted's `unmap-block` (6f58c9dfc), and `Matches.mapped_apart` (f1d6eb55c), as the
      pages removed must miss the loaded program and the code's range. **Done (b6247e4b0)**: `unmap-follows` and `unmap-from`
      (`lemmas/UnmapBlock.antt`), at the block's rights less threads' range (`agrees-fewer`), with the model's pages
@@ -687,6 +688,15 @@ Next, in this order:
      steady state's `matched-from`, but a lemma of the start's own run, from `start-matches` through the limit's
      block to the claim, with `Starts` at hand; `claims` in `matched-from` is then discharged by `Laid` saying the
      claim's piece is the start's alone, reached only there (as the image's other words never jump to it).
+     **The review of 25130a5b5..9b7a710c6 found that this doesn't discharge `claims`**: `matched-from` quantifies
+     over every reachable state and every matching process, and `Matches` doesn't pin `stack_bytes` or
+     `thread_self`, so even the start's own first visit doesn't give the facts for an arbitrary such process. To
+     do instead: carry a start phase with the process's facts through the limit's block and the ordinary steps,
+     then a post-claim invariant that the simulation keeps (or root the steady state's reachability after the
+     claim and compose the prefix back), and prove that no path re-enters the claim in that domain, by fall-through,
+     indirect jumps or resumptions. The shallow path needs the check and the branch to the overflow, not a return.
+     It also found `claim-call` gave no kept registers, which `Resumes.keeps_others` needs (X12 above all, which
+     `RecordsSettings` stores): now `claim-keeps` says every register the claim doesn't write is the entry core's.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
