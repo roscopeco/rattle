@@ -44,6 +44,8 @@ from native.List use length
 from std.Bool use cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
+from RattleLanguage.Options use bind
+from RattleThreads.Kernel use Transfer
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
 -- Two memories agree on `count` bytes from `address`, as `bytes_at` and `string_at` step through them.
@@ -651,3 +653,53 @@ reading-sends r s b it read = read_all-sends 0 r.kinds (argument r.fixed s b) b 
 
 pub report-sends : (s : Registers) (b : Bytes) (it : Reading) → report_reading s b ≡ some it → SendsItsReads b it
 report-sends s b it read = read_all-sends 1 report_row.kinds (argument none s b) b nothing_read it refl read
+
+-- ## The model's row and reading, from the transfer that threads' kernel finds
+
+-- Where threads' kernel finds a transfer for a row's piece in its memory, the model finds that row at hosted's
+-- arrival, and its reading there, where the two memories agree on what it reads: `enters-transfer` the other way.
+pub arrival-transfer : (symbol : String) (fixed : ℕ) (s : Registers) (pb seen : Bytes) (q : Registers) (T : Transfer)
+    → ((i : ℕ) → i < 8 → reg q i ≡ reg (arrival_of fixed s pb).registers i) → q.sp ≡ (arrival_of fixed s pb).registers.sp
+    → all rows (FixedFits symbol fixed) ≡ true
+    → (entered_with s pb).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
+    → transfer_of symbol fixed s seen ≡ some T
+    → ((r : Row) (it : Reading) → T ≡ transfer_with r it → AgreesOn it.reads seen pb)
+    → (r : Row) × (it : Reading) × (row_for symbol q (arrival_of fixed s pb).bytes ≡ some r)
+      × (reading_of r q (arrival_of fixed s pb).bytes ≡ some it) × (T ≡ transfer_with r it)
+arrival-transfer symbol fixed s pb seen q T regs sp fixed_ok fits found agree =
+    let P = arrival_of fixed s pb in
+    let Q = arrival_of fixed s seen in
+    let same_regs : P.registers ≡ Q.registers = arrival-registers fixed s pb seen in
+    let sp_P : P.registers.sp % 2 ^ 64 ≡ (entered_with s pb).registers.sp % 2 ^ 64 = ap (λ v. v % 2 ^ 64) (arrival-sp fixed s pb) in
+    let args = λ (r' : Row) (ok : FixedFits symbol fixed r' ≡ true) (named : same_name r'.symbol symbol ≡ true)
+        (low : leb (row_end r') (stored_end r'.fixed) ≡ true).
+        arrival-args r'.fixed (row_end r') fixed s P.registers pb seen (fixed-from r' symbol fixed ok named) low sp_P fits in
+    let found_P : bind (row_for symbol P.registers Q.bytes) (λ r. bind (reading_of r P.registers Q.bytes) λ it. some (transfer_with r it))
+        ≡ some T = subst (λ x. bind (row_for symbol x Q.bytes) (λ r. bind (reading_of r x Q.bytes) λ it. some (transfer_with r it)) ≡ some T)
+          (sym same_regs) found in
+    elim (row_for symbol P.registers Q.bytes) as (λ o. row_for symbol P.registers Q.bytes ≡ o
+        → bind o (λ r. bind (reading_of r P.registers Q.bytes) λ it. some (transfer_with r it)) ≡ some T
+        → (r : Row) × (it : Reading) × (row_for symbol q P.bytes ≡ some r) × (reading_of r q P.bytes ≡ some it) × (T ≡ transfer_with r it)) [
+      | none ↦ λ _ never. absurd (none-ne-some _ never)
+      | some r ↦ λ chosen_Q. elim (reading_of r P.registers Q.bytes) as (λ o. reading_of r P.registers Q.bytes ≡ o
+            → bind o (λ it. some (transfer_with r it)) ≡ some T
+            → (r : Row) × (it : Reading) × (row_for symbol q P.bytes ≡ some r) × (reading_of r q P.bytes ≡ some it) × (T ≡ transfer_with r it)) [
+          | none ↦ λ _ never. absurd (none-ne-some _ never)
+          | some it ↦ λ read_Q is.
+              let T_is : T ≡ transfer_with r it = sym (some-injective _ _ is) in
+              let chosen_P : row_for symbol P.registers P.bytes ≡ some r =
+                  row_in-bytes rows symbol P.registers P.bytes Q.bytes rows-stored (FixedFits symbol fixed) fixed_ok args ∙ chosen_Q in
+              let chosen_q : row_for symbol q P.bytes ≡ some r = row_for-same symbol q P.registers P.bytes regs sp ∙ chosen_P in
+              let low_r : leb (row_end r) (stored_end r.fixed) ≡ true =
+                  row_in-stored rows symbol P.registers P.bytes r rows-stored chosen_P in
+              let ok_r = row_in-has rows symbol P.registers P.bytes r (FixedFits symbol fixed) fixed_ok chosen_P in
+              let named_r = row-named-symbol rows symbol P.registers P.bytes r chosen_P in
+              let fwd = arrival-args r.fixed (row_end r) fixed s P.registers pb seen (fixed-from r symbol fixed ok_r named_r) low_r sp_P fits in
+              let read_P : reading_of r P.registers P.bytes ≡ some it =
+                  reading-agrees r P.registers Q.bytes P.bytes it (λ i small. sym (fwd i small)) read_Q
+                    (agrees-on-map it.reads seen pb Q.bytes P.bytes (arrival-bytes fixed s seen pb) (agree r it T_is)) in
+              let read_q : reading_of r q P.bytes ≡ some it =
+                  reading-same r q P.registers P.bytes regs sp (row_in-low rows symbol q P.bytes r rows-low chosen_q) ∙ read_P in
+              (r, it, chosen_q, read_q, T_is)
+        ] refl
+    ] refl found_P
