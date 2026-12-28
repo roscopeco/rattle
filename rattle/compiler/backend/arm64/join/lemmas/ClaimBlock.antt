@@ -17,7 +17,8 @@ from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, view
 from Rattle.arm64_join.specs.Kernel use Piece, Resumes, keeps
 from Rattle.arm64_join.specs.Lemmas.Pieces use CatchesFrom
 from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, Matches, number-of, register_of
-from Rattle.arm64_join.specs.Lemmas.Stage use ExplainsFrom, or-false-right'
+from Rattle.arm64_join.specs.Lemmas.Stage use Aimed, Explains, aimed-explains, at-still, or-false-right', still-explains, trail-aimed
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Still, advances-by, explained-move, killed-move
 from RattleThreads.Runs use HasStatus
 from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
 from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
@@ -50,7 +51,7 @@ from Rattle.assembler.specs.Assembler use RefersTo, label_address
 from Rattle.assembler.specs.Instructions use RelativeOp
 from Rattle.arm64_theory.specs.Chip use HasWord
 from Rattle.arm64_hosted.specs.Lemmas.Code use claim-shallow-call
-from std.List use [], ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
@@ -118,7 +119,7 @@ pub or-false-left' : (a b : Bool) → (a || b) ≡ false → a ≡ false
 or-false-left' true b never = absurd (true≢false never)
 or-false-left' false b _ = refl
 
-pub claim-follows : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+pub claim-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {readable writable : ℕ → Bool}
     (reserve : ℤ) (failed : Label) (at : Placement) (start to fself ftop fsize probe top : ℕ) (p : Process)
     → Matches host full p A → A.has_stack ≡ false → p.registers.pc ≡ start
@@ -140,8 +141,9 @@ pub claim-follows : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Exec
     → p.bound fsize ≡ some (Callee.own Own.stack_size)
     → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 17) % 2 ^ 64) 8)))
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
-    → ProcRuns E (CatchesFrom host full (with_task A 0 (Task.in_kernel p.registers (claims_stack probe) Phase.entered)) p) p
-claim-follows {E} {abi} {host} {full} {A} {readable} {writable} reserve failed at start to fself ftop fsize probe top p matches
+    → ProcRuns (Explains host) (λ sv f. CatchesFrom host full sv p f) (with_task A 0 (Task.in_kernel p.registers (claims_stack probe) Phase.entered)) p
+
+claim-follows {abi} {host} {full} {A} {readable} {writable} reserve failed at start to fself ftop fsize probe top p matches
  unclaimed_a at_pc resumes_here probe_is top_is room_high code frag agrees reads aligned low room back h1 sm1 b1 al1 h2 sm2 b2
  al2 h3 sm3 b3 al3 frame =
     let S = p.registers.sp % 2 ^ 64 in
@@ -151,10 +153,10 @@ claim-follows {E} {abi} {host} {full} {A} {readable} {writable} reserve failed a
     let (unmapped, room_pages) = matches.unclaimed unclaimed_a in
     let (self_small, top_small, size_small) = matches.claim_words in
     let deep : 32768 + 128 ≤ S = omega (matches.sp_room, room_high) in
-    claim-call {P = CatchesFrom host full A1 p} {core = core_of arm64_chip (view p)} reserve failed at start to fself ftop fsize p
+    still-explains (claim-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} reserve failed at start to fself ftop fsize p
       code frag agrees reads (stands-self (view p) start at_pc) aligned low deep matches.deep.1 room back h1 sm1 b1 al1 h2 sm2 b2
       al2 h3 sm3 b3 al3 frame self_small top_small size_small
-      (λ f s agrees_f st_f rsi r13 rsp kept sp_f kin_f mem_f.
+      (λ sv' t f s agrees_f st_f rsi r13 rsp kept sp_f kin_f mem_f.
         let pages : f.pages ≡ p.pages = ap (λ x. x.pages) kin_f in
         let system : f.system ≡ p.system = ap (λ x. x.system) kin_f in
         let bound : f.bound ≡ p.bound = ap (λ x. x.bound) kin_f in
@@ -288,12 +290,13 @@ claim-follows {E} {abi} {host} {full} {A} {readable} {writable} reserve failed a
           errno_word = rw (ap (λ x. x.errno_at) kin_f, system) matches.errno_word;
           deep = (omega (sp_f, frame_f, matches.deep.0), omega (sp_f, matches.deep.1));
         } in
-        ProcRuns.arrives ((Step_Label.other_step ∷ Step_Label.other_step ∷ [], B, steps, inl matched),
-          inl (λ same_pc. omega (resumed.is_next, same_pc))))
+        at-still t (ProcRuns.arrives ((Step_Label.other_step ∷ Step_Label.other_step ∷ [], B, steps, inl matched),
+          inl (λ same_pc. omega (resumed.is_next, same_pc))))))
+
 
 -- ## The claim on a stack too shallow: threads' machine ends the process, and the model runs to the overflow's trap
 
-pub claim-shallow-follows : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+pub claim-shallow-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {readable writable : ℕ → Bool}
     (reserve : ℤ) (failed : Label) (at : Placement) (start to fself ftop fsize : ℕ) (p : Process)
     → Matches host full p A → p.registers.pc ≡ start → 128 ≤ end_of host.stack_room
@@ -320,12 +323,10 @@ pub claim-shallow-follows : {E : Process → Type 0} {abi : Abi arm64_chip} {hos
         (Rattle.assembler.specs.Machine.wrap (Rattle.assembler.specs.Machine.wrap
           ((p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64 + Rattle.assembler.specs.Machine.immediate_word reserve) + 4112))
       ≡ true
-    → ExplainsFrom E host (with_task A 0 (Task.in_kernel p.registers (ends_process Status.overflowed) Phase.entered))
-    → ProcRuns E (CatchesFrom host full
-        (with_task A 0 (Task.in_kernel p.registers (ends_process Status.overflowed) Phase.entered)) p) p
-claim-shallow-follows {E} {abi} {host} {full} {A} {readable} {writable} reserve failed at start to fself ftop fsize p matches at_pc
+    → ProcRuns (Explains host) (λ sv f. CatchesFrom host full sv p f) (with_task A 0 (Task.in_kernel p.registers (ends_process Status.overflowed) Phase.entered)) p
+claim-shallow-follows {abi} {host} {full} {A} {readable} {writable} reserve failed at start to fself ftop fsize p matches at_pc
  room_high code frag agrees reads aligned low room back h1 sm1 b1 al1 h2 sm2 b2 al2 h3 sm3 b3 al3 frame failed_at overflow_at g_to
- failed_is gives_up failed_low overflow_low trap_word trap_aligned shallow explains =
+ failed_is gives_up failed_low overflow_low trap_word trap_aligned shallow =
     let S = p.registers.sp % 2 ^ 64 in
     let A1 = with_task A 0 (Task.in_kernel p.registers (ends_process Status.overflowed) Phase.entered) in
     let C = ended_at A p.registers Status.overflowed in
@@ -333,11 +334,11 @@ claim-shallow-follows {E} {abi} {host} {full} {A} {readable} {writable} reserve 
     let deep : 32768 + 128 ≤ S = omega (matches.sp_room, room_high) in
     let ends : ProcessSteps host A1 (Step_Label.other_step ∷ []) C =
         ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl KernelStep.ends) ProcessSteps.stays in
-    claim-shallow-call {P = CatchesFrom host full A1 p} {core = core_of arm64_chip (view p)} reserve failed at start to fself ftop
+    aimed-explains (claim-shallow-call {E = Aimed (λ _ x. x ≡ C) host} {sv = A1} {P = (λ sv g. CatchesFrom host full sv p g)} {core = core_of arm64_chip (view p)} reserve failed at start to fself ftop
       fsize p code frag agrees reads (stands-self (view p) start at_pc) aligned low deep matches.deep.1 room back h1 sm1 b1 al1
       h2 sm2 b2 al2 h3 sm3 b3 al3 frame self_small top_small size_small failed_at overflow_at g_to failed_is gives_up failed_low
       overflow_low shallow
-      (λ f s agrees_f st_f kin_f.
+      (λ sv' t f s agrees_f st_f kin_f.
         let at_trap : HasWord full f.registers.pc overflow_word = subst (λ a. HasWord full a overflow_word) (sym st_f.is_at) trap_word in
         let aligned_f : f.registers.pc % 4 ≡ 0 = rw st_f.is_at trap_aligned in
         let fetched = agrees-fetches-at overflow_word agrees_f at_trap aligned_f in
@@ -358,26 +359,27 @@ claim-shallow-follows {E} {abi} {host} {full} {A} {readable} {writable} reserve 
                 matches.ledger.refused_threads;
             } in
             (killed_q, ended_q, status_q, trace_q, within) in
-        ProcRuns.advances (with_activity f (Activity.signalled SIGTRAP), Step.overflows agrees_f.is_running bound_f fetch word)
-          (λ q step. elim (trap-steps-of overflow_word fetched agrees_f.is_running overflow-unknown (inr refl) step) [
-            | inl (never, _) ↦ absurd (omega never)
-            | inr (inl (_, is_q)) ↦
-                let (_, _, status_q, trace_q, within) = caught q is_q in
-                inr (explains _ C ends q (record {
-                  status = subst (λ st. HasStatus {processor = processor_of arm64_chip abi} C st) (sym status_q) refl;
-                  trace = trace_q;
-                  asked = within.asked;
-                  refused_maps = within.refused_maps;
-                  refused_threads = within.refused_threads;
-                }))
-            | inr (inr is_killed) ↦ inl (inr (ap (λ x. x.killed) is_killed))
-          ])
-          (λ q step. elim (trap-steps-of overflow_word fetched agrees_f.is_running overflow-unknown (inr refl) step) [
-            | inl (never, _) ↦ absurd (omega never)
-            | inr (inl (_, is_q)) ↦
-                let (killed_q, ended_q, status_q, trace_q, within) = caught q is_q in
-                let stopped : q.activity ≡ Activity.running → ⊥ = λ run. false≢true (sym (ap has_ended run) ∙ ended_q) in
-                ProcRuns.arrives ((Step_Label.other_step ∷ [], C, ends, inr (inl (ended_q, killed_q, ap some (sym status_q), trace_q,
-                  within))), inr stopped)
-            | inr (inr is_killed) ↦ ProcRuns.killed (ap (λ x. x.killed) is_killed)
-          ]))
+        let node : (X : Middle (processor_of arm64_chip abi)) (lbl : List Step_Label) → ProcessSteps host X lbl C
+            → ProcRuns (Aimed (λ _ x. x ≡ C) host) (λ sv g. CatchesFrom host full sv p g) X f = λ X lbl toC.
+          advances-by (with_activity f (Activity.signalled SIGTRAP), Step.overflows agrees_f.is_running bound_f fetch word)
+            (λ q step. elim (trap-steps-of overflow_word fetched agrees_f.is_running overflow-unknown (inr refl) step) [
+              | inl (never, _) ↦ absurd (omega never)
+              | inr (inl (_, is_q)) ↦
+                  let (killed_q, ended_q, status_q, trace_q, within) = caught q is_q in
+                  let stopped : q.activity ≡ Activity.running → ⊥ = λ run. false≢true (sym (ap has_ended run) ∙ ended_q) in
+                  explained-move {E = Aimed (λ _ x. x ≡ C) host} {Then = (λ sv g. CatchesFrom host full sv p g)} {sv = X} {sv' = C} {p = f} {q = q}
+                    ((lbl, toC, record {
+                      status = subst (λ st. HasStatus {processor = processor_of arm64_chip abi} C st) (sym status_q) refl;
+                      trace = trace_q;
+                      asked = within.asked;
+                      refused_maps = within.refused_maps;
+                      refused_threads = within.refused_threads;
+                    }), refl)
+                    (ProcRuns.arrives (([], C, ProcessSteps.stays, inr (inl (ended_q, killed_q, ap some (sym status_q), trace_q,
+                      within))), inr stopped))
+              | inr (inr is_killed) ↦ killed-move {E = Aimed (λ _ x. x ≡ C) host} {Then = (λ sv g. CatchesFrom host full sv p g)} {sv = X} {p = f} {q = q} (ap (λ x. x.killed) is_killed)
+            ]) in
+        elim (trail-aimed {T = (λ _ x. x ≡ C)} {host = host} t) [
+          | inl at_root ↦ subst (λ x. ProcRuns (Aimed (λ _ x. x ≡ C) host) (λ sv g. CatchesFrom host full sv p g) x f) (sym at_root) (node A1 _ ends)
+          | inr (_, at_c) ↦ subst (λ x. ProcRuns (Aimed (λ _ x. x ≡ C) host) (λ sv g. CatchesFrom host full sv p g) x f) (sym at_c) (node C [] ProcessSteps.stays)
+        ]))

@@ -250,14 +250,88 @@ step-cases {image} {p} rights agrees i next fine step =
 abbrev pub Quiet : Process → Process → Type 0
 Quiet p q = (snapshot q ≡ snapshot p) ⊎ (q.killed ≡ true)
 
--- A tree of the process's runs, to where `Then` holds. Each step is quiet, or lands where `E` holds, which says what
--- explains what the process shows there. So every node is explained, from its root and the steps that `E` explains.
-pub data ProcRuns (E Then : Process → Type 0) : Process → Type 0 where
-  arrives : {p : Process} → Then p → ProcRuns E Then p
-  killed : {p : Process} → p.killed ≡ true → ProcRuns E Then p
-  advances : {p : Process} → (q : Process) × Step p q → ((q : Process) → Step p q → Quiet p q ⊎ E q)
-      → ((q : Process) → Step p q → ProcRuns E Then q)
-      → ProcRuns E Then p
+-- A tree of the process's runs, to where `Then` holds, beside a state of what explains what the process shows
+-- (threads' machine, in the join). Each step is quiet and keeps the state, or moves it to one where `E` holds.
+pub record Move {Sv : Type 0} (E : Sv → Process → Sv → Type 0) (sv : Sv) (p q : Process) : Type 0 where
+  pub to : Sv
+  pub how : (Quiet p q × (to ≡ sv)) ⊎ E sv q to
+
+pub data ProcRuns {Sv : Type 0} (E : Sv → Process → Sv → Type 0) (Then : Sv → Process → Type 0) : Sv → Process → Type 0 where
+  arrives : {sv : Sv} {p : Process} → Then sv p → ProcRuns E Then sv p
+  killed : {sv : Sv} {p : Process} → p.killed ≡ true → ProcRuns E Then sv p
+  advances : {sv : Sv} {p : Process} → (q : Process) × Step p q
+      → (move : (q : Process) → Step p q → Move E sv p q)
+      → ((q : Process) (step : Step p q) → ProcRuns E Then (move q step).to q)
+      → ProcRuns E Then sv p
+
+-- Where a step goes, and the tree from there.
+pub record Moves {Sv : Type 0} (E : Sv → Process → Sv → Type 0) (Then : Sv → Process → Type 0) (sv : Sv) (p q : Process) : Type 0 where
+  pub move : Move E sv p q
+  pub rest : ProcRuns E Then move.to q
+
+pub advances-by : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {Then : Sv → Process → Type 0} {sv : Sv} {p : Process}
+    → (q : Process) × Step p q → ((q : Process) → Step p q → Moves E Then sv p q) → ProcRuns E Then sv p
+advances-by may both = ProcRuns.advances may (λ q step. (both q step).move) (λ q step. (both q step).rest)
+
+pub quiet-move : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {Then : Sv → Process → Type 0} {sv : Sv} {p q : Process}
+    → Quiet p q → ProcRuns E Then sv q → Moves E Then sv p q
+quiet-move {sv = sv} quiet rest = record { move = record { to = sv; how = inl (quiet, refl) }; rest = rest }
+
+pub explained-move : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {Then : Sv → Process → Type 0} {sv sv' : Sv} {p q : Process}
+    → E sv q sv' → ProcRuns E Then sv' q → Moves E Then sv p q
+explained-move {sv' = sv'} e rest = record { move = record { to = sv'; how = inr e }; rest = rest }
+
+-- How a state came from another: kept, or moved by a step that `E` explains. Leaves after a changing step carry it.
+abbrev pub Moved : {Sv : Type 0} → (Sv → Process → Sv → Type 0) → Sv → Sv → Type 0
+Moved {Sv} E sv sv' = (sv' ≡ sv) ⊎ ((x : Process) × E sv x sv')
+
+pub moved-of : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv sv' : Sv} {x : Process}
+    → (sv' ≡ sv) ⊎ E sv x sv' → Moved E sv sv'
+moved-of (inl same) = inl same
+moved-of {x = x} (inr e) = inr (x, e)
+
+-- Where a step of the runtime's own lands: at the state, if quiet, or where `E` moved it.
+abbrev pub landing : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv : Sv} {p q : Process}
+    → Quiet p q ⊎ ((sv' : Sv) × E sv q sv') → Sv
+landing {sv = sv} (inl _) = sv
+landing (inr (sv', _)) = sv'
+
+pub landing-moved : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv : Sv} {p q : Process}
+    → (r : Quiet p q ⊎ ((sv' : Sv) × E sv q sv')) → Moved E sv (landing {E = E} {sv = sv} {p = p} {q = q} r)
+landing-moved (inl _) = inl refl
+landing-moved {q = q} (inr (sv', e)) = inr (q, e)
+
+-- How a state came from another by a step to `a`: kept, or moved by `E`.
+abbrev pub MovedAt : {Sv : Type 0} → (Sv → Process → Sv → Type 0) → Sv → Process → Sv → Type 0
+MovedAt {Sv} E sv a sv' = (sv' ≡ sv) ⊎ E sv a sv'
+
+pub landing-at : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv : Sv} {p q : Process}
+    → (r : Quiet p q ⊎ ((sv' : Sv) × E sv q sv')) → MovedAt E sv q (landing {E = E} {sv = sv} {p = p} {q = q} r)
+landing-at (inl _) = inl refl
+landing-at (inr (sv', e)) = inr e
+
+-- The moves from one state to another, each by a step that `E` explains.
+pub data Trail {Sv : Type 0} (E : Sv → Process → Sv → Type 0) : Sv → Sv → Type 0 where
+  trail_end : {sv : Sv} → Trail E sv sv
+  trail_on : {sv sv1 sv2 : Sv} {x : Process} → E sv x sv1 → Trail E sv1 sv2 → Trail E sv sv2
+
+pub trail-trans : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv sv1 sv2 : Sv}
+    → Trail E sv sv1 → Trail E sv1 sv2 → Trail E sv sv2
+trail-trans Trail.trail_end rest = rest
+trail-trans (Trail.trail_on e more) rest = Trail.trail_on e (trail-trans more rest)
+
+pub at-trail : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv sv' : Sv} {a : Process} → MovedAt E sv a sv' → Trail E sv sv'
+at-trail {E = E} (inl same) = subst (λ x. Trail E _ x) (sym same) Trail.trail_end
+at-trail (inr e) = Trail.trail_on e Trail.trail_end
+
+pub moved-trail : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv sv' : Sv} → Moved E sv sv' → Trail E sv sv'
+moved-trail {E = E} (inl same) = subst (λ x. Trail E _ x) (sym same) Trail.trail_end
+moved-trail (inr (x, e)) = Trail.trail_on e Trail.trail_end
+
+-- The world's kill keeps the state.
+pub killed-move : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {Then : Sv → Process → Type 0} {sv : Sv} {p q : Process}
+    → q.killed ≡ true → Moves E Then sv p q
+killed-move {p = p} {q = q} dead = quiet-move {p = p} {q = q} (inr dead) (ProcRuns.killed dead)
 
 -- A running process's snapshot sees neither its registers nor its memory.
 pub quiet-run : (p : Process) (registers : Registers) (bytes : ℕ → ℕ) → p.activity ≡ running
@@ -279,13 +353,14 @@ errno-writes-nothing p (some (Access.updates address size)) a none_here = absurd
 
 -- An instruction of the image's that reads `errno`, which the chip's rights don't reach: the process takes it, and
 -- agrees after it.
-pub errno-read : {E : Process → Type 0} {image : Image} {rights : Rights} {P : Process → Type 0} (p : Process) (agrees : Agrees image rights p)
+pub errno-read : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {image : Image} {rights : Rights} {P : Sv → Process → Type 0} {sv : Sv} (p : Process)
+    (agrees : Agrees image rights p)
     (i : Instr) (next : IsNext image p.registers i)
     → reads_errno p (access_of i p.registers) ≡ true
     → (Agrees image rights (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes)
-        → ProcRuns E P (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes))
-    → ProcRuns E P p
-errno-read {E} {image} {rights} {P} p agrees i next reading rest =
+        → ProcRuns E P sv (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes))
+    → ProcRuns E P sv p
+errno-read {Sv} {E} {image} {rights} {P} {sv} p agrees i next reading rest =
     let pc = p.registers.pc in
     let mine : decode (word_at p) ≡ some i = ap decode (fetches agrees next) ∙ next.means in
     let zero_more : pc + 0 ≡ pc = omega in
@@ -309,14 +384,11 @@ errno-read {E} {image} {rights} {P} p agrees i next reading rest =
     let classify = λ (q : Process) (step : Step p q). cases i mine (λ j decoded. some-injective _ _ (sym decoded ∙ mine)) f0.1 f3.2
           (errno-quiet p _ reading) (can_fetch agrees next) reach next.is_predictable (λ c bound. some-ne-none c (sym bound ∙ f0.3))
           (λ a is. not-running (sym is ∙ agrees.is_running)) step in
-    ProcRuns.advances (q0, Step.runs i agrees.is_running f0.3 (can_fetch agrees next) mine next.is_predictable reach)
-      (λ q step. inl (elim (classify q step) [
-        | inl dead ↦ inr dead
-        | inr is ↦ inl (ap snapshot is ∙ quiet-run p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes agrees.is_running)
-      ]))
+    advances-by (q0, Step.runs i agrees.is_running f0.3 (can_fetch agrees next) mine next.is_predictable reach)
       (λ q step. elim (classify q step) [
-        | inl dead ↦ ProcRuns.killed dead
-        | inr is ↦ subst (ProcRuns E P) (sym is) (rest after)
+        | inl dead ↦ killed-move dead
+        | inr is ↦ quiet-move (inl (ap snapshot is ∙ quiet-run p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes agrees.is_running))
+            (subst (ProcRuns E P sv) (sym is) (rest after))
       ])
 
 -- Where the chip may run, so may the process, by the same instruction.
@@ -332,11 +404,11 @@ runs-step {image} {p} rights agrees i next fine =
       next.is_predictable (may-reach {p = p} _ checked.0)
 
 -- The chip's runs over the image, from the process's registers and bytes, are the process's.
-pub bridge : {E : Process → Type 0} {image : Image} {rights : Rights} {Then : Cpu Registers → Type 0} (now : Cpu Registers)
+pub bridge : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {image : Image} {rights : Rights} {Then : Cpu Registers → Type 0} {sv : Sv} (now : Cpu Registers)
     → Runs arm64_chip image rights Then now → (p : Process) → view p ≡ now → Agrees image rights p
-    → ProcRuns E (λ q. Agrees image rights q × Then (view q)) p
-bridge {E} {image} {rights} {Then} now (Runs.arrives then) p same agrees = ProcRuns.arrives (agrees, subst Then (sym same) then)
-bridge {E} {image} {rights} {Then} now (Runs.advances may after) p same agrees =
+    → ProcRuns E (λ _ q. Agrees image rights q × Then (view q)) sv p
+bridge {Sv} {E} {image} {rights} {Then} {sv} now (Runs.arrives then) p same agrees = ProcRuns.arrives (agrees, subst Then (sym same) then)
+bridge {Sv} {E} {image} {rights} {Then} {sv} now (Runs.advances may after) p same agrees =
     let i = may.0 in
     let next : IsNext image p.registers i = subst (λ c. IsNext image c.registers i) (sym same) may.1 in
     let fine : Allows rights (wanted (access_of i p.registers)) =
@@ -345,24 +417,21 @@ bridge {E} {image} {rights} {Then} now (Runs.advances may after) p same agrees =
     let viewed : view q0 ≡ cpu_of (execute i (chip_machine now)) = ap (λ c. cpu_of (execute i (chip_machine c))) same in
     let rest = bridge (cpu_of (execute i (chip_machine now))) (after (cpu_of (execute i (chip_machine now))) (i, may.1, refl)) q0 viewed
         (stays rights agrees i fine) in
-    ProcRuns.advances (q0, runs-step rights agrees i next fine)
-      (λ q step. inl (elim (step-cases rights agrees i next fine step) [
-        | inl dead ↦ inr dead
-        | inr is ↦ inl (ap snapshot is ∙ quiet-run p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes agrees.is_running)
-      ]))
+    advances-by (q0, runs-step rights agrees i next fine)
       (λ q step. elim (step-cases rights agrees i next fine step) [
-        | inl dead ↦ ProcRuns.killed dead
-        | inr is ↦ subst (ProcRuns E (λ q'. Agrees image rights q' × Then (view q'))) (sym is) rest
+        | inl dead ↦ killed-move dead
+        | inr is ↦ quiet-move (inl (ap snapshot is ∙ quiet-run p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes agrees.is_running))
+            (subst (ProcRuns E (λ _ q'. Agrees image rights q' × Then (view q')) sv) (sym is) rest)
       ])
 
 -- Runs one after another: from where the first arrives, the second.
 -- The same, and the process is as it was but for its registers and bytes.
-pub bridge-keeps : {E : Process → Type 0} {image : Image} {rights : Rights} {Then : Cpu Registers → Type 0} (now : Cpu Registers)
+pub bridge-keeps : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {image : Image} {rights : Rights} {Then : Cpu Registers → Type 0} {sv : Sv} (now : Cpu Registers)
     → Runs arm64_chip image rights Then now → (p : Process) → view p ≡ now → Agrees image rights p
-    → ProcRuns E (λ q. Agrees image rights q × Then (view q) × (q ≡ running_with p q.registers q.bytes)) p
-bridge-keeps {E} {image} {rights} {Then} now (Runs.arrives then) p same agrees =
+    → ProcRuns E (λ _ q. Agrees image rights q × Then (view q) × (q ≡ running_with p q.registers q.bytes)) sv p
+bridge-keeps {Sv} {E} {image} {rights} {Then} {sv} now (Runs.arrives then) p same agrees =
     ProcRuns.arrives (agrees, subst Then (sym same) then, ap (λ a. record p { activity = a }) agrees.is_running)
-bridge-keeps {E} {image} {rights} {Then} now (Runs.advances may after) p same agrees =
+bridge-keeps {Sv} {E} {image} {rights} {Then} {sv} now (Runs.advances may after) p same agrees =
     let i = may.0 in
     let next : IsNext image p.registers i = subst (λ c. IsNext image c.registers i) (sym same) may.1 in
     let fine : Allows rights (wanted (access_of i p.registers)) =
@@ -371,27 +440,53 @@ bridge-keeps {E} {image} {rights} {Then} now (Runs.advances may after) p same ag
     let viewed : view q0 ≡ cpu_of (execute i (chip_machine now)) = ap (λ c. cpu_of (execute i (chip_machine c))) same in
     let rest = bridge-keeps (cpu_of (execute i (chip_machine now))) (after (cpu_of (execute i (chip_machine now))) (i, may.1, refl)) q0 viewed
         (stays rights agrees i fine) in
-    ProcRuns.advances (q0, runs-step rights agrees i next fine)
-      (λ q step. inl (elim (step-cases rights agrees i next fine step) [
-        | inl dead ↦ inr dead
-        | inr is ↦ inl (ap snapshot is ∙ quiet-run p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes agrees.is_running)
-      ]))
+    advances-by (q0, runs-step rights agrees i next fine)
       (λ q step. elim (step-cases rights agrees i next fine step) [
-        | inl dead ↦ ProcRuns.killed dead
-        | inr is ↦ subst (ProcRuns E (λ q'. Agrees image rights q' × Then (view q') × (q' ≡ running_with p q'.registers q'.bytes))) (sym is) rest
+        | inl dead ↦ killed-move dead
+        | inr is ↦ quiet-move (inl (ap snapshot is ∙ quiet-run p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes agrees.is_running))
+            (subst (ProcRuns E (λ _ q'. Agrees image rights q' × Then (view q') × (q' ≡ running_with p q'.registers q'.bytes)) sv) (sym is) rest)
       ])
 
 -- Runs one after another: from where the first arrives, the second.
-pub then-runs : {E : Process → Type 0} {P Q : Process → Type 0} {p : Process} → ProcRuns E P p → ((q : Process) → P q → ProcRuns E Q q) → ProcRuns E Q p
-then-runs (ProcRuns.arrives here) more = more _ here
+pub then-runs : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P Q : Sv → Process → Type 0} {sv : Sv} {p : Process}
+    → ProcRuns E P sv p → ((sv' : Sv) (q : Process) → P sv' q → ProcRuns E Q sv' q) → ProcRuns E Q sv p
+then-runs (ProcRuns.arrives here) more = more _ _ here
 then-runs (ProcRuns.killed dead) more = ProcRuns.killed dead
-then-runs (ProcRuns.advances may quiet after) more = ProcRuns.advances may quiet (λ q step. then-runs (after q step) more)
+then-runs (ProcRuns.advances may move next) more = ProcRuns.advances may move (λ q step. then-runs (next q step) more)
 
 -- What holds where it arrives can be weakened.
-pub weaken-runs : {E : Process → Type 0} {P Q : Process → Type 0} {p : Process} → ((q : Process) → P q → Q q) → ProcRuns E P p → ProcRuns E Q p
-weaken-runs less (ProcRuns.arrives here) = ProcRuns.arrives (less _ here)
+pub weaken-runs : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P Q : Sv → Process → Type 0} {sv : Sv} {p : Process}
+    → ((sv' : Sv) (q : Process) → P sv' q → Q sv' q) → ProcRuns E P sv p → ProcRuns E Q sv p
+weaken-runs less (ProcRuns.arrives here) = ProcRuns.arrives (less _ _ here)
 weaken-runs less (ProcRuns.killed dead) = ProcRuns.killed dead
-weaken-runs less (ProcRuns.advances may quiet after) = ProcRuns.advances may quiet (λ q step. weaken-runs less (after q step))
+weaken-runs less (ProcRuns.advances may move next) = ProcRuns.advances may move (λ q step. weaken-runs less (next q step))
+
+-- A tree with no moves: every step is quiet, so it stays at its state.
+abbrev pub Still : {Sv : Type 0} → Sv → Process → Sv → Type 0
+Still _ _ _ = ⊥
+
+-- From where such a tree arrives, at its own state, a tree that may move.
+pub still-go : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P Q : Sv → Process → Type 0} {sv0 sv : Sv} {p : Process}
+    → ProcRuns (Still {Sv = Sv}) P sv0 p → sv0 ≡ sv → ((q : Process) → P sv q → ProcRuns E Q sv q) → ProcRuns E Q sv p
+still-go {P = P} (ProcRuns.arrives here) same more = more _ (subst (λ x. P x _) same here)
+still-go (ProcRuns.killed dead) _ more = ProcRuns.killed dead
+still-go {sv = sv} (ProcRuns.advances may move next) same more =
+    ProcRuns.advances may (λ q step. record { to = sv; how = elim (move q step).how [ inl (quiet, _) ↦ inl (quiet, refl) | inr never ↦ absurd never ] })
+      (λ q step. still-go (next q step) (elim (move q step).how [ inl (_, kept) ↦ kept | inr never ↦ absurd never ] ∙ same) more)
+
+pub then-runs-still : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P Q : Sv → Process → Type 0} {sv : Sv} {p : Process}
+    → ProcRuns (Still {Sv = Sv}) P sv p → ((q : Process) → P sv q → ProcRuns E Q sv q) → ProcRuns E Q sv p
+then-runs-still tree more = still-go tree refl more
+
+-- What explains its steps can be weakened.
+pub explain-runs : {Sv : Type 0} {E F : Sv → Process → Sv → Type 0} {P : Sv → Process → Type 0} {sv : Sv} {p : Process}
+    → ((sv sv' : Sv) (q : Process) → E sv q sv' → F sv q sv') → ProcRuns E P sv p → ProcRuns F P sv p
+explain-runs less (ProcRuns.arrives here) = ProcRuns.arrives here
+explain-runs less (ProcRuns.killed dead) = ProcRuns.killed dead
+explain-runs {sv = sv} less (ProcRuns.advances may move next) =
+    ProcRuns.advances may (λ q step. record { to = (move q step).to;
+        how = elim (move q step).how [ inl kept ↦ inl kept | inr e ↦ inr (less sv (move q step).to q e) ] })
+      (λ q step. explain-runs less (next q step))
 
 -- ## A call of one of the runtime's own functions
 
@@ -399,8 +494,8 @@ abbrev pub own_of : Callee → Option Own
 own_of (Callee.own which) = some which
 own_of (Callee.system _) = none
 
--- The cases of a step there.
-pub own-cases : {E : Process → Type 0} {P : Process → Type 0} {p q : Process} (which : Own)
+-- The cases of a step there: the function's, or the world's kill.
+pub own-on : {F : Process → Type 0} {p q : Process} (which : Own)
     → ((w : Own) → p.bound p.registers.pc ≡ some (Callee.own w) → w ≡ which)
     → ((s : String) → p.bound p.registers.pc ≡ some (Callee.system s) → ⊥)
     → (p.bound p.registers.pc ≡ none → ⊥)
@@ -408,71 +503,46 @@ pub own-cases : {E : Process → Type 0} {P : Process → Type 0} {p q : Process
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
     → (which ≡ Own.write → ⊥)
     → (after : Process) × OwnStep p which after
-    → ((after : Process) → OwnStep p which after → ProcRuns E P after)
-    → Step p q → ProcRuns E P q
-own-cases which same _ _ _ _ _ _ rest (Step.calls_own w after _ bound step) =
+    → ((after : Process) → OwnStep p which after → F after)
+    → ((t : Process) → t.killed ≡ true → F t)
+    → Step p q → F q
+own-on which same _ _ _ _ _ _ rest dead (Step.calls_own w after _ bound step) =
     rest after (subst (λ o. OwnStep _ o after) (same w bound) step)
-own-cases which _ _ free _ _ _ _ _ (Step.runs _ _ unbound _ _ _ _) = absurd (free unbound)
-own-cases which _ _ free _ _ _ _ _ (Step.panics _ unbound _ _) = absurd (free unbound)
-own-cases which _ _ free _ _ _ _ _ (Step.overflows _ unbound _ _) = absurd (free unbound)
-own-cases which _ _ free _ _ _ _ _ (Step.strays _ unbound _) = absurd (free unbound)
-own-cases which _ _ free _ _ _ _ _ (Step.faults _ unbound _ _ _) = absurd (free unbound)
-own-cases which _ _ free _ _ _ _ _ (Step.is_unknown _ unbound _ _) = absurd (free unbound)
-own-cases which _ system _ _ _ _ _ _ (Step.calls s _ _ _ bound _ _ _ _) = absurd (system s bound)
-own-cases which _ system _ _ _ _ _ _ (Step.calls_badly s _ _ bound _ _) = absurd (system s bound)
-own-cases which _ _ _ calling _ _ _ _ (Step.replies _ _ _ _ _ is _ _) = absurd (calling _ is)
-own-cases which _ system _ _ _ _ _ _ (Step.calls_unlisted s _ bound _) = absurd (system s bound)
-own-cases which _ _ _ _ room _ _ _ (Step.lacks_room _ _ _ no_room) = absurd (no_room room)
-own-cases which _ _ _ calling _ _ _ _ (Step.breaks_pipe _ _ is _) = absurd (calling _ is)
-own-cases which same _ _ _ _ not_write _ _ (Step.reports _ _ bound _ _ _) = absurd (not_write (sym (same Own.write bound)))
-own-cases which same _ _ _ _ not_write _ _ (Step.reports_badly _ bound _) = absurd (not_write (sym (same Own.write bound)))
-own-cases which same _ _ _ _ _ some_step _ (Step.calls_unknown w _ bound _ none_here) =
+own-on which _ _ free _ _ _ _ _ dead (Step.runs _ _ unbound _ _ _ _) = absurd (free unbound)
+own-on which _ _ free _ _ _ _ _ dead (Step.panics _ unbound _ _) = absurd (free unbound)
+own-on which _ _ free _ _ _ _ _ dead (Step.overflows _ unbound _ _) = absurd (free unbound)
+own-on which _ _ free _ _ _ _ _ dead (Step.strays _ unbound _) = absurd (free unbound)
+own-on which _ _ free _ _ _ _ _ dead (Step.faults _ unbound _ _ _) = absurd (free unbound)
+own-on which _ _ free _ _ _ _ _ dead (Step.is_unknown _ unbound _ _) = absurd (free unbound)
+own-on which _ system _ _ _ _ _ _ dead (Step.calls s _ _ _ bound _ _ _ _) = absurd (system s bound)
+own-on which _ system _ _ _ _ _ _ dead (Step.calls_badly s _ _ bound _ _) = absurd (system s bound)
+own-on which _ _ _ calling _ _ _ _ dead (Step.replies _ _ _ _ _ is _ _) = absurd (calling _ is)
+own-on which _ system _ _ _ _ _ _ dead (Step.calls_unlisted s _ bound _) = absurd (system s bound)
+own-on which _ _ _ _ room _ _ _ dead (Step.lacks_room _ _ _ no_room) = absurd (no_room room)
+own-on which _ _ _ calling _ _ _ _ dead (Step.breaks_pipe _ _ is _) = absurd (calling _ is)
+own-on which same _ _ _ _ not_write _ _ dead (Step.reports _ _ bound _ _ _) = absurd (not_write (sym (same Own.write bound)))
+own-on which same _ _ _ _ not_write _ _ dead (Step.reports_badly _ bound _) = absurd (not_write (sym (same Own.write bound)))
+own-on which same _ _ _ _ _ some_step _ dead (Step.calls_unknown w _ bound _ none_here) =
     absurd (none_here some_step.0 (subst (λ o. OwnStep _ o some_step.0) (sym (same w bound)) some_step.1))
-own-cases which _ _ _ _ _ _ _ _ (Step.is_killed _) = ProcRuns.killed refl
+own-on which _ _ _ _ _ _ _ _ dead (Step.is_killed _) = dead _ refl
 
--- Each step there is quiet, or explained, where the function's steps are.
-pub own-quiet : {E : Process → Type 0} {p q : Process} (which : Own)
-    → ((w : Own) → p.bound p.registers.pc ≡ some (Callee.own w) → w ≡ which)
-    → ((s : String) → p.bound p.registers.pc ≡ some (Callee.system s) → ⊥)
-    → (p.bound p.registers.pc ≡ none → ⊥)
-    → ((a : Activity) → p.activity ≡ a → runs_now a)
-    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
-    → (which ≡ Own.write → ⊥)
-    → (after : Process) × OwnStep p which after
-    → ((after : Process) → OwnStep p which after → Quiet p after ⊎ E after)
-    → Step p q → Quiet p q ⊎ E q
-own-quiet which same _ _ _ _ _ _ rest (Step.calls_own w after _ bound step) =
-    rest after (subst (λ o. OwnStep _ o after) (same w bound) step)
-own-quiet which _ _ free _ _ _ _ _ (Step.runs _ _ unbound _ _ _ _) = absurd (free unbound)
-own-quiet which _ _ free _ _ _ _ _ (Step.panics _ unbound _ _) = absurd (free unbound)
-own-quiet which _ _ free _ _ _ _ _ (Step.overflows _ unbound _ _) = absurd (free unbound)
-own-quiet which _ _ free _ _ _ _ _ (Step.strays _ unbound _) = absurd (free unbound)
-own-quiet which _ _ free _ _ _ _ _ (Step.faults _ unbound _ _ _) = absurd (free unbound)
-own-quiet which _ _ free _ _ _ _ _ (Step.is_unknown _ unbound _ _) = absurd (free unbound)
-own-quiet which _ system _ _ _ _ _ _ (Step.calls s _ _ _ bound _ _ _ _) = absurd (system s bound)
-own-quiet which _ system _ _ _ _ _ _ (Step.calls_badly s _ _ bound _ _) = absurd (system s bound)
-own-quiet which _ _ _ calling _ _ _ _ (Step.replies _ _ _ _ _ is _ _) = absurd (calling _ is)
-own-quiet which _ system _ _ _ _ _ _ (Step.calls_unlisted s _ bound _) = absurd (system s bound)
-own-quiet which _ _ _ _ room _ _ _ (Step.lacks_room _ _ _ no_room) = absurd (no_room room)
-own-quiet which _ _ _ calling _ _ _ _ (Step.breaks_pipe _ _ is _) = absurd (calling _ is)
-own-quiet which same _ _ _ _ not_write _ _ (Step.reports _ _ bound _ _ _) = absurd (not_write (sym (same Own.write bound)))
-own-quiet which same _ _ _ _ not_write _ _ (Step.reports_badly _ bound _) = absurd (not_write (sym (same Own.write bound)))
-own-quiet which same _ _ _ _ _ some_step _ (Step.calls_unknown w _ bound _ none_here) =
-    absurd (none_here some_step.0 (subst (λ o. OwnStep _ o some_step.0) (sym (same w bound)) some_step.1))
-own-quiet which _ _ _ _ _ _ _ _ (Step.is_killed _) = inl (inr refl)
+pub landing-moves : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P : Sv → Process → Type 0} {sv : Sv} {p q : Process}
+    → (r : Quiet p q ⊎ ((sv' : Sv) × E sv q sv')) → ProcRuns E P (landing {E = E} {sv = sv} {p = p} {q = q} r) q → Moves E P sv p q
+landing-moves (inl quiet) rest = quiet-move quiet rest
+landing-moves (inr (sv', e)) rest = explained-move e rest
 
 -- Where PC is one of the runtime's own functions, with room for its frame and a step that the model describes, the
--- process makes the call, or the world kills it.
-pub own-call : {E : Process → Type 0} {P : Process → Type 0} {p : Process} (which : Own)
+-- process makes the call, or the world kills it. The function's step is quiet, or moves the state to one that `E`
+-- gives; what follows runs from either.
+pub own-call : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P : Sv → Process → Type 0} {sv : Sv} {p : Process} (which : Own)
     → p.activity ≡ running → p.bound p.registers.pc ≡ some (Callee.own which)
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
     → (which ≡ Own.write → ⊥)
     → (after : Process) × OwnStep p which after
-    -- What the function's step shows: what the process showed, or what `E` explains.
-    → ((after : Process) → OwnStep p which after → Quiet p after ⊎ E after)
-    → ((after : Process) → OwnStep p which after → ProcRuns E P after)
-    → ProcRuns E P p
-own-call {E} {P} {p} which active bound room not_write some_step explained rest =
+    → (explained : (after : Process) → OwnStep p which after → Quiet p after ⊎ ((sv' : Sv) × E sv after sv'))
+    → ((after : Process) (st : OwnStep p which after) → ProcRuns E P (landing {E = E} {sv = sv} {p = p} {q = after} (explained after st)) after)
+    → ProcRuns E P sv p
+own-call {Sv} {E} {P} {sv} {p} which active bound room not_write some_step explained rest =
     let is_own : (c : Callee) → p.bound p.registers.pc ≡ some c → own_of c ≡ some which =
         λ c other. ap (λ o. elim o [ some c' ↦ own_of c' | none ↦ none ]) (sym other ∙ bound) in
     let same_own : (w : Own) → p.bound p.registers.pc ≡ some (Callee.own w) → w ≡ which =
@@ -481,9 +551,10 @@ own-call {E} {P} {p} which active bound room not_write some_step explained rest 
         λ s other. none-ne-some which (is_own (Callee.system s) other) in
     let not_free : p.bound p.registers.pc ≡ none → ⊥ = λ free. none-ne-some (Callee.own which) (sym free ∙ bound) in
     let not_calling : (a : Activity) → p.activity ≡ a → runs_now a = λ a is. not-running (sym is ∙ active) in
-    ProcRuns.advances (some_step.0, Step.calls_own which some_step.0 active bound some_step.1)
-      (λ q step. own-quiet which same_own not_system not_free not_calling room not_write some_step explained step)
-      (λ q step. own-cases which same_own not_system not_free not_calling room not_write some_step rest step)
+    advances-by (some_step.0, Step.calls_own which some_step.0 active bound some_step.1)
+      (λ q step. own-on {F = Moves E P sv p} which same_own not_system not_free not_calling room not_write some_step
+        (λ after st. landing-moves (explained after st) (rest after st))
+        (λ t dead. killed-move dead) step)
 
 -- ## A call of one of libSystem's functions
 
@@ -586,40 +657,64 @@ answers-on _ _ calling _ _ dead (Step.calls_unknown _ active _ _ _) = absurd (no
 
 -- Where PC is one of libSystem's functions, with a row for the call, buffers it can reach and room for its frame, the
 -- process asks, and the world answers as the row's function may, or the pipe breaks, or the world kills it.
--- What explains a call's request, its reply and a broken pipe, where each changes what the process shows.
-abbrev pub RowExplained : (E : Process → Type 0) → Process → Row → Reading → Type 0
-RowExplained E p r it =
-    E (asked p r it)
+-- What explains a call's request, its reply and a broken pipe, where each changes what the process shows: the state
+-- after the request, and from it the state after each reply and after the broken pipe.
+abbrev pub RowExplained : {Sv : Type 0} → (E : Sv → Process → Sv → Type 0) → Sv → Process → Row → Reading → Type 0
+RowExplained {Sv} E sv p r it =
+    (sv1 : Sv) × E sv (asked p r it) sv1
     × ((reply : Exchange) (registers : Registers) (bytes : Bytes) → MayReply r (asked p r it).trace reply
         → Answers r it reply p.errno_at p.frame_room p.registers p.bytes registers bytes
-        → E (answered p r it reply registers bytes))
-    × (p.ignores_broken_pipes ≡ false → E (with_activity (asked p r it) (Activity.signalled 13)))
+        → (sv2 : Sv) × E sv1 (answered p r it reply registers bytes) sv2)
+    × (p.ignores_broken_pipes ≡ false → (sv2 : Sv) × E sv1 (with_activity (asked p r it) (Activity.signalled 13)) sv2)
 
-pub system-call : {E : Process → Type 0} {P : Process → Type 0} {p : Process} (symbol : String) (r : Row) (it : Reading)
+-- How a call's leaf state came from the state before it: the request's move, then the reply's or the pipe's.
+abbrev pub RowMoved : {Sv : Type 0} → (E : Sv → Process → Sv → Type 0) → Sv → Process → Row → Reading → Sv → Type 0
+RowMoved {Sv} E sv p r it sv2 =
+    (sv1 : Sv) × E sv (asked p r it) sv1
+    × (((reply : Exchange) × (registers : Registers) × (bytes : Bytes) × E sv1 (answered p r it reply registers bytes) sv2)
+      ⊎ E sv1 (with_activity (asked p r it) (Activity.signalled 13)) sv2)
+
+pub row-trail : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv sv2 : Sv} {p : Process} {r : Row} {it : Reading}
+    → RowMoved E sv p r it sv2 → Trail E sv sv2
+row-trail (sv1, asked, inl (_, _, _, answered)) = Trail.trail_on asked (Trail.trail_on answered Trail.trail_end)
+row-trail (sv1, asked, inr broke) = Trail.trail_on asked (Trail.trail_on broke Trail.trail_end)
+
+-- How a call's leaf state came from the state before it, at the leaf `a`: the request's move, then the step to `a`.
+abbrev pub RowMovedAt : {Sv : Type 0} → (E : Sv → Process → Sv → Type 0) → Sv → Process → Row → Reading → Process → Sv → Type 0
+RowMovedAt {Sv} E sv p r it a sv2 = (sv1 : Sv) × E sv (asked p r it) sv1 × E sv1 a sv2
+
+pub row-at-trail : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv sv2 : Sv} {p a : Process} {r : Row} {it : Reading}
+    → RowMovedAt E sv p r it a sv2 → Trail E sv sv2
+row-at-trail (sv1, asked, step) = Trail.trail_on asked (Trail.trail_on step Trail.trail_end)
+
+pub system-call : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P : Sv → Process → Type 0} {sv : Sv} {p : Process}
+    (symbol : String) (r : Row) (it : Reading)
     → p.activity ≡ running → p.bound p.registers.pc ≡ some (Callee.system symbol)
     → row_for symbol p.registers p.bytes ≡ some r → reading_of r p.registers p.bytes ≡ some it
     → AllReadable p.pages it.reads → AllWritable p.pages it.fills
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
+    -- The request, the reply and the broken pipe each change what the process shows: `E` explains each.
+    → (explained : RowExplained E sv p r it)
     → ((reply : Exchange) (registers : Registers) (bytes : Bytes) → MayReply r (asked p r it).trace reply
         → Answers r it reply p.errno_at p.frame_room p.registers p.bytes registers bytes
-        → ProcRuns E P (answered p r it reply registers bytes))
-    → (p.ignores_broken_pipes ≡ false → ProcRuns E P (with_activity (asked p r it) (Activity.signalled 13)))
-    -- The request, the reply and the broken pipe each change what the process shows: `E` explains each.
-    → RowExplained E p r it
-    → ProcRuns E P p
-system-call {E} {P} {p} symbol r it active bound row reading reads fills room rest pipe explained =
-    let (e_asked, e_answered, e_pipe) = explained in
+        → (sv2 : Sv) → E explained.0 (answered p r it reply registers bytes) sv2
+        → ProcRuns E P sv2 (answered p r it reply registers bytes))
+    → (p.ignores_broken_pipes ≡ false → (sv2 : Sv) → E explained.0 (with_activity (asked p r it) (Activity.signalled 13)) sv2
+        → ProcRuns E P sv2 (with_activity (asked p r it) (Activity.signalled 13)))
+    → ProcRuns E P sv p
+system-call {Sv} {E} {P} {sv} {p} symbol r it active bound row reading reads fills room explained rest pipe =
     let q = asked p r it in
-    let waits : ProcRuns E P q =
-        ProcRuns.advances (record q { activity = Activity.signalled 9; killed = true }, Step.is_killed (inr (inl (r, it, refl))))
-          (λ t step. answers-on {F = λ t. Quiet q t ⊎ E t} r it refl (λ reply registers bytes may answers.
-              inr (e_answered reply registers bytes may answers)) (λ ignores. inr (e_pipe ignores)) (λ t k. inl (inr k)) step)
-          (λ t step. answers-on {F = ProcRuns E P} r it refl rest pipe (λ t k. ProcRuns.killed k) step) in
-    ProcRuns.advances (q, Step.calls symbol r it active bound row reading reads fills)
-      (λ t step. asks-on {F = λ t. Quiet p t ⊎ E t} symbol r it active bound row reading reads fills room (inr e_asked)
-        (λ t k. inl (inr k)) step)
-      (λ t step. asks-on {F = ProcRuns E P} symbol r it active bound row reading reads fills room waits
-        (λ t k. ProcRuns.killed k) step)
+    let waits : ProcRuns E P explained.0 q =
+        advances-by (record q { activity = Activity.signalled 9; killed = true }, Step.is_killed (inr (inl (r, it, refl))))
+          (λ t step. answers-on {F = Moves E P explained.0 q} r it refl
+            (λ reply registers bytes may answers.
+              let m = explained.2 reply registers bytes may answers in
+              explained-move m.1 (rest reply registers bytes may answers m.0 m.1))
+            (λ ignores. let m = explained.3 ignores in explained-move m.1 (pipe ignores m.0 m.1))
+            (λ t k. killed-move k) step) in
+    advances-by (q, Step.calls symbol r it active bound row reading reads fills)
+      (λ t step. asks-on {F = Moves E P sv p} symbol r it active bound row reading reads fills room (explained-move explained.1 waits)
+        (λ t k. killed-move k) step)
 
 -- ## A panic's message: `write$NOCANCEL`, which the model has as a report to the standard error
 
@@ -667,27 +762,30 @@ reports-on _ _ _ _ _ _ _ _ dead (Step.is_killed _) = dead _ refl
 
 -- Where PC is `write`, with X0 the standard error, a message it can read and room for its frame, the process asks, and
 -- the world answers as `report_row` may, or the pipe breaks, or it kills the process.
-pub report-call : {E : Process → Type 0} {P : Process → Type 0} {p : Process} (it : Reading)
+pub report-call : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {P : Sv → Process → Type 0} {sv : Sv} {p : Process} (it : Reading)
     → p.activity ≡ running → p.bound p.registers.pc ≡ some (Callee.own Own.write)
     → reg p.registers 0 % 2 ^ 32 ≡ 2 → report_reading p.registers p.bytes ≡ some it
     → AllReadable p.pages it.reads
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - p.frame_room; size = p.frame_room })
+    -- The request, the reply and the broken pipe each change what the process shows: `E` explains each.
+    → (explained : RowExplained E sv p report_row it)
     → ((reply : Exchange) (registers : Registers) (bytes : Bytes) → MayReply report_row (asked p report_row it).trace reply
         → Answers report_row it reply p.errno_at p.frame_room p.registers p.bytes registers bytes
-        → ProcRuns E P (answered p report_row it reply registers bytes))
-    → (p.ignores_broken_pipes ≡ false → ProcRuns E P (with_activity (asked p report_row it) (Activity.signalled 13)))
-    -- The request, the reply and the broken pipe each change what the process shows: `E` explains each.
-    → RowExplained E p report_row it
-    → ProcRuns E P p
-report-call {E} {P} {p} it active bound two reading reads room rest pipe explained =
-    let (e_asked, e_answered, e_pipe) = explained in
+        → (sv2 : Sv) → E explained.0 (answered p report_row it reply registers bytes) sv2
+        → ProcRuns E P sv2 (answered p report_row it reply registers bytes))
+    → (p.ignores_broken_pipes ≡ false → (sv2 : Sv) → E explained.0 (with_activity (asked p report_row it) (Activity.signalled 13)) sv2
+        → ProcRuns E P sv2 (with_activity (asked p report_row it) (Activity.signalled 13)))
+    → ProcRuns E P sv p
+report-call {Sv} {E} {P} {sv} {p} it active bound two reading reads room explained rest pipe =
     let q = asked p report_row it in
-    let waits : ProcRuns E P q =
-        ProcRuns.advances (record q { activity = Activity.signalled 9; killed = true }, Step.is_killed (inr (inl (report_row, it, refl))))
-          (λ t step. answers-on {F = λ t. Quiet q t ⊎ E t} report_row it refl (λ reply registers bytes may answers.
-              inr (e_answered reply registers bytes may answers)) (λ ignores. inr (e_pipe ignores)) (λ t k. inl (inr k)) step)
-          (λ t step. answers-on {F = ProcRuns E P} report_row it refl rest pipe (λ t k. ProcRuns.killed k) step) in
-    ProcRuns.advances (q, Step.reports it active bound two reading reads)
-      (λ t step. reports-on {F = λ t. Quiet p t ⊎ E t} it active bound two reading reads room (inr e_asked)
-        (λ t k. inl (inr k)) step)
-      (λ t step. reports-on {F = ProcRuns E P} it active bound two reading reads room waits (λ t k. ProcRuns.killed k) step)
+    let waits : ProcRuns E P explained.0 q =
+        advances-by (record q { activity = Activity.signalled 9; killed = true }, Step.is_killed (inr (inl (report_row, it, refl))))
+          (λ t step. answers-on {F = Moves E P explained.0 q} report_row it refl
+            (λ reply registers bytes may answers.
+              let m = explained.2 reply registers bytes may answers in
+              explained-move m.1 (rest reply registers bytes may answers m.0 m.1))
+            (λ ignores. let m = explained.3 ignores in explained-move m.1 (pipe ignores m.0 m.1))
+            (λ t k. killed-move k) step) in
+    advances-by (q, Step.reports it active bound two reading reads)
+      (λ t step. reports-on {F = Moves E P sv p} it active bound two reading reads room (explained-move explained.1 waits)
+        (λ t k. killed-move k) step)

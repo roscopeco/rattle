@@ -23,7 +23,7 @@ from Rattle.arm64_join.specs.Lemmas.Stage use Reach, Stage, block-errno, block-f
 from Rattle.arm64_join.specs.Lemmas.Maps use in-new-pages, map-read-old, map-write-old, not-free-execute, not-free-write,
     count-snoc, in-new-pages, map-read, map-write, map-execute, new-free, not-free, off-pages, zeroed-inside, zeroed-outside
 from Rattle.arm64_join.specs.Lemmas.Pieces use CatchesFrom, Catches
-from Rattle.arm64_join.specs.Lemmas.Stage use ExplainsFrom, entered-explains
+from Rattle.arm64_join.specs.Lemmas.Stage use Aimed, Explains, aimed-explains, moved-aimed
 from Rattle.arm64_hosted.specs.Lemmas.Host use map-keeps
 from Arm64Process.Process use snapshot
 from RattleBehavior.Budget use Resource
@@ -63,7 +63,7 @@ stack-of S room c apart out = elim apart [
   | inr above ↦ inr above
 ]
 
-pub map-follows : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+pub map-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
     (at : Placement) (start to function efun : ℕ) (p : Process)
     → Matches host full p A → A.has_stack ≡ true → p.registers.pc ≡ start
@@ -93,17 +93,24 @@ pub map-follows : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Execut
     -- PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, no file and no offset, as the runtime passes them.
     → p.registers.x 2 % 2 ^ 64 ≡ 3 → p.registers.x 10 % 2 ^ 64 ≡ 0x1002 → p.registers.x 8 % 2 ^ 64 % 2 ^ 32 ≡ 2 ^ 32 - 1
     → p.registers.x 9 % 2 ^ 64 ≡ 0
-    → ExplainsFrom E host (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered))
-    → ProcRuns E (CatchesFrom host full (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered)) p) p
-map-follows {E} {abi} {host} {full} {A} {image} {readable} {writable} at start to function efun p matches has_stack at_pc resumes_here 
+    → ProcRuns (Explains host) (λ sv f. CatchesFrom host full sv p f) (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered)) p
+
+map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to function efun p matches has_stack at_pc resumes_here 
  free_apart code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
- allowed0 frame errno_small errno_out prot flags descriptor offset explains =
+ allowed0 frame errno_small errno_out prot flags descriptor offset =
     let apart = pieces-apart 128 omega matches in
     let A1 = (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered)) in
-    map-call {P = CatchesFrom host full A1 p} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
+    let Dg = with_task (record A1 { ledger = charged A1.ledger (maps (p.registers.x 6 % 2 ^ 64)) }) 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.working) in
+    let counted0 = λ (has_size : ℕ → Bool). cond (ltb 0 (bytes_for (p.registers.x 6 % 2 ^ 64)) && has_size (bytes_for (p.registers.x 6 % 2 ^ 64))) 1 0 in
+    let Dr = with_task (record A1 {
+        ledger = record (charged A1.ledger (maps (p.registers.x 6 % 2 ^ 64))) {
+          refused_maps = λ has_size. A1.ledger.refused_maps has_size + counted0 has_size;
+        };
+      }) 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) (Phase.answered (negsuc 11))) in
+    aimed-explains (map-call {E = Aimed (λ a x. ((a.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 1 → ⊥) × (x ≡ Dg)) ⊎ ((a.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 1) × (x ≡ Dr))) host} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
       allowed0 frame errno_small errno_out prot flags descriptor offset
-      (λ f first agrees_f st_f sp_f not_zero free fresh fits_hi x0_f kin_f mem_f.
+      (λ sv' a m not_neg f first agrees_f st_f sp_f not_zero free fresh fits_hi x0_f kin_f mem_f.
         let s0 = first * page_bytes in
         let np = pages_for (p.registers.x 6 % 2 ^ 64) in
         let W = whole_pages (range s0 (p.registers.x 6 % 2 ^ 64)) in
@@ -132,12 +139,13 @@ map-follows {E} {abi} {host} {full} {A} {image} {readable} {writable} at start t
           keeps_others = block-keeps Map (f.registers.x 0 % 2 ^ 64) (view f) (view p) (start + 220) st_f;
           keeps_sp = sp_f;
         } in
-        let steps : ProcessSteps host A1 (Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ []) B =
-            ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl KernelStep.reserves_pages)
-              (ProcessSteps.then_steps 0 matches.running.0
+        let rest_steps : ProcessSteps host A2 (Label.other_step ∷ Label.other_step ∷ []) B =
+            (ProcessSteps.then_steps 0 matches.running.0
                 (ProcessStep.by_kernel refl (KernelStep.grants_pages s0 omega (omega not_zero) (omega fits_hi) clear))
                 (ProcessSteps.then_steps 0 matches.running.0
                   (ProcessStep.by_user refl (UserStep.resumes (resumes_here (pos s0) f.registers resumed))) ProcessSteps.stays)) in
+        let steps : ProcessSteps host A1 (Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ []) B =
+            ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl KernelStep.reserves_pages) rest_steps in
         let span : (c : ℕ) → in_range W c ≡ true → (s0 ≤ c) × (c < s0 + np * page_bytes) = λ c inside.
             let (lo, hi) = (and-eq-true_iff _ _).0 inside in
             let lo_n : s0 ≤ c = (leb-eq-true_iff _ _).0 lo in
@@ -254,8 +262,12 @@ map-follows {E} {abi} {host} {full} {A} {image} {readable} {writable} at start t
             (λ inside. let (_, _, fa2) = free_apart c (new-free free inside) (fresh (c / page_bytes) (in-new-pages first (p.registers.x 6 % 2 ^ 64) c inside)) in fa2)
             (λ outside. matches.errno c (old c outside mem)));
         } in
-        ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
-      (λ f agrees_f st_f sp_f x0_f kin_f mem_f.
+        elim (moved-aimed {T = (λ a x. ((a.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 1 → ⊥) × (x ≡ Dg)) ⊎ ((a.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 1) × (x ≡ Dr)))} {host = host} {a = a} m) [
+          | inl at_root ↦ ProcRuns.arrives (subst (λ x. CatchesFrom host full x p f) (sym at_root) ((Label.other_step ∷ Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
+          | inr (inl (_, at_g)) ↦ ProcRuns.arrives (subst (λ x. CatchesFrom host full x p f) (sym at_g) ((Label.other_step ∷ Label.other_step ∷ [], B, rest_steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
+          | inr (inr (neg, _)) ↦ absurd (not_neg neg)
+        ])
+      (λ sv' a m neg f agrees_f st_f sp_f x0_f kin_f mem_f.
         let pages : f.pages ≡ p.pages = ap (λ x. x.pages) kin_f in
         let system : f.system ≡ p.system = ap (λ x. x.system) kin_f in
         let bound : f.bound ≡ p.bound = ap (λ x. x.bound) kin_f in
@@ -275,10 +287,11 @@ map-follows {E} {abi} {host} {full} {A} {image} {readable} {writable} at start t
           keeps_others = block-keeps Map (f.registers.x 0 % 2 ^ 64) (view f) (view p) (start + 220) st_f;
           keeps_sp = sp_f;
         } in
-        let steps : ProcessSteps host A1 (Label.other_step ∷ Label.other_step ∷ []) B =
-            ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.refuses_pages 11))
-              (ProcessSteps.then_steps 0 matches.running.0
+        let rest_steps : ProcessSteps host A2 (Label.other_step ∷ []) B =
+            (ProcessSteps.then_steps 0 matches.running.0
                 (ProcessStep.by_user refl (UserStep.resumes (resumes_here (negsuc 11) f.registers resumed))) ProcessSteps.stays) in
+        let steps : ProcessSteps host A1 (Label.other_step ∷ Label.other_step ∷ []) B =
+            ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.refuses_pages 11)) rest_steps in
         let matched : Matches host full f B = record {
           alone = λ n.
             let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in
@@ -346,7 +359,11 @@ map-follows {E} {abi} {host} {full} {A} {image} {readable} {writable} at start t
           deep = (omega (sp_f, ap (λ x. x.frame_room) kin_f, matches.deep.0), omega (sp_f, matches.deep.1));
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c mem);
         } in
-        ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
+        elim (moved-aimed {T = (λ a x. ((a.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 1 → ⊥) × (x ≡ Dg)) ⊎ ((a.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 1) × (x ≡ Dr)))} {host = host} {a = a} m) [
+          | inl at_root ↦ ProcRuns.arrives (subst (λ x. CatchesFrom host full x p f) (sym at_root) ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
+          | inr (inl (not_neg, _)) ↦ absurd (not_neg neg)
+          | inr (inr (_, at_r)) ↦ ProcRuns.arrives (subst (λ x. CatchesFrom host full x p f) (sym at_r) ((Label.other_step ∷ [], B, rest_steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
+        ])
       (λ a q is_q x1 st.
         let size = (p.registers.x 6 % 2 ^ 64) in
         let asked_of = λ (mapped_a : a.mapped ≡ p.mapped + bytes_for size) (unmapped_a : a.unmappings ≡ p.unmappings)
@@ -368,13 +385,13 @@ map-follows {E} {abi} {host} {full} {A} {image} {readable} {writable} at start t
               let A2 = with_task (record A1 { ledger = charged A1.ledger (maps size) }) 0 (Task.in_kernel p.registers (maps size) Phase.working) in
               let steps : ProcessSteps host A1 (Label.other_step ∷ []) A2 =
                   ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl KernelStep.reserves_pages) ProcessSteps.stays in
-              inr (explains _ A2 steps a (record {
+              inr (A2, ((_, steps, (record {
                 status = rw running_a matches.running.0;
                 trace = matches.trace ∙ sym trace_a;
                 asked = asked_of mapped_a unmapped_a;
                 refused_maps = λ h. rw refused_a (matches.ledger.refused_maps h);
                 refused_threads = matches.ledger.refused_threads;
-              }))
+              })), inl ((λ neg. omega (g.x0, neg, g.fits, g.not_zero)), refl)))
           | inr f ↦
               let mapped_a : a.mapped ≡ p.mapped + bytes_for size =
                   ap (λ x. x.mapped) f.same ∙ ap (λ v. v + bytes_for (Arm64.State.reg q.registers 1)) (ap (λ x. x.mapped) is_q)
@@ -394,14 +411,15 @@ map-follows {E} {abi} {host} {full} {A} {image} {readable} {writable} at start t
                 }) 0 (Task.in_kernel p.registers (maps size) (Phase.answered (negsuc 11))) in
               let steps : ProcessSteps host A1 (Label.other_step ∷ []) A2 =
                   ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.refuses_pages 11)) ProcessSteps.stays in
-              inr (explains _ A2 steps a (record {
+              inr (A2, ((_, steps, (record {
                 status = rw running_a matches.running.0;
                 trace = matches.trace ∙ sym trace_a;
                 asked = asked_of mapped_a unmapped_a;
                 refused_maps = λ h. rw (refused_a, count-snoc h p.refused size) (omega (matches.ledger.refused_maps h));
                 refused_threads = matches.ledger.refused_threads;
-              }))
-        ])
+              })), inr (f.x0, refl)))
+        ]))
+
 
 -- ## The other blocks as cases of the simulation's step
 
@@ -435,6 +453,5 @@ pub map-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chi
 map-from {abi} {host} {full} {A} {B} {q} at start to function efun p reach matches has_stack at_pc resumes_here free_apart code fragment reads aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 prot flags descriptor offset service the_step =
     block-from (maps (p.registers.x 6 % 2 ^ 64)) reach matches service
       (map-follows {image = full} {readable = piece_readable host B p} {writable = piece_writable host B p}
-        at start to function efun p matches has_stack at_pc resumes_here free_apart code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) (omega matches.errno_word.2) (block-errno matches) prot flags descriptor offset
-        (entered-explains _ reach matches service))
+        at start to function efun p matches has_stack at_pc resumes_here free_apart code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) (omega matches.errno_word.2) (block-errno matches) prot flags descriptor offset)
       the_step

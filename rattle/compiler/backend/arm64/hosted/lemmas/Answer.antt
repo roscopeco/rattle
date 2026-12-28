@@ -203,15 +203,15 @@ error-returns (OwnStep.stops_waiting _ _ which _ _) =
 error-returns (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ not-error _ refl is | inr is ↦ not-error _ refl is ])
 
 -- Where PC is `__error`, with room for its frame, the process calls it, and it returns with `errno`'s address in X0.
-pub error-call : {E : Process → Type 0} {image : Image} {rights : Rights} {P : Process → Type 0} (e : Process)
+pub error-call : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv : Sv} {image : Image} {rights : Rights} {P : Sv → Process → Type 0} (e : Process)
     → Agrees image rights e
     → e.bound e.registers.pc ≡ some (Callee.own Own.error_address)
     → Writable e.pages (record { start = e.registers.sp % 2 ^ 64 - e.frame_room; size = e.frame_room })
     → e.errno_at < 2 ^ 64
     → ((g : Process) → Agrees image rights g → ReturnsFrom e e.bytes e.errno_at none g
-        → g ≡ record e { registers = g.registers; bytes = g.bytes; activity = running } → ProcRuns E P g)
-    → ProcRuns E P e
-error-call {E} {image} {rights} {P} e agrees bound room small rest =
+        → g ≡ record e { registers = g.registers; bytes = g.bytes; activity = running } → ProcRuns E P sv g)
+    → ProcRuns E P sv e
+error-call {Sv} {E} {sv} {image} {rights} {P} e agrees bound room small rest =
     let after0 = record e {
       registers = with_pc (e.registers.x 30 % 2 ^ 64) (with_reg 0 e.errno_at e.registers);
       activity = running;

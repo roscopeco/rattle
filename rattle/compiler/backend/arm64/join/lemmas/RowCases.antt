@@ -51,7 +51,7 @@ from Arm64Process.Process use Activity, AllReadable, AllWritable, Callee, MayRep
 from Arm64Process.Process use Own
 from Arm64.State use reg
 from Rattle.arm64_join.specs.Lemmas.Relation use Matches, code-image, pieces-apart
-from Rattle.arm64_join.specs.Lemmas.Stage use Done, Reach, Stage, Witnessed, phased-from, reach-more
+from Rattle.arm64_join.specs.Lemmas.Stage use Done, Explains, Reach, Stage, Witnessed, still-explains, phased-from, reach-more
 from Rattle.arm64_hosted.specs.Lemmas.Steps use weaken-runs
 from Rattle.arm64_join.specs.Lemmas.Pieces use Catches
 from Rattle.arm64_join.specs.Lemmas.Resume use long-row-gives, row-keeps
@@ -83,7 +83,7 @@ from RattleThreads.Machine use code_bytes
 from RattleIntegers.Integer use ℤ
 from native.Bool use eqb, eqb-eq-false_iff
 from Prim.Native.Nat use suc, ◌/◌, ◌≤◌
-from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, answered, asked, then-runs
+from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, Still, answered, asked, then-runs
 from Rattle.arm64_join.specs.Lemmas.RowReply use replied-buffers, replied-ram, replied-task, replied-trace, replied_in, reply-steps
 from Rattle.arm64_join.specs.Lemmas.Replies use may-reply-allows, received-fit
 from Rattle.arm64_join.specs.Lemmas.Resume use result-fits
@@ -133,7 +133,7 @@ from Rattle.arm64_join.specs.Kernel use arrival_of
 from Rattle.arm64_hosted.specs.Lemmas.Calling use after_slot_call
 from Rattle.arm64_join.specs.Lemmas.Entered use entered-finds, entered-sent-agrees, entered-fills-writable, entered-reads-fine, entered-reads-readable
 from Rattle.arm64_join.specs.Lemmas.Found use arrival-transfer, entered_with, slot-arrival-regs, reading-read-starts, reading-sends, report-read-starts, report-sends
-from Rattle.arm64_join.specs.Lemmas.RowPhases use asked-explains, asked-run, request-phase-with, report-request-phase-with, row-answering, row-run, report-done, RowReplied, entered_in
+from Rattle.arm64_join.specs.Lemmas.RowPhases use asked-looks, asked-run, request-phase-with, report-request-phase-with, row-answering, row-run, report-done, RowReplied, entered_in
 
 -- ## A row whose answer is long, as a case of the simulation's step
 
@@ -203,7 +203,7 @@ long-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot 
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
     let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Long start to function p lay stands aligned land_low deep high room loads holds small in
-    let arrive : ProcRuns (Witnessed host A) (λ u. Agrees full R u × (u ≡ q0)) p =
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) B p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Long start to p
           lay decodes agrees stands aligned land_low deep high room loads allowed in
     let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
@@ -232,16 +232,14 @@ long-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot 
         (reading-starts r q0.registers q0.bytes it reading) in
     let unfilled = entered-fills-apart find (transfer_with r it) sound reach matches service found_threads in
     let returns = λ (C : Middle (processor_of arm64_chip abi)) (t : Process).
-        foreign-long-call-returns {image = full} {readable = readable} {writable = writable} {P = Catches host full C}
+        foreign-long-call-returns {E = (Still {Sv = Middle (processor_of arm64_chip abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
+          {M = λ sv' a. sv' ≡ C}
           {core = core} symbol r it loading K at slot fixed start to function efun p (λ a. a ≡ t) code lay decodes agrees
           stands aligned low four deep high room back loads allowed holds small bound reads_img holds0 small0 bound0
           allowed0 errno_small errno_out in_K stack_top stack row reading in_reads in_fills frame
           keeps in
-    let answering : Agrees full R q0 → (t : Process)
-        → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
-        → (C : Middle (processor_of arm64_chip abi))
-          × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
-          × ProcRuns (Witnessed host A) (Catches host full C) t =
+    let answering : Agrees full R q0 → (t : Process) (rr : RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t)
+        → ProcRuns (Explains host) (λ sv g. Catches host full sv g) (replied_in (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers (transfer_with r it) rr.0) t =
       λ agrees_q0.
         row-answering {host = host} {image = full} {readable = readable} {writable = writable} {core = core}
           {B = B} {p = p} {q0 = q0} {r = r} {it = it} symbol fixed Long WideSays (RetKept core K (mid_of fixed) p) lay.land 44 S K
@@ -257,7 +255,7 @@ long-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot 
               reply registers bytes may answers) in
     row-run {host = host} {A = A} {B = B} {p = p} {q = q} {q0 = q0} {r = r} {it = it} (Agrees full R q0) find symbol
       call reach matches refl
-      (weaken-runs (λ u arrived. let (agrees_u, is) = arrived in (subst (λ x. Agrees full R x) is agrees_u, is)) arrive)
+      (weaken-runs (λ _ u arrived. let (agrees_u, is) = arrived in (subst (λ x. Agrees full R x) is agrees_u, is)) arrive)
       refl bound_q0 row reading in_reads in_fills frame_q0 service
       found_threads sends fine
       matches.trace named calls (subst (λ req. call.accepts req.sent ≡ true) (request-same (seen_by B.memory 0) q0.bytes r it sends fine)
@@ -336,7 +334,7 @@ int-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot f
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
     let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Int start to function p lay stands aligned land_low deep high room loads holds small in
-    let arrive : ProcRuns (Witnessed host A) (λ u. Agrees full R u × (u ≡ q0)) p =
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) B p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Int start to p
           lay decodes agrees stands aligned land_low deep high room loads allowed in
     let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
@@ -365,16 +363,14 @@ int-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot f
         (reading-starts r q0.registers q0.bytes it reading) in
     let unfilled = entered-fills-apart find (transfer_with r it) sound reach matches service found_threads in
     let returns = λ (C : Middle (processor_of arm64_chip abi)) (t : Process).
-        foreign-int-call-returns {image = full} {readable = readable} {writable = writable} {P = Catches host full C}
+        foreign-int-call-returns {E = (Still {Sv = Middle (processor_of arm64_chip abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
+          {M = λ sv' a. sv' ≡ C}
           {core = core} symbol r it loading K at slot fixed start to function efun p (λ a. a ≡ t) code lay decodes agrees
           stands aligned low four deep high room back loads allowed holds small bound reads_img holds0 small0 bound0
           allowed0 errno_small errno_out in_K stack_top stack row reading in_reads in_fills frame
           keeps in
-    let answering : Agrees full R q0 → (t : Process)
-        → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
-        → (C : Middle (processor_of arm64_chip abi))
-          × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
-          × ProcRuns (Witnessed host A) (Catches host full C) t =
+    let answering : Agrees full R q0 → (t : Process) (rr : RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t)
+        → ProcRuns (Explains host) (λ sv g. Catches host full sv g) (replied_in (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers (transfer_with r it) rr.0) t =
       λ agrees_q0.
         row-answering {host = host} {image = full} {readable = readable} {writable = writable} {core = core}
           {B = B} {p = p} {q0 = q0} {r = r} {it = it} symbol fixed Int NarrowSays (RetKept core K (mid_of fixed) p) lay.land 48 S K
@@ -390,7 +386,7 @@ int-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot f
               reply registers bytes may answers) in
     row-run {host = host} {A = A} {B = B} {p = p} {q = q} {q0 = q0} {r = r} {it = it} (Agrees full R q0) find symbol
       call reach matches refl
-      (weaken-runs (λ u arrived. let (agrees_u, is) = arrived in (subst (λ x. Agrees full R x) is agrees_u, is)) arrive)
+      (weaken-runs (λ _ u arrived. let (agrees_u, is) = arrived in (subst (λ x. Agrees full R x) is agrees_u, is)) arrive)
       refl bound_q0 row reading in_reads in_fills frame_q0 service
       found_threads sends fine
       matches.trace named calls (subst (λ req. call.accepts req.sent ≡ true) (request-same (seen_by B.memory 0) q0.bytes r it sends fine)
@@ -459,7 +455,7 @@ unsigned-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at s
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
     let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Unsigned start to function p lay stands aligned land_low deep high room loads holds small in
-    let arrive : ProcRuns (Witnessed host A) (λ u. Agrees full R u × (u ≡ q0)) p =
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) B p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Unsigned start to p
           lay decodes agrees stands aligned land_low deep high room loads allowed in
     let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
@@ -486,15 +482,13 @@ unsigned-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at s
         (reading-starts r q0.registers q0.bytes it reading) in
     let unfilled = entered-fills-apart find (transfer_with r it) sound reach matches service found_threads in
     let returns = λ (C : Middle (processor_of arm64_chip abi)) (t : Process).
-        foreign-unsigned-call-returns {image = full} {readable = readable} {writable = writable} {P = Catches host full C}
+        foreign-unsigned-call-returns {E = (Still {Sv = Middle (processor_of arm64_chip abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
+          {M = λ sv' a. sv' ≡ C}
           {core = core} symbol r it loading K at slot fixed start to function p (λ a. a ≡ t) code lay decodes agrees
           stands aligned low deep high room back loads allowed holds small bound in_K stack_top stack row reading in_reads in_fills frame
           keeps in
-    let answering : Agrees full R q0 → (t : Process)
-        → RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t
-        → (C : Middle (processor_of arm64_chip abi))
-          × Reach host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) C
-          × ProcRuns (Witnessed host A) (Catches host full C) t =
+    let answering : Agrees full R q0 → (t : Process) (rr : RowReplied host (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers r it q0 t)
+        → ProcRuns (Explains host) (λ sv g. Catches host full sv g) (replied_in (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it) p.registers (transfer_with r it) rr.0) t =
       λ agrees_q0.
         row-answering {host = host} {image = full} {readable = readable} {writable = writable} {core = core}
           {B = B} {p = p} {q0 = q0} {r = r} {it = it} symbol fixed Unsigned UnsignedSays (RetKept core K (mid_of fixed) p) lay.land 4 S K
@@ -509,7 +503,7 @@ unsigned-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at s
               reply registers bytes may answers) in
     row-run {host = host} {A = A} {B = B} {p = p} {q = q} {q0 = q0} {r = r} {it = it} (Agrees full R q0) find symbol
       call reach matches refl
-      (weaken-runs (λ u arrived. let (agrees_u, is) = arrived in (subst (λ x. Agrees full R x) is agrees_u, is)) arrive)
+      (weaken-runs (λ _ u arrived. let (agrees_u, is) = arrived in (subst (λ x. Agrees full R x) is agrees_u, is)) arrive)
       refl bound_q0 row reading in_reads in_fills frame_q0 service
       found_threads sends fine
       matches.trace named calls (subst (λ req. call.accepts req.sent ≡ true) (request-same (seen_by B.memory 0) q0.bytes r it sends fine)
@@ -594,15 +588,15 @@ report-from {abi} {host} {full} {A} {B} {p} {q} it loading at start to function 
     let (call, calls) = named-call report_row report-named in
     let named : host.system_calls report_row.name ≡ some call = ap (λ f. f report_row.name) system ∙ calls in
     let Held = Agrees full R q0 × (q0.bound q0.registers.pc ≡ some (Callee.own Own.write)) in
-    let arrive : ProcRuns (Witnessed host A) (λ u. Held × (u ≡ q0)) p =
-        weaken-runs (λ u arrived. let (agrees_u, is, bound_u) = arrived in
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Held × (u ≡ q0)) B p =
+        weaken-runs (λ _ u arrived. let (agrees_u, is, bound_u) = arrived in
             ((subst (λ x. Agrees full R x) is agrees_u, subst (λ x. x.bound x.registers.pc ≡ some (Callee.own Own.write)) is bound_u), is))
           (host-arrives {readable = readable} {writable = writable} {core = core} Write loading at start to function
             (Callee.own Own.write) p code fragment (omega tt) agrees stands aligned (omega low) deep high room holds7 small7
             bound7 loads allowed7) in
     let request = report-request-phase-with {host = host} Held B p q0 find it arrive refl (λ e. e.1) two reading in_reads
         frame_q0 matches.ready matches.running.0 service
-        found_threads sends fine matches.trace (asked-explains {r = report_row} {it = it} Held reach matches refl) in
+        found_threads sends fine matches.trace (asked-looks {r = report_row} {it = it} Held matches refl) in
     let keeps : (c : ℕ) → window S 128 c ≡ true → (in_frame (q0.registers.sp % 2 ^ 64) q0.frame_room c ≡ false)
         × ((c < q0.errno_at) ⊎ (q0.errno_at + 4 ≤ c)) × Misses c it.fills × (c < 2 ^ 64) = λ c inside.
         let (lo_b, hi_b) = (and-eq-true_iff _ _).0 inside in
@@ -610,11 +604,8 @@ report-from {abi} {host} {full} {A} {B} {p} {q} it loading at start to function 
         let hi : c < S + 128 = (ltb-eq-true_iff _ _).0 hi_b in
         let not_below : ltb c (q0.registers.sp % 2 ^ 64) ≡ false = (ltb-eq-false_iff _ _).1 (omega (sp_q0, lo)) in
         (rw not_below refl, agrees.errno_apart c (room c (omega lo) (omega (hi, deep))), misses c (omega lo) (omega (hi, deep)), omega (hi, high)) in
-    let answering : Held → (t : Process)
-        → RowReplied host (asking_in (entered_in B p.registers (transfer_with report_row it)) p.registers report_row it) p.registers report_row it q0 t
-        → (C : Middle (processor_of arm64_chip abi))
-          × Reach host (asking_in (entered_in B p.registers (transfer_with report_row it)) p.registers report_row it) C
-          × ProcRuns (Witnessed host A) (Catches host full C) t =
+    let answering : Held → (t : Process) (rr : RowReplied host (asking_in (entered_in B p.registers (transfer_with report_row it)) p.registers report_row it) p.registers report_row it q0 t)
+        → ProcRuns (Explains host) (λ sv g. Catches host full sv g) (replied_in (asking_in (entered_in B p.registers (transfer_with report_row it)) p.registers report_row it) p.registers (transfer_with report_row it) rr.0) t =
       λ e t leaf.
         let (agrees_q0, _) = e in
         let (reply, registers, bytes, is_t, may, answers, labels, steps, trace_t) = leaf in
@@ -631,12 +622,12 @@ report-from {abi} {host} {full} {A} {B} {p} {q} it loading at start to function 
             (λ c. replied-ram Bask p.registers T reply matches.drained fit c)
             (trace_t ∙ ap (λ x. x.trace) is_t) refl refl answers refl sp_q0 fills_low unfilled errno_small errno_q0
             (resumes_here reply.result) (sym at_pc) in
-        (C, (labels, steps),
-          subst (λ x. ProcRuns (Witnessed host A) (Catches host full C) x) (sym is_t)
-            (write-call-returns {image = full} {readable = readable} {writable = writable} {P = Catches host full C}
+        still-explains (subst (λ x. ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ sv g. Catches host full sv g) C x) (sym is_t)
+            (write-call-returns {E = (Still {Sv = Middle (processor_of arm64_chip abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
+              {M = λ sv' a. sv' ≡ C}
               {core = core} it loading at start to function efun p (λ a. a ≡ t') code fragment agrees reads_img stands
               aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small
-              errno_out loads two reading in_reads in_fills misses done t'
+              errno_out loads two reading in_reads in_fills misses done C t' refl
               (let (agrees_a, pc_a, sp_a, kept_a, same_a, did_a) =
                    row-replied {image = full} {readable = readable} {writable = writable} report_row it (start + 112) S
                      (window S 128) q0 agrees_q0 in_fills frame_q0 x30_q0 sp_q0 keeps reply registers bytes may answers in

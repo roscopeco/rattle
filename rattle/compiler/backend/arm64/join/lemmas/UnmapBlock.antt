@@ -20,7 +20,7 @@ from Rattle.arm64_join.specs.Kernel use Piece, Resumes
 from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
 from Rattle.arm64_join.specs.Lemmas.Maps use unmapped-exact
 from Rattle.arm64_join.specs.Lemmas.Pieces use CatchesFrom
-from Rattle.arm64_join.specs.Lemmas.Stage use ExplainsFrom, entered-explains
+from Rattle.arm64_join.specs.Lemmas.Stage use Aimed, Explains, aimed-explains, moved-aimed
 from Rattle.arm64_hosted.specs.Lemmas.Host use unmap-keeps
 from RattleIntegers.Integer use pos
 from Rattle.arm64_join.specs.Lemmas.Stage use
@@ -53,7 +53,7 @@ from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
 -- The block, from a matched process, with rights that miss what threads unmaps, where that is threads' mapped memory.
-pub unmap-follows : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+pub unmap-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {readable writable : ℕ → Bool}
     (at : Placement) (start to function efun : ℕ) (p : Process)
     → Matches host full p A → A.has_stack ≡ true → p.registers.pc ≡ start
@@ -80,20 +80,26 @@ pub unmap-follows : {E : Process → Type 0} {abi : Abi arm64_chip} {host : Exec
     → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
     → p.errno_at < 2 ^ 64
     → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
-    → ExplainsFrom E host (with_task A 0
-        (Task.in_kernel p.registers (unmaps (range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64))) Phase.entered))
-    → ProcRuns E (CatchesFrom host full (with_task A 0
-        (Task.in_kernel p.registers (unmaps (range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64))) Phase.entered)) p) p
+    → ProcRuns (Explains host) (λ sv f. CatchesFrom host full sv p f) (with_task A 0
+        (Task.in_kernel p.registers (unmaps (range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64))) Phase.entered)) p
 unfolding can_read can_write can_execute rights_at
-unmap-follows {E} {abi} {host} {full} {A} {readable} {writable} at start to function efun p matches has_stack at_pc resumes_here
+unmap-follows {abi} {host} {full} {A} {readable} {writable} at start to function efun p matches has_stack at_pc resumes_here
  aligned_start positive whole inside_mapped misses frame_misses code fragment agrees reads aligned low room back holds7
- small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out explains =
+ small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out =
     let apart = pieces-apart 128 omega matches in
     let part = range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64) in
     let W = whole_pages part in
     let first = p.registers.x 7 % 2 ^ 64 / page_bytes in
     let count = pages_for (p.registers.x 6 % 2 ^ 64) in
     let A1 = with_task A 0 (Task.in_kernel p.registers (unmaps part) Phase.entered) in
+    let Wp = W in
+    let A2s = record A1 {
+        ledger = charged A1.ledger (unmaps part);
+        mapped = λ c. not (in_range Wp c) && A1.mapped c;
+        leaving = λ c. not (in_range Wp c) && A1.leaving c;
+        stable = λ other c. not (in_range Wp c) && A1.stable other c;
+      } in
+    let D = with_task A2s 0 (Task.in_kernel p.registers (unmaps part) (Phase.answered (pos 0))) in
     -- Neither the loaded program nor the code's range nor the room below SP is threads' to unmap.
     let loaded_out : (c : ℕ) → host.is_loaded c ≡ true → in_range W c ≡ false = λ c l.
         cond-split (in_range W c)
@@ -112,10 +118,10 @@ unmap-follows {E} {abi} {host} {full} {A} {readable} {writable} at start to func
           (λ out. out) in
     let page_out : (c : ℕ) → in_range W c ≡ false → in_pages first count (c / page_bytes) ≡ false = λ c out.
         unmapped-exact (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64) c aligned_start whole ∙ out in
-    unmap-block {P = CatchesFrom host full A1 p} {core = core_of arm64_chip (view p)} at start to function efun p code fragment
+    aimed-explains (unmap-block {E = Aimed (λ _ x. x ≡ D) host} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} at start to function efun p code fragment
       agrees reads (stands-self (view p) start at_pc) aligned low (omega matches.deep.0) matches.deep.1 room back holds7 small7
       bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out aligned_start positive misses frame_misses
-      (λ f agrees_f st_f sp_f kin_f mem_f.
+      (λ sv' a m f agrees_f st_f sp_f x0_f kin_f mem_f.
         let pages : f.pages ≡ unmap_pages p.pages first count = ap (λ x. x.pages) kin_f in
         let system : f.system ≡ p.system = ap (λ x. x.system) kin_f in
         let bound : f.bound ≡ p.bound = ap (λ x. x.bound) kin_f in
@@ -240,7 +246,16 @@ unmap-follows {E} {abi} {host} {full} {A} {readable} {writable} at start to func
           deep = (omega (sp_f, frame_f, matches.deep.0), omega (sp_f, matches.deep.1));
           errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c (shrunk c mem).0);
         } in
-        ProcRuns.arrives ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
+        let resumes_steps : ProcessSteps host A3 (Label.other_step ∷ []) B =
+            ProcessSteps.then_steps 0 matches.running.0
+              (ProcessStep.by_user refl (UserStep.resumes (resumes_here r f.registers resumed))) ProcessSteps.stays in
+        let r_is : r ≡ pos 0 = rw x0_f refl in
+        elim (moved-aimed {T = λ _ x. x ≡ D} {host = host} {a = a} m) [
+          | inl at_root ↦ ProcRuns.arrives (subst (λ x. CatchesFrom host full x p f) (sym at_root) ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
+          | inr at_end ↦ ProcRuns.arrives (subst (λ x. CatchesFrom host full x p f) (sym at_end)
+              (subst (λ v. CatchesFrom host full (with_task A2 0 (Task.in_kernel p.registers (unmaps part) (Phase.answered v))) p f) r_is
+                ((Label.other_step ∷ [], B, resumes_steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc)))))
+        ])
       (λ a q is_q st.
         let (_, same) = unmap-keeps st in
         let part = range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64) in
@@ -261,7 +276,7 @@ unmap-follows {E} {abi} {host} {full} {A} {readable} {writable} at start to func
         let steps : ProcessSteps host A1 (Label.other_step ∷ []) A3 =
             ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.removes_pages (pos 0) matches.drained))
               ProcessSteps.stays in
-        inr (explains _ A3 steps a (record {
+        inr (A3, ((_, steps, (record {
           status = rw running_a matches.running.0;
           trace = matches.trace ∙ sym trace_a;
           asked = λ res. elim res as (λ res. (ledger_of a).asked res ≤ (charged A.ledger (unmaps part)).asked res) [
@@ -271,7 +286,8 @@ unmap-follows {E} {abi} {host} {full} {A} {readable} {writable} at start to func
           ];
           refused_maps = λ h. rw refused_a (matches.ledger.refused_maps h);
           refused_threads = matches.ledger.refused_threads;
-        })))
+        })), refl))))
+
 
 -- ## From the dispatch: the block's rights less threads' range
 
@@ -401,6 +417,5 @@ unmap-from {abi} {host} {full} {A} {B} {q} at start to function efun p reach mat
       (unmap-follows {readable = R} {writable = Wr} at start to function efun p matches has_stack at_pc resumes_here aligned_start
         positive whole inside_mapped misses frame_misses code fragment agrees reads aligned low room_w room_r holds7 small7
         bound7 holds0 small0 bound0 (allowed _ function holds7 slot7_low) (allowed _ efun holds0 slot0_low)
-        (block-frame matches) (omega matches.errno_word.2) (block-errno matches)
-        (entered-explains _ reach matches service))
+        (block-frame matches) (omega matches.errno_word.2) (block-errno matches))
       the_step

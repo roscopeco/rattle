@@ -801,6 +801,25 @@ Next, in this order:
      time. Fairness: the trees are inductive, so a run that keeps stepping leaves each phase in finitely many steps,
      where threads advances; a run that stands still waits on a hanging call, is stuck or has ended, which threads'
      `may_stay` or its end allows.
+     **Done (the state index):** hosted and the join check. `ProcRuns {Sv} E Then sv p`'s `advances` has a
+     `move` (a `Move`: the step's state, kept by a quiet step or moved by `E`) and the subtree at that state;
+     `advances-by` builds it from `Moves`. Quiet runs are `ProcRuns Still`, continued by `then-runs-still` at the
+     same state. Continuations after an own call get the state and its evidence. Found while doing the join: the
+     evidence must name the process the move landed at, or a piece can't rule out the impossible case (a returned
+     wait with the stuck state's witness). So the composition lemmas (`call-serves`, `routine-serves` and kin) are
+     generic in `M : Sv → Process → Type 0`, the callee's leaves carry `M sv' a`, own calls give `MovedAt E sv a sv'`
+     and rows `RowMovedAt`; the quiet Code lemmas keep a `Trail`, which the join's quiet pieces take at `E := Still`.
+     The join: `Explains host s q s'` (steps from `s` to `s'`, with `LooksLike s'`), `Stage`'s nodes
+     `(w : Witnessed host A q) × ProcRuns (Explains host) Leaf2 w.0 q` with leaves `Catches` from the leaf's own state,
+     `tree-step-w` by `moved-on`. Changing pieces take `E := AimedAt T host` (`Explains` with `T q s'` naming the
+     piece's state after the step to `q`), mapped to `Explains` by `explain-runs`. Done in the join: the core, every
+     block (the quiet ones at `Still`; Exit, Wait, Map, Unmap and the shallow claim by `Aimed`, each leaf built from
+     the root's state or the step's, the impossible case refuted by the process: a returned wait runs, a granted map's
+     result isn't `-1`; `unmap-block` now gives `f`'s result 0, so a leaf from the removal's state needs only the
+     resume), and the rows (`RowPhases`, `RowCases`: the request and reply moves are the join's own, to the asking and
+     replied states, each leaf carrying its state; the arrival and the answer are hosted's quiet runs at `Still`, the
+     answer's `M` saying its state is the replied one). Each tree node's witness now extends its parent's by the move's
+     `ProcessSteps` (`moved-on`), which is what a fair threads run needs. Left: `is_allowed` from it.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
