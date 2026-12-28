@@ -735,7 +735,10 @@ Next, in this order:
      bindings; `start-matches`' room facts from `Starts`; `QuietRuns`; ARM memory order. The review of 2cea73e55..e3f52421a found the
      shallow simulation sound, and two duties for the linked witness: the host's `deep` flag is to be equivalent to the
      check (`Laid` asks only that false gives the failing check), and `ShallowLaid.gives_up` is the near jump, which the
-     arm64 assembler's not stubbing `GivesUp` gives, to be carried through its contract.
+     arm64 assembler's not stubbing `GivesUp` gives, to be carried through its contract. **`start-matches`' room facts are now
+     derived** from `Starts` (dyld's stack readable and writable, system pages unmapped, the stack apart from what is
+     loaded: `LoaderAgrees.off_stack`), given two hypotheses for the host and the link: the host's room is from
+     dyld's stack's start to 32 KiB below SP, and the code's range is loaded.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,

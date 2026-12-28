@@ -123,18 +123,13 @@ pub begin-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → ((a : ℕ) → host.is_loaded a ≡ true → A.memory.ram a ≡ p.bytes a)
     → ((h : ℕ → Bool) → A.ledger.refused_maps h ≡ 0) → A.ledger.refused_threads ≡ 0
     → A.is_set_up ≡ false
-    -- The claim's room, which the host takes from `Starts`: 32 KiB below SP, from the stack's start, the program's to
-    -- read and write, and none of the system's, the loaded program's or the code's.
-    → p.registers.sp % 2 ^ 64 ≡ end_of host.stack_room + 32768
-    → (p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64 ≡ host.stack_room.start
-    → (p.thread_self < 2 ^ 64) × (p.stack_top < 2 ^ 64) × (p.stack_bytes < 2 ^ 64)
-    → ((a : ℕ) → in_range host.stack_room a ≡ true
-        → (can_read p.pages a ≡ true) × (can_write p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false)
-          × (host.is_loaded a ≡ false) × (in_range full.code a ≡ false))
+    -- The claim's room, which the host takes from `Starts`, and the code's range loaded, which the link gives.
+    → host.stack_room ≡ record { start = p.stack_top - p.stack_bytes; size = p.registers.sp - 32768 - (p.stack_top - p.stack_bytes) }
+    → ((a : ℕ) → in_range full.code a ≡ true → host.is_loaded a ≡ true)
     → Matches host full p A
 begin-matches {abi} {host} {full} p A start starts loaded writable small image registers unmapped memory refused_maps
-    refused_threads set_up sp_room room_start claim_words room_pages =
+    refused_threads set_up room_is code_in =
     start-matches p A starts (start-loader p starts loaded writable small image)
       (rw registers at start.is_ready) start.is_new.no_others start.no_stores unmapped memory start.is_new.no_trace
       start.is_new.is_running start.is_new.asks_nothing refused_maps refused_threads start.none_leaving set_up
-      sp_room small room_start claim_words room_pages
+      small room_is code_in

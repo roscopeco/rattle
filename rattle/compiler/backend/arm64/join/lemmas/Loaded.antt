@@ -270,6 +270,12 @@ loader-agrees {abi} {host} {full} p starts page_zero first rest after size segme
         omega (hi, starts.fits, ap end_of segments);
       stack = λ a is. loaded-stack starts.slide size after first rest p a laid (rw loaded at is)
         (rw (sym base, ap end_of segments) at starts.stack_apart) below_top top (start-deep p starts small);
+      off_stack = λ a is.
+        let (lo, hi) = loaded-span starts.slide size after first rest a laid (rw loaded at is) in
+        elim (rw (sym base, ap end_of segments) at starts.stack_apart) [
+          | inl below ↦ inl (omega (hi, below))
+          | inr above ↦ inr (omega (lo, above))
+        ];
     }
 
 -- What code pages have: read and run, not write.

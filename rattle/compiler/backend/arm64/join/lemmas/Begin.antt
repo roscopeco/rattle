@@ -6,7 +6,11 @@
 from RattleLanguage.Bytes use end_of, in_range
 from Prim.Native.Nat use ◌%◌, ◌^◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
 from Arm64Process.Process use can_read, can_write, page_bytes
-from std.Bool use false, true
+from std.Bool use false, true, and-eq-true_iff
+from native.Bool use leb-eq-true_iff, ltb-eq-true_iff
+from Arm64.Execute use wrap
+from Rattle.arm64_hosted.specs.Lemmas.Host use mapped-read
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from RattleFunction.Processor use Image
 from Arm64Process.Loading use Starts
 from Arm64Process.Process use Activity, Process, can_execute, can_read, can_write, ledger_of, page_bytes
@@ -55,6 +59,8 @@ pub record LoaderAgrees {abi : Abi arm64_chip} (host : Executable (processor_of 
   -- The loaded memory is apart from dyld's stack below SP, where the pieces work.
   pub stack : (a : ℕ) → host.is_loaded a ≡ true
       → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
+  -- What is loaded is apart from dyld's stack.
+  pub off_stack : (a : ℕ) → host.is_loaded a ≡ true → (a < p.stack_top - p.stack_bytes) ⊎ (p.stack_top ≤ a)
 
 pub or-false-true : (b : Bool) → (b || false) ≡ true → b ≡ true
 or-false-true true _ = refl
@@ -86,18 +92,43 @@ pub start-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → A.trace ≡ [] → A.ended ≡ none → ((r : Resource) → A.ledger.asked r ≡ 0)
     → ((h : ℕ → Bool) → A.ledger.refused_maps h ≡ 0) → A.ledger.refused_threads ≡ 0
     → ((a : ℕ) → A.leaving a ≡ false) → A.is_set_up ≡ false
-    -- The claim's room, which the host takes from `Starts`: 32 KiB below SP, from the stack's start, the program's to
-    -- read and write, and none of the system's, the loaded program's or the code's.
-    → p.registers.sp % 2 ^ 64 ≡ end_of host.stack_room + 32768 → room ≤ 16384
-    → (p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64 ≡ host.stack_room.start
-    → (p.thread_self < 2 ^ 64) × (p.stack_top < 2 ^ 64) × (p.stack_bytes < 2 ^ 64)
-    → ((a : ℕ) → in_range host.stack_room a ≡ true
-        → (can_read p.pages a ≡ true) × (can_write p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false)
-          × (host.is_loaded a ≡ false) × (in_range full.code a ≡ false))
+    -- The claim's room, which the host takes from `Starts`: from dyld's stack's start to 32 KiB below SP. And the code's
+    -- range is loaded, which the link gives.
+    → room ≤ 16384
+    → host.stack_room ≡ record { start = p.stack_top - p.stack_bytes; size = p.registers.sp - 32768 - (p.stack_top - p.stack_bytes) }
+    → ((a : ℕ) → in_range full.code a ≡ true → host.is_loaded a ≡ true)
     → Matches host full p A
 start-matches {abi} {host} {full} p A starts loader ready others drained unmapped memory trace ended asked refused_maps
-    refused_threads leaving set_up sp_room small room_start claim_words room_pages =
+    refused_threads leaving set_up small room_is code_in =
   let (running, killed, trace_p, ignores, mapped_p, unmappings_p, refused_p) = starts.is_new in
+  let (_, _, bytes_le, sp_lt, _, top_le) = starts.dyld_stack in
+  let sp_small : p.registers.sp % 2 ^ 64 ≡ p.registers.sp = omega (sp_lt, top_le) in
+  let start = p.stack_top - p.stack_bytes in
+  let room_pages : (a : ℕ) → in_range host.stack_room a ≡ true
+      → (can_read p.pages a ≡ true) × (can_write p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false)
+        × (host.is_loaded a ≡ false) × (in_range full.code a ≡ false) = λ a inside.
+    let inside' : in_range (record { start = start; size = p.registers.sp - 32768 - start }) a ≡ true = rw room_is at inside in
+    let (lo_b, hi_b) = (and-eq-true_iff _ _).0 inside' in
+    let lo : start ≤ a = (leb-eq-true_iff _ _).0 lo_b in
+    let hi : a < start + (p.registers.sp - 32768 - start) = (ltb-eq-true_iff _ _).0 hi_b in
+    let i = a - start in
+    let at_a : wrap (start + i) ≡ a = omega (lo, hi, sp_lt, top_le) in
+    let in_stack : i < p.stack_bytes = omega (lo, hi, sp_lt, starts.stack_deep) in
+    let rd : can_read p.pages a ≡ true = subst (λ x. can_read p.pages x ≡ true) at_a (starts.stack_readable_all i in_stack) in
+    let wr : can_write p.pages a ≡ true = subst (λ x. can_write p.pages x ≡ true) at_a (starts.stack_writable i in_stack) in
+    let sys : p.system (a / page_bytes) ≡ false = cond-split (p.system (a / page_bytes))
+        (λ yes. absurd (mapped-read p.pages a rd (starts.system_apart _ yes)))
+        (λ no. no) in
+    let nl : host.is_loaded a ≡ false = cond-split (host.is_loaded a)
+        (λ l. absurd (elim (loader.off_stack a l) [
+          | inl below ↦ omega (below, lo)
+          | inr above ↦ omega (above, hi, sp_lt, starts.stack_deep)
+        ]))
+        (λ n. n) in
+    let nc : in_range full.code a ≡ false = cond-split (in_range full.code a)
+        (λ c. absurd (false≢true (sym nl ∙ code_in a c)))
+        (λ n. n) in
+    (rd, wr, sys, nl, nc) in
   let loaded = λ (a : ℕ) (mem : (host.is_loaded a || A.mapped a) ≡ true). or-false-true _ (rw (unmapped a) at mem) in
   let loaded_w = λ (a : ℕ) (mem : (host.is_loaded_writable a || A.mapped a) ≡ true). or-false-true _ (rw (unmapped a) at mem) in
   record {
@@ -132,10 +163,10 @@ start-matches {abi} {host} {full} p A starts loader ready others drained unmappe
     stack = λ a mem. loader.stack a (loaded a mem);
     room = loader.room;
     mapped_apart = λ a m. absurd (false≢true (sym (unmapped a) ∙ m));
-    sp_room = sp_room;
+    sp_room = rw room_is (omega (sp_small, starts.stack_deep, bytes_le));
     frame_bound = rw starts.has_room small;
-    room_start = room_start;
-    claim_words = claim_words;
+    room_start = rw room_is (omega (bytes_le, top_le));
+    claim_words = (starts.self_word, omega top_le, omega (bytes_le, top_le));
     unclaimed = λ _. (unmapped, room_pages);
     masked = loader.masked;
     masked_code = loader.masked_code;
