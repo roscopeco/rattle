@@ -1,0 +1,62 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The start's claim of its stack, as threads' `claims_stack`: threads' machine maps the region above the probe, which
+-- is dyld's, with the model's bytes there.
+
+from Arm64.State use Registers
+from Arm64Process.Calls use in_frame
+from Arm64Process.Process use
+    Activity, Callee, Own, Process, Writable, can_execute, can_read, can_write, ledger_of, page_bytes, Step
+from Arm64.Execute use Access, wrap
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Answer use stands-self
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds, claim-call, claim_writes
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, view
+from Rattle.arm64_join.specs.Kernel use Piece, Resumes, keeps
+from Rattle.arm64_join.specs.Lemmas.Pieces use CatchesFrom
+from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, Matches, number-of, register_of
+from Rattle.arm64_join.specs.Lemmas.Stage use or-false-right'
+from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
+from Rattle.assembler.specs.Assembler use Label, Placement
+from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage, core_of
+from Rattle.assembler.specs.Machine use Core
+from Rattle.assembler.specs.Encoding use number
+from Rattle.assembler.specs.Running use Abi, processor_of
+from Rattle.object.types use LocalsEnd, symbol-Symbol as Symbol
+from Rattle.runtime.specs.Launch use ClaimsStack
+from RattleFunction.Processor use Cpu, Image, plain
+from RattleIntegers.Integer use negsuc, ℤ
+from RattleLanguage.Bytes use end_of, in_range, range
+from RattleThreads.Kernel use claims_stack
+from RattleThreads.Machine use
+    Host as Executable, KernelStep, Label as Step_Label, Phase, Process as Middle, ProcessStep, Task, UserStep, stack_above,
+    with_bytes, with_task
+from RattleThreads.Runs use ProcessSteps
+from native.Bool use eqb, eqb-eq-false_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use and-eq-true_iff
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌, false≢true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- What the claim keeps of X0 to X15: those whose x86 registers it doesn't write.
+pub claim-keeps-others : (probe top : ℕ) (core s : Core) (pc0 pc1 : ℕ) (p f : Cpu Registers)
+    → Stands no_hole core pc0 p → Stands no_hole s pc1 f
+    → ((r : Rattle.assembler.specs.Instructions.Register) → claim_writes r ≡ false → s.register r ≡ core.register r)
+    → (n : ℕ) → n < 16 → keeps (Piece.claim probe top 556 true) n ≡ true → f.registers.x n % 2 ^ 64 ≡ p.registers.x n % 2 ^ 64
+unfolding claim_writes
+claim-keeps-others probe top core s pc0 pc1 p f st_p st_f kept n small keep =
+    let r = register_of n in
+    let num : number r ≡ n = number-of n small in
+    let hole : eqb (number r) 31 ≡ false = rw num ((eqb-eq-false_iff _ _).1 (omega small)) in
+    let tested : (eqb n 0 || eqb n 1 || eqb n 11 || eqb n 7 || eqb n 6 || eqb n 4 || eqb n 13) ≡ false =
+        cond-split (eqb n 0 || eqb n 1 || eqb n 11 || eqb n 7 || eqb n 6 || eqb n 4 || eqb n 13)
+          (λ yes. absurd (false≢true (rw yes at keep)))
+          (λ no. no) in
+    let writes : claim_writes r ≡ false = rw num tested in
+    ap (λ k. f.registers.x k % 2 ^ 64) (sym num) ∙ st_f.register r hole ∙ kept r writes
+      ∙ sym (st_p.register r hole) ∙ ap (λ k. p.registers.x k % 2 ^ 64) num
