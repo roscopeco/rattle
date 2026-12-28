@@ -3,6 +3,7 @@
 
 -- A panic or an overflow: the process's trap ends it, as threads' `ends_process` service does.
 
+from RattleFunction.Processor use Image
 from Arm64.Decode use decode
 from Arm64.State use Registers
 from Arm64Process.Process use Activity, Process, SIGILL, SIGTRAP, Step, overflow_word, panic_word, with_activity, word_at
@@ -24,15 +25,15 @@ from std.Option use none, some, none-ne-some
 from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
 
 -- At a word that decodes to nothing, the process's step is the trap's, or the kill.
-pub trap-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p q : Process}
+pub trap-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p q : Process}
     {A : Middle (processor_of arm64_chip abi)} (w : ℕ)
-    → Matches host p A → HasWord host.image p.registers.pc w → p.registers.pc % 4 ≡ 0 → decode w ≡ none
+    → Matches host full p A → HasWord full p.registers.pc w → p.registers.pc % 4 ≡ 0 → decode w ≡ none
     → (w ≡ panic_word) ⊎ (w ≡ overflow_word)
     → Step p q
     → ((w ≡ panic_word) × (q ≡ with_activity p (Activity.signalled SIGILL)))
       ⊎ ((w ≡ overflow_word) × (q ≡ with_activity p (Activity.signalled SIGTRAP)))
       ⊎ (q ≡ killed_at p)
-trap-steps {abi} {host} {p} {q} {A} w matches hw aligned unknown trap step =
+trap-steps {abi} {host} {full} {p} {q} {A} w matches hw aligned unknown trap step =
     let (fetch, word, bound, apart) = fetches-at w matches hw aligned in
     by_step step
   where
@@ -78,9 +79,9 @@ ended_at A s status =
     let entered = with_task A 0 (Task.in_kernel s (ends_process status) Phase.entered) in
     with_task (record entered { ended = some status }) 0 (Task.in_kernel s (ends_process status) Phase.entered)
 
-pub traps-follow : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+pub traps-follow : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
     {A : Middle (processor_of arm64_chip abi)} (status : Status)
-    → Matches host p A → host.kernel.service_at p.registers ≡ some (ends_process status)
+    → Matches host full p A → host.kernel.service_at p.registers ≡ some (ends_process status)
     → ProcessSteps host A (Label.advancing 0 ∷ Label.other_step ∷ []) (ended_at A p.registers status)
 traps-follow status matches asks =
     ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_user matches.ready (UserStep.enters asks))

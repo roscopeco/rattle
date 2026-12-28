@@ -3,6 +3,7 @@
 
 -- What the model's parse of the executable gives, where it succeeds: the segments' shape that the start needs.
 
+from RattleFunction.Processor use Image
 from Arm64Process.Loading use Starts, drop_first
 from Arm64Process.Process use Process
 from Arm64Process.Theorem use frame_room_bound
@@ -90,36 +91,36 @@ parse-shape file exe parsed =
 
 -- ## The start's loader facts, from `Starts` alone
 
-pub start-loader : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub start-loader : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {file : File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
     (starts : Starts file launch room p)
     → host.is_loaded ≡ loaded_by starts.slide (drop_first starts.executable.segments)
     → host.is_loaded_writable ≡ loaded_writable_by starts.slide (drop_first starts.executable.segments)
     → room ≤ frame_room_bound
-    → ImageLoaded host p
-    → LoaderAgrees host p
-start-loader {abi} {host} p starts loaded writable small image =
+    → ImageLoaded host full p
+    → LoaderAgrees host full p
+start-loader {abi} {host} {full} p starts loaded writable small image =
     let (page_zero, first, rest, segments, base, laid) = parse-shape _ starts.executable starts.parses in
     loader-agrees p starts page_zero first rest page_zero.size _ segments laid
       (rw segments at loaded) (rw segments at writable) base small image
 
 -- ## The two machines match at the start, from threads' `IsStart` and the model's `Starts`
 
-pub begin-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub begin-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {source : Source} {layouts : Layouts host source}
     {file : File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
     (A : Middle (processor_of arm64_chip abi)) (start : IsStart host layouts A) (starts : Starts file launch room p)
     → host.is_loaded ≡ loaded_by starts.slide (drop_first starts.executable.segments)
     → host.is_loaded_writable ≡ loaded_writable_by starts.slide (drop_first starts.executable.segments)
     → room ≤ frame_room_bound
-    → ImageLoaded host p
+    → ImageLoaded host full p
     → start.registers ≡ p.registers
     → ((a : ℕ) → A.mapped a ≡ false)
     → ((a : ℕ) → host.is_loaded a ≡ true → A.memory.ram a ≡ p.bytes a)
     → ((h : ℕ → Bool) → A.ledger.refused_maps h ≡ 0) → A.ledger.refused_threads ≡ 0
     → A.is_set_up ≡ false
-    → Matches host p A
-begin-matches {abi} {host} p A start starts loaded writable small image registers unmapped memory refused_maps
+    → Matches host full p A
+begin-matches {abi} {host} {full} p A start starts loaded writable small image registers unmapped memory refused_maps
     refused_threads set_up =
     start-matches p A starts (start-loader p starts loaded writable small image)
       (rw registers at start.is_ready) start.is_new.no_others start.no_stores unmapped memory start.is_new.no_trace

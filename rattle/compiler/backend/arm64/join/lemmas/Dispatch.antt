@@ -68,6 +68,10 @@ from Rattle.arm64_join.specs.Lemmas.Return use ordinary-sound
 from Rattle.arm64_join.specs.Lemmas.Ordinary use Runnable, runnable
 from std.Option use none-ne-some
 from std.Path use sym
+from std.Option use some-injective
+from std.Bool use cond, false, false≢true, true
+from native.Nat use zero-div
+from Rattle.arm64_join.specs.Lemmas.Relation use panic-unknown
 from RattleThreads.Machine use Host as Executable, Process as Middle
 from RattleThreads.Kernel use Service
 from std.Bool use Bool, false, true
@@ -127,23 +131,26 @@ pub record BlockLaid (image : Image) (binds : ℕ → Option Callee) (h : Host) 
   pub bound0 : binds efun ≡ some (Callee.own Own.error_address)
   pub slot0_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64 + 8 < 2 ^ 47
 
--- For each place where `pieces` names a piece, what its lemma takes of the image. So far the traps' and the blocks'.
-pub record Laid (pieces : Pieces) (image : Image) (binds : ℕ → Option Callee) : Type 0 where
-  pub traps : (pc : ℕ) (status : Status) → pieces.at pc ≡ some (Piece.trap status) → TrapLaid image pc status
-  pub blocks : (pc : ℕ) (h : Host) → pieces.at pc ≡ some (Piece.block h) → BlockLaid image binds h pc
+-- For each place where `pieces` names a piece, what its lemma takes of the images: of the full image (`full`, the
+-- loaded program), the piece's own words and slots; of threads' image (`masked`, the full one without the pieces'
+-- words), the row's return word after it, and that the piece's first byte is not there.
+pub record Laid (pieces : Pieces) (masked full : Image) (binds : ℕ → Option Callee) : Type 0 where
+  pub traps : (pc : ℕ) (status : Status) → pieces.at pc ≡ some (Piece.trap status) → TrapLaid full pc status
+  pub blocks : (pc : ℕ) (h : Host) → pieces.at pc ≡ some (Piece.block h) → BlockLaid full binds h pc
   pub rows : (pc : ℕ) (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer)
       → pieces.at pc ≡ some (Piece.row symbol fixed answer)
-      → RowLaid image binds symbol fixed answer pc × (pieces.at (pc + piece_length (Piece.row symbol fixed answer)) ≡ none)
-  -- The abstract image has none of the pieces' words.
-  pub absent : (pc : ℕ) (piece : Piece) → pieces.at pc ≡ some piece → image.bytes pc ≡ none
+      → RowLaid masked full binds symbol fixed answer pc
+        × (pieces.at (pc + piece_length (Piece.row symbol fixed answer)) ≡ none)
+  -- Threads' image has none of the pieces' words.
+  pub absent : (pc : ℕ) (piece : Piece) → pieces.at pc ≡ some piece → masked.bytes pc ≡ none
 
 -- So where a piece is, its service is due: were none, threads' thread would run an instruction there, and the
 -- abstract image has no word to fetch.
-pub quiet-piece : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub quiet-piece : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process}
-    → Sound host A → Reach host A B → Matches host p B → host.kernel.service_at p.registers ≡ none
+    → Sound host A → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ none
     → host.image.bytes p.registers.pc ≡ none → ⊥
-quiet-piece {abi} {host} {A} {B} {p} sound reach matches quiet gone =
+quiet-piece {abi} {host} {full} {A} {B} {p} sound reach matches quiet gone =
     let run : Runnable host p B = runnable {host = host} {p = p} {A = B} (ordinary-sound sound reach matches quiet) in
     let byte = run.next.has_word.byte 0 (omega tt) in
     let at : p.registers.pc + 0 ≡ p.registers.pc = omega tt in
@@ -157,13 +164,13 @@ is_trap _ = false
 
 -- It is apart from the room below SP, which the process may write, and so from the save and libSystem's frame; and,
 -- where it isn't the system's, from `errno`, whose page is.
-pub free-apart : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    {p : Process} {B : Middle (processor_of arm64_chip abi)} → Matches host p B
+pub free-apart : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {p : Process} {B : Middle (processor_of arm64_chip abi)} → Matches host full p B
     → (c : ℕ) → p.pages (c / page_bytes) ≡ none → p.system (c / page_bytes) ≡ false
     → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
       × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false)
       × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
-free-apart {abi} {host} {p} {B} matches c gone sys =
+free-apart {abi} {host} {full} {p} {B} matches c gone sys =
     let sp = p.registers.sp % 2 ^ 64 in
     let (aligned_e, system_e, _) = matches.errno_word in
     let outside : (c < sp - 128 - p.frame_room) ⊎ (sp ≤ c) =
@@ -190,34 +197,34 @@ free-apart {abi} {host} {p} {B} matches c gone sys =
 -- threads' soundness there; each trap, block and row from its `-from` lemma with what the link lays down (`Laid`), and
 -- a block that names no service never reached (`quiet-piece`). **Two pieces are still hypotheses here**: the Unmap
 -- block (`unmaps`) and the claim of the stack (`claims`), each to be its lemma.
-pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image : Image) (loaded loaded_writable : ℕ → Bool)
+pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
     (limit : ℕ) (room : Range) (A : Middle (processor_of arm64_chip abi)) (binds : ℕ → Option Callee)
     (limits : ℕ × ℕ)
     → Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A
     → KeepsSp image
     → limit ≡ limits.0 % 2 ^ 64
-    → Laid pieces image binds
+    → Laid pieces image full binds
     → ((B : Middle (processor_of arm64_chip abi)) (p q : Process) → p.bound ≡ binds
         → Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A B
-        → Matches (macos_host {abi = abi} pieces image loaded loaded_writable limit room) p B
+        → Matches (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full p B
         → pieces.at p.registers.pc ≡ some (Piece.block Unmap)
-        → Step p q → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q)
+        → Step p q → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q)
     → ((B : Middle (processor_of arm64_chip abi)) (p q : Process) (probe top length : ℕ) (deep : Bool) → p.bound ≡ binds
         → Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A B
-        → Matches (macos_host {abi = abi} pieces image loaded loaded_writable limit room) p B
+        → Matches (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full p B
         → pieces.at p.registers.pc ≡ some (Piece.claim probe top length deep)
-        → Step p q → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q)
-    → FromBound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A binds limits
-matched-from {abi} pieces image loaded loaded_writable limit room A binds limits sound keeps limit_is laid unmaps claims =
+        → Step p q → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q)
+    → FromBound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A binds limits
+matched-from {abi} pieces image full loaded loaded_writable limit room A binds limits sound keeps limit_is laid unmaps claims =
     from-matched-bound (λ p q B bound lim reach matches step.
       elim (pieces.at p.registers.pc) as (λ o. pieces.at p.registers.pc ≡ o
-          → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q) [
+          → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
         | none ↦ λ at.
             let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none =
                 rw at refl in
             ordinary-from reach matches quiet (ordinary-sound sound reach matches quiet) keeps step
         | some piece ↦ λ at. elim piece as (λ x. pieces.at p.registers.pc ≡ some x
-              → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q) [
+              → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
             | Piece.trap status ↦ λ at_trap.
                 let l = laid.traps p.registers.pc status at_trap in
                 let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers
@@ -226,8 +233,8 @@ matched-from {abi} pieces image loaded loaded_writable limit room A binds limits
                   l.panic_status l.overflow_status step
             | Piece.block h ↦ λ at_x.
                 let l = laid.blocks p.registers.pc h at_x in
-                elim h as (λ x. pieces.at p.registers.pc ≡ some (Piece.block x) → BlockLaid image binds x p.registers.pc
-                    → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q) [
+                elim h as (λ x. pieces.at p.registers.pc ≡ some (Piece.block x) → BlockLaid full binds x p.registers.pc
+                    → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
                   | Yield ↦ λ at_y l.
                       let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some Service.yields = rw at_y refl in
                       let bound_f : p.bound l.function ≡ some (Callee.own Own.yield) = ap (λ f. f l.function) bound ∙ l.bound in
@@ -462,7 +469,7 @@ matched-from {abi} pieces image loaded loaded_writable limit room A binds limits
                 ] at_x l
             | Piece.row symbol fixed answer ↦ λ at_x.
                 elim answer as (λ a. pieces.at p.registers.pc ≡ some (Piece.row symbol fixed a)
-                    → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q) [
+                    → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
                   | Long ↦ λ at_r.
                       let (l, after_none) = laid.rows p.registers.pc symbol fixed Long at_r in
                       long-row-case symbol fixed l sound reach matches bound (rw at_r refl)
@@ -482,3 +489,62 @@ matched-from {abi} pieces image loaded loaded_writable limit room A binds limits
             | Piece.claim probe top length deep ↦ λ at_x. claims B p q probe top length deep bound reach matches at_x step
           ] at
       ] refl)
+
+-- ## `Laid` can hold
+
+-- The review of a6b11cdb1..45e5b672a found `Laid` unsatisfiable while one image served as both threads' and the
+-- pieces': `absent` denied the very byte a piece's own word gave. A check that, with the two images apart, it holds
+-- for a layout with a piece, with `KeepsSp` of threads' image: one trap at 0, whose word is only in the full image.
+abbrev pub one_trap : Pieces
+one_trap = record { at = λ a. cond (eqb a 0) (some (Piece.trap Status.panicked)) none }
+
+abbrev pub trap_full : Image → Image
+trap_full base = record base { bytes = λ a. cond (ltb a 4) (some 0) none }
+
+abbrev pub trap_masked : Image → Image
+trap_masked base = record base { bytes = λ a. none }
+
+abbrev pub status_of : Option Piece → Status
+status_of (some (Piece.trap status)) = status
+status_of _ = Status.panicked
+
+pub one-trap-laid : (base : Image) (binds : ℕ → Option Callee) → ((i : ℕ) → i < 4 → in_range base.code i ≡ true)
+    → Laid one_trap (trap_masked base) (trap_full base) binds × KeepsSp (trap_masked base)
+unfolding one_trap trap_full trap_masked status_of is_trap
+one-trap-laid base binds code =
+    let at_zero : (pc : ℕ) (piece : Piece) → one_trap.at pc ≡ some piece → pc ≡ 0 = λ pc piece at.
+        cond-split (eqb pc 0)
+          (λ yes. (eqb-eq-true_iff _ _).0 yes)
+          (λ no. absurd (none-ne-some _ (sym (rw no refl) ∙ at))) in
+    let word : HasWord (trap_full base) 0 0 = record {
+        is_word = omega tt;
+        byte = λ i small.
+            let lt : ltb (0 + i) 4 ≡ true = (ltb-eq-true_iff _ _).1 (omega small) in
+            let zero : 0 / 256 ^ i % 256 ≡ 0 = ap (λ v. v % 256) (zero-div (256 ^ i)) in
+            rw (lt, zero) refl;
+        is_code = λ i small. code (0 + i) (omega small) } in
+    let laid : Laid one_trap (trap_masked base) (trap_full base) binds = record {
+        traps = λ pc status at.
+            let zero : pc ≡ 0 = at_zero pc (Piece.trap status) at in
+            let from_at : Status.panicked ≡ status = ap status_of (sym (ap one_trap.at zero) ∙ at) in
+            let status_is : status ≡ Status.panicked = sym from_at in
+            subst (λ x. TrapLaid (trap_full base) x status) (sym zero) (record {
+              word = 0;
+              has_word = word;
+              aligned = refl;
+              unknown = panic-unknown;
+              is_trap = inl refl;
+              panic_status = λ _. status_is;
+              overflow_status = λ is_overflow. absurd (omega is_overflow) });
+        blocks = λ pc h at.
+            let same : one_trap.at 0 ≡ some (Piece.block h) = sym (ap one_trap.at (at_zero pc (Piece.block h) at)) ∙ at in
+            let piece : Piece.trap Status.panicked ≡ (Piece.block h) = some-injective _ _ same in
+            let flag : true ≡ false = ap is_trap piece in
+            absurd (false≢true (sym flag));
+        rows = λ pc symbol fixed answer at.
+            let same : one_trap.at 0 ≡ some (Piece.row symbol fixed answer) = sym (ap one_trap.at (at_zero pc (Piece.row symbol fixed answer) at)) ∙ at in
+            let piece : Piece.trap Status.panicked ≡ (Piece.row symbol fixed answer) = some-injective _ _ same in
+            let flag : true ≡ false = ap is_trap piece in
+            absurd (false≢true (sym flag));
+        absent = λ pc piece at. refl } in
+    (laid, λ a w i has decodes. absurd (none-ne-some _ (has.byte 0 (omega tt))))

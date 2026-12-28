@@ -103,11 +103,11 @@ allows-low (atomic only) start size allowed = allowed.2
 -- MIR's call allows and that fills nothing (`can_answer`), resumes after the piece, and begins LEAVE's load there,
 -- which no piece is at. Threads' soundness there gives the load's rights: the eight bytes at X4 are loaded or mapped,
 -- and end below 2^47.
-pub return-word : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub return-word : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} {r : Row} {it : Reading}
     (find : (ℕ → ℕ) → Option Transfer) (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer) (call : SystemCall)
     (b : Bytes)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some (transfer_with r it)
     → SendsItsReads b it → RangesFine (seen_by B.memory 0) b it.reads
@@ -118,7 +118,7 @@ pub return-word : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     → HasWord host.image (p.registers.pc + piece_length (Piece.row symbol fixed answer)) 0xF840_849E
     → ((a : ℕ) → p.registers.x 4 % 2 ^ 64 ≤ a → a < p.registers.x 4 % 2 ^ 64 + 8 → (host.is_loaded a || B.mapped a) ≡ true)
       × (p.registers.x 4 % 2 ^ 64 + 8 < 2 ^ 47)
-return-word {abi} {host} {A} {B} {p} {r} {it} find symbol fixed answer call b sound reach matches service found sends fine
+return-word {abi} {host} {full} {A} {B} {p} {r} {it} find symbol fixed answer call b sound reach matches service found sends fine
     named resumes_here next_none word =
     let s = p.registers in
     let T = transfer_with r it in
@@ -176,11 +176,11 @@ return-word {abi} {host} {A} {B} {p} {r} {it} find symbol fixed answer call b so
 
 -- Where no service is at the registers, threads' thread begins there, and threads' soundness at that state is what
 -- `ordinary-from` asks.
-pub ordinary-sound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub ordinary-sound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process}
-    → Sound host A → Reach host A B → Matches host p B → host.kernel.service_at p.registers ≡ none
+    → Sound host A → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ none
     → IsSound host (begun B p.registers) 0
-ordinary-sound {abi} {host} {A} {B} {p} sound reach matches quiet =
+ordinary-sound {abi} {host} {full} {A} {B} {p} sound reach matches quiet =
     let (labels, steps) = reach in
     let begins : ProcessStep host B 0 Label.other_step (begun B p.registers) =
         ProcessStep.by_user matches.ready (UserStep.begins quiet) in

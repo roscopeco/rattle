@@ -4,6 +4,7 @@
 -- What threads' soundness gives where its thread has entered a piece's service from a matched state: that the process
 -- was set up, and that the transfer threads' kernel finds in its memory is the one that the model's memory names.
 
+from RattleFunction.Processor use Image
 from Arm64Process.Process use AllReadable, AllWritable, Pages, Process, can_read, can_write
 from Arm64.Execute use wrap
 from Arm64.Execute use Bytes
@@ -54,18 +55,18 @@ abbrev pub entering : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip
     → Middle (processor_of arm64_chip abi)
 entering {abi} B p service = with_task B 0 (Task.in_kernel p.registers (found_in (seen_by B.memory 0) service) Phase.entered)
 
-pub entered-sound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-sound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (service : Service)
-    → Sound host A → Reach host A B → Matches host p B → host.kernel.service_at p.registers ≡ some service
+    → Sound host A → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ some service
     → IsSound host (entering B p service) 0
 entered-sound service sound reach matches at =
     let (labels, steps) = reach in
     sound _ _ (steps-append steps (enters-steps service matches at)) matches.running.0 0
 
 -- The transfer is the process's, so the process was set up (and so ignores SIGPIPE).
-pub entered-set-up : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-set-up : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → B.is_set_up ≡ true
 entered-set-up find sound reach matches at =
@@ -74,15 +75,15 @@ entered-set-up find sound reach matches at =
 -- What threads' kernel finds in its memory is what it finds in the model's, or in any memory that agrees with the
 -- model's on the program's: by `IsFound`, it depends only on the bytes it sends, which threads pins while it holds
 -- them, so they are loaded or mapped, where the memories agree.
-pub entered-found-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-found-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
     (pb : Bytes)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → ((a : ℕ) → (host.is_loaded a || B.mapped a) ≡ true → pb a ≡ p.bytes a)
     → find pb ≡ some T
     → find (seen_by B.memory 0) ≡ some T
-entered-found-at {abi} {host} {A} {B} {p} find T pb sound reach matches at agrees model =
+entered-found-at {abi} {host} {full} {A} {B} {p} find T pb sound reach matches at agrees model =
     let service = Service.finds_transfer find in
     let seen = seen_by B.memory 0 in
     let it = Option.get_or (find seen)
@@ -99,9 +100,9 @@ entered-found-at {abi} {host} {A} {B} {p} find T pb sound reach matches at agree
     let same : it ≡ T = some-injective _ _ (sym in_model ∙ model) in
     subst (λ x. find seen ≡ some x) same in_threads
 
-pub entered-found : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-found : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find p.bytes ≡ some T
     → find (seen_by B.memory 0) ≡ some T
@@ -109,13 +110,13 @@ entered-found {p = p} find T sound reach matches at model =
     entered-found-at find T p.bytes sound reach matches at (λ _ _. refl) model
 
 -- Where the call fills, the thread may write: threads lets its kernel fill only such memory.
-pub entered-may-write : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-may-write : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some T
     → (a : ℕ) → in_ranges T.filled a ≡ true → (host.is_loaded_writable a || B.mapped a) ≡ true
-entered-may-write {abi} {host} {A} {B} {p} find T sound reach matches at found a inside =
+entered-may-write {abi} {host} {full} {A} {B} {p} find T sound reach matches at found a inside =
     let sound_e = entered-sound (Service.finds_transfer find) sound reach matches at in
     let filled : is_being_filled {processor = processor_of arm64_chip abi}
         (Task.in_kernel p.registers (found_in (seen_by B.memory 0) (Service.finds_transfer find)) Phase.entered) a ≡ true =
@@ -123,13 +124,13 @@ entered-may-write {abi} {host} {A} {B} {p} find T sound reach matches at found a
     (sound_e.fills a filled).is_mapped
 
 -- So it is loaded or mapped.
-pub entered-fills-loaded : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-fills-loaded : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some T
     → (a : ℕ) → in_ranges T.filled a ≡ true → (host.is_loaded a || B.mapped a) ≡ true
-entered-fills-loaded {abi} {host} {A} {B} {p} find T sound reach matches at found a inside =
+entered-fills-loaded {abi} {host} {full} {A} {B} {p} find T sound reach matches at found a inside =
     let may = entered-may-write find T sound reach matches at found a inside in
     cond-split (host.is_loaded_writable a)
       (λ w. rw (matches.writable_loaded a w) refl)
@@ -137,23 +138,23 @@ entered-fills-loaded {abi} {host} {A} {B} {p} find T sound reach matches at foun
 
 -- Where the call fills, threads' memory holds bytes: threads lets its kernel fill only memory that its thread may write,
 -- which is loaded or mapped, where it agrees with the model's bytes.
-pub entered-fills-bytes : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-fills-bytes : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some T
     → (a : ℕ) → in_ranges T.filled a ≡ true → B.memory.ram a < 256
-entered-fills-bytes {abi} {host} {A} {B} {p} find T sound reach matches at found a inside =
+entered-fills-bytes {abi} {host} {full} {A} {B} {p} find T sound reach matches at found a inside =
     rw (matches.bytes a (entered-fills-loaded find T sound reach matches at found a inside)) (matches.holds_bytes a)
 
 -- And the image's bytes, which are never written, are not filled.
-pub entered-fills-apart : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-fills-apart : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some T
-    → (c x : ℕ) → host.image.bytes c ≡ some x → in_ranges T.filled c ≡ false
-entered-fills-apart {abi} {host} {A} {B} {p} find T sound reach matches at found c x has =
+    → (c x : ℕ) → full.bytes c ≡ some x → in_ranges T.filled c ≡ false
+entered-fills-apart {abi} {host} {full} {A} {B} {p} find T sound reach matches at found c x has =
     cond-split (in_ranges T.filled c)
       (λ inside. absurd (false≢true (sym (matches.image c x has).3 ∙ entered-may-write find T sound reach matches at found c inside)))
       (λ outside. outside)
@@ -182,14 +183,14 @@ fills-low (x ∷ xs) low starts =
     (and-eq-true_iff _ _).1 (here, rest)
 
 -- MIR's call accepts the visible part of what threads' kernel sends: threads' soundness, at the entered state.
-pub entered-accepted : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-accepted : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some T
     → (row : SystemCall) → host.system_calls T.name ≡ some row
     → row.accepts (request_for T (sent_from (seen_by B.memory 0) T)).sent ≡ true
-entered-accepted {abi} {host} {A} {B} {p} find T sound reach matches at found row named =
+entered-accepted {abi} {host} {full} {A} {B} {p} find T sound reach matches at found row named =
     let sound_e = entered-sound (Service.finds_transfer find) sound reach matches at in
     let it = Option.get_or (find (seen_by B.memory 0))
         (record { name = ""; arguments = []; sent = []; unshown = 0; filled = []; lent = none }) in
@@ -198,24 +199,24 @@ entered-accepted {abi} {host} {A} {B} {p} find T sound reach matches at found ro
       same (sound_e.accepted p.registers it row refl) named
 
 -- The word that a wait waits on is the program's: threads lets its thread wait only on what it may read.
-pub entered-waits-word : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-waits-word : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (start expected : ℕ) (timeout : Option Range)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.waits start expected timeout)
     → (c : ℕ) → start ≤ c → c < start + 4 → (host.is_loaded c || B.mapped c) ≡ true
-entered-waits-word {abi} {host} {A} {B} {p} start expected timeout sound reach matches at c lo hi =
+entered-waits-word {abi} {host} {full} {A} {B} {p} start expected timeout sound reach matches at c lo hi =
     let sound_e = entered-sound (Service.waits start expected timeout) sound reach matches at in
     let inside : in_range (range start 4) c ≡ true =
         rw (in-range-of start 4 c, (leb-eq-true_iff _ _).1 lo, (ltb-eq-true_iff _ _).1 hi) refl in
     (sound_e.futex c inside).is_mapped
 
 -- Where a service that answers with a size writes, the thread may write.
-pub entered-fills-place : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-fills-place : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (size : Size) (place : ℕ)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.reads_size size place)
     → (c : ℕ) → in_range (answer_at size place) c ≡ true → (host.is_loaded_writable c || B.mapped c) ≡ true
-entered-fills-place {abi} {host} {A} {B} {p} size place sound reach matches at c inside =
+entered-fills-place {abi} {host} {full} {A} {B} {p} size place sound reach matches at c inside =
     let sound_e = entered-sound (Service.reads_size size place) sound reach matches at in
     let filled : is_being_filled {processor = processor_of arm64_chip abi}
         (Task.in_kernel p.registers (found_in (seen_by B.memory 0) (Service.reads_size size place)) Phase.entered) c ≡ true =
@@ -223,10 +224,10 @@ entered-fills-place {abi} {host} {A} {B} {p} size place sound reach matches at c
     (sound_e.fills c filled).is_mapped
 
 -- What the thread may write is loaded or mapped.
-pub writable-loaded-or-mapped : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    {B : Middle (processor_of arm64_chip abi)} {p : Process} → Matches host p B
+pub writable-loaded-or-mapped : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {B : Middle (processor_of arm64_chip abi)} {p : Process} → Matches host full p B
     → (c : ℕ) → (host.is_loaded_writable c || B.mapped c) ≡ true → (host.is_loaded c || B.mapped c) ≡ true
-writable-loaded-or-mapped {abi} {host} {B} {p} matches c may =
+writable-loaded-or-mapped {abi} {host} {full} {B} {p} matches c may =
     cond-split (host.is_loaded_writable c)
       (λ w. rw (matches.writable_loaded c w) refl)
       (λ not_w. cond-split (host.is_loaded c) (λ l. rw l refl) (λ not_l. rw not_l (rw not_w at may)))
@@ -258,16 +259,16 @@ ranges-fine ram b (x ∷ xs) each starts =
 
 -- What a call reads is the program's: threads pins what it sends, so it is loaded or mapped, where any memory that
 -- agrees with the model's on the program's memory agrees with threads'.
-pub entered-reads-fine : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-reads-fine : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (r : Row) (it : Reading)
     (b : Bytes)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some (transfer_with r it)
     → ((a : ℕ) → (host.is_loaded a || B.mapped a) ≡ true → b a ≡ p.bytes a)
     → all it.reads (λ x. ltb x.start (2 ^ 64)) ≡ true
     → RangesFine (seen_by B.memory 0) b it.reads
-entered-reads-fine {abi} {host} {A} {B} {p} find r it b sound reach matches at found agrees starts =
+entered-reads-fine {abi} {host} {full} {A} {B} {p} find r it b sound reach matches at found agrees starts =
     let sound_e = entered-sound (Service.finds_transfer find) sound reach matches at in
     let ram : seen_by B.memory 0 ≡ B.memory.ram = rw matches.drained refl in
     ranges-fine (seen_by B.memory 0) b it.reads (λ a inside.
@@ -314,13 +315,13 @@ all-writable pages (x ∷ xs) each =
 
 -- What a call reads, the process may read; where it fills, write: threads pins the one and lets its kernel fill only
 -- the other, which are the program's, where `Matches` gives the process the rights.
-pub entered-reads-readable : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-reads-readable : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (r : Row) (it : Reading)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some (transfer_with r it)
     → AllReadable p.pages it.reads
-entered-reads-readable {abi} {host} {A} {B} {p} find r it sound reach matches at found =
+entered-reads-readable {abi} {host} {full} {A} {B} {p} find r it sound reach matches at found =
     let sound_e = entered-sound (Service.finds_transfer find) sound reach matches at in
     all-readable p.pages it.reads (λ a inside.
         let pinned : is_pinned {processor = processor_of arm64_chip abi}
@@ -329,13 +330,13 @@ entered-reads-readable {abi} {host} {A} {B} {p} find r it sound reach matches at
         let mem = (sound_e.pins a pinned).is_mapped in
         (matches.readable a mem, omega (matches.low a mem)))
 
-pub entered-fills-writable : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-fills-writable : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (r : Row) (it : Reading)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some (transfer_with r it)
     → AllWritable p.pages it.fills
-entered-fills-writable {abi} {host} {A} {B} {p} find r it sound reach matches at found =
+entered-fills-writable {abi} {host} {full} {A} {B} {p} find r it sound reach matches at found =
     all-writable p.pages it.fills (λ a inside.
         let may = entered-may-write find (transfer_with r it) sound reach matches at found a inside in
         (matches.writable a may, omega (matches.low a (writable-loaded-or-mapped matches a may))))
@@ -343,25 +344,25 @@ entered-fills-writable {abi} {host} {A} {B} {p} find r it sound reach matches at
 -- ## The transfer that threads' kernel finds
 
 -- It always finds one: `IsFound` over its own memory.
-pub entered-finds : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-finds : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → (T : Transfer) × (find (seen_by B.memory 0) ≡ some T)
-entered-finds {abi} {host} {A} {B} {p} find sound reach matches at =
+entered-finds {abi} {host} {full} {A} {B} {p} find sound reach matches at =
     let it = Option.get_or (find (seen_by B.memory 0))
         (record { name = ""; arguments = []; sent = []; unshown = 0; filled = []; lent = none }) in
     let sound_e = entered-sound (Service.finds_transfer find) sound reach matches at in
     (it, sound_e.is_found p.registers it find refl at (seen_by B.memory 0) (λ a _. refl))
 
 -- And its memory agrees with the model's on what it sends, which it pins.
-pub entered-sent-agrees : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-sent-agrees : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some T
     → (r : Row) (it : Reading) → T ≡ transfer_with r it → AgreesOn it.reads (seen_by B.memory 0) p.bytes
-entered-sent-agrees {abi} {host} {A} {B} {p} find T sound reach matches at found r it T_is =
+entered-sent-agrees {abi} {host} {full} {A} {B} {p} find T sound reach matches at found r it T_is =
     let sound_e = entered-sound (Service.finds_transfer find) sound reach matches at in
     let ram : seen_by B.memory 0 ≡ B.memory.ram = rw matches.drained refl in
     agrees-on-of it.reads (seen_by B.memory 0) p.bytes (λ a inside.
@@ -392,14 +393,14 @@ misses-of a (x ∷ xs) low apart =
       (misses-of a xs low_xs (λ b inside. apart b (cond-split (in_range (ranged x) b) (λ y. rw y refl) (λ n. rw (n, inside) refl))))
 
 -- Where a call fills is the program's memory, so it misses the room below SP, where the pieces save.
-pub entered-fills-miss : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-fills-miss : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (r : Row) (it : Reading)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some (transfer_with r it)
     → all it.fills (λ x. leb (x.start + x.size) (2 ^ 64)) ≡ true
     → (a : ℕ) → p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a → a < p.registers.sp % 2 ^ 64 → Misses a it.fills
-entered-fills-miss {abi} {host} {A} {B} {p} find r it sound reach matches at found low a lo hi =
+entered-fills-miss {abi} {host} {full} {A} {B} {p} find r it sound reach matches at found low a lo hi =
     misses-of a it.fills low (λ b inside same.
         let mem = entered-fills-loaded find (transfer_with r it) sound reach matches at found b inside in
         elim (matches.stack b mem) [
@@ -408,13 +409,13 @@ entered-fills-miss {abi} {host} {A} {B} {p} find r it sound reach matches at fou
         ])
 
 -- What threads' kernel sends is loaded or mapped: it pins it.
-pub entered-sent-loaded : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub entered-sent-loaded : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {p : Process} (find : (ℕ → ℕ) → Option Transfer) (T : Transfer)
-    → Sound host A → Reach host A B → Matches host p B
+    → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
     → find (seen_by B.memory 0) ≡ some T
     → (a : ℕ) → in_ranges T.sent a ≡ true → (host.is_loaded a || B.mapped a) ≡ true
-entered-sent-loaded {abi} {host} {A} {B} {p} find T sound reach matches at found a sent =
+entered-sent-loaded {abi} {host} {full} {A} {B} {p} find T sound reach matches at found a sent =
     let sound_e = entered-sound (Service.finds_transfer find) sound reach matches at in
     let pinned : is_pinned {processor = processor_of arm64_chip abi}
         (Task.in_kernel p.registers (found_in (seen_by B.memory 0) (Service.finds_transfer find)) Phase.entered) a ≡ true =
@@ -422,9 +423,9 @@ entered-sent-loaded {abi} {host} {A} {B} {p} find T sound reach matches at found
     (sound_e.pins a pinned).is_mapped
 
 -- Where the program's memory is, threads' thread sees the model's bytes.
-pub entered-seen : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    {B : Middle (processor_of arm64_chip abi)} {p : Process} → Matches host p B
+pub entered-seen : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {B : Middle (processor_of arm64_chip abi)} {p : Process} → Matches host full p B
     → (a : ℕ) → (host.is_loaded a || B.mapped a) ≡ true → seen_by B.memory 0 a ≡ p.bytes a
-entered-seen {abi} {host} {B} {p} matches a mem =
+entered-seen {abi} {host} {full} {B} {p} matches a mem =
     let ram : seen_by B.memory 0 ≡ B.memory.ram = rw matches.drained refl in
     ap (λ f. f a) ram ∙ matches.bytes a mem

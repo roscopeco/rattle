@@ -4,6 +4,7 @@
 -- While a piece of the runtime runs, threads' task waits in the kernel. The process's every way through the piece is a
 -- `ProcRuns` whose end threads' machine catches up with: it answers, resumes, and matches the process again.
 
+from RattleFunction.Processor use Image
 from Arm64Process.Process use Activity, Process, Step, status_of
 from std.Bool use Bool, false, false≢true
 from std.Option use some
@@ -42,18 +43,18 @@ StuckAs f B =
     × LedgerWithin f B
 
 -- threads' machine can go from `A` to a process that matches `f`, that has ended as `f` has, or that is stuck as `f`.
-abbrev pub Catches : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+abbrev pub Catches : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Image
     → Middle (processor_of arm64_chip abi) → Process → Type 0
-Catches {abi} host A f =
+Catches {abi} host full A f =
     (labels : List Label) × (B : Middle (processor_of arm64_chip abi)) × ProcessSteps host A labels B
-    × (Matches host f B ⊎ EndsAs f B ⊎ StuckAs f B)
+    × (Matches host full f B ⊎ EndsAs f B ⊎ StuckAs f B)
 
 -- Where a piece's run is, after a step of the process: at its end, which threads' machine catches up with; killed;
 -- or still on its way.
-pub piece-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub piece-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → ProcRuns (Catches host A) p → Step p q
-    → Catches host A p ⊎ (p.killed ≡ true) ⊎ ProcRuns (Catches host A) q
+    → ProcRuns (Catches host full A) p → Step p q
+    → Catches host full A p ⊎ (p.killed ≡ true) ⊎ ProcRuns (Catches host full A) q
 piece-step (ProcRuns.arrives caught) _ = inl caught
 piece-step (ProcRuns.killed dead) _ = inr (inl dead)
 piece-step (ProcRuns.advances _ next) step = inr (inr (next _ step))
@@ -62,12 +63,12 @@ piece-step (ProcRuns.advances _ next) step = inr (inr (next _ step))
 abbrev pub Past : Process → Process → Type 0
 Past p f = (f.registers.pc ≡ p.registers.pc → ⊥) ⊎ (f.activity ≡ Activity.running → ⊥)
 
-abbrev pub CatchesFrom : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+abbrev pub CatchesFrom : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Image
     → Middle (processor_of arm64_chip abi) → Process → Process → Type 0
-CatchesFrom {abi} host A p f = Catches host A f × Past p f
+CatchesFrom {abi} host full A p f = Catches host full A f × Past p f
 
-pub not-at-root : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    {A : Middle (processor_of arm64_chip abi)} (p : Process) → p.activity ≡ Activity.running → CatchesFrom host A p p → ⊥
+pub not-at-root : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} (p : Process) → p.activity ≡ Activity.running → CatchesFrom host full A p p → ⊥
 not-at-root p running (_, inl other) = other refl
 not-at-root p running (_, inr stopped) = stopped running
 

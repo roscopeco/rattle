@@ -4,6 +4,7 @@
 -- An ordinary step of the process, in threads' machine: `begins`, `retires` with the instruction's action, and for a
 -- store, `flushes`. Where threads' machine is sound, that is the process's only step but the world's kill.
 
+from RattleFunction.Processor use Image
 from Arm64.Decode use Instr
 from Arm64.Execute use Access, access_of, execute, next_pc, set_bytes, set_registers
 from Arm64.State use Registers, with_pc
@@ -45,9 +46,9 @@ abbrev pub begun : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip ab
     → Middle (processor_of arm64_chip abi)
 begun A s = record (with_task A 0 (Task.executing s [])) { stable = assigned A.stable 0 A.mapped }
 
-pub begins : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+pub begins : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
     {A : Middle (processor_of arm64_chip abi)}
-    → Matches host p A → host.kernel.service_at p.registers ≡ none
+    → Matches host full p A → host.kernel.service_at p.registers ≡ none
     → ProcessStep host A 0 Label.other_step (begun A p.registers)
 begins matches quiet = ProcessStep.by_user matches.ready (UserStep.begins quiet)
 
@@ -86,11 +87,11 @@ abbrev pub retired : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip 
 retired A p i =
     with_task (with_action (begun A p.registers) 0 (action_of i p.registers p.bytes)) 0 (Task.ready (after_of i p))
 
-pub can-act : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+pub can-act : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
     {A : Middle (processor_of arm64_chip abi)}
-    → Matches host p A → (run : Runnable host p A)
+    → Matches host full p A → (run : Runnable host p A)
     → CanAct A.memory 0 (action_of run.instruction p.registers p.bytes)
-can-act {abi} {host} {p} {A} matches run =
+can-act {abi} {host} {full} {p} {A} matches run =
     let i = run.instruction in
     let made = access_of i p.registers in
     record {
@@ -112,11 +113,11 @@ can-act {abi} {host} {p} {A} matches run =
       is_drained = λ _. matches.drained;
     }
 
-pub retires : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+pub retires : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
     {A : Middle (processor_of arm64_chip abi)}
-    → Matches host p A → (run : Runnable host p A)
+    → Matches host full p A → (run : Runnable host p A)
     → ProcessStep host (begun A p.registers) 0 (Label.advancing 0) (retired A p run.instruction)
-retires {abi} {host} {p} {A} matches run =
+retires {abi} {host} {full} {p} {A} matches run =
     ProcessStep.by_user refl
       (UserStep.retires (action_of run.instruction p.registers p.bytes) (after_of run.instruction p) (can-act matches run)
         (may-retire host ((begun A p.registers).stable 0) run.instruction p.registers p.bytes run.next))
@@ -161,16 +162,16 @@ settles {abi} {host} X (Action.stores it) task drained running =
 
 -- ## The whole step
 
-pub ordinary-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p q : Process}
+pub ordinary-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p q : Process}
     {A : Middle (processor_of arm64_chip abi)}
-    → Matches host p A → host.kernel.service_at p.registers ≡ none
+    → Matches host full p A → host.kernel.service_at p.registers ≡ none
     → IsSound host (begun A p.registers) 0
     → KeepsSp host.image
     → Step p q
     → (q ≡ killed_at p)
       ⊎ ((labels : List Label) × (B : Middle (processor_of arm64_chip abi)) × ProcessSteps host A labels B
-          × Matches host q B)
-ordinary-follows {abi} {host} {p} {q} {A} matches quiet sound keeps_sp step =
+          × Matches host full q B)
+ordinary-follows {abi} {host} {full} {p} {q} {A} matches quiet sound keeps_sp step =
     let run = runnable sound in
     let i = run.instruction in
     let made = access_of i p.registers in
@@ -189,14 +190,14 @@ ordinary-follows {abi} {host} {p} {q} {A} matches quiet sound keeps_sp step =
               λ c mem. settled.ram c ∙ rw (written c) (cond-split (writes_at made c)
                 (λ inside. rw inside refl)
                 (λ outside. rw outside (matches.bytes c mem ∙ sym (set_bytes-outside i p.registers p.bytes c outside)))) in
-          let unwritten_code : (c : ℕ) → is_some (code_bytes host.image c) ≡ true → writes_at made c ≡ false = λ c code.
+          let unwritten_code : (c : ℕ) → is_some (code_bytes full c) ≡ true → writes_at made c ≡ false = λ c code.
               cond-split (writes_at made c)
                 (λ inside. absurd (false≢true (sym (matches.code_fixed c code)
                   ∙ run.writing c (writes-allowed run.rights made c run.allows inside))))
                 (λ outside. outside) in
           let sp_kept : (execute i (machine_of p)).registers.sp ≡ p.registers.sp =
               keeps_sp p.registers.pc run.next.word i run.next.has_word run.next.means p.bytes p.registers in
-          let matched : Matches host (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes) Y =
+          let matched : Matches host full (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes) Y =
             record {
               alone = λ n.
                 let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in
@@ -236,10 +237,12 @@ ordinary-follows {abi} {host} {p} {q} {A} matches quiet sound keeps_sp step =
               stack = λ c mem. rw sp_kept (matches.stack c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem));
               errno = λ c mem. matches.errno c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem);
               room = λ a lo hi. matches.room a (rw sp_kept at lo) (rw sp_kept at hi);
+              masked = matches.masked;
+              masked_code = matches.masked_code;
               fetch = matches.fetch;
               errno_word = matches.errno_word;
               deep = rw sp_kept matches.deep;
               low = λ c mem. matches.low c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem);
             } in
-          inr (Label.other_step ∷ Label.advancing 0 ∷ labels, Y, steps, subst (λ x. Matches host x Y) (sym is_q) matched)
+          inr (Label.other_step ∷ Label.advancing 0 ∷ labels, Y, steps, subst (λ x. Matches host full x Y) (sym is_q) matched)
     ]

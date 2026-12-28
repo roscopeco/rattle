@@ -4,6 +4,7 @@
 -- What dyld loads, as threads' host has it: the segments that may be read, slid, and the rights the model gives
 -- their pages (`Starts.places`).
 
+from RattleFunction.Processor use Image
 from Arm64Process.Loading use Places, PlacesAll, Segment, Starts, are_laid_out, end_of, first_stack_room, rights_of
 from Arm64Process.Theorem use frame_room_bound
 from Rattle.arm64_join.specs.Lemmas.Begin use LoaderAgrees
@@ -194,17 +195,19 @@ start-deep p starts small =
 -- ## The loader's side of the start
 
 -- What the linker is to give: the abstract image's code is what dyld loaded, to run and not to write, below 2^47.
-pub record ImageLoaded {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (p : Process) : Type 0 where
-  pub code : (a : ℕ) (n : ℕ) → code_bytes host.image a ≡ some n
+pub record ImageLoaded {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (full : Image) (p : Process) : Type 0 where
+  pub code : (a : ℕ) (n : ℕ) → code_bytes full a ≡ some n
       → (can_execute p.pages a ≡ true) × (p.bytes a ≡ n) × (p.system (a / page_bytes) ≡ false)
-  pub unbound : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → p.bound a ≡ none
-  pub code_low : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → a < 2 ^ 47
-  pub code_fixed : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded_writable a ≡ false
-  pub code_loaded : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true
-  pub image : (a x : ℕ) → host.image.bytes a ≡ some x
+  pub unbound : (a : ℕ) → is_some (code_bytes full a) ≡ true → p.bound a ≡ none
+  pub code_low : (a : ℕ) → is_some (code_bytes full a) ≡ true → a < 2 ^ 47
+  pub code_fixed : (a : ℕ) → is_some (code_bytes full a) ≡ true → host.is_loaded_writable a ≡ false
+  pub code_loaded : (a : ℕ) → is_some (code_bytes full a) ≡ true → host.is_loaded a ≡ true
+  pub masked : (a x : ℕ) → host.image.bytes a ≡ some x → full.bytes a ≡ some x
+  pub masked_code : (a : ℕ) → in_range host.image.code a ≡ true → in_range full.code a ≡ true
+  pub image : (a x : ℕ) → full.bytes a ≡ some x
       → (p.bytes a ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true)
         × (host.is_loaded_writable a ≡ false) × (a < 2 ^ 47)
-  pub fetch : (a : ℕ) → in_range host.image.code a ≡ true
+  pub fetch : (a : ℕ) → in_range full.code a ≡ true
       → (can_execute p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (p.bound a ≡ none) × (a < 2 ^ 47)
 
 -- The room below the entry's SP, from `Starts`: dyld's first stack's room, which may be read and written, off the
@@ -227,7 +230,7 @@ start-room p starts small a lo hi =
     (w, r, off, omega (hi, sp_small, below_top, top))
 
 -- With threads' host loading what dyld did, the rest of what the start needs of the loader follows from `Starts`.
-pub loader-agrees : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub loader-agrees : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
     (starts : Starts file launch room p) (page_zero first : Segment) (rest : List Segment) (after size : ℕ)
     → starts.executable.segments ≡ page_zero ∷ first ∷ rest
@@ -236,10 +239,10 @@ pub loader-agrees : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → host.is_loaded_writable ≡ loaded_writable_by starts.slide (first ∷ rest)
     → first.address ≡ starts.executable.base
     → room ≤ frame_room_bound
-    → ImageLoaded host p
-    → LoaderAgrees host p
+    → ImageLoaded host full p
+    → LoaderAgrees host full p
 unfolding end_of
-loader-agrees {abi} {host} p starts page_zero first rest after size segments laid loaded writable base small image =
+loader-agrees {abi} {host} {full} p starts page_zero first rest after size segments laid loaded writable base small image =
     let places : PlacesAll _ starts.slide p starts.executable.binds starts.executable.base (first ∷ rest) =
         rw segments at starts.places in
     let slid = starts.slides_by_pages in
@@ -260,6 +263,8 @@ loader-agrees {abi} {host} p starts page_zero first rest after size segments lai
         let (_, _, _, below_top, _, top) = starts.dyld_stack in
         let room_is : p.frame_room ≡ _ = starts.has_room in
         (omega (starts.stack_deep, room_is, small, below_top, top), omega (below_top, top));
+      masked = image.masked;
+      masked_code = image.masked_code;
       fetch = image.fetch;
       low = λ a is. let (lo, hi) = loaded-span starts.slide size after first rest a laid (rw loaded at is) in
         omega (hi, starts.fits, ap end_of segments);
@@ -275,31 +280,34 @@ code_rights = record { read = true; write = false; execute = true }
 
 -- From what the Mach-O's pages and bytes are, at `B`, where dyld put the ELF's body (`elf-pages`, `elf-memory`), and
 -- the abstract image being the ELF's code there, `[B + T, B + D)`, with threads' host loading it.
-pub image-loaded : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub image-loaded : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ}
     (p : Process) (starts : Starts file launch room p) (B T D : ℕ)
     → ((t : ℕ) → T ≤ t → t < D → p.pages ((B + t) / page_bytes) ≡ some code_rights)
-    → ((a n : ℕ) → code_bytes host.image a ≡ some n
+    → ((a n : ℕ) → code_bytes full a ≡ some n
         → (t : ℕ) × (a ≡ B + t) × (T ≤ t) × (t < D) × (p.bytes a % 256 ≡ n))
     → B + D ≤ 2 ^ 47
-    → ((a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true)
+    → ((a : ℕ) → is_some (code_bytes full a) ≡ true → host.is_loaded a ≡ true)
     → ((a : ℕ) → host.is_loaded_writable a ≡ true → can_write p.pages a ≡ true)
     -- All of the image's bytes, constants with the code, are the ELF's, on pages not writable, loaded.
-    → ((a x : ℕ) → host.image.bytes a ≡ some x
+    → ((a x : ℕ) → full.bytes a ≡ some x
         → (p.bytes a % 256 ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true) × (a < 2 ^ 47))
     -- The image's code range, the pieces' words with the rest, is the ELF's code.
-    → ((a : ℕ) → in_range host.image.code a ≡ true → (t : ℕ) × (a ≡ B + t) × (T ≤ t) × (t < D))
-    → ImageLoaded host p
-image-loaded {abi} {host} p starts B T D pages image low loaded writable all_image code_range =
-    let at : (a n : ℕ) → code_bytes host.image a ≡ some n
+    → ((a : ℕ) → in_range full.code a ≡ true → (t : ℕ) × (a ≡ B + t) × (T ≤ t) × (t < D))
+    -- threads' image is the full one without the pieces' words: part of it.
+    → ((a x : ℕ) → host.image.bytes a ≡ some x → full.bytes a ≡ some x)
+    → ((a : ℕ) → in_range host.image.code a ≡ true → in_range full.code a ≡ true)
+    → ImageLoaded host full p
+image-loaded {abi} {host} {full} p starts B T D pages image low loaded writable all_image code_range masked masked_code =
+    let at : (a n : ℕ) → code_bytes full a ≡ some n
         → (t : ℕ) × (a ≡ B + t) × (T ≤ t) × (t < D) × (p.bytes a % 256 ≡ n) × (p.pages (a / page_bytes) ≡ some code_rights) =
       λ a n has.
         let (t, a_is, lo, hi, byte) = image a n has in
         let page : p.pages (a / page_bytes) ≡ some code_rights = ap (λ x. p.pages (x / page_bytes)) a_is ∙ pages t lo hi in
         (t, a_is, lo, hi, byte, page) in
-    let some_of : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → (n : ℕ) × (code_bytes host.image a ≡ some n) =
+    let some_of : (a : ℕ) → is_some (code_bytes full a) ≡ true → (n : ℕ) × (code_bytes full a ≡ some n) =
       λ a is_code.
-        elim (code_bytes host.image a) as (λ o. code_bytes host.image a ≡ o → is_some o ≡ true → (n : ℕ) × (code_bytes host.image a ≡ some n)) [
+        elim (code_bytes full a) as (λ o. code_bytes full a ≡ o → is_some o ≡ true → (n : ℕ) × (code_bytes full a ≡ some n)) [
           | some n ↦ λ is _. (n, is)
           | none ↦ λ _ never. absurd (false≢true never)
         ] refl is_code in
@@ -331,6 +339,8 @@ image-loaded {abi} {host} p starts B T D pages image low loaded writable all_ima
           (λ yes. absurd (false≢true (rw page at (writable a yes))))
           (λ no. no);
       code_loaded = loaded;
+      masked = masked;
+      masked_code = masked_code;
       fetch = λ a inside.
         let (t, a_is, lo, hi) = code_range a inside in
         let page : p.pages (a / page_bytes) ≡ some code_rights = ap (λ x. p.pages (x / page_bytes)) a_is ∙ pages t lo hi in

@@ -3,6 +3,7 @@
 
 -- The two machines match at the start: the model's process as dyld leaves it (`Starts`), and threads' first process.
 
+from RattleFunction.Processor use Image
 from Arm64Process.Loading use Starts
 from Arm64Process.Process use Activity, Process, can_execute, can_read, can_write, ledger_of, page_bytes
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
@@ -23,24 +24,27 @@ from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
 
 -- What the loader gives of threads' host against the model's process: the loaded memory is the process's to read,
 -- write where loaded writable, and run where code, off the system's pages, with the image's bytes.
-pub record LoaderAgrees {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (p : Process) : Type 0 where
+pub record LoaderAgrees {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (full : Image) (p : Process) : Type 0 where
   pub readable : (a : ℕ) → host.is_loaded a ≡ true → can_read p.pages a ≡ true
   pub writable : (a : ℕ) → host.is_loaded_writable a ≡ true → can_write p.pages a ≡ true
   pub apart : (a : ℕ) → host.is_loaded a ≡ true → p.system (a / page_bytes) ≡ false
-  pub code : (a : ℕ) (n : ℕ) → code_bytes host.image a ≡ some n
+  pub code : (a : ℕ) (n : ℕ) → code_bytes full a ≡ some n
       → (can_execute p.pages a ≡ true) × (p.bytes a ≡ n) × (p.system (a / page_bytes) ≡ false)
-  pub unbound : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → p.bound a ≡ none
-  pub code_low : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → a < 2 ^ 47
+  pub unbound : (a : ℕ) → is_some (code_bytes full a) ≡ true → p.bound a ≡ none
+  pub code_low : (a : ℕ) → is_some (code_bytes full a) ≡ true → a < 2 ^ 47
   pub writable_loaded : (a : ℕ) → host.is_loaded_writable a ≡ true → host.is_loaded a ≡ true
-  pub code_fixed : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded_writable a ≡ false
-  pub code_loaded : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true
+  pub code_fixed : (a : ℕ) → is_some (code_bytes full a) ≡ true → host.is_loaded_writable a ≡ false
+  pub code_loaded : (a : ℕ) → is_some (code_bytes full a) ≡ true → host.is_loaded a ≡ true
   -- The image's bytes, constants with the code: the process's, loaded and not writable.
-  pub image : (a x : ℕ) → host.image.bytes a ≡ some x
+  -- threads' image is part of the full one.
+  pub masked : (a x : ℕ) → host.image.bytes a ≡ some x → full.bytes a ≡ some x
+  pub masked_code : (a : ℕ) → in_range host.image.code a ≡ true → in_range full.code a ≡ true
+  pub image : (a x : ℕ) → full.bytes a ≡ some x
       → (p.bytes a ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true)
         × (host.is_loaded_writable a ≡ false) × (a < 2 ^ 47)
   pub room : (a : ℕ) → p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a → a < p.registers.sp % 2 ^ 64
       → (can_write p.pages a ≡ true) × (can_read p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (a < 2 ^ 47)
-  pub fetch : (a : ℕ) → in_range host.image.code a ≡ true
+  pub fetch : (a : ℕ) → in_range full.code a ≡ true
       → (can_execute p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (p.bound a ≡ none) × (a < 2 ^ 47)
   pub low : (a : ℕ) → host.is_loaded a ≡ true → a < 2 ^ 47
   pub deep : (128 + p.frame_room ≤ p.registers.sp % 2 ^ 64) × (p.registers.sp % 2 ^ 64 < 2 ^ 47)
@@ -67,19 +71,19 @@ errno-apart p a aligned errno_system off = cond-split (ltb a p.errno_at)
 
 -- At the start, where threads' first process is new, ready at the process's registers, with nothing mapped, the same
 -- memory where loaded, and not yet set up.
-pub start-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub start-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ}
     (p : Process) (A : Middle (processor_of arm64_chip abi))
     → Starts file launch room p
-    → LoaderAgrees host p
+    → LoaderAgrees host full p
     → A.tasks 0 ≡ Task.ready p.registers → ((n : ℕ) → A.tasks (suc n) ≡ Task.absent) → A.memory.buffers 0 ≡ []
     → ((a : ℕ) → A.mapped a ≡ false)
     → ((a : ℕ) → host.is_loaded a ≡ true → A.memory.ram a ≡ p.bytes a)
     → A.trace ≡ [] → A.ended ≡ none → ((r : Resource) → A.ledger.asked r ≡ 0)
     → ((h : ℕ → Bool) → A.ledger.refused_maps h ≡ 0) → A.ledger.refused_threads ≡ 0
     → ((a : ℕ) → A.leaving a ≡ false) → A.is_set_up ≡ false
-    → Matches host p A
-start-matches {abi} {host} p A starts loader ready others drained unmapped memory trace ended asked refused_maps
+    → Matches host full p A
+start-matches {abi} {host} {full} p A starts loader ready others drained unmapped memory trace ended asked refused_maps
     refused_threads leaving set_up =
   let (running, killed, trace_p, ignores, mapped_p, unmappings_p, refused_p) = starts.is_new in
   let loaded = λ (a : ℕ) (mem : (host.is_loaded a || A.mapped a) ≡ true). or-false-true _ (rw (unmapped a) at mem) in
@@ -115,6 +119,8 @@ start-matches {abi} {host} p A starts loader ready others drained unmapped memor
     pipes = λ set. absurd (false≢true (sym set_up ∙ set));
     stack = λ a mem. loader.stack a (loaded a mem);
     room = loader.room;
+    masked = loader.masked;
+    masked_code = loader.masked_code;
     fetch = loader.fetch;
     errno_word = (starts.errno_word.0, starts.errno_apart, starts.errno_word.1);
     deep = loader.deep;

@@ -59,10 +59,10 @@ stack-of S room c apart out = elim apart [
   | inr above ↦ inr above
 ]
 
-pub map-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub map-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
     (at : Placement) (start to function efun : ℕ) (p : Process)
-    → Matches host p A → p.registers.pc ≡ start
+    → Matches host full p A → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block Map) p.registers result after
         → host.kernel.Resumes p.registers result after)
     -- A page that no one has mapped is apart from the save, libSystem's frame and `errno`, which are mapped.
@@ -89,13 +89,13 @@ pub map-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     -- PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, no file and no offset, as the runtime passes them.
     → p.registers.x 2 % 2 ^ 64 ≡ 3 → p.registers.x 10 % 2 ^ 64 ≡ 0x1002 → p.registers.x 8 % 2 ^ 64 % 2 ^ 32 ≡ 2 ^ 32 - 1
     → p.registers.x 9 % 2 ^ 64 ≡ 0
-    → ProcRuns (CatchesFrom host (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered)) p) p
-map-follows {abi} {host} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here 
+    → ProcRuns (CatchesFrom host full (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered)) p) p
+map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here 
  free_apart code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
  allowed0 frame errno_small errno_out prot flags descriptor offset =
     let apart = pieces-apart 128 omega matches in
     let A1 = (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered)) in
-    map-call {P = CatchesFrom host A1 p} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
+    map-call {P = CatchesFrom host full A1 p} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
       allowed0 frame errno_small errno_out prot flags descriptor offset
       (λ f first agrees_f st_f sp_f not_zero free fresh fits_hi x0_f kin_f mem_f.
@@ -144,7 +144,7 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
             let held : (host.is_loaded_writable c || A.mapped c) ≡ true = rw outside at mem in held in
         let off = λ (c : ℕ) (held : (host.is_loaded c || A.mapped c) ≡ true).
             off-pages first np c (not-free c free (matches.readable c held)) in
-        let matched : Matches host f B = record {
+        let matched : Matches host full f B = record {
           alone = λ n.
             let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in
             rw other (matches.alone n);
@@ -220,6 +220,8 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
             (subst (λ pg. can_write pg a ≡ true) (sym pages) (map-write-old p.pages first np a not_new ∙ w),
               subst (λ pg. can_read pg a ≡ true) (sym pages) (map-read-old p.pages first np a not_new ∙ r),
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+          masked = matches.masked;
+          masked_code = matches.masked_code;
           fetch = λ a inside.
             let (e, sys, unb, lw) = matches.fetch a inside in
             let not_new = not-free-execute a free e in
@@ -259,7 +261,7 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
             ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.refuses_pages 11))
               (ProcessSteps.then_steps 0 matches.running.0
                 (ProcessStep.by_user refl (UserStep.resumes (resumes_here (negsuc 11) f.registers resumed))) ProcessSteps.stays) in
-        let matched : Matches host f B = record {
+        let matched : Matches host full f B = record {
           alone = λ n.
             let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in
             rw other (matches.alone n);
@@ -309,6 +311,8 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
             let (w, r, sys, lw) = matches.room a (omega (lo, sp_f, frame)) (omega (hi, sp_f)) in
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+          masked = matches.masked;
+          masked_code = matches.masked_code;
           fetch = λ a inside.
             let (e, sys, unb, lw) = matches.fetch a inside in
             (subst (λ pg. can_execute pg a ≡ true) (sym pages) e, ap (λ s. s (a / page_bytes)) system ∙ sys,
@@ -322,22 +326,22 @@ map-follows {abi} {host} {A} {image} {readable} {writable} at start to function 
 
 -- ## The other blocks as cases of the simulation's step
 
-pub map-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+pub map-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
     → Reach host A B
-    → Matches host p B
+    → Matches host full p B
     → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block Map) p.registers result after → host.kernel.Resumes p.registers result after)
     → ((c : ℕ) → p.pages (c / page_bytes) ≡ none → p.system (c / page_bytes) ≡ false → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)) × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false) × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c)))
-    → HasCode host.image at.image
+    → HasCode full at.image
     → CallsHost Map at start to
-    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+    → ReadsImage full (plain (piece_readable host B p) (piece_writable host B p))
     → start % 4 ≡ 0
     → start + 220 < 2 ^ 47
-    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 1) % 2 ^ 64) function
+    → ImageHolds full ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 1) % 2 ^ 64) function
     → function < 2 ^ 64
     → p.bound function ≡ some (Callee.own Own.map)
-    → ImageHolds host.image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun
+    → ImageHolds full ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun
     → efun < 2 ^ 64
     → p.bound efun ≡ some (Callee.own Own.error_address)
     → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 1) % 2 ^ 64) 8)))
@@ -347,9 +351,9 @@ pub map-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chi
     → p.registers.x 8 % 2 ^ 64 % 2 ^ 32 ≡ 2 ^ 32 - 1
     → p.registers.x 9 % 2 ^ 64 ≡ 0
     → host.kernel.service_at p.registers ≡ some (maps (p.registers.x 6 % 2 ^ 64))
-    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
-map-from {abi} {host} {A} {B} {q} at start to function efun p reach matches at_pc resumes_here free_apart code fragment reads aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 prot flags descriptor offset service the_step =
+    → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
+map-from {abi} {host} {full} {A} {B} {q} at start to function efun p reach matches at_pc resumes_here free_apart code fragment reads aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 prot flags descriptor offset service the_step =
     block-from (maps (p.registers.x 6 % 2 ^ 64)) reach matches service
-      (map-follows {image = host.image} {readable = piece_readable host B p} {writable = piece_writable host B p}
+      (map-follows {image = full} {readable = piece_readable host B p} {writable = piece_writable host B p}
         at start to function efun p matches at_pc resumes_here free_apart code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) (omega matches.errno_word.2) (block-errno matches) prot flags descriptor offset)
       the_step

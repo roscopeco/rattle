@@ -86,7 +86,7 @@ pub record LedgerWithin {abi : Abi arm64_chip} (p : Process) (A : Middle (proces
 -- A process of the model and one of threads' machine, between instructions: one thread, ready at the same registers,
 -- with nothing in its buffer; the same bytes, trace and ending where the program's memory is; and that memory is the
 -- process's to read, to write where it may be written, and to run where it is code, apart from the system's pages.
-pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (p : Process)
+pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (full : Image) (p : Process)
     (A : Middle (processor_of arm64_chip abi)) : Type 0 where
   pub alone : (n : ℕ) → A.tasks (suc n) ≡ Task.absent
   pub ready : A.tasks 0 ≡ Task.ready p.registers
@@ -95,16 +95,16 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   pub readable : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → can_read p.pages a ≡ true
   pub writable : (a : ℕ) → (host.is_loaded_writable a || A.mapped a) ≡ true → can_write p.pages a ≡ true
   pub apart : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → p.system (a / page_bytes) ≡ false
-  pub code : (a : ℕ) (n : ℕ) → code_bytes host.image a ≡ some n
+  pub code : (a : ℕ) (n : ℕ) → code_bytes full a ≡ some n
       → (can_execute p.pages a ≡ true) × (p.bytes a ≡ n) × (p.system (a / page_bytes) ≡ false)
-  pub unbound : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → p.bound a ≡ none
-  pub code_low : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → a < 2 ^ 47
+  pub unbound : (a : ℕ) → is_some (code_bytes full a) ≡ true → p.bound a ≡ none
+  pub code_low : (a : ℕ) → is_some (code_bytes full a) ≡ true → a < 2 ^ 47
   pub writable_loaded : (a : ℕ) → host.is_loaded_writable a ≡ true → host.is_loaded a ≡ true
   -- Code is never written.
-  pub code_fixed : (a : ℕ) → is_some (code_bytes host.image a) ≡ true
+  pub code_fixed : (a : ℕ) → is_some (code_bytes full a) ≡ true
       → (host.is_loaded_writable a || A.mapped a) ≡ false
   pub holds_bytes : (a : ℕ) → p.bytes a < 256
-  pub code_loaded : (a : ℕ) → is_some (code_bytes host.image a) ≡ true → host.is_loaded a ≡ true
+  pub code_loaded : (a : ℕ) → is_some (code_bytes full a) ≡ true → host.is_loaded a ≡ true
   pub trace : A.trace ≡ p.trace
   pub running : (A.ended ≡ none) × (p.activity ≡ Activity.running)
   pub ledger : LedgerWithin p A
@@ -122,8 +122,12 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   -- The room below SP where the pieces work is the process's to read and write, off the system's pages.
   pub room : (a : ℕ) → p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a → a < p.registers.sp % 2 ^ 64
       → (can_write p.pages a ≡ true) × (can_read p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (a < 2 ^ 47)
+  -- The full image (`full`, the loaded program, the pieces' words with it) is the process's code. threads' image is
+  -- it without the pieces' words: each of its bytes, and its code's range, is `full`'s.
+  pub masked : (a x : ℕ) → host.image.bytes a ≡ some x → full.bytes a ≡ some x
+  pub masked_code : (a : ℕ) → in_range host.image.code a ≡ true → in_range full.code a ≡ true
   -- The image's code, the pieces' words with it, may be run, off the system's pages, unbound, below 2^47.
-  pub fetch : (a : ℕ) → in_range host.image.code a ≡ true
+  pub fetch : (a : ℕ) → in_range full.code a ≡ true
       → (can_execute p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (p.bound a ≡ none) × (a < 2 ^ 47)
   -- The program's memory is below 2^47.
   pub low : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → a < 2 ^ 47
@@ -132,7 +136,7 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   -- SP has the room below it, and is below 2^47.
   pub deep : (128 + p.frame_room ≤ p.registers.sp % 2 ^ 64) × (p.registers.sp % 2 ^ 64 < 2 ^ 47)
   -- The image's bytes, constants with the code, are the process's, loaded, never written, and below 2^47.
-  pub image : (a x : ℕ) → host.image.bytes a ≡ some x
+  pub image : (a x : ℕ) → full.bytes a ≡ some x
       → (p.bytes a ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true)
         × ((host.is_loaded_writable a || A.mapped a) ≡ false) × (a < 2 ^ 47)
 
@@ -144,17 +148,26 @@ KeepsSp image = (a w : ℕ) (i : Instr) → HasWord image a w → decode w ≡ s
 
 -- ## Where threads' machine runs an instruction, the process can fetch it
 
-pub fetches-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+-- A word of threads' image is the full image's.
+pub masked-word : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
+    {A : Middle (processor_of arm64_chip abi)} {a w : ℕ}
+    → Matches host full p A → HasWord host.image a w → HasWord full a w
+masked-word {a = a} {w = w} matches hw = record {
+    is_word = hw.is_word;
+    byte = λ k small. matches.masked (a + k) _ (hw.byte k small);
+    is_code = λ k small. matches.masked_code (a + k) (hw.is_code k small) }
+
+pub fetches-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
     {A : Middle (processor_of arm64_chip abi)} (w : ℕ)
-    → Matches host p A → HasWord host.image p.registers.pc w → p.registers.pc % 4 ≡ 0
+    → Matches host full p A → HasWord full p.registers.pc w → p.registers.pc % 4 ≡ 0
     → CanFetch p × (word_at p ≡ w) × (p.bound p.registers.pc ≡ none)
       × ((in_system p p.registers.pc || in_system p (wrap (p.registers.pc + 3))) ≡ false)
 unfolding load
-fetches-at {abi} {host} {p} {A} w matches hw aligned =
+fetches-at {abi} {host} {full} {p} {A} w matches hw aligned =
     let pc = p.registers.pc in
-    let code_at : (k : ℕ) → k < 4 → code_bytes host.image (pc + k) ≡ some (w / 256 ^ k % 256) = λ k small.
+    let code_at : (k : ℕ) → k < 4 → code_bytes full (pc + k) ≡ some (w / 256 ^ k % 256) = λ k small.
         rw (hw.is_code k small) (hw.byte k small) in
-    let some_at : (k : ℕ) → k < 4 → is_some (code_bytes host.image (pc + k)) ≡ true = λ k small. rw (code_at k small) refl in
+    let some_at : (k : ℕ) → k < 4 → is_some (code_bytes full (pc + k)) ≡ true = λ k small. rw (code_at k small) refl in
     let facts = λ (k : ℕ) (small : k < 4). matches.code (pc + k) _ (code_at k small) in
     let low : pc + 3 < 2 ^ 47 = matches.code_low (pc + 3) (some_at 3 omega) in
     let fetch : CanFetch p = (aligned, λ k small.
@@ -169,12 +182,12 @@ fetches-at {abi} {host} {p} {A} w matches hw aligned =
     let s3 : in_system p (wrap (pc + 3)) ≡ false = ap (λ a. p.system (a / page_bytes)) (omega low) ∙ (facts 3 omega).2 in
     (fetch, word, bound, rw (s0, s3) refl)
 
-pub fetches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+pub fetches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
     {A : Middle (processor_of arm64_chip abi)} {i : Instr}
-    → Matches host p A → (next : IsNext host.image p.registers i)
+    → Matches host full p A → (next : IsNext host.image p.registers i)
     → CanFetch p × (word_at p ≡ next.word) × (p.bound p.registers.pc ≡ none)
       × ((in_system p p.registers.pc || in_system p (wrap (p.registers.pc + 3))) ≡ false)
-fetches matches next = fetches-at next.word matches next.has_word next.is_aligned
+fetches matches next = fetches-at next.word matches (masked-word matches next.has_word) next.is_aligned
 
 -- ## Its access is the program's
 
@@ -198,15 +211,15 @@ or-within one other wider a within holds = cond-split (one a)
     (λ yes_one. rw yes_one refl)
     (λ no_one. rw (no_one, within a (rw no_one at holds)) refl)
 
-pub reaches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
+pub reaches : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
     {A : Middle (processor_of arm64_chip abi)} {rights : Rights} {stable : ℕ → Bool} (made : Option Access)
-    → Matches host p A
+    → Matches host full p A
     → ((a : ℕ) → stable a ≡ true → A.mapped a ≡ true)
     → ((a : ℕ) → lets_read rights a ≡ true → host.is_loaded a || stable a ≡ true)
     → ((a : ℕ) → lets_write rights a ≡ true → host.is_loaded_writable a || stable a ≡ true)
     → Allows rights (wanted made) → has_bytes made
     → may_access p.pages made × (touches_system p made ≡ false)
-reaches {abi} {host} {p} {A} {rights} {stable} made matches within reading writing allows some_bytes =
+reaches {abi} {host} {full} {p} {A} {rights} {stable} made matches within reading writing allows some_bytes =
     let mem_r : (c : ℕ) → reads_at made c ≡ true → host.is_loaded c || A.mapped c ≡ true = λ c inside.
         or-within host.is_loaded stable A.mapped c within (reading c (reads-allowed rights made c allows inside)) in
     let mem_w : (c : ℕ) → writes_at made c ≡ true → host.is_loaded_writable c || A.mapped c ≡ true = λ c inside.
@@ -278,16 +291,16 @@ running≢calling same = true≢false (ap is_running same)
 abbrev pub killed_at : Process → Process
 killed_at p = record p { activity = Activity.signalled SIGKILL; killed = true }
 
-pub only-runs : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p q : Process}
+pub only-runs : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p q : Process}
     {A : Middle (processor_of arm64_chip abi)} {rights : Rights} {stable : ℕ → Bool} {i : Instr}
-    → Matches host p A → IsNext host.image p.registers i
+    → Matches host full p A → IsNext host.image p.registers i
     → ((a : ℕ) → stable a ≡ true → A.mapped a ≡ true)
     → ((a : ℕ) → lets_read rights a ≡ true → host.is_loaded a || stable a ≡ true)
     → ((a : ℕ) → lets_write rights a ≡ true → host.is_loaded_writable a || stable a ≡ true)
     → Allows rights (wanted (access_of i p.registers))
     → Step p q
     → (q ≡ running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes) ⊎ (q ≡ killed_at p)
-only-runs {abi} {host} {p} {q} {A} {rights} {stable} {i} matches next within reading writing allows step =
+only-runs {abi} {host} {full} {p} {q} {A} {rights} {stable} {i} matches next within reading writing allows step =
     let (fetch, word, bound, fetched_apart) = fetches matches next in
     let means : decode (word_at p) ≡ some i = ap decode word ∙ next.means in
     let (reach, quiet) = reaches (access_of i p.registers) matches within reading writing allows (access-has_bytes i p.registers) in
@@ -375,13 +388,13 @@ number-of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc 
 -- ## What the pieces ask of the program's memory, from the second invariant
 
 -- Apart from a save of `d` bytes below SP, `d` at most 128, from libSystem's frame below it, and from `errno`.
-pub pieces-apart : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
-    {A : Middle (processor_of arm64_chip abi)} (d : ℕ) → d ≤ 128 → Matches host p A
+pub pieces-apart : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
+    {A : Middle (processor_of arm64_chip abi)} (d : ℕ) → d ≤ 128 → Matches host full p A
     → (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true
     → ((c < p.registers.sp % 2 ^ 64 - d) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
       × (in_frame (p.registers.sp % 2 ^ 64 - d) p.frame_room c ≡ false)
       × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
-pieces-apart {abi} {host} {p} {A} d small matches c mem =
+pieces-apart {abi} {host} {full} {p} {A} d small matches c mem =
     let S = p.registers.sp % 2 ^ 64 in
     elim (matches.stack c mem) as (λ _. ((c < S - d) ⊎ (S ≤ c)) × (in_frame (S - d) p.frame_room c ≡ false)
         × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))) [
