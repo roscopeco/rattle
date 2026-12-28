@@ -13,6 +13,7 @@ from Arm64.Execute use Bytes
 from RattleBehavior.Behavior use Status
 from RattleThreads.Runs use FollowsSource, HasStatus, IsShown, LooksLike, is_advance_of
 from RattleLanguage.Options use any
+from RattleDenotation.Platform use Event
 from RattleInstances.Behavior use Source
 from Rattle.arm64_join.specs.Lemmas.Pieces use ended-stopped, has_ended, stuck-stopped
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
@@ -22,7 +23,7 @@ from std.Option use Option, none, some
 from Arm64Process.Runs use Defined, Path, Reachable
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use Move, MovedAt, ProcRuns, Still, Trail, explain-runs, weaken-runs
-from Rattle.arm64_join.specs.Lemmas.Pieces use Catches, CatchesFrom, EndsAs, Solo, StuckAs, not-at-root, solo-with
+from Rattle.arm64_join.specs.Lemmas.Pieces use Catches, CatchesFrom, EndsAs, Solo, StuckAs, is_calling, not-at-root, solo-with
 from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, LedgerWithin, Matches
 from RattleMacos.Calls use Row
 from Arm64Process.Calls use Reading
@@ -1091,3 +1092,64 @@ pub explained-shown-bound : {abi : Abi arm64_chip} {host : Executable (processor
 explained-shown-bound follows from first alive now reached =
     let (B, (labels, steps), looks, _) = explained-path-bound from first alive now reached in
     follows.is_explained labels B steps (snapshot now) looks
+
+-- ## Where the process calls
+
+-- No step of the runtime's own leaves the process calling.
+pub own-not-calling : {p a : Process} {which : Own} → OwnStep p which a → is_calling a.activity ≡ false
+own-not-calling (OwnStep.gives_errno _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.maps _ _ _ _ _ _ _ _ _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.refuses_map _ _ _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.unmaps _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.waits_on _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.stops_waiting _ _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.wakes _ _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.yields _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling OwnStep.exits = refl
+own-not-calling (OwnStep.ignores _ _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.sizes_stack _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.names_self _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.gives_stack_top _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.gives_stack_size _ _ is) = ap (λ x. is_calling x.activity) is
+
+-- A step that leaves the process calling is a request, which adds an event to the trace.
+pub step-calling : {p q : Process} → Step p q → is_calling q.activity ≡ true
+    → (x : Event) × (q.trace ≡ p.trace ++ [ x ])
+step-calling (Step.runs _ _ _ _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.panics _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.overflows _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.strays _ _ _) h = absurd (false≢true h)
+step-calling (Step.faults _ _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.is_unknown _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.calls _ r it _ _ _ _ _ _) h = (_, refl)
+step-calling (Step.calls_badly _ _ _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.replies _ _ _ _ _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.calls_unlisted _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.calls_own _ _ _ _ own) h = absurd (false≢true (sym (own-not-calling own) ∙ h))
+step-calling (Step.lacks_room _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.breaks_pipe _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.reports _ _ _ _ _ _) h = (_, refl)
+step-calling (Step.reports_badly _ _ _) h = absurd (false≢true h)
+step-calling (Step.calls_unknown _ _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.is_killed _) h = absurd (false≢true h)
+
+-- A list isn't itself with one more at its end.
+abbrev pub drop-head : {A : Type 0} → List A → List A
+drop-head [] = []
+drop-head (_ ∷ rest) = rest
+
+abbrev pub is_nil : {A : Type 0} → List A → Bool
+is_nil [] = true
+is_nil (_ ∷ _) = false
+
+pub not-longer : {A : Type 0} (xs : List A) (x : A) → xs ≡ xs ++ [ x ] → ⊥
+not-longer [] x eq = false≢true (sym (ap is_nil eq))
+not-longer (y ∷ ys) x eq = not-longer ys x (ap drop-head eq)
+
+-- So a step that keeps what the process shows doesn't leave it calling.
+pub quiet-not-calling : {p q : Process} → Step p q → snapshot q ≡ snapshot p → is_calling q.activity ≡ false
+quiet-not-calling {p} {q} step same = elim (is_calling q.activity) as (λ b. is_calling q.activity ≡ b → b ≡ false) [
+  | true ↦ λ calling. let (x, grows) = step-calling step calling in
+      absurd (not-longer p.trace x (sym (ap (λ s. s.trace) same) ∙ grows))
+  | false ↦ λ _. refl
+] refl

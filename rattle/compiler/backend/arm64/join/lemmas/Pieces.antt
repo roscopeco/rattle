@@ -12,7 +12,12 @@ from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns
 from Rattle.arm64_join.specs.Lemmas.Relation use LedgerWithin, Matches
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
-from RattleThreads.Machine use Host as Executable, Label, Process as Middle, Task, with_task
+from RattleThreads.Machine use Host as Executable, Label, Phase, Process as Middle, Task, with_task
+from RattleThreads.Kernel use transfers
+from Rattle.arm64_join.specs.Services use transfer_with
+from RattleMacos.Calls use Row
+from Arm64Process.Calls use Reading
+from Arm64.State use Registers
 from native.Bool use eqb, eqb-eq-false_iff
 from std.List use []
 from Prim.Native.Nat use suc
@@ -44,6 +49,24 @@ solo-with t solo = record {
     alone = λ n. let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 (λ same. omega same) in rw other (solo.alone n);
     stored = solo.stored;
   }
+
+-- Where the process waits on a call, threads' first thread is asking for it.
+abbrev pub WaitShape : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Process → Type 0
+WaitShape {abi} B q = (r : Row) (it : Reading) → q.activity ≡ Activity.calling r it
+    → (s : Registers) × (sent : List (List ℕ)) × (B.tasks 0 ≡ Task.in_kernel s (transfers (transfer_with r it)) (Phase.asking sent))
+
+-- Which a process that isn't calling has at once.
+pub calls-none : {abi : Abi arm64_chip} {B : Middle (processor_of arm64_chip abi)} {q : Process}
+    → ((r : Row) (it : Reading) → q.activity ≡ Activity.calling r it → ⊥) → WaitShape B q
+calls-none never r it calling = absurd (never r it calling)
+
+-- A running, stuck or ended process isn't calling.
+abbrev pub is_calling : Activity → Bool
+is_calling (Activity.calling _ _) = true
+is_calling _ = false
+
+pub not-calling : {q : Process} → is_calling q.activity ≡ false → (r : Row) (it : Reading) → q.activity ≡ Activity.calling r it → ⊥
+not-calling other r it calling = false≢true (sym other ∙ ap is_calling calling)
 
 -- threads' machine has ended as the process has, by a defined ending that isn't the world's kill (a killed process
 -- shows as running, which threads' machine is while it hasn't ended): with the status that its snapshot shows, and the
