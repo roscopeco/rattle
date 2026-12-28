@@ -759,6 +759,13 @@ Next, in this order:
      own, a phase's leaf carrying that witness, as `Done` does by `done-looks`. The rows' phase after the request
      (`asked`: threads has gathered and sent) and Map's and Unmap's phase after their own step then each carry such a
      witness, and the whole-routine lemmas go. Reverted for now; to be done with that design.
+     **Design, decided (supersedes the above):** a killed process shows `Status.running` with its trace and ledger, so
+     a kill keeps the snapshot; but a stuck wait, Map's, Unmap's and Exit's own steps, and the rows' request, reply
+     and broken pipe change it, inside hosted's trees. Cutting those trees would restructure most of hosted. Instead
+     `ProcRuns E Then` takes an explanation `E`: each step is `Quiet` (the snapshot kept, or the world's kill) or lands
+     where `E` holds. Every hosted lemma is generic in `E` (its first implicit) and takes `E` facts as hypotheses for
+     its few non-quiet steps; the join gives `E q` as a reachable threads state that `LooksLike` `q`'s snapshot. Then
+     `is_explained` follows by induction over the trees from `done-looks`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
