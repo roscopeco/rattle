@@ -782,3 +782,134 @@ long-row-case {abi} {host} {A} {B} {p} {q} {binds} symbol fixed l sound reach ma
       resumes_here l.lay l.next l.code l.decodes refl l.aligned l.low l.four loads (slot-allowed matches l.holds l.slot_low)
       held l.small bound_f (reads-image matches) l.holds0 l.small0 bound_e (slot-allowed matches l.holds0 l.slot0_low)
       in_K next_none l.word row reading keeps system sound long step
+
+-- ## An int row's piece, from what the link lays down
+
+-- `long-row-from` with all that its piece's facts, `Matches` and threads' soundness give: the table's load
+-- (`foreign-table`), the row and its reading at the arrival (`row-at-arrival`), the bytes the call keeps (the save's
+-- window, apart from the frame, errno and the fills), and the row's kind of answer.
+pub int-row-case : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q : Process} {binds : ℕ → Option Callee}
+    (symbol : String) (fixed : ℕ) (l : RowLaid host.image binds symbol fixed Int p.registers.pc)
+    → Sound host A → Reach host A B → Matches host p B → p.bound ≡ binds
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.row symbol fixed Int) p.registers result after
+        → host.kernel.Resumes p.registers result after)
+    → ((s : Registers) → s.pc ≡ p.registers.pc + piece_length (Piece.row symbol fixed Int) → host.kernel.service_at s ≡ none)
+    → host.system_calls ≡ macos_calls
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+int-row-case {abi} {host} {A} {B} {p} {q} {binds} symbol fixed l sound reach matches bound service resumes_here next_none
+    system step =
+    let find = transfer_of symbol fixed p.registers in
+    let readable = piece_readable host B p in
+    let writable = piece_writable host B p in
+    let core = core_of arm64_chip (view p) in
+    let sp = p.registers.sp % 2 ^ 64 in
+    let S = sp - 96 in
+    let agrees = matches-agrees matches in
+    let deep : 96 ≤ sp = omega matches.deep.0 in
+    let high : sp < 2 ^ 47 = matches.deep.1 in
+    let (room, _) = room-at 96 (omega tt) matches in
+    let (_, e_sx) = words-words {image = host.image} {at = l.at} l.code (are-words [ 0x9340_7C00 ] refl) l.lay.answers.first in
+    let e_ans : l.lay.answer_end ≡ l.lay.land + 8 + 48 =
+        (reads-error-layout {image = host.image} l.code (subst (λ x. ReadsErrorIfFailed l.at x l.lay.answer_end) e_sx l.lay.answers.rest)).ends
+        ∙ omega e_sx in
+    let (loading, loads) = foreign-table {readable = readable} {writable = writable} {core = core} l.at l.slot fixed Int
+        p.registers.pc l.to p l.code l.lay agrees (reads-image matches) (stands-self (view p) p.registers.pc refl) l.aligned
+        (omega (l.low, e_ans)) deep high room in
+    let held : load 8 ((l.at.image.address (Symbol.Marker LocalsEnd) + 8 * l.slot) % 2 ^ 64)
+        (mid_of fixed (after_enter_moves (after_enter_saves (view p)))).bytes ≡ l.function =
+        image-slot-holds {image = host.image} (foreign-keeps-image {image = host.image} {readable = readable} {writable = writable} {core = core} l.at l.slot fixed Int
+          p.registers.pc l.to p l.lay agrees (stands-self (view p) p.registers.pc refl) l.aligned (omega (l.low, e_ans)) deep
+          high room) l.holds l.small in
+    let q0 = arrival_at l.slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p in
+    let fits : (entered_with p.registers p.bytes).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64 = omega (enter-sp (view p) deep, high) in
+    let (r, it, row, reading) = row-at-arrival symbol fixed l.slot loading sound reach matches service loads l.fixed_ok fits in
+    let found_t : find (seen_by B.memory 0) ≡ some (transfer_with r it) =
+        entered-found find (transfer_with r it) sound reach matches service
+          (row-transfer symbol fixed l.slot p.registers p.bytes loading r it loads row reading l.fixed_ok fits) in
+    let fills_low = fills-low it.fills
+        (λ a inside. matches.low a (entered-fills-loaded find (transfer_with r it) sound reach matches service found_t a inside))
+        (reading-starts r q0.registers q0.bytes it reading) in
+    let K = window S 96 in
+    let in_K : (c : ℕ) → S ≤ c → c < sp → K c ≡ true = λ c lo hi. in-window S 96 c lo (omega hi) in
+    let keeps : (c : ℕ) → K c ≡ true → (in_frame S p.frame_room c ≡ false) × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
+        × Misses c it.fills × (c < 2 ^ 64) = λ c k.
+        let (lo, hi) = of-window S 96 c k in
+        (above-frame S p.frame_room c lo,
+         agrees.errno_apart c (room c lo (omega hi)),
+         entered-fills-miss find r it sound reach matches service found_t fills_low c (omega lo) (omega hi),
+         omega (hi, high)) in
+    let chosen = row in
+    let long : answer_of r.result ≡ ModelAnswer.int =
+        answer-from r symbol Int (row_in-has rows symbol q0.registers q0.bytes r (AnswerFits symbol Int) l.answer_ok chosen)
+          (row-named-symbol rows symbol q0.registers q0.bytes r chosen) in
+    let bound_f : p.bound l.function ≡ some (Callee.system symbol) = ap (λ f. f l.function) bound ∙ l.bound in
+    let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+    int-row-from symbol r it loading K l.at l.slot fixed p.registers.pc l.to l.function l.efun reach matches service l.fixed_ok
+      resumes_here l.lay l.next l.code l.decodes refl l.aligned l.low l.four loads (slot-allowed matches l.holds l.slot_low)
+      held l.small bound_f (reads-image matches) l.holds0 l.small0 bound_e (slot-allowed matches l.holds0 l.slot0_low)
+      in_K next_none l.word row reading keeps system sound long step
+
+-- ## An unsigned row's piece, from what the link lays down
+
+-- `long-row-from` with all that its piece's facts, `Matches` and threads' soundness give: the table's load
+-- (`foreign-table`), the row and its reading at the arrival (`row-at-arrival`), the bytes the call keeps (the save's
+-- window, apart from the frame, errno and the fills), and the row's kind of answer.
+pub unsigned-row-case : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p q : Process} {binds : ℕ → Option Callee}
+    (symbol : String) (fixed : ℕ) (l : RowLaid host.image binds symbol fixed Unsigned p.registers.pc)
+    → Sound host A → Reach host A B → Matches host p B → p.bound ≡ binds
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.row symbol fixed Unsigned) p.registers result after
+        → host.kernel.Resumes p.registers result after)
+    → ((s : Registers) → s.pc ≡ p.registers.pc + piece_length (Piece.row symbol fixed Unsigned) → host.kernel.service_at s ≡ none)
+    → host.system_calls ≡ macos_calls
+    → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+unsigned-row-case {abi} {host} {A} {B} {p} {q} {binds} symbol fixed l sound reach matches bound service resumes_here next_none
+    system step =
+    let find = transfer_of symbol fixed p.registers in
+    let readable = piece_readable host B p in
+    let writable = piece_writable host B p in
+    let core = core_of arm64_chip (view p) in
+    let sp = p.registers.sp % 2 ^ 64 in
+    let S = sp - 96 in
+    let agrees = matches-agrees matches in
+    let deep : 96 ≤ sp = omega matches.deep.0 in
+    let high : sp < 2 ^ 47 = matches.deep.1 in
+    let (room, _) = room-at 96 (omega tt) matches in
+    let (_, e_ans) = words-words {image = host.image} {at = l.at} l.code (are-words [ 0x2A00_03E0 ] refl) l.lay.answers in
+    let (loading, loads) = foreign-table {readable = readable} {writable = writable} {core = core} l.at l.slot fixed Unsigned
+        p.registers.pc l.to p l.code l.lay agrees (reads-image matches) (stands-self (view p) p.registers.pc refl) l.aligned
+        (omega (l.low, e_ans)) deep high room in
+    let held : load 8 ((l.at.image.address (Symbol.Marker LocalsEnd) + 8 * l.slot) % 2 ^ 64)
+        (mid_of fixed (after_enter_moves (after_enter_saves (view p)))).bytes ≡ l.function =
+        image-slot-holds {image = host.image} (foreign-keeps-image {image = host.image} {readable = readable} {writable = writable} {core = core} l.at l.slot fixed Unsigned
+          p.registers.pc l.to p l.lay agrees (stands-self (view p) p.registers.pc refl) l.aligned (omega (l.low, e_ans)) deep
+          high room) l.holds l.small in
+    let q0 = arrival_at l.slot (loading (mid_of fixed (after_enter_moves (after_enter_saves (view p))))) p in
+    let fits : (entered_with p.registers p.bytes).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64 = omega (enter-sp (view p) deep, high) in
+    let (r, it, row, reading) = row-at-arrival symbol fixed l.slot loading sound reach matches service loads l.fixed_ok fits in
+    let found_t : find (seen_by B.memory 0) ≡ some (transfer_with r it) =
+        entered-found find (transfer_with r it) sound reach matches service
+          (row-transfer symbol fixed l.slot p.registers p.bytes loading r it loads row reading l.fixed_ok fits) in
+    let fills_low = fills-low it.fills
+        (λ a inside. matches.low a (entered-fills-loaded find (transfer_with r it) sound reach matches service found_t a inside))
+        (reading-starts r q0.registers q0.bytes it reading) in
+    let K = window S 96 in
+    let in_K : (c : ℕ) → S ≤ c → c < sp → K c ≡ true = λ c lo hi. in-window S 96 c lo (omega hi) in
+    let keeps : (c : ℕ) → K c ≡ true → (in_frame S p.frame_room c ≡ false) × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
+        × Misses c it.fills × (c < 2 ^ 64) = λ c k.
+        let (lo, hi) = of-window S 96 c k in
+        (above-frame S p.frame_room c lo,
+         agrees.errno_apart c (room c lo (omega hi)),
+         entered-fills-miss find r it sound reach matches service found_t fills_low c (omega lo) (omega hi),
+         omega (hi, high)) in
+    let chosen = row in
+    let long : answer_of r.result ≡ ModelAnswer.unsigned =
+        answer-from r symbol Unsigned (row_in-has rows symbol q0.registers q0.bytes r (AnswerFits symbol Unsigned) l.answer_ok chosen)
+          (row-named-symbol rows symbol q0.registers q0.bytes r chosen) in
+    let bound_f : p.bound l.function ≡ some (Callee.system symbol) = ap (λ f. f l.function) bound ∙ l.bound in
+    unsigned-row-from symbol r it loading K l.at l.slot fixed p.registers.pc l.to l.function reach matches service l.fixed_ok
+      resumes_here l.lay l.next l.code l.decodes refl l.aligned l.low loads (slot-allowed matches l.holds l.slot_low)
+      held l.small bound_f in_K next_none l.word row reading keeps system sound long step
