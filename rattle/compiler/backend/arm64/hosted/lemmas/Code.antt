@@ -38,6 +38,13 @@ from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
 from Rattle.arm64_hosted.specs.Lemmas.Calling use slot-call-x
 from Rattle.arm64_hosted.specs.Lemmas.Host use MissesPages, unmap-callee, unmap-keeps, frame_of
 from Arm64Process.Process use unmap_pages
+from Rattle.arm64_theory.specs.Lemmas.Follows use arm64_follows
+from Rattle.assembler.specs.Follows use HasExecuted, Shows
+from Rattle.assembler.specs.Assembler use Is
+from Rattle.assembler.specs.Instructions use Instruction
+from Rattle.assembler.specs.Machine use CanExecute
+from Rattle.arm64_hosted.specs.Lemmas.Steps use bridge-keeps
+from Rattle.arm64_hosted.specs.Lemmas.Answer use agrees-has-image
 from Arm64Process.Process use in_pages, pages_for
 from native.Bool use eqb-eq-false_iff
 from Arm64Process.Process use AllReadable, AllWritable, report_reading, report_row, row_for
@@ -2514,3 +2521,25 @@ unmap-block {image} {readable} {writable} {P} {core} at start to function efun p
           ∙ outside_a c (subst (λ v. in_frame v p.frame_room c ≡ false) (sym (sym keeps.stack ∙ sp_a)) out)
           ∙ pre c apart in
       done f agrees_f st_f sp_f kin_f mem_f)
+
+-- ## One of the assembler's instructions, from a process
+
+-- An instruction of the fragment (`Is`) runs from a process that shows its state, by the chip's theorem
+-- (`arm64_follows`), and the process is then as it was but for its registers and bytes.
+pub is-runs : {image : Image} {readable writable : ℕ → Bool} (at : Placement) (i : Instruction) (from to : ℕ)
+    (s : Core) (p : Process)
+    → HasCode image at.image → Is i at from to
+    → Shows arm64_chip p.registers from s → s.bytes ≡ p.bytes
+    → ReadsImage image (plain readable writable) → CanExecute i to s
+    → Allows (plain readable writable) (Rattle.assembler.specs.Machine.access_of i s)
+    → Agrees image (plain readable writable) p
+    → ProcRuns (λ q. Agrees image (plain readable writable) q × HasExecuted arm64_chip i to s (view q)
+        × (q ≡ running_with p q.registers q.bytes)) p
+is-runs {image} {readable} {writable} at i from to s p code is shown same reads can allowed agrees =
+    let bytes : (a : ℕ) → s.bytes a < 256 = λ a. subst (λ b. b a < 256) (sym same) (agrees.holds_bytes a) in
+    let has_image : HasImage image s.bytes = subst (λ b. HasImage image b) (sym same) (agrees-has-image agrees) in
+    let (may, rest) = arm64_follows.executes image at readable writable i from to p.registers s code is shown bytes
+        has_image reads can allowed in
+    let cpu : Cpu Registers = record { registers = p.registers; bytes = s.bytes } in
+    let viewed : view p ≡ cpu = ap (λ b. record { registers = p.registers; bytes = b }) (sym same) in
+    bridge-keeps cpu (Runs.advances may rest) p viewed agrees
