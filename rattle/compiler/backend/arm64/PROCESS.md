@@ -728,7 +728,11 @@ Next, in this order:
      is one tree under `block-from` with the ending service, with `EndsAs` at its leaf, as `trap-from` builds it. The
      check and the jumps run by `is-runs` (no SP needed after the claim). `ClaimLaid` for it adds: the check's
      result is the jump's (the host's `deep` false is exactly `r13 + reserve + 4112 > rsp` with the claim's values),
-     `failed`'s place holding `GivesUp`, and `Overflow`'s address holding the breakpoint word, a trap of `Laid`.
+     `failed`'s place holding `GivesUp`, and `Overflow`'s address holding the breakpoint word, a trap of `Laid`. **Done**: hosted's
+     `claim-shallow-call` (fe3c203c2), the join's `claim-shallow-follows` (20d9f3716), and `ShallowLaid` in `Laid`, so
+     **`matched-from` now has no case taken as a hypothesis**: every piece is its lemma with `Laid`'s facts. What
+     remains of step 5: `Laid` (with `ClaimLaid`, `ShallowLaid`) proved of the linked image with `Starts` and dyld's
+     bindings; `start-matches`' room facts from `Starts`; `QuietRuns`; ARM memory order.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
