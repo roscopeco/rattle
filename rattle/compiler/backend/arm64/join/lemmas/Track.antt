@@ -20,7 +20,14 @@ from Rattle.arm64_join.specs.Lemmas.Pieces use Solo
 from Arm64Process.Process use snapshot
 from Arm64Process.Runs use CanWait, IsNeverKilled, Run
 from RattleThreads.Machine use Host as Executable, Process as Middle
-from RattleThreads.Runs use ProcessSteps
+from RattleThreads.Runs use ProcessSteps, is_advance_of, is_landing_of, may_stay
+from RattleBehavior.Behavior use HangingCalls
+from std.Bool use ◌||◌
+from RattleLanguage.Options use any, is_some
+from std.List use List
+from native.List use length
+from native.Bool use eqb
+from RattleThreads.Machine use Label
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌^◌
 from std.List use []
 from std.Logic use inl, inr, ◌⊎◌
@@ -172,3 +179,24 @@ track-steps pieces image full loaded loaded_writable limit room binds limits sou
       (run-bound run t ∙ bound) (run-limit run t ∙ lim) (never-killed run alive t) (never-killed run alive (suc t))
       (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t)
       (run.steps t)).1
+
+-- ## Fairness
+
+pub or3-third : (a b : Bool) → (a || b || true) ≡ true
+or3-third true _ = refl
+or3-third false true = refl
+or3-third false false = refl
+
+-- With one thread, every buffer is empty: what `to_stores` asks holds at once.
+pub solo-stores : {abi : Abi arm64_chip} {Z : Middle (processor_of arm64_chip abi)} (labels : List Label) (id : ℕ)
+    → Solo Z
+    → (is_some Z.ended || any (is_landing_of id) labels || eqb (length (Z.memory.buffers id)) 0) ≡ true
+solo-stores {Z = Z} labels zero solo = rw solo.drained (or3-third (is_some Z.ended) (any (is_landing_of 0) labels))
+solo-stores {Z = Z} labels (suc n) solo = rw (solo.stored n) (or3-third (is_some Z.ended) (any (is_landing_of (suc n)) labels))
+
+-- And every other task is absent, so may stay: what `to_threads` asks of them holds at once.
+pub solo-others : {abi : Abi arm64_chip} {Z : Middle (processor_of arm64_chip abi)} (may_hang : HangingCalls)
+    (labels : List Label) (n : ℕ) → Solo Z
+    → (is_some Z.ended || any (is_advance_of (suc n)) labels || may_stay may_hang (Z.tasks (suc n))) ≡ true
+solo-others {Z = Z} may_hang labels n solo =
+    rw (solo.alone n) (or3-third (is_some Z.ended) (any (is_advance_of (suc n)) labels))
