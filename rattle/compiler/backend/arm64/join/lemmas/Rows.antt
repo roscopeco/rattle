@@ -22,7 +22,9 @@ from Arm64.State use Registers, reg
 from RattleCallTable.Linux.External.Signature use Extent
 from RattleLinux.Translation use Kind
 from RattleMacos.Calls use Row, Test, every_row, rows
-from Rattle.runtime.specs.Macos use fixed_of
+from Rattle.runtime.specs.Macos use fixed_of, answer_of as runtime_answer
+from Rattle.runtime.types use macos-Answer as RuntimeAnswer, Int, Long, Unsigned
+from Arm64Process.Calls use Answer as ModelAnswer, answer_of
 from native.Bool use eqb-eq-true_iff
 from native.Bool use eqb, leb, leb-eq-true_iff
 from std.Bool use Bool, false, true, ◌&&◌, and-eq-true_iff
@@ -445,3 +447,42 @@ report-named = refl
 pub routines-fixed : all every_row (λ R. all rows (FixedFits R.symbol (fixed_of R.fixed))) ≡ true
 unfolding all
 routines-fixed = refl
+
+-- ## Rows with the same name have the same kind of answer
+
+-- The model's kind of answer that a runtime's answer is.
+abbrev pub model_answer : RuntimeAnswer → ModelAnswer
+model_answer Long = ModelAnswer.long
+model_answer Int = ModelAnswer.int
+model_answer Unsigned = ModelAnswer.unsigned
+
+abbrev pub same_answer : ModelAnswer → ModelAnswer → Bool
+same_answer ModelAnswer.long ModelAnswer.long = true
+same_answer ModelAnswer.int ModelAnswer.int = true
+same_answer ModelAnswer.unsigned ModelAnswer.unsigned = true
+same_answer _ _ = false
+
+pub same-answer : (a b : ModelAnswer) → same_answer a b ≡ true → a ≡ b
+same-answer ModelAnswer.long ModelAnswer.long _ = refl
+same-answer ModelAnswer.int ModelAnswer.int _ = refl
+same-answer ModelAnswer.unsigned ModelAnswer.unsigned _ = refl
+same-answer ModelAnswer.long ModelAnswer.int never = absurd (false≢true never)
+same-answer ModelAnswer.long ModelAnswer.unsigned never = absurd (false≢true never)
+same-answer ModelAnswer.int ModelAnswer.long never = absurd (false≢true never)
+same-answer ModelAnswer.int ModelAnswer.unsigned never = absurd (false≢true never)
+same-answer ModelAnswer.unsigned ModelAnswer.long never = absurd (false≢true never)
+same-answer ModelAnswer.unsigned ModelAnswer.int never = absurd (false≢true never)
+
+-- A row of this name, if any, answers as the piece does.
+abbrev pub AnswerFits : String → RuntimeAnswer → Row → Bool
+AnswerFits symbol answer r = not (same_name r.symbol symbol) || same_answer (answer_of r.result) (model_answer answer)
+
+pub answer-from : (r : Row) (symbol : String) (answer : RuntimeAnswer) → AnswerFits symbol answer r ≡ true
+    → same_name r.symbol symbol ≡ true → answer_of r.result ≡ model_answer answer
+answer-from r symbol answer fits named = same-answer _ _ (rw named at fits)
+
+-- Every routine that the runtime makes (`Macos.routines`, with `Macos.answer_of` its answer) has the kind of answer of
+-- the rows of its name: so each row piece's `AnswerFits`.
+pub routines-answer : all every_row (λ R. all rows (AnswerFits R.symbol (runtime_answer R.result))) ≡ true
+unfolding all
+routines-answer = refl
