@@ -6,7 +6,7 @@
 -- visible steps, of the next phase. A row's piece has three phases, so three levels.
 
 from Arm64Process.Process use Activity, Process, Step, running_with, snapshot, status_of
-from Arm64Process.Process use Own, OwnStep
+from Arm64Process.Process use Callee, Own, OwnStep
 from Arm64.State use Registers
 from Arm64.Execute use Bytes
 from RattleBehavior.Behavior use Status
@@ -15,7 +15,7 @@ from Rattle.arm64_join.specs.Lemmas.Pieces use ended-stopped, has_ended, stuck-s
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from native.Bool use eqb
 from std.Bool use Bool, false, false≢true
-from std.Option use none, some
+from std.Option use Option, none, some
 from Arm64Process.Runs use Path, Reachable
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns, weaken-runs
@@ -121,30 +121,33 @@ inr' (inr z) = inr (inr z)
 -- So a step of the process keeps the relation, but for the world's kill.
 pub level1-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → FromDone host A → Level1 host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
-level1-step {abi} {host} {A} {p} {q} from (inl done) step = inr' (from p q done step)
-level1-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
-  | inl done ↦ inr' (from p q done step)
+    → (Done host A p → (q.killed ≡ true) ⊎ Stage host A q)
+    → Level1 host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
+level1-step {abi} {host} {A} {p} {q} from_p (inl done) step = inr' (from_p done)
+level1-step {abi} {host} {A} {p} {q} from_p (inr tree) step = elim (tree-step tree step) [
+  | inl done ↦ inr' (from_p done)
   | inr (inl dead) ↦ inl dead
   | inr (inr later) ↦ inr (inr (inr (weaken-runs done-to-level2 later)))
 ]
 
 pub level2-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → FromDone host A → Level2 host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
-level2-step {abi} {host} {A} {p} {q} from (inl done) step = inr' (from p q done step)
-level2-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
-  | inl level ↦ level1-step from level step
+    → (Done host A p → (q.killed ≡ true) ⊎ Stage host A q)
+    → Level2 host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
+level2-step {abi} {host} {A} {p} {q} from_p (inl done) step = inr' (from_p done)
+level2-step {abi} {host} {A} {p} {q} from_p (inr tree) step = elim (tree-step tree step) [
+  | inl level ↦ level1-step from_p level step
   | inr (inl dead) ↦ inl dead
   | inr (inr later) ↦ inr (inr (inr (weaken-runs level1-to-level2 later)))
 ]
 
 pub stage-step : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → FromDone host A → Stage host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
-stage-step {abi} {host} {A} {p} {q} from (inl done) step = inr' (from p q done step)
-stage-step {abi} {host} {A} {p} {q} from (inr tree) step = elim (tree-step tree step) [
-  | inl level ↦ level2-step from level step
+    → (Done host A p → (q.killed ≡ true) ⊎ Stage host A q)
+    → Stage host A p → Step p q → (p.killed ≡ true) ⊎ (q.killed ≡ true) ⊎ Stage host A q
+stage-step {abi} {host} {A} {p} {q} from_p (inl done) step = inr' (from_p done)
+stage-step {abi} {host} {A} {p} {q} from_p (inr tree) step = elim (tree-step tree step) [
+  | inl level ↦ level2-step from_p level step
   | inr (inl dead) ↦ inl dead
   | inr (inr later) ↦ inr (inr (inr later))
 ]
@@ -161,7 +164,71 @@ stage-path from first zero now Path.here = inr first
 stage-path {start = start} from first (suc n) now (Path.further {q = q} path step) =
     elim (stage-path from first n q path) [
       | inl killed ↦ inl killed
-      | inr at_q ↦ elim (stage-step from at_q step) [
+      | inr at_q ↦ elim (stage-step (λ d. from q now d step) at_q step) [
+          | inl dead ↦ inl (q, (n, path), dead)
+          | inr (inl dead_now) ↦ inl (now, (suc n, Path.further path step), dead_now)
+          | inr (inr at_now) ↦ inr at_now
+        ]
+    ]
+
+-- ## The bindings don't change
+
+-- dyld binds the imports once, and no step of the model changes what is bound.
+pub own-bound : {p after : Process} {which : Own} → OwnStep p which after → after.bound ≡ p.bound
+own-bound (OwnStep.gives_errno _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.maps _ _ _ _ _ _ _ _ _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.refuses_map _ _ _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.unmaps _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.waits_on _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.stops_waiting _ _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.wakes _ _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.yields _ is) = ap (λ x. x.bound) is
+own-bound OwnStep.exits = refl
+own-bound (OwnStep.ignores _ _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.sizes_stack _ _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.names_self _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.gives_stack_top _ _ is) = ap (λ x. x.bound) is
+own-bound (OwnStep.gives_stack_size _ _ is) = ap (λ x. x.bound) is
+
+pub step-bound : {p q : Process} → Step p q → q.bound ≡ p.bound
+step-bound (Step.runs _ _ _ _ _ _ _) = refl
+step-bound (Step.panics _ _ _ _) = refl
+step-bound (Step.overflows _ _ _ _) = refl
+step-bound (Step.strays _ _ _) = refl
+step-bound (Step.faults _ _ _ _ _) = refl
+step-bound (Step.is_unknown _ _ _ _) = refl
+step-bound (Step.calls _ _ _ _ _ _ _ _ _) = refl
+step-bound (Step.calls_badly _ _ _ _ _ _) = refl
+step-bound (Step.replies _ _ _ _ _ _ _ _) = refl
+step-bound (Step.calls_unlisted _ _ _ _) = refl
+step-bound (Step.calls_own _ _ _ _ own) = own-bound own
+step-bound (Step.lacks_room _ _ _ _) = refl
+step-bound (Step.breaks_pipe _ _ _ _) = refl
+step-bound (Step.reports _ _ _ _ _ _) = refl
+step-bound (Step.reports_badly _ _ _) = refl
+step-bound (Step.calls_unknown _ _ _ _ _) = refl
+step-bound (Step.is_killed _) = refl
+
+pub path-bound : {start : Process} (n : ℕ) (now : Process) → Path n start now → now.bound ≡ start.bound
+path-bound zero now Path.here = refl
+path-bound (suc n) now (Path.further {q = q} path step) = step-bound step ∙ path-bound n q path
+
+-- A step from a matched process whose bindings are the start's, which every state that it reaches has (`path-bound`).
+abbrev pub FromBound : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi)
+    → Middle (processor_of arm64_chip abi) → (ℕ → Option Callee) → Type 0
+FromBound {abi} host A binds =
+    (p q : Process) → p.bound ≡ binds → Done host A p → Step p q → (q.killed ≡ true) ⊎ Stage host A q
+
+pub stage-path-bound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {start : Process}
+    → FromBound host A start.bound → Stage host A start
+    → (n : ℕ) (now : Process) → Path n start now
+    → ((q : Process) × Reachable start q × (q.killed ≡ true)) ⊎ Stage host A now
+stage-path-bound from first zero now Path.here = inr first
+stage-path-bound {start = start} from first (suc n) now (Path.further {q = q} path step) =
+    elim (stage-path-bound from first n q path) [
+      | inl killed ↦ inl killed
+      | inr at_q ↦ elim (stage-step (λ d. from q now (path-bound n q path) d step) at_q step) [
           | inl dead ↦ inl (q, (n, path), dead)
           | inr (inl dead_now) ↦ inl (now, (suc n, Path.further path step), dead_now)
           | inr (inr at_now) ↦ inr at_now
@@ -581,44 +648,12 @@ from-matched matched p q (B, reach, inl matches) step = matched p q B reach matc
 from-matched matched p q (B, reach, inr (inl (ended, _, _, _, _))) step = absurd (ended-no-step ended step)
 from-matched matched p q (B, reach, inr (inr (stuck, _, _, _, _))) step = inl (stuck-step stuck step)
 
--- ## The bindings don't change
-
--- dyld binds the imports once, and no step of the model changes what is bound.
-pub own-bound : {p after : Process} {which : Own} → OwnStep p which after → after.bound ≡ p.bound
-own-bound (OwnStep.gives_errno _ is) = ap (λ x. x.bound) is
-own-bound (OwnStep.maps _ _ _ _ _ _ _ _ _ _ _ is) = ap (λ x. x.bound) is
-own-bound (OwnStep.refuses_map _ _ _ _ _ is) = ap (λ x. x.bound) is
-own-bound (OwnStep.unmaps _ _ _ is) = ap (λ x. x.bound) is
-own-bound (OwnStep.waits_on _ is) = ap (λ x. x.bound) is
-own-bound (OwnStep.stops_waiting _ _ _ _ is) = ap (λ x. x.bound) is
-own-bound (OwnStep.wakes _ _ _ _ is) = ap (λ x. x.bound) is
-own-bound (OwnStep.yields _ is) = ap (λ x. x.bound) is
-own-bound OwnStep.exits = refl
-own-bound (OwnStep.ignores _ _ _ _ is) = ap (λ x. x.bound) is
-own-bound (OwnStep.sizes_stack _ _ _ is) = ap (λ x. x.bound) is
-own-bound (OwnStep.names_self _ is) = ap (λ x. x.bound) is
-own-bound (OwnStep.gives_stack_top _ _ is) = ap (λ x. x.bound) is
-own-bound (OwnStep.gives_stack_size _ _ is) = ap (λ x. x.bound) is
-
-pub step-bound : {p q : Process} → Step p q → q.bound ≡ p.bound
-step-bound (Step.runs _ _ _ _ _ _ _) = refl
-step-bound (Step.panics _ _ _ _) = refl
-step-bound (Step.overflows _ _ _ _) = refl
-step-bound (Step.strays _ _ _) = refl
-step-bound (Step.faults _ _ _ _ _) = refl
-step-bound (Step.is_unknown _ _ _ _) = refl
-step-bound (Step.calls _ _ _ _ _ _ _ _ _) = refl
-step-bound (Step.calls_badly _ _ _ _ _ _) = refl
-step-bound (Step.replies _ _ _ _ _ _ _ _) = refl
-step-bound (Step.calls_unlisted _ _ _ _) = refl
-step-bound (Step.calls_own _ _ _ _ own) = own-bound own
-step-bound (Step.lacks_room _ _ _ _) = refl
-step-bound (Step.breaks_pipe _ _ _ _) = refl
-step-bound (Step.reports _ _ _ _ _ _) = refl
-step-bound (Step.reports_badly _ _ _) = refl
-step-bound (Step.calls_unknown _ _ _ _ _) = refl
-step-bound (Step.is_killed _) = refl
-
-pub path-bound : {start : Process} (n : ℕ) (now : Process) → Path n start now → now.bound ≡ start.bound
-path-bound zero now Path.here = refl
-path-bound (suc n) now (Path.further {q = q} path step) = step-bound step ∙ path-bound n q path
+-- `from-matched` for processes with these bindings.
+pub from-matched-bound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A : Middle (processor_of arm64_chip abi)} {binds : ℕ → Option Callee}
+    → ((p q : Process) (B : Middle (processor_of arm64_chip abi)) → p.bound ≡ binds → Reach host A B → Matches host p B
+        → Step p q → (q.killed ≡ true) ⊎ Stage host A q)
+    → FromBound host A binds
+from-matched-bound matched p q bound (B, reach, inl matches) step = matched p q B bound reach matches step
+from-matched-bound matched p q bound (B, reach, inr (inl (ended, _, _, _, _))) step = absurd (ended-no-step ended step)
+from-matched-bound matched p q bound (B, reach, inr (inr (stuck, _, _, _, _))) step = inl (stuck-step stuck step)

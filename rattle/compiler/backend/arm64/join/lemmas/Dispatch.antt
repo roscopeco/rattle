@@ -5,7 +5,7 @@
 -- none, and each piece's `-from` lemma where there is one, with the facts that the link lays down for it (`Laid`,
 -- the linker's obligation, as `IsLinkedAt` is on Linux).
 
-from Arm64Process.Process use Process, Step, overflow_word, panic_word
+from Arm64Process.Process use Callee, Process, Step, overflow_word, panic_word
 from Arm64.Decode use decode
 from Prim.Native.Nat use ℕ, ◌%◌
 from RattleBehavior.Behavior use Status
@@ -15,7 +15,7 @@ from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
 from Rattle.arm64_join.specs.Kernel use Piece, Pieces, macos_host
 from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, Matches
-from Rattle.arm64_join.specs.Lemmas.Stage use FromDone, Reach, Stage, from-matched, ordinary-from, trap-from
+from Rattle.arm64_join.specs.Lemmas.Stage use FromBound, Reach, Stage, from-matched-bound, ordinary-from, trap-from
 from Rattle.arm64_join.specs.Lemmas.Entered use Sound
 from Rattle.arm64_join.specs.Lemmas.Return use ordinary-sound
 from RattleThreads.Machine use Process as Middle
@@ -51,18 +51,18 @@ is_trap _ = false
 -- soundness there; a trap's from what the link lays down. **The other pieces are a hypothesis here** (`others`), each
 -- to be its `-from` lemma once its facts are in `Laid`.
 pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image : Image) (loaded loaded_writable : ℕ → Bool)
-    (limit : ℕ) (room : Range) (A : Middle (processor_of arm64_chip abi))
+    (limit : ℕ) (room : Range) (A : Middle (processor_of arm64_chip abi)) (binds : ℕ → Option Callee)
     → Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A
     → KeepsSp image
     → Laid pieces image
-    → ((B : Middle (processor_of arm64_chip abi)) (p q : Process) (piece : Piece)
+    → ((B : Middle (processor_of arm64_chip abi)) (p q : Process) (piece : Piece) → p.bound ≡ binds
         → Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A B
         → Matches (macos_host {abi = abi} pieces image loaded loaded_writable limit room) p B
         → pieces.at p.registers.pc ≡ some piece → is_trap piece ≡ false
         → Step p q → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q)
-    → FromDone (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A
-matched-from {abi} pieces image loaded loaded_writable limit room A sound keeps laid others =
-    from-matched (λ p q B reach matches step.
+    → FromBound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A binds
+matched-from {abi} pieces image loaded loaded_writable limit room A binds sound keeps laid others =
+    from-matched-bound (λ p q B bound reach matches step.
       elim (pieces.at p.registers.pc) as (λ o. pieces.at p.registers.pc ≡ o
           → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q) [
         | none ↦ λ at.
@@ -77,8 +77,8 @@ matched-from {abi} pieces image loaded loaded_writable limit room A sound keeps 
                     ≡ some (Service.ends_process status) = rw at_trap refl in
                 trap-from l.word status reach matches l.has_word l.aligned l.unknown l.is_trap service
                   l.panic_status l.overflow_status step
-            | Piece.block h ↦ λ at_x. others B p q (Piece.block h) reach matches at_x refl step
-            | Piece.row symbol fixed answer ↦ λ at_x. others B p q (Piece.row symbol fixed answer) reach matches at_x refl step
-            | Piece.claim probe top length deep ↦ λ at_x. others B p q (Piece.claim probe top length deep) reach matches at_x refl step
+            | Piece.block h ↦ λ at_x. others B p q (Piece.block h) bound reach matches at_x refl step
+            | Piece.row symbol fixed answer ↦ λ at_x. others B p q (Piece.row symbol fixed answer) bound reach matches at_x refl step
+            | Piece.claim probe top length deep ↦ λ at_x. others B p q (Piece.claim probe top length deep) bound reach matches at_x refl step
           ] at
       ] refl)
