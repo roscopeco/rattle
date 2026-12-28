@@ -4,7 +4,7 @@
 -- The lemmas about calls, applied to the code that the runtime's spec names: the table's load where a host call
 -- makes it, from the spec's fragment.
 
-from Arm64.Execute use wrap
+from Arm64.Execute use Bytes, wrap
 from Arm64Process.Process use Process
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
@@ -867,6 +867,43 @@ host-arrives {image} {readable} {writable} {core} h loading at start to function
     high room loads allowed (slot-holds agrees holds small_f) small_f (slot-apart-save _ _ agrees holds room) bound
     (λ q agrees_q view_q kin_q bound_q.
       ProcRuns.arrives (agrees_q, kin_q ∙ ap (λ c. running_with p c.registers c.bytes) view_q, bound_q))
+
+-- ENTER and the fixed arguments' stores write only below SP, where the image has no byte (it is never writable, and the
+-- room is), so the image is in memory after them.
+pub foreign-keeps-image : {image : Image} {readable writable : ℕ → Bool} {core : Core}
+    (at : Placement) (slot fixed : ℕ) (answer : Answer) (start to : ℕ) (p : Process)
+    → (lay : ForeignLayout image at slot fixed answer start to)
+    → Agrees image (plain readable writable) p
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → lay.land + 8 < 2 ^ 47
+    → 96 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 96 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → HasImage image (mid_of fixed (after_enter_moves (after_enter_saves (view p)))).bytes
+foreign-keeps-image {image} {readable} {writable} {core} at slot fixed answer start to p lay agrees stands aligned low deep
+    high room a n holds =
+  let c0 = after_enter_moves (after_enter_saves (view p)) in
+  let sp = p.registers.sp % 2 ^ 64 in
+  let c0_sp : c0.registers.sp % 2 ^ 64 ≡ sp - 96 = enter-sp (view p) deep in
+  let midrun = after-fixed {readable = readable} {writable = writable} fixed (start + 52) lay.midlen c0 lay.after_fixed
+      (omega (stands.is_at, low, lay.lands)) (omega aligned) (omega (low, lay.lands)) (omega (c0_sp, high))
+      (λ c above below. room c (omega (c0_sp, above)) (omega (c0_sp, below, deep))) in
+  let outside : (a < sp - 96) ⊎ (sp ≤ a) = cond-split (ltb a (sp - 96))
+      (λ below. inl ((ltb-eq-true_iff _ _).0 below))
+      (λ above. cond-split (ltb a sp)
+        (λ inside. absurd (none-ne-some n (sym ((agrees.writes a
+            (room a ((ltb-eq-false_iff _ _).0 above) ((ltb-eq-true_iff _ _).0 inside))).3) ∙ holds)))
+        (λ past. inr ((ltb-eq-false_iff _ _).0 past))) in
+  midrun.bytes a (elim outside [ | inl lower ↦ inl (omega (c0_sp, lower)) | inr upper ↦ inr (omega (c0_sp, upper, deep)) ])
+  ∙ enter-bytes-outside (view p) a deep high outside ∙ agrees-has-image agrees a n holds
+
+-- A slot's word, in memory that holds the image.
+pub image-slot-holds : {image : Image} {b : Bytes} {address word : ℕ}
+    → HasImage image b → ImageHolds image address word → word < 2 ^ 64
+    → load 8 address b ≡ word
+image-slot-holds {image} {b} {address} {word} has holds small =
+    let b0 : b address ≡ word / 256 ^ 0 % 256 = has address _ (subst (λ x. image.bytes x ≡ some (word / 256 ^ 0 % 256)) (omega only) (holds 0 omega)) in
+    let bi : (i : ℕ) → i < 8 → b (address + i) ≡ word / 256 ^ i % 256 = λ i small_i. has (address + i) _ (holds i small_i) in
+    load8 address b
+    ∙ rw (b0, bi 1 omega, bi 2 omega, bi 3 omega, bi 4 omega, bi 5 omega, bi 6 omega, bi 7 omega) (omega small)
 
 -- A foreign call's table load: ENTER and the fixed arguments' stores write only below SP, where the image has no byte,
 -- so the image is in memory after them, and the routine's load of the table's address does what `table-of` says.
