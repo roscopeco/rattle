@@ -345,6 +345,13 @@ done-solo-at q (B, reach, inl matches) = matches-solo matches
 done-solo-at q (B, reach, inr (inl (_, _, _, _, _, solo))) = solo
 done-solo-at q (B, reach, inr (inr (_, _, _, _, _, solo))) = solo
 
+-- And its waiting shape.
+pub done-shape-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} (q : Process) (d : Done host full A q) → WaitShape d.0 q
+done-shape-at q (B, reach, inl matches) = calls-not (ap is_calling matches.running.1)
+done-shape-at q (B, reach, inr (inl (ended, _, _, _, _, _))) = calls-not (ended-not-calling q.activity ended)
+done-shape-at q (B, reach, inr (inr (stuck, _, _, _, _, _))) = calls-not (ap is_calling stuck)
+
 -- threads' state where it has ended has one thread, if the state before it had.
 pub ended-solo : {abi : Abi arm64_chip} {A : Middle (processor_of arm64_chip abi)} {s : Registers} {status : Status}
     → Solo A → Solo (ended_at A s status)
