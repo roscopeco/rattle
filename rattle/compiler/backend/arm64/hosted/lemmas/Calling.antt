@@ -1010,3 +1010,53 @@ claim-sp-runs {image} {readable} {writable} {Then} {core} pc now words stands al
         (Runs.arrives {now = after_claim_sp now}
           (done (subst (λ a. Stands no_hole (set_register Rsp (now.registers.sp % 2 ^ 64 - 32768)
               (set_register Rsp (now.registers.sp % 2 ^ 64) core)) a (after_claim_sp now)) eight s1))))
+
+-- ## The claim's moves, as the chip runs them
+
+-- `rdi-rax`: `Rdi ← Rax`, one word.
+pub rdi-rax-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core} (pc : ℕ)
+    (now : Cpu Registers) → HasWords image pc [ 0xAA00_03E7 ] → Stands no_hole core pc now → pc % 4 ≡ 0 → pc + 4 < 2 ^ 47
+    → (Stands no_hole (set_register Rdi (core.register Rax) core) (pc + 4) (left (Instr.logic Logic.orr 7 31 0) now)
+        → Then (left (Instr.logic Logic.orr 7 31 0) now))
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+rdi-rax-runs {image} {readable} {writable} {Then} {core} pc now words stands aligned low done =
+    let w0 = split words in
+    let v0 : logic_result Logic.orr 0 (now.registers.x 0 % 2 ^ 64) % 2 ^ 64 ≡ core.register Rax =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ stands.register Rax refl in
+    let s0 = sets Rdi (core.register Rax) _ refl (omega low) v0 stands in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.logic Logic.orr 7 31 0)
+      (word_at stands.is_at w0.0) (omega (stands.is_at, aligned)) refl refl tt
+      (Runs.arrives {now = left (Instr.logic Logic.orr 7 31 0) now} (done s0))
+
+-- `r13-rax`: `R13 ← Rax`, one word.
+pub r13-rax-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core} (pc : ℕ)
+    (now : Cpu Registers) → HasWords image pc [ 0xAA00_03ED ] → Stands no_hole core pc now → pc % 4 ≡ 0 → pc + 4 < 2 ^ 47
+    → (Stands no_hole (set_register R13 (core.register Rax) core) (pc + 4) (left (Instr.logic Logic.orr 13 31 0) now)
+        → Then (left (Instr.logic Logic.orr 13 31 0) now))
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+r13-rax-runs {image} {readable} {writable} {Then} {core} pc now words stands aligned low done =
+    let w0 = split words in
+    let v0 : logic_result Logic.orr 0 (now.registers.x 0 % 2 ^ 64) % 2 ^ 64 ≡ core.register Rax =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ stands.register Rax refl in
+    let s0 = sets R13 (core.register Rax) _ refl (omega low) v0 stands in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.logic Logic.orr 13 31 0)
+      (word_at stands.is_at w0.0) (omega (stands.is_at, aligned)) refl refl tt
+      (Runs.arrives {now = left (Instr.logic Logic.orr 13 31 0) now} (done s0))
+
+-- `rsi-r13`: `Rsi ← R13`, one word.
+pub rsi-r13-runs : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} {core : Core} (pc : ℕ)
+    (now : Cpu Registers) → HasWords image pc [ 0xAA0D_03E6 ] → Stands no_hole core pc now → pc % 4 ≡ 0 → pc + 4 < 2 ^ 47
+    → (Stands no_hole (set_register Rsi (core.register R13) core) (pc + 4) (left (Instr.logic Logic.orr 6 31 13) now)
+        → Then (left (Instr.logic Logic.orr 6 31 13) now))
+    → Runs arm64_chip image (plain readable writable) Then now
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+rsi-r13-runs {image} {readable} {writable} {Then} {core} pc now words stands aligned low done =
+    let w0 = split words in
+    let v0 : logic_result Logic.orr 0 (now.registers.x 13 % 2 ^ 64) % 2 ^ 64 ≡ core.register R13 =
+        ap (λ v. v % 2 ^ 64) (zero-bit_or _) ∙ omega ∙ stands.register R13 refl in
+    let s0 = sets Rsi (core.register R13) _ refl (omega low) v0 stands in
+    runs-word {image = image} {readable = readable} {writable = writable} {Then = Then} now (Instr.logic Logic.orr 6 31 13)
+      (word_at stands.is_at w0.0) (omega (stands.is_at, aligned)) refl refl tt
+      (Runs.arrives {now = left (Instr.logic Logic.orr 6 31 13) now} (done s0))

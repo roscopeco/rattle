@@ -41,7 +41,8 @@ from Arm64Process.Process use unmap_pages
 from Rattle.arm64_theory.specs.Lemmas.Follows use arm64_follows
 from Rattle.assembler.specs.Follows use HasExecuted, Shows
 from Rattle.assembler.specs.Assembler use Is
-from Rattle.assembler.specs.Instructions use Instruction, Mov, Source
+from Rattle.assembler.specs.Instructions use AluOp, Instruction, Mov, Source
+from Rattle.assembler.specs.Machine use subtract_with
 from Rattle.arm64_theory.specs.Lemmas.Steps use shows
 from Rattle.arm64_hosted.specs.Lemmas.Calling use shows-stands
 from Rattle.arm64_hosted.specs.Lemmas.Steps use then-runs
@@ -2643,6 +2644,25 @@ pub move-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process 
     → ProcRuns P p
 move-runs {image} {readable} {writable} {P} at d r from to s p code is stands reads agrees done =
     then-runs (is-runs at (Mov d (Source.Reg r)) from to s p code is (shows stands) (sym stands.bytes) reads tt tt agrees)
+      (λ q arrived.
+        let (agrees_q, executed, kin_q) = arrived in
+        let (_, _, shown, bytes_q) = executed in
+        done q agrees_q (shows-stands shown bytes_q) kin_q (bytes_q ∙ sym stands.bytes))
+
+-- The claim's subtract, `r13 -= rax`, from a process that stands at it.
+pub sub-runs : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0}
+    (at : Placement) (d r : Register) (from to : ℕ) (s : Core) (p : Process)
+    → HasCode image at.image → Is (Instruction.Alu AluOp.Sub d (Source.Reg r)) at from to
+    → Stands no_hole s from (view p)
+    → ReadsImage image (plain readable writable) → Agrees image (plain readable writable) p
+    → ((q : Process) → Agrees image (plain readable writable) q
+        → Stands no_hole (subtract_with d (s.register r) 0 s) to (view q)
+        → q ≡ running_with p q.registers q.bytes → q.bytes ≡ p.bytes
+        → ProcRuns P q)
+    → ProcRuns P p
+sub-runs {image} {readable} {writable} {P} at d r from to s p code is stands reads agrees done =
+    then-runs (is-runs at (Instruction.Alu AluOp.Sub d (Source.Reg r)) from to s p code is (shows stands) (sym stands.bytes)
+        reads tt tt agrees)
       (λ q arrived.
         let (agrees_q, executed, kin_q) = arrived in
         let (_, _, shown, bytes_q) = executed in
