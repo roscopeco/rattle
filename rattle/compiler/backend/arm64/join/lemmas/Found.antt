@@ -38,7 +38,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter
 from Rattle.arm64_hosted.specs.Lemmas.Memory use load8-same
 from RattleFunction.Processor use Cpu
 from RattleMacos.Calls use Row
-from Rattle.arm64_join.specs.Lemmas.Rows use ArgsBelow, reading-same, row-named-symbol, row_for-same, row_in-bytes, row_in-low, row_in-stored, rows-low, rows-stored, stored_end, kinds_end, read_all-same, row-kinds, row-kinds-end, row_end
+from Rattle.arm64_join.specs.Lemmas.Rows use FixedFits, fixed-from, row_in-has, ArgsBelow, reading-same, row-named-symbol, row_for-same, row_in-bytes, row_in-low, row_in-stored, rows-low, rows-stored, stored_end, kinds_end, read_all-same, row-kinds, row-kinds-end, row_end
 from Prim.Native.Nat use ◌≤◌
 from native.List use length
 from std.Bool use cond, false, true, ◌&&◌, ◌||◌
@@ -366,7 +366,7 @@ arrival-registers fixed s b c = cond-split (eqb fixed 2) (λ two. rw two refl)
 pub enters-transfer : (symbol : String) (fixed : ℕ) (s : Registers) (pb seen : Bytes) (q : Registers) (r : Row) (it : Reading)
     → ((i : ℕ) → i < 8 → reg q i ≡ reg (arrival_of fixed s pb).registers i) → q.sp ≡ (arrival_of fixed s pb).registers.sp
     → row_for symbol q (arrival_of fixed s pb).bytes ≡ some r → reading_of r q (arrival_of fixed s pb).bytes ≡ some it
-    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → all rows (FixedFits symbol fixed) ≡ true
     → (entered_with s pb).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
     → AgreesOn it.reads pb seen
     → transfer_of symbol fixed s seen ≡ some (transfer_with r it)
@@ -374,16 +374,18 @@ enters-transfer symbol fixed s pb seen q r it regs sp row reading fixed_is fits 
     let P = arrival_of fixed s pb in
     let T = arrival_of fixed s seen in
     let sp_P : P.registers.sp % 2 ^ 64 ≡ (entered_with s pb).registers.sp % 2 ^ 64 = ap (λ v. v % 2 ^ 64) (arrival-sp fixed s pb) in
-    let args = λ (r' : Row) (named : same_name r'.symbol symbol ≡ true) (low : leb (row_end r') (stored_end r'.fixed) ≡ true).
-        arrival-args r'.fixed (row_end r') fixed s P.registers pb seen (fixed_is r' named) low sp_P fits in
+    let args = λ (r' : Row) (ok : FixedFits symbol fixed r' ≡ true) (named : same_name r'.symbol symbol ≡ true)
+        (low : leb (row_end r') (stored_end r'.fixed) ≡ true).
+        arrival-args r'.fixed (row_end r') fixed s P.registers pb seen (fixed-from r' symbol fixed ok named) low sp_P fits in
     let chosen : row_for symbol P.registers T.bytes ≡ some r =
-        sym (row_in-bytes rows symbol P.registers P.bytes T.bytes rows-stored args)
+        sym (row_in-bytes rows symbol P.registers P.bytes T.bytes rows-stored (FixedFits symbol fixed) fixed_is args)
         ∙ sym (row_for-same symbol q P.registers P.bytes regs sp) ∙ row in
     let read_P : reading_of r P.registers P.bytes ≡ some it = sym (reading-same r q P.registers P.bytes regs sp (row_in-low rows symbol q P.bytes r rows-low row)) ∙ reading in
     let low_r : leb (row_end r) (stored_end r.fixed) ≡ true = row_in-stored rows symbol P.registers T.bytes r rows-stored chosen in
     let read_T : reading_of r P.registers T.bytes ≡ some it =
         reading-agrees r P.registers P.bytes T.bytes it
-          (arrival-args r.fixed (row_end r) fixed s P.registers pb seen (fixed_is r (row-named-symbol rows symbol P.registers T.bytes r chosen)) low_r sp_P fits)
+          (arrival-args r.fixed (row_end r) fixed s P.registers pb seen (fixed-from r symbol fixed (row_in-has rows symbol P.registers T.bytes r (FixedFits symbol fixed) fixed_is chosen)
+            (row-named-symbol rows symbol P.registers T.bytes r chosen)) low_r sp_P fits)
           read_P (agrees-on-map it.reads pb seen P.bytes T.bytes (arrival-bytes fixed s pb seen) agree) in
     let same_regs : P.registers ≡ T.registers = arrival-registers fixed s pb seen in
     let chosen_T : row_for symbol T.registers T.bytes ≡ some r = subst (λ x. row_for symbol x T.bytes ≡ some r) same_regs chosen in
@@ -442,7 +444,7 @@ pub row-transfer : {image : Image} {rights : Rights} {table land : ℕ}
     → LoadsTable image rights table land (arrival_of fixed s b) (loading (arrival_of fixed s b))
     → row_for symbol (after_slot_call slot (loading (arrival_of fixed s b))).registers (after_slot_call slot (loading (arrival_of fixed s b))).bytes ≡ some r
     → reading_of r (after_slot_call slot (loading (arrival_of fixed s b))).registers (after_slot_call slot (loading (arrival_of fixed s b))).bytes ≡ some it
-    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → all rows (FixedFits symbol fixed) ≡ true
     → (entered_with s b).registers.sp % 2 ^ 64 + 16 ≤ 2 ^ 64
     → transfer_of symbol fixed s b ≡ some (transfer_with r it)
 row-transfer symbol fixed slot s b loading r it loads row reading fixed_is fits =

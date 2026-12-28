@@ -22,6 +22,7 @@ from Arm64.State use Registers, reg
 from RattleCallTable.Linux.External.Signature use Extent
 from RattleLinux.Translation use Kind
 from RattleMacos.Calls use Row, Test, rows
+from native.Bool use eqb-eq-true_iff
 from native.Bool use eqb, leb, leb-eq-true_iff
 from std.Bool use Bool, false, true, ◌&&◌, and-eq-true_iff
 from std.List use List, [], all, map, ◌++◌, ◌∷◌
@@ -360,17 +361,19 @@ row-test r = omega
 -- Over two memories, `row_in` picks the same row where the arguments of each row with the symbol's name agree.
 pub row_in-bytes : (list : List Row) (symbol : String) (s : Registers) (b c : Bytes)
     → all list (λ r. leb (row_end r) (stored_end r.fixed)) ≡ true
-    → ((r : Row) → same_name r.symbol symbol ≡ true → leb (row_end r) (stored_end r.fixed) ≡ true
+    → (P : Row → Bool) → all list P ≡ true
+    → ((r : Row) → P r ≡ true → same_name r.symbol symbol ≡ true → leb (row_end r) (stored_end r.fixed) ≡ true
         → ArgsBelow (row_end r) (argument r.fixed s b) (argument r.fixed s c))
     → row_in list symbol s b ≡ row_in list symbol s c
 unfolding row_in all
-row_in-bytes [] symbol s b c _ agree = refl
-row_in-bytes (r ∷ rest) symbol s b c stored agree =
+row_in-bytes [] symbol s b c _ P _ agree = refl
+row_in-bytes (r ∷ rest) symbol s b c stored P ps agree =
     let (here, others) = (and-eq-true_iff _ _).0 stored in
+    let (p_here, p_others) = (and-eq-true_iff _ _).0 ps in
     let picks : selects r symbol (argument r.fixed s b) ≡ selects r symbol (argument r.fixed s c) = cond-split (same_name r.symbol symbol)
-        (λ named. selects-same r symbol (argument r.fixed s b) (argument r.fixed s c) (agree r named here) (row-test r))
+        (λ named. selects-same r symbol (argument r.fixed s b) (argument r.fixed s c) (agree r p_here named here) (row-test r))
         (λ other. rw other refl) in
-    rw (picks, row_in-bytes rest symbol s b c others agree) refl
+    rw (picks, row_in-bytes rest symbol s b c others P p_others agree) refl
 
 -- ## Rows with the same name have the same fixed arguments
 
@@ -395,6 +398,30 @@ row_in-stored (first ∷ rest) symbol s b r low picked =
     cond-split (selects first symbol (argument first.fixed s b))
       (λ yes. let same : first ≡ r = some-injective _ _ (rw yes at picked) in rw (sym same) here)
       (λ no. row_in-stored rest symbol s b r others (rw no at picked))
+
+-- The row that `row_in` picks has what every row of the list has.
+pub row_in-has : (list : List Row) (symbol : String) (s : Registers) (b : Bytes) (r : Row) (P : Row → Bool)
+    → all list P ≡ true → row_in list symbol s b ≡ some r → P r ≡ true
+unfolding row_in all
+row_in-has [] symbol s b r P _ never = absurd (none-ne-some _ never)
+row_in-has (first ∷ rest) symbol s b r P ps picked =
+    let (here, others) = (and-eq-true_iff _ _).0 ps in
+    cond-split (selects first symbol (argument first.fixed s b))
+      (λ yes. let same : first ≡ r = some-injective _ _ (rw yes at picked) in rw (sym same) here)
+      (λ no. row_in-has rest symbol s b r P others (rw no at picked))
+
+-- A row's count of fixed arguments, where it has one, is this one.
+abbrev pub fixed_fits : Option ℕ → ℕ → Bool
+fixed_fits none _ = true
+fixed_fits (some count) fixed = eqb count fixed
+
+abbrev pub FixedFits : String → ℕ → Row → Bool
+FixedFits symbol fixed r = not (same_name r.symbol symbol) || fixed_fits r.fixed fixed
+
+pub fixed-from : (r : Row) (symbol : String) (fixed : ℕ) → FixedFits symbol fixed r ≡ true
+    → same_name r.symbol symbol ≡ true → (count : ℕ) → r.fixed ≡ some count → count ≡ fixed
+fixed-from r symbol fixed fits named count is =
+    (eqb-eq-true_iff _ _).0 (rw (named, is) at fits)
 
 pub row-named-symbol : (list : List Row) (symbol : String) (s : Registers) (b : Bytes) (r : Row)
     → row_in list symbol s b ≡ some r → same_name r.symbol symbol ≡ true

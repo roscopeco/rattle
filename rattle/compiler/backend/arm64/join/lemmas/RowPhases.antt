@@ -22,7 +22,7 @@ from Rattle.arm64_join.specs.Lemmas.Entered use Sound, entered-accepted, entered
 from Rattle.arm64_join.specs.Lemmas.Found use agrees-on-same, reading-starts, report-args, report-starts, report-transfer-found
 from Rattle.arm64_join.specs.Services use report_transfer
 from Rattle.arm64_hosted.specs.Lemmas.Calling use save-outside
-from Rattle.arm64_join.specs.Lemmas.Rows use call-of-row, named-call, report-named
+from Rattle.arm64_join.specs.Lemmas.Rows use FixedFits, call-of-row, named-call, report-named
 from Rattle.arm64_join.specs.Lemmas.Found use row-transfer
 from Rattle.arm64_join.specs.Kernel use transfer_of
 from RattleMacos.SystemCalls use same_name
@@ -101,7 +101,7 @@ from Rattle.arm64_join.specs.Lemmas.Rows use RangesFine, SendsItsReads, request-
 from Rattle.arm64_theory.specs.Chip use arm64_chip
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleDenotation.Platform use Event
-from RattleMacos.Calls use Row
+from RattleMacos.Calls use Row, rows
 from RattleThreads.Buffers use seen_by
 from RattleThreads.Kernel use Service, Transfer, fits_buffers, found_in, in_ranges, request_for, sent_from, transfers
 from RattleThreads.Machine use
@@ -734,18 +734,18 @@ row-answering {abi} {host} {image} {readable} {writable} {core} {B} {p} {q0} {r}
 -- At a matched process where a long row's routine starts, the process's step keeps the relation, but for the kill.
 -- The routine's words are hosted's (`foreign-arrives`, `foreign-arrival`, `foreign-long-call-returns`,
 -- `row-replied`), under the pieces' rights; what `Matches` gives is filled in. Left to give: the routine's code and
--- slots, the x86 return word's place, the row and reading at the arrival, that the rows of its name fix its count of
--- fixed arguments. MIR's call is the row's (`call-of-row`), and accepts what is sent (`entered-accepted`). `is_set_up`, the transfer that threads' kernel finds, and the
--- bytes where the call fills, their bounds and their apartness from the image, come from threads' soundness
--- (`entered-set-up`, `entered-found`, `entered-fills-*`) and the row and reading at the arrival (`row-transfer`,
--- `reading-starts`).
+-- slots, the x86 return word's place, the row and reading at the arrival, that `rows` give its name no other count of
+-- fixed arguments (`FixedFits`, a check by computation). MIR's call is the row's (`call-of-row`). Its acceptance,
+-- `is_set_up`, the transfer that threads' kernel finds, and the bytes where the call fills, their bounds and their
+-- apartness from the image, come from threads' soundness (`entered-accepted`, `entered-set-up`, `entered-found`,
+-- `entered-fills-*`) and the row and reading at the arrival (`row-transfer`, `reading-starts`).
 pub long-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
     (slot fixed start to function efun : ℕ)
     → Reach host A B → Matches host p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
-    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → all rows (FixedFits symbol fixed) ≡ true
     → ((result : ℤ) (after : Registers) → Resumes (Piece.row symbol fixed Long) p.registers result after
         → host.kernel.Resumes p.registers result after)
     → (lay : ForeignLayout host.image at slot fixed Long start to)
@@ -859,18 +859,18 @@ long-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed s
 -- At a matched process where an int row's routine starts, the process's step keeps the relation, but for the kill.
 -- The routine's words are hosted's (`foreign-arrives`, `foreign-arrival`, `foreign-int-call-returns`,
 -- `row-replied`), under the pieces' rights; what `Matches` gives is filled in. Left to give: the routine's code and
--- slots, the x86 return word's place, the row and reading at the arrival, that the rows of its name fix its count of
--- fixed arguments. MIR's call is the row's (`call-of-row`), and accepts what is sent (`entered-accepted`). `is_set_up`, the transfer that threads' kernel finds, and the
--- bytes where the call fills, their bounds and their apartness from the image, come from threads' soundness
--- (`entered-set-up`, `entered-found`, `entered-fills-*`) and the row and reading at the arrival (`row-transfer`,
--- `reading-starts`).
+-- slots, the x86 return word's place, the row and reading at the arrival, that `rows` give its name no other count of
+-- fixed arguments (`FixedFits`, a check by computation). MIR's call is the row's (`call-of-row`). Its acceptance,
+-- `is_set_up`, the transfer that threads' kernel finds, and the bytes where the call fills, their bounds and their
+-- apartness from the image, come from threads' soundness (`entered-accepted`, `entered-set-up`, `entered-found`,
+-- `entered-fills-*`) and the row and reading at the arrival (`row-transfer`, `reading-starts`).
 pub int-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
     (slot fixed start to function efun : ℕ)
     → Reach host A B → Matches host p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
-    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → all rows (FixedFits symbol fixed) ≡ true
     → ((result : ℤ) (after : Registers) → Resumes (Piece.row symbol fixed Int) p.registers result after
         → host.kernel.Resumes p.registers result after)
     → (lay : ForeignLayout host.image at slot fixed Int start to)
@@ -987,18 +987,18 @@ int-row-from {abi} {host} {A} {B} {p} {q} symbol r it loading K at slot fixed st
 -- At a matched process where an unsigned row's routine starts, the process's step keeps the relation, but for the kill.
 -- The routine's words are hosted's (`foreign-arrives`, `foreign-arrival`, `foreign-unsigned-call-returns`,
 -- `row-replied`), under the pieces' rights; what `Matches` gives is filled in. Left to give: the routine's code and
--- slots, the x86 return word's place, the row and reading at the arrival, that the rows of its name fix its count of
--- fixed arguments. MIR's call is the row's (`call-of-row`), and accepts what is sent (`entered-accepted`). `is_set_up`, the transfer that threads' kernel finds, and the
--- bytes where the call fills, their bounds and their apartness from the image, come from threads' soundness
--- (`entered-set-up`, `entered-found`, `entered-fills-*`) and the row and reading at the arrival (`row-transfer`,
--- `reading-starts`).
+-- slots, the x86 return word's place, the row and reading at the arrival, that `rows` give its name no other count of
+-- fixed arguments (`FixedFits`, a check by computation). MIR's call is the row's (`call-of-row`). Its acceptance,
+-- `is_set_up`, the transfer that threads' kernel finds, and the bytes where the call fills, their bounds and their
+-- apartness from the image, come from threads' soundness (`entered-accepted`, `entered-set-up`, `entered-found`,
+-- `entered-fills-*`) and the row and reading at the arrival (`row-transfer`, `reading-starts`).
 pub unsigned-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
     (slot fixed start to function : ℕ)
     → Reach host A B → Matches host p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
-    → ((r' : Row) → same_name r'.symbol symbol ≡ true → (count : ℕ) → r'.fixed ≡ some count → count ≡ fixed)
+    → all rows (FixedFits symbol fixed) ≡ true
     → ((result : ℤ) (after : Registers) → Resumes (Piece.row symbol fixed Unsigned) p.registers result after
         → host.kernel.Resumes p.registers result after)
     → (lay : ForeignLayout host.image at slot fixed Unsigned start to)
