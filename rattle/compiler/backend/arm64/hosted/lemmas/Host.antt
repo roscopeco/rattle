@@ -11,6 +11,8 @@ from Arm64Process.Calls use Answers, Reading, in_frame, reading_of
 from RattleBehavior.Budget use bytes_for
 from Arm64Process.Process use Writable
 from Arm64Process.Calls use Range
+from Arm64Process.Process use OwnStep, Own, ReturnsFrom, unmap_pages, in_pages, pages_for, page_bytes, Pages, can_read, can_write, can_execute, rights_at, in_system
+from RattleLanguage.Bytes use in_range
 from Arm64Process.Process use
     Activity, AllReadable, AllWritable, Callee, MayReply, Process, Writable, row_for, running_with, with_activity
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
@@ -1029,3 +1031,119 @@ pub yield-keeps : {q a : Process} → OwnStep q Own.yield a
 yield-keeps (OwnStep.yields returned same) = let (keeps, x0, outside, _, _) = returned in (same, x0, keeps.stack, outside)
 yield-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
 yield-keeps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+-- ## `munmap`: whole pages removed, and 0 returned
+
+pub unmap-keeps : {q a : Process} → OwnStep q Own.unmap a
+    → ReturnsFrom q q.bytes 0 none a
+      × (a ≡ record q {
+          registers = a.registers;
+          bytes = a.bytes;
+          pages = unmap_pages q.pages (Arm64.State.reg q.registers 0 / page_bytes) (pages_for (Arm64.State.reg q.registers 1));
+          activity = Activity.running;
+          unmappings = q.unmappings + 1;
+        })
+unmap-keeps (OwnStep.unmaps _ _ returned same) = (returned, same)
+unmap-keeps (OwnStep.stops_waiting _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+unmap-keeps (OwnStep.wakes _ _ which _ _) = absurd (elim which [ inl is ↦ omega (own-apart is) | inr is ↦ omega (own-apart is) ])
+
+pub unmap-step : (q : Process) → ((a : ℕ) → q.bytes a < 256)
+    → Arm64.State.reg q.registers 0 % page_bytes ≡ 0 → 0 < Arm64.State.reg q.registers 1
+    → (after : Process) × OwnStep q Own.unmap after
+unmap-step q bytes aligned positive =
+    (record q {
+       registers = returning q.registers 0;
+       pages = unmap_pages q.pages (Arm64.State.reg q.registers 0 / page_bytes) (pages_for (Arm64.State.reg q.registers 1));
+       activity = Activity.running;
+       unmappings = q.unmappings + 1;
+     },
+     OwnStep.unmaps aligned positive (return-keeps q.registers 0, refl, λ a _. refl, refl, bytes) refl)
+
+-- Where the pages an unmap removes miss: the image's code and bytes, and what the rights reach.
+pub record MissesPages (first count : ℕ) (image : Image) (readable writable : ℕ → Bool) : Type 0 where
+  pub code : (c : ℕ) → in_range image.code c ≡ true → in_pages first count (wrap c / page_bytes) ≡ false
+  pub reads : (c : ℕ) → readable c ≡ true → in_pages first count (wrap c / page_bytes) ≡ false
+  pub writes : (c : ℕ) → writable c ≡ true → in_pages first count (wrap c / page_bytes) ≡ false
+  pub fixed : (c x : ℕ) → image.bytes c ≡ some x → in_pages first count (c / page_bytes) ≡ false
+
+-- A page that the unmap misses keeps its rights.
+pub unmapped-same : (pages : Pages) (first count c : ℕ) → in_pages first count (c / page_bytes) ≡ false
+    → unmap_pages pages first count (c / page_bytes) ≡ pages (c / page_bytes)
+unfolding unmap_pages
+unmapped-same pages first count c miss = rw miss refl
+
+-- So agreement holds after an unmap that misses what it uses.
+pub unmap-agrees : {image : Image} {readable writable : ℕ → Bool} {q a : Process} (first count : ℕ)
+    → Agrees image (plain readable writable) q → MissesPages first count image readable writable
+    → a.activity ≡ Activity.running → a.system ≡ q.system → a.bound ≡ q.bound → a.errno_at ≡ q.errno_at
+    → a.pages ≡ unmap_pages q.pages first count
+    → ((c : ℕ) → a.bytes c < 256)
+    → ((c x : ℕ) → image.bytes c ≡ some x → a.bytes c ≡ q.bytes c)
+    → Agrees image (plain readable writable) a
+unfolding can_read can_write can_execute rights_at
+unmap-agrees {image} {readable} {writable} {q} {a} first count agrees misses running system bound errno pages bytes kept =
+    let page : (c : ℕ) → in_pages first count (c / page_bytes) ≡ false → a.pages (c / page_bytes) ≡ q.pages (c / page_bytes) =
+        λ c miss. ap (λ f. f (c / page_bytes)) pages ∙ unmapped-same q.pages first count c miss in
+    let rd = λ (c : ℕ) (miss : in_pages first count (c / page_bytes) ≡ false).
+        ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.read | none ↦ false ]) (page c miss) in
+    let wr = λ (c : ℕ) (miss : in_pages first count (c / page_bytes) ≡ false).
+        ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.write | none ↦ false ]) (page c miss) in
+    let ex = λ (c : ℕ) (miss : in_pages first count (c / page_bytes) ≡ false).
+        ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.execute | none ↦ false ]) (page c miss) in
+    let system_at : (b : ℕ) → in_system a b ≡ in_system q b = λ b. ap (λ f. f (b / page_bytes)) system in
+    record {
+      is_running = running;
+      holds_bytes = bytes;
+      code = λ c x holds. ap (λ v. v % 256) (kept c x holds) ∙ agrees.code c x holds;
+      fetch = λ b inside.
+          let (e, s0, s1, unbound, small) = agrees.fetch b inside in
+          (ex (wrap b) (misses.code b inside) ∙ e, system_at b ∙ s0, system_at (wrap b) ∙ s1, ap (λ f. f b) bound ∙ unbound, small);
+      reads = λ b may.
+          let (r, s0, s1) = agrees.reads b may in
+          (rd (wrap b) (misses.reads b may) ∙ r, system_at b ∙ s0, system_at (wrap b) ∙ s1);
+      writes = λ b may.
+          let (w, s0, s1, none_image) = agrees.writes b may in
+          (wr (wrap b) (misses.writes b may) ∙ w, system_at b ∙ s0, system_at (wrap b) ∙ s1, none_image);
+      fixed = λ c x holds.
+          let (unwritable, small, apart, readable_c) = agrees.fixed c x holds in
+          let miss = misses.fixed c x holds in
+          (wr c miss ∙ unwritable, small, subst (λ e. (c < e) ⊎ (e + 4 ≤ c)) (sym errno) apart, rd c miss ∙ readable_c);
+      errno_apart = λ b may. subst (λ e. (b < e) ⊎ (e + 4 ≤ b)) (sym errno) (agrees.errno_apart b may);
+    }
+
+-- `munmap`'s call, as `own-callee`'s, where the pages it removes miss the image, the rights and the callee's frame.
+pub unmap-callee : {image : Image} {readable writable : ℕ → Bool} (back S : ℕ) (K : ℕ → Bool) (q : Process)
+    → Agrees image (plain readable writable) q
+    → q.bound q.registers.pc ≡ some (Callee.own Own.unmap)
+    → Writable q.pages (frame_of q)
+    → Arm64.State.reg q.registers 0 % page_bytes ≡ 0 → 0 < Arm64.State.reg q.registers 1
+    → MissesPages (Arm64.State.reg q.registers 0 / page_bytes) (pages_for (Arm64.State.reg q.registers 1)) image readable writable
+    → ((i : ℕ) → i < q.frame_room
+        → in_pages (Arm64.State.reg q.registers 0 / page_bytes) (pages_for (Arm64.State.reg q.registers 1))
+            (wrap (q.registers.sp % 2 ^ 64 - q.frame_room + i) / page_bytes) ≡ false)
+    → q.registers.x 30 % 2 ^ 64 ≡ back → q.registers.sp % 2 ^ 64 ≡ S
+    → ((c : ℕ) → K c ≡ true → in_frame (q.registers.sp % 2 ^ 64) q.frame_room c ≡ false)
+    → ProcRuns (λ a. Returns image readable writable back S K q (λ a'. OwnStep q Own.unmap a') a ⊎ Never a) q
+unfolding can_write rights_at
+unmap-callee {image} {readable} {writable} back S K q agrees bound frame aligned positive misses frame_misses x30 sp keeping =
+    let first = Arm64.State.reg q.registers 0 / page_bytes in
+    let count = pages_for (Arm64.State.reg q.registers 1) in
+    own-call Own.unmap agrees.is_running bound frame (λ is. omega (own-apart is))
+      (unmap-step q agrees.holds_bytes aligned positive) (λ a step.
+        let (returned, same) = unmap-keeps step in
+        let (keeps, _, outside, running, bytes) = returned in
+        let pages : a.pages ≡ unmap_pages q.pages first count = ap (λ x. x.pages) same in
+        let kept_image : (c x : ℕ) → image.bytes c ≡ some x → a.bytes c ≡ q.bytes c = λ c x holds.
+            outside c (image-outside-frame c x agrees frame holds) in
+        let agrees_a = unmap-agrees first count agrees misses running (ap (λ x. x.system) same) (ap (λ x. x.bound) same)
+            (ap (λ x. x.errno_at) same) pages bytes kept_image in
+        let frame_a : Writable q.pages (frame_of q) → Writable a.pages (frame_of q) = λ w i small.
+            let miss = frame_misses i small in
+            ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.write | none ↦ false ])
+              (ap (λ f. f (wrap (q.registers.sp % 2 ^ 64 - q.frame_room + i) / page_bytes)) pages
+               ∙ unmapped-same q.pages first count _ miss)
+            ∙ w i small in
+        ProcRuns.arrives (inl (agrees_a, keeps.returns_to ∙ x30, keeps.stack ∙ sp, (λ c k. outside c (keeping c k)),
+          (running, ap (λ x. x.system) same, ap (λ x. x.bound) same, ap (λ x. x.errno_at) same, ap (λ x. x.frame_room) same,
+           frame_a),
+          step)))

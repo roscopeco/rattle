@@ -36,6 +36,9 @@ from Rattle.assembler.specs.Instructions use Register
 from Rattle.assembler.specs.Encoding use number
 from Rattle.arm64_theory.specs.Lemmas.Decoding use number-lt
 from Rattle.arm64_hosted.specs.Lemmas.Calling use slot-call-x
+from Rattle.arm64_hosted.specs.Lemmas.Host use MissesPages, unmap-callee, unmap-keeps, frame_of
+from Arm64Process.Process use unmap_pages
+from Arm64Process.Process use in_pages, pages_for
 from native.Bool use eqb-eq-false_iff
 from Arm64Process.Process use AllReadable, AllWritable, report_reading, report_row, row_for
 from Arm64Process.Calls use reading_of
@@ -54,7 +57,7 @@ from Rattle.assembler.types use Rax
 from Rattle.arm64_hosted.specs.Lemmas.Host use
     exit-step, exit-steps, handle-keeps, handle-step, handle-steps, stack-limit-keeps, stack-limit-step, stack-limit-steps,
     stored-same
-from Rattle.runtime.types use Limit, Map, Wait
+from Rattle.runtime.types use Limit, Map, Unmap, Wait
 from Rattle.assembler.types use Rbx, Rbp
 from Rattle.arm64_hosted.specs.Lemmas.Host use MapGranted, MapRefused, map-keeps, map-step, map-steps, mapped-write
 from Arm64Process.Process use AreFree, in_pages, map_pages, page_bytes, pages_for, zeroed
@@ -2296,3 +2299,218 @@ map-call {image} {readable} {writable} {P} {core} at start to function efun p co
               post c (at_frame c out) ∙ r.bytes c (q_frame c out) errno ∙ pre c apart in
           refused f agrees_f st_f sp_f x0_f kin_f mem_f
       ])
+
+-- ## `Unmap`'s block: `munmap(start, size)`, which removes pages, where they miss what the block and the thread use
+
+pub unmap-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (loading : Cpu Registers → Cpu Registers)
+    (at : Placement) (start to function efun : ℕ) (p : Process)
+    → HasCode image at.image → CallsHost Unmap at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 224 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    -- The table's slots for `munmap` and `__error`, in the image, and what they are bound to.
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot Unmap) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.unmap)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot Unmap) % 2 ^ 64) 8)))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    -- Room for the callee's frame below the save, and `errno` outside it.
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → p.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
+    -- The table's load, and the function's steps where the request arrives: one, and each returns or ends.
+    → LoadsTable image (plain readable writable) (at.image.address (Symbol.Marker LocalsEnd)) (start + 104)
+        (before_table (view p)) (before_slot loading (view p))
+    -- A whole number of pages from a page's start, and where they lie: apart from the image, the rights and the frame.
+    → p.registers.x 7 % 2 ^ 64 % page_bytes ≡ 0 → 0 < p.registers.x 6 % 2 ^ 64
+    → MissesPages (p.registers.x 7 % 2 ^ 64 / page_bytes) (pages_for (p.registers.x 6 % 2 ^ 64)) image readable writable
+    → ((i : ℕ) → i < p.frame_room
+        → in_pages (p.registers.x 7 % 2 ^ 64 / page_bytes) (pages_for (p.registers.x 6 % 2 ^ 64))
+            (wrap (p.registers.sp % 2 ^ 64 - 128 - p.frame_room + i) / page_bytes) ≡ false)
+    → ((a b f : Process)
+        → OwnStep (arrival loading (host_slot Unmap) p) Own.unmap a
+        → NarrowSays a b → b ≡ running_with a b.registers b.bytes
+        → Agrees image (plain readable writable) f
+        → f ≡ running_with b f.registers f.bytes
+        → view f ≡ after_restore (view b)
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 224) (view f)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → (arrival loading (host_slot Unmap) p).bytes c ≡ p.bytes c)
+        → ((c : ℕ) → in_frame (p.registers.sp % 2 ^ 64 - 128) a.frame_room c ≡ false → f.bytes c ≡ a.bytes c)
+        → a.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64 - 128
+        → ProcRuns P f)
+    → ProcRuns P p
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+unmap-call {image} {readable} {writable} {P} {core} loading at start to function efun p
+    code fragment agrees reads stands aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0
+    allowed7 allowed0 frame errno_small errno_out loads page_aligned positive misses frame_misses done =
+  let host = Unmap in
+  let kind : host_kind host ≡ Narrow = refl in
+  let slot_small : host_slot host < 4096 = omega tt in
+  let R = plain readable writable in
+  let T = at.image.address (Symbol.Marker LocalsEnd) in
+  let S = p.registers.sp % 2 ^ 64 - 128 in
+  let lay = host-layout {host = host} code slot_small fragment in
+  let answers = subst (λ k. Answers k at (start + 112) lay.answer_end) kind lay.answers in
+  let (w_sx, e_sx) = words-words {image = image} {at = at} code (are-words [ 0x9340_7C00 ] refl) answers.first in
+  let lay_e = reads-error-layout {image = image} code (subst (λ x. ReadsErrorIfFailed at x lay.answer_end) e_sx answers.rest) in
+  let len_is : lay.answer_end ≡ start + 112 + 48 = lay_e.ends ∙ omega e_sx in
+  let q0 = arrival loading (host_slot host) p in
+  let sp_q0 : q0.registers.sp % 2 ^ 64 ≡ S = ap (λ v. v % 2 ^ 64) (request-sp loading (host_slot host) (view p) loads) ∙ save-sp (view p) deep in
+  let frame_q : Writable q0.pages (record { start = q0.registers.sp % 2 ^ 64 - q0.frame_room; size = q0.frame_room }) =
+      subst (λ v. Writable p.pages (record { start = v - p.frame_room; size = p.frame_room })) (sym sp_q0) frame in
+  let L = before_slot loading (view p) in
+  let x0_q : Arm64.State.reg q0.registers 0 ≡ p.registers.x 7 % 2 ^ 64 =
+      ap (λ v. v % 2 ^ 64) (slot-call-x (host_slot host) L 0 refl refl) ∙ loads.stands.register Rax refl ∙ table-x0 (view p) in
+  let x1_q : Arm64.State.reg q0.registers 1 ≡ p.registers.x 6 % 2 ^ 64 =
+      ap (λ v. v % 2 ^ 64) (slot-call-x (host_slot host) L 1 refl refl) ∙ loads.stands.register Rcx refl ∙ table-x1 (view p) in
+  let first = p.registers.x 7 % 2 ^ 64 / page_bytes in
+  let count = pages_for (p.registers.x 6 % 2 ^ 64) in
+  let misses_q : MissesPages (Arm64.State.reg q0.registers 0 / page_bytes) (pages_for (Arm64.State.reg q0.registers 1))
+      image readable writable =
+      subst (λ v. MissesPages (v / page_bytes) (pages_for (Arm64.State.reg q0.registers 1)) image readable writable) (sym x0_q)
+        (subst (λ v. MissesPages first (pages_for v) image readable writable) (sym x1_q) misses) in
+  let frame_q_misses = λ (i : ℕ) (small : i < q0.frame_room).
+      let at_p : in_pages first count (wrap (q0.registers.sp % 2 ^ 64 - q0.frame_room + i) / page_bytes) ≡ false =
+          subst (λ v. in_pages first count (wrap (v - p.frame_room + i) / page_bytes) ≡ false) (sym sp_q0) (frame_misses i small) in
+      let at_x1 : in_pages first (pages_for (Arm64.State.reg q0.registers 1))
+          (wrap (q0.registers.sp % 2 ^ 64 - q0.frame_room + i) / page_bytes) ≡ false =
+          subst (λ v. in_pages first (pages_for v) (wrap (q0.registers.sp % 2 ^ 64 - q0.frame_room + i) / page_bytes) ≡ false)
+            (sym x1_q) at_p in
+      subst (λ v. in_pages (v / page_bytes) (pages_for (Arm64.State.reg q0.registers 1))
+          (wrap (q0.registers.sp % 2 ^ 64 - q0.frame_room + i) / page_bytes) ≡ false) (sym x0_q) at_x1 in
+  let calls = λ (agrees_q : Agrees image R q0) (bound_q : q0.bound q0.registers.pc ≡ some (Callee.own Own.unmap)).
+    unmap-callee (start + 112) S (window S 128) q0 agrees_q bound_q frame_q
+      (subst (λ v. v % page_bytes ≡ 0) (sym x0_q) page_aligned) (subst (λ v. 0 < v) (sym x1_q) positive)
+      misses_q frame_q_misses
+      (request-x30 loading (host_slot host) start (view p) loads (omega low)) sp_q0
+      (λ c k. let (above, below) = of-window S 128 c k in
+        subst (λ v. in_frame v q0.frame_room c ≡ false) (sym sp_q0) (above-frame S q0.frame_room c above)) in
+  let answering = λ (a : Process) (agrees_a : Agrees image R a) (pc_a : a.registers.pc ≡ start + 112)
+      (sp_a : a.registers.sp % 2 ^ 64 ≡ S) (same_a : Same q0 a)
+      (did : OwnStep q0 Own.unmap a).
+    let (_, _, bound_a, errno_a, room_a, keep_a) = same_a in
+    weaken-runs (λ b finished.
+        let (agrees_b, pc_b, sp_b, bytes_b, trace_b, says) = finished in
+        (agrees_b, pc_b, sp_b, bytes_b, trace_b, says))
+      (narrow-answer {readable = readable} {writable = writable} T start S efun a agrees_a w_sx
+        (subst (λ x. HasWords image x [ 0xB100_041F, 0x5400_0141 ]) (omega only) lay_e.test)
+        (λ c pc has.
+          let (l, lt) = error-tables code lay_e reads c (omega pc) has in
+          (l, subst (λ x. LoadsTable image R T x c (l c)) (omega only) lt))
+        (subst (λ x. HasWords image x [ 0xF940_0170 + 0 * 1024, 0xD63F_0200 ]) (omega only) lay_e.slot_words)
+        (subst (λ x. HasWords image x [ 0xB980_0000, 0xCB00_03E0 ]) (omega only) lay_e.read)
+        pc_a aligned (omega low) sp_a reads allowed0 (slot-holds agrees_a holds0 small0) small0
+        (ap (λ f. f efun) bound_a ∙ bound0)
+        (subst (λ q. Writable a.pages (record { start = S - q; size = q })) (sym room_a)
+          (subst (λ v. Writable a.pages (record { start = v - p.frame_room; size = p.frame_room })) sp_q0 (keep_a frame_q)))
+        (omega (errno_a, errno_small))
+        (λ i small_i. subst (λ e. in_frame S a.frame_room (e + i) ≡ false) (sym errno_a)
+          (subst (λ r. in_frame S r (p.errno_at + i) ≡ false) (sym room_a) (errno_out i small_i)))) in
+  call-runs (λ a. OwnStep q0 Own.unmap a) Never NarrowSays (Callee.own Own.unmap) loading 48 T (host_slot host) start
+    function p agrees (slot-decodes host) lay.saves lay.moves lay.slot_words
+    (subst (λ x. HasWords image x restore_words) len_is lay.restore) stands aligned (omega only) (omega low) deep high
+    room back loads allowed7 (slot-holds agrees holds7 small7) small7
+    (slot-apart-save _ _ agrees holds7 room) bound7 calls (λ a never. absurd never) answering
+    (λ a b f did says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
+      done a b f did says kin agrees_f kept_f is_f
+        (subst (λ x. Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) x (view f))
+          (omega only) st_f) sp_f pre post sp_a)
+
+pub unmap-block : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (at : Placement) (start to function efun : ℕ) (p : Process)
+    → HasCode image at.image → CallsHost Unmap at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 224 < 2 ^ 47
+    → 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    -- The table's slots for `munmap` and `__error`, in the image, and what they are bound to.
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot Unmap) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.unmap)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot Unmap) % 2 ^ 64) 8)))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    -- Room for the callee's frame below the save, and `errno` outside it.
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → p.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
+    -- A whole number of pages from a page's start, and where they lie: apart from the image, the rights and the frame.
+    → p.registers.x 7 % 2 ^ 64 % page_bytes ≡ 0 → 0 < p.registers.x 6 % 2 ^ 64
+    → MissesPages (p.registers.x 7 % 2 ^ 64 / page_bytes) (pages_for (p.registers.x 6 % 2 ^ 64)) image readable writable
+    → ((i : ℕ) → i < p.frame_room
+        → in_pages (p.registers.x 7 % 2 ^ 64 / page_bytes) (pages_for (p.registers.x 6 % 2 ^ 64))
+            (wrap (p.registers.sp % 2 ^ 64 - 128 - p.frame_room + i) / page_bytes) ≡ false)
+    → ((f : Process) → Agrees image (plain readable writable) f
+        → Stands no_hole (returned (f.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f)) core) (start + 224) (view f)
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        -- The process kept but for registers, memory and the pages removed, and memory but for the save, the callee's
+        -- frame and `errno`.
+        → f ≡ record p {
+            registers = f.registers;
+            bytes = f.bytes;
+            pages = unmap_pages p.pages (p.registers.x 7 % 2 ^ 64 / page_bytes) (pages_for (p.registers.x 6 % 2 ^ 64));
+            activity = Activity.running;
+            unmappings = p.unmappings + 1;
+          }
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false
+            → f.bytes c ≡ p.bytes c)
+        → ProcRuns P f)
+    → ProcRuns P p
+unmap-block {image} {readable} {writable} {P} {core} at start to function efun p code fragment agrees reads stands aligned low
+    deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out
+    page_aligned positive misses frame_misses done =
+  let lay = host-layout {host = Unmap} code (omega tt) fragment in
+  let (loading, loads) = host-table p code lay agrees stands (omega low) deep high room reads in
+  let q0 = arrival loading (host_slot Unmap) p in
+  let L = before_slot loading (view p) in
+  let x0_q : Arm64.State.reg q0.registers 0 ≡ p.registers.x 7 % 2 ^ 64 =
+      ap (λ v. v % 2 ^ 64) (slot-call-x (host_slot Unmap) L 0 refl refl) ∙ loads.stands.register Rax refl ∙ table-x0 (view p) in
+  let x1_q : Arm64.State.reg q0.registers 1 ≡ p.registers.x 6 % 2 ^ 64 =
+      ap (λ v. v % 2 ^ 64) (slot-call-x (host_slot Unmap) L 1 refl refl) ∙ loads.stands.register Rcx refl ∙ table-x1 (view p) in
+  unmap-call loading at start to function efun p code fragment agrees reads stands aligned low deep high room back holds7
+    small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out loads page_aligned positive misses
+    frame_misses
+    (λ a b f step says kin agrees_f kept_f is_f st_f sp_f pre post sp_a.
+      let (returned, same_a) = unmap-keeps step in
+      let (keeps, _, outside_a, _, _) = returned in
+      let kin0 : f ≡ record q0 {
+          registers = f.registers; bytes = f.bytes;
+          pages = unmap_pages q0.pages (Arm64.State.reg q0.registers 0 / page_bytes) (pages_for (Arm64.State.reg q0.registers 1));
+          activity = Activity.running; unmappings = q0.unmappings + 1;
+        } =
+          kept_f ∙ ap (λ x. running_with x f.registers f.bytes) (kin ∙ ap (λ x. running_with x b.registers b.bytes) same_a) in
+      let kin_f : f ≡ record p {
+          registers = f.registers; bytes = f.bytes;
+          pages = unmap_pages p.pages (p.registers.x 7 % 2 ^ 64 / page_bytes) (pages_for (p.registers.x 6 % 2 ^ 64));
+          activity = Activity.running; unmappings = p.unmappings + 1;
+        } =
+          let kin1 : f ≡ record p {
+              registers = f.registers; bytes = f.bytes;
+              pages = unmap_pages p.pages (p.registers.x 7 % 2 ^ 64 / page_bytes) (pages_for (Arm64.State.reg q0.registers 1));
+              activity = Activity.running; unmappings = p.unmappings + 1;
+            } =
+              subst (λ v. f ≡ record p {
+                  registers = f.registers; bytes = f.bytes;
+                  pages = unmap_pages p.pages (v / page_bytes) (pages_for (Arm64.State.reg q0.registers 1));
+                  activity = Activity.running; unmappings = p.unmappings + 1;
+                }) x0_q kin0 in
+          subst (λ v. f ≡ record p {
+              registers = f.registers; bytes = f.bytes;
+              pages = unmap_pages p.pages (p.registers.x 7 % 2 ^ 64 / page_bytes) (pages_for v);
+              activity = Activity.running; unmappings = p.unmappings + 1;
+            }) x1_q kin1 in
+      let frame_a : a.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) same_a in
+      let mem_f : (c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+          → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false → f.bytes c ≡ p.bytes c = λ c apart out.
+          post c (subst (λ r. in_frame (p.registers.sp % 2 ^ 64 - 128) r c ≡ false) (sym frame_a) out)
+          ∙ outside_a c (subst (λ v. in_frame v p.frame_room c ≡ false) (sym (sym keeps.stack ∙ sp_a)) out)
+          ∙ pre c apart in
+      done f agrees_f st_f sp_f kin_f mem_f)
