@@ -43,6 +43,12 @@ from Rattle.assembler.specs.Follows use HasExecuted, Shows
 from Rattle.assembler.specs.Assembler use Is
 from Rattle.assembler.specs.Instructions use AluOp, Instruction, Mov, Rdi, Rsi, Source
 from Rattle.assembler.specs.Machine use subtract_with
+from Rattle.runtime.specs.Launch use ClaimsStack
+from Rattle.assembler.specs.Assembler use Label
+from Rattle.runtime.types use ThreadSelf, StackTop, StackSize
+from Rattle.arm64_hosted.specs.Lemmas.Calling use claim_sp_words, claim-sp-runs, claim_sub_core, sub-r13-rax-runs, rdi-rax-runs, r13-rax-runs, rsi-r13-runs
+from Rattle.arm64_hosted.specs.Lemmas.Host use self-step, self-steps, self-keeps, stack-top-step, stack-top-steps, stack-top-keeps, stack-size-step, stack-size-steps, stack-size-keeps
+from RattleIntegers.Integer use ℤ
 from Rattle.arm64_theory.specs.Lemmas.Steps use shows
 from Rattle.arm64_hosted.specs.Lemmas.Calling use shows-stands
 from Rattle.arm64_hosted.specs.Lemmas.Steps use then-runs
@@ -2720,3 +2726,160 @@ frame-kin {p} {g} kin sp frame =
         subst (λ v. Writable p.pages (record { start = v - 128 - p.frame_room; size = p.frame_room })) (sym sp) frame in
     subst (λ x. Writable x.pages (record { start = g.registers.sp % 2 ^ 64 - 128 - x.frame_room; size = x.frame_room }))
       (sym kin) at_g
+
+-- The start's claim of its stack, from the call of `pthread_self` to the move of the probe to `rsi`: `rsi` and `r13`
+-- are the stack's end less its size, the region's start, and `rsp` is SP less 32 KiB.
+pub claim-call : {image : Image} {readable writable : ℕ → Bool} {P : Process → Type 0} {core : Core}
+    (reserve : ℤ) (failed : Label) (at : Placement) (start to fself ftop fsize : ℕ) (p : Process)
+    → HasCode image at.image → ClaimsStack reserve failed at start to
+    → Agrees image (plain readable writable) p → ReadsImage image (plain readable writable)
+    → Stands no_hole core start (view p) → start % 4 ≡ 0 → start + 556 < 2 ^ 47
+    → 32768 + 128 ≤ p.registers.sp % 2 ^ 64 → p.registers.sp % 2 ^ 64 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 15) % 2 ^ 64) fself → fself < 2 ^ 64
+    → p.bound fself ≡ some (Callee.own Own.self)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 15) % 2 ^ 64) 8)))
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 16) % 2 ^ 64) ftop → ftop < 2 ^ 64
+    → p.bound ftop ≡ some (Callee.own Own.stack_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 16) % 2 ^ 64) 8)))
+    → ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 17) % 2 ^ 64) fsize → fsize < 2 ^ 64
+    → p.bound fsize ≡ some (Callee.own Own.stack_size)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 17) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → p.thread_self < 2 ^ 64 → p.stack_top < 2 ^ 64 → p.stack_bytes < 2 ^ 64
+    → ((f : Process) (s : Core) → Agrees image (plain readable writable) f → Stands no_hole s (start + 556) (view f)
+        → s.register Rsi ≡ (p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64
+        → s.register R13 ≡ (p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64
+        → s.register Rsp ≡ p.registers.sp % 2 ^ 64 - 32768
+        → f.registers.sp % 2 ^ 64 ≡ p.registers.sp % 2 ^ 64
+        → f ≡ running_with p f.registers f.bytes
+        → ((c : ℕ) → (c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)
+            → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false → f.bytes c ≡ p.bytes c)
+        → ProcRuns P f)
+    → ProcRuns P p
+claim-call {image} {readable} {writable} {P} {core} reserve failed at start to fself ftop fsize p code frag agrees reads
+    stands aligned low deep high room back h1 sm1 b1 al1 h2 sm2 b2 al2 h3 sm3 b3 al3 frame self_small top_small size_small
+    done =
+  let S = p.registers.sp % 2 ^ 64 in
+  let r1 = frag.rest in
+  let r2 = r1.rest in
+  let r3 = r2.rest in
+  let r4 = r3.rest in
+  let r5 = r4.rest in
+  let r6 = r5.rest in
+  let r7 = r6.rest in
+  let e1 : frag.middle ≡ start + 176 = ignored-ends {image = image} {at = at} {host = ThreadSelf} code refl (omega tt) frag.first in
+  let e2 : r1.middle ≡ frag.middle + 4 = is-text r1.first in
+  let e3 : r2.middle ≡ r1.middle + 176 = ignored-ends {image = image} {at = at} {host = StackTop} code refl (omega tt) r2.first in
+  let e4 : r3.middle ≡ r2.middle + 4 = is-text r3.first in
+  let e5 : r4.middle ≡ r3.middle + 176 = ignored-ends {image = image} {at = at} {host = StackSize} code refl (omega tt) r4.first in
+  let e6 : r5.middle ≡ r4.middle + 8 = is-text r5.first in
+  let (w_sp, e7) = words-words {at = at} code (are-words claim_sp_words refl) r6.first in
+  let e8 : r7.middle ≡ r6.middle + 4 = is-text r7.first in
+  let wd1 : HasWords image frag.middle [ 0xAA00_03E7 ] =
+      subst (λ l. HasWords image frag.middle l) rdi-rax-words (is-words code r1.first) in
+  let wd2 : HasWords image r2.middle [ 0xAA00_03ED ] =
+      subst (λ l. HasWords image r2.middle l) r13-rax-words (is-words code r3.first) in
+  let wd3 : HasWords image r4.middle [ 0xAA00_03F1, 0xEB11_01AD ] =
+      subst (λ l. HasWords image r4.middle l) sub-r13-rax-words (is-words code r5.first) in
+  let wd4 : HasWords image r6.middle [ 0xAA0D_03E6 ] =
+      subst (λ l. HasWords image r6.middle l) rsi-r13-words (is-words code r7.first) in
+  ignored-plain-call Own.self ThreadSelf p.thread_self at start frag.middle fself p refl (omega tt) (λ is. omega (own-apart is))
+    code frag.first agrees reads stands aligned (omega low) (omega deep) high room back h1 sm1 b1 al1 frame
+    (λ q is_q bytes x0. self-step q bytes (subst (λ x. x.thread_self < 2 ^ 64) (sym is_q) self_small))
+    (λ K q a st. self-steps st)
+    (λ q a is_q st. let (same_a, x0_a, sp_a, out_a) = self-keeps st in (same_a, x0_a ∙ ap (λ x. x.thread_self) is_q, sp_a, out_a))
+    (λ f1 agrees_1 st_1 sp_1 x0_1 kin_1 mem_1.
+      let s1 = returned (f1.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f1)) core in
+      chip-runs (set_register Rdi (s1.register Rax) s1) r1.middle _ f1
+        (rdi-rax-runs frag.middle (view f1) wd1 (subst (λ a. Stands no_hole s1 a (view f1)) (sym e1) st_1)
+          (omega (e1, aligned)) (omega (e1, low))
+          (λ st. (subst (λ a. Stands no_hole (set_register Rdi (s1.register Rax) s1) a _) (sym e2) st, refl)))
+        agrees_1
+        (λ g1 agrees_g1 st_g1 view_g1 kin_g1.
+          let kin_g1p = kin-trans {p = p} {f = f1} {g = g1} kin_g1 kin_1 in
+          let sp_g1 : g1.registers.sp % 2 ^ 64 ≡ S = ap (λ c. c.registers.sp % 2 ^ 64) view_g1 ∙ sp_1 in
+          let rdi_g1 : g1.registers.x 7 % 2 ^ 64 ≡ p.thread_self = st_g1.register Rdi refl ∙ x0_1 in
+          ignored-plain-call Own.stack_address StackTop p.stack_top at r1.middle r2.middle ftop g1 refl (omega tt)
+            (λ is. omega (own-apart is)) code r2.first agrees_g1 reads st_g1 (omega (e1, e2, aligned)) (omega (e1, e2, low))
+            (omega (sp_g1, deep)) (omega (sp_g1, high))
+            (λ a lo hi. room a (omega (lo, sp_g1)) (omega (hi, sp_g1))) (λ a lo hi. back a (omega (lo, sp_g1)) (omega (hi, sp_g1)))
+            h2 sm2 (ap (λ x. x.bound ftop) kin_g1p ∙ b2) al2 (frame-kin {p = p} {g = g1} kin_g1p sp_g1 frame)
+            (λ q is_q bytes x0.
+              let kin_q = kin-trans {p = p} {f = g1} {g = q} is_q kin_g1p in
+              stack-top-step q bytes (subst (λ x. x.stack_top < 2 ^ 64) (sym kin_q) top_small)
+                (x0 ∙ rdi_g1 ∙ sym (ap (λ x. x.thread_self) kin_q)))
+            (λ K q a st. stack-top-steps st)
+            (λ q a is_q st. let (same_a, x0_a, sp_a, out_a) = stack-top-keeps st in
+              (same_a, x0_a ∙ ap (λ x. x.stack_top) (kin-trans {p = p} {f = g1} {g = q} is_q kin_g1p), sp_a, out_a))
+            (λ f2 agrees_2 st_2 sp_2 x0_2 kin_2 mem_2.
+              let kin_2p = kin-trans {p = p} {f = g1} {g = f2} kin_2 kin_g1p in
+              let sp_2p : f2.registers.sp % 2 ^ 64 ≡ S = sp_2 ∙ sp_g1 in
+              let s3 = returned (f2.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f2)) (set_register Rdi (s1.register Rax) s1) in
+              chip-runs (set_register R13 (s3.register Rax) s3) r3.middle _ f2
+                (r13-rax-runs r2.middle (view f2) wd2 (subst (λ a. Stands no_hole s3 a (view f2)) (sym e3) st_2)
+                  (omega (e1, e2, e3, aligned)) (omega (e1, e2, e3, low))
+                  (λ st. (subst (λ a. Stands no_hole (set_register R13 (s3.register Rax) s3) a _) (sym e4) st, refl)))
+                agrees_2
+                (λ g2 agrees_g2 st_g2 view_g2 kin_g2.
+                  let kin_g2p = kin-trans {p = p} {f = f2} {g = g2} kin_g2 kin_2p in
+                  let sp_g2 : g2.registers.sp % 2 ^ 64 ≡ S = ap (λ c. c.registers.sp % 2 ^ 64) view_g2 ∙ sp_2p in
+                  ignored-plain-call Own.stack_size StackSize p.stack_bytes at r3.middle r4.middle fsize g2 refl (omega tt)
+                    (λ is. omega (own-apart is)) code r4.first agrees_g2 reads st_g2 (omega (e1, e2, e3, e4, aligned))
+                    (omega (e1, e2, e3, e4, low)) (omega (sp_g2, deep)) (omega (sp_g2, high))
+                    (λ a lo hi. room a (omega (lo, sp_g2)) (omega (hi, sp_g2)))
+                    (λ a lo hi. back a (omega (lo, sp_g2)) (omega (hi, sp_g2)))
+                    h3 sm3 (ap (λ x. x.bound fsize) kin_g2p ∙ b3) al3 (frame-kin {p = p} {g = g2} kin_g2p sp_g2 frame)
+                    (λ q is_q bytes x0.
+                      let kin_q = kin-trans {p = p} {f = g2} {g = q} is_q kin_g2p in
+                      stack-size-step q bytes (subst (λ x. x.stack_bytes < 2 ^ 64) (sym kin_q) size_small)
+                        (x0 ∙ st_g2.register Rdi refl ∙ x0_1 ∙ sym (ap (λ x. x.thread_self) kin_q)))
+                    (λ K q a st. stack-size-steps st)
+                    (λ q a is_q st. let (same_a, x0_a, sp_a, out_a) = stack-size-keeps st in
+                      (same_a, x0_a ∙ ap (λ x. x.stack_bytes) (kin-trans {p = p} {f = g2} {g = q} is_q kin_g2p), sp_a, out_a))
+                    (λ f3 agrees_3 st_3 sp_3 x0_3 kin_3 mem_3.
+                      let kin_3p = kin-trans {p = p} {f = g2} {g = f3} kin_3 kin_g2p in
+                      let sp_3p : f3.registers.sp % 2 ^ 64 ≡ S = sp_3 ∙ sp_g2 in
+                      let s5 = returned (f3.registers.x 0 % 2 ^ 64) (core_of arm64_chip (view f3)) (set_register R13 (s3.register Rax) s3) in
+                      chip-runs (claim_sub_core s5) r5.middle _ f3
+                        (sub-r13-rax-runs r4.middle (view f3) wd3 (subst (λ a. Stands no_hole s5 a (view f3)) (sym e5) st_3)
+                          (omega (e1, e2, e3, e4, e5, aligned)) (omega (e1, e2, e3, e4, e5, low))
+                          (λ st. (subst (λ a. Stands no_hole (claim_sub_core s5) a _) (sym e6) st, refl)))
+                        agrees_3
+                        (λ g3 agrees_g3 st_g3 view_g3 kin_g3.
+                          let kin_g3p = kin-trans {p = p} {f = f3} {g = g3} kin_g3 kin_3p in
+                          let sp_g3 : g3.registers.sp % 2 ^ 64 ≡ S = ap (λ c. c.registers.sp % 2 ^ 64) view_g3 ∙ sp_3p in
+                          let c7 = set_register Rsp (g3.registers.sp % 2 ^ 64 - 32768) (set_register Rsp (g3.registers.sp % 2 ^ 64) (claim_sub_core s5)) in
+                          chip-runs c7 r6.middle _ g3
+                            (claim-sp-runs r5.middle (view g3) w_sp st_g3 (omega (e1, e2, e3, e4, e5, e6, aligned))
+                              (omega (e1, e2, e3, e4, e5, e6, low)) (omega (sp_g3, deep))
+                              (λ st. (subst (λ a. Stands no_hole c7 a _) (sym e7) st, refl)))
+                            agrees_g3
+                            (λ g4 agrees_g4 st_g4 view_g4 kin_g4.
+                              let kin_g4p = kin-trans {p = p} {f = g3} {g = g4} kin_g4 kin_g3p in
+                              let sp_g4 : g4.registers.sp % 2 ^ 64 ≡ S = ap (λ c. c.registers.sp % 2 ^ 64) view_g4 ∙ sp_g3 in
+                              chip-runs (set_register Rsi (c7.register R13) c7) r7.middle _ g4
+                                (rsi-r13-runs r6.middle (view g4) wd4 st_g4 (omega (e1, e2, e3, e4, e5, e6, e7, aligned))
+                                  (omega (e1, e2, e3, e4, e5, e6, e7, low))
+                                  (λ st. (subst (λ a. Stands no_hole (set_register Rsi (c7.register R13) c7) a _) (sym e8) st, refl)))
+                                agrees_g4
+                                (λ f agrees_f st_f view_f kin_f.
+                                  let kin_fp = kin-trans {p = p} {f = g4} {g = f} kin_f kin_g4p in
+                                  let sp_f : f.registers.sp % 2 ^ 64 ≡ S = ap (λ c. c.registers.sp % 2 ^ 64) view_f ∙ sp_g4 in
+                                  let probe : (claim_sub_core s5).register R13 ≡ (p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64 =
+                                      rw (x0_2, x0_3) refl in
+                                  let bytes_f : (c : ℕ) → f.bytes c ≡ f3.bytes c = λ c.
+                                      ap (λ d. d.bytes c) view_f ∙ ap (λ d. d.bytes c) view_g4 ∙ ap (λ d. d.bytes c) view_g3 in
+                                  done f (set_register Rsi (c7.register R13) c7) agrees_f
+                                    (subst (λ a. Stands no_hole (set_register Rsi (c7.register R13) c7) a (view f)) (omega (e1, e2, e3, e4, e5, e6, e7, e8)) st_f)
+                                    probe probe (ap (λ v. v - 32768) sp_g3) sp_f kin_fp
+                                    (λ c apart out.
+                                      let at_g2 = subst (λ v. (c < v - 128) ⊎ (v ≤ c)) (sym sp_g2) apart in
+                                      let out_g2 = subst (λ x. in_frame (x.registers.sp % 2 ^ 64 - 128) x.frame_room c ≡ false)
+                                          (sym kin_g2p) (subst (λ v. in_frame (v - 128) p.frame_room c ≡ false) (sym sp_g2) out) in
+                                      let at_g1 = subst (λ v. (c < v - 128) ⊎ (v ≤ c)) (sym sp_g1) apart in
+                                      let out_g1 = subst (λ x. in_frame (x.registers.sp % 2 ^ 64 - 128) x.frame_room c ≡ false)
+                                          (sym kin_g1p) (subst (λ v. in_frame (v - 128) p.frame_room c ≡ false) (sym sp_g1) out) in
+                                      bytes_f c ∙ mem_3 c at_g2 out_g2 ∙ ap (λ d. d.bytes c) view_g2 ∙ mem_2 c at_g1 out_g1
+                                      ∙ ap (λ d. d.bytes c) view_g1 ∙ mem_1 c apart out)))))))))
