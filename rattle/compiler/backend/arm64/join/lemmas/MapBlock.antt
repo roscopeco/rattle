@@ -62,7 +62,7 @@ stack-of S room c apart out = elim apart [
 pub map-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
     (at : Placement) (start to function efun : ℕ) (p : Process)
-    → Matches host full p A → p.registers.pc ≡ start
+    → Matches host full p A → A.has_stack ≡ true → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block Map) p.registers result after
         → host.kernel.Resumes p.registers result after)
     -- A page that no one has mapped is apart from the save, libSystem's frame and `errno`, which are mapped.
@@ -90,7 +90,7 @@ pub map-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_
     → p.registers.x 2 % 2 ^ 64 ≡ 3 → p.registers.x 10 % 2 ^ 64 ≡ 0x1002 → p.registers.x 8 % 2 ^ 64 % 2 ^ 32 ≡ 2 ^ 32 - 1
     → p.registers.x 9 % 2 ^ 64 ≡ 0
     → ProcRuns (CatchesFrom host full (with_task A 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) Phase.entered)) p) p
-map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to function efun p matches at_pc resumes_here 
+map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to function efun p matches has_stack at_pc resumes_here 
  free_apart code fragment agrees reads aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
  allowed0 frame errno_small errno_out prot flags descriptor offset =
     let apart = pieces-apart 128 omega matches in
@@ -228,6 +228,10 @@ map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to fu
                cond-split (in_range full.code c)
                  (λ code. absurd (mapped-execute p.pages c (matches.fetch c code).0 gone)) (λ nc. nc)))
             (λ outside. matches.mapped_apart c (rw outside at m));
+          sp_room = sp_f ∙ matches.sp_room;
+          room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
+          claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
+          unclaimed = λ none. absurd (false≢true (sym none ∙ has_stack));
           masked = matches.masked;
           masked_code = matches.masked_code;
           fetch = λ a inside.
@@ -320,6 +324,10 @@ map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to fu
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          sp_room = sp_f ∙ matches.sp_room;
+          room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
+          claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
+          unclaimed = λ none. absurd (false≢true (sym none ∙ has_stack));
           masked = matches.masked;
           masked_code = matches.masked_code;
           fetch = λ a inside.
@@ -339,6 +347,7 @@ pub map-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chi
     {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
     → Reach host A B
     → Matches host full p B
+    → B.has_stack ≡ true
     → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block Map) p.registers result after → host.kernel.Resumes p.registers result after)
     → ((c : ℕ) → p.pages (c / page_bytes) ≡ none → p.system (c / page_bytes) ≡ false → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)) × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false) × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c)))
@@ -361,8 +370,8 @@ pub map-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chi
     → p.registers.x 9 % 2 ^ 64 ≡ 0
     → host.kernel.service_at p.registers ≡ some (maps (p.registers.x 6 % 2 ^ 64))
     → Step p q → (q.killed ≡ true) ⊎ Stage host full A q
-map-from {abi} {host} {full} {A} {B} {q} at start to function efun p reach matches at_pc resumes_here free_apart code fragment reads aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 prot flags descriptor offset service the_step =
+map-from {abi} {host} {full} {A} {B} {q} at start to function efun p reach matches has_stack at_pc resumes_here free_apart code fragment reads aligned low holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 prot flags descriptor offset service the_step =
     block-from (maps (p.registers.x 6 % 2 ^ 64)) reach matches service
       (map-follows {image = full} {readable = piece_readable host B p} {writable = piece_writable host B p}
-        at start to function efun p matches at_pc resumes_here free_apart code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) (omega matches.errno_word.2) (block-errno matches) prot flags descriptor offset)
+        at start to function efun p matches has_stack at_pc resumes_here free_apart code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) (omega matches.errno_word.2) (block-errno matches) prot flags descriptor offset)
       the_step

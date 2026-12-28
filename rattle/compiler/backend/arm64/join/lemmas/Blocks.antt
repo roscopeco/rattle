@@ -203,6 +203,13 @@ yield-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to 
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          sp_room = sp_f ∙ matches.sp_room;
+          room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
+          claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
+          unclaimed = λ none. let (unmapped, rest) = matches.unclaimed none in (unmapped, λ a inside.
+            let (rd, wr, sys, nl, nc) = rest a inside in
+            (subst (λ x. can_read x.pages a ≡ true) (sym kin_f) rd, subst (λ x. can_write x.pages a ≡ true) (sym kin_f) wr,
+             subst (λ x. x.system (a / page_bytes) ≡ false) (sym kin_f) sys, nl, nc));
           masked = matches.masked;
           masked_code = matches.masked_code;
           fetch = λ a inside.
@@ -343,6 +350,13 @@ signal-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          sp_room = sp_f ∙ matches.sp_room;
+          room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
+          claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
+          unclaimed = λ none. let (unmapped, rest) = matches.unclaimed none in (unmapped, λ a inside.
+            let (rd, wr, sys, nl, nc) = rest a inside in
+            (subst (λ x. can_read x.pages a ≡ true) (sym kin_f) rd, subst (λ x. can_write x.pages a ≡ true) (sym kin_f) wr,
+             subst (λ x. x.system (a / page_bytes) ≡ false) (sym kin_f) sys, nl, nc));
           masked = matches.masked;
           masked_code = matches.masked_code;
           fetch = λ a inside.
@@ -463,6 +477,13 @@ wake-follows {abi} {host} {full} {A} {image} {readable} {writable} which h addre
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          sp_room = sp_f ∙ matches.sp_room;
+          room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
+          claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
+          unclaimed = λ none. let (unmapped, rest) = matches.unclaimed none in (unmapped, λ a inside.
+            let (rd, wr, sys, nl, nc) = rest a inside in
+            (subst (λ x. can_read x.pages a ≡ true) (sym kin_f) rd, subst (λ x. can_write x.pages a ≡ true) (sym kin_f) wr,
+             subst (λ x. x.system (a / page_bytes) ≡ false) (sym kin_f) sys, nl, nc));
           masked = matches.masked;
           masked_code = matches.masked_code;
           fetch = λ a inside.
@@ -582,6 +603,13 @@ timed-wait-follows {abi} {host} {full} {A} {image} {readable} {writable} which h
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          sp_room = sp_f ∙ matches.sp_room;
+          room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
+          claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
+          unclaimed = λ none. let (unmapped, rest) = matches.unclaimed none in (unmapped, λ a inside.
+            let (rd, wr, sys, nl, nc) = rest a inside in
+            (subst (λ x. can_read x.pages a ≡ true) (sym kin_f) rd, subst (λ x. can_write x.pages a ≡ true) (sym kin_f) wr,
+             subst (λ x. x.system (a / page_bytes) ≡ false) (sym kin_f) sys, nl, nc));
           masked = matches.masked;
           masked_code = matches.masked_code;
           fetch = λ a inside.
@@ -749,6 +777,13 @@ limit-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to 
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          sp_room = sp_f ∙ matches.sp_room;
+          room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
+          claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
+          unclaimed = λ none. let (unmapped, rest) = matches.unclaimed none in (unmapped, λ a inside.
+            let (rd, wr, sys, nl, nc) = rest a inside in
+            (subst (λ x. can_read x.pages a ≡ true) (sym kin_f) rd, subst (λ x. can_write x.pages a ≡ true) (sym kin_f) wr,
+             subst (λ x. x.system (a / page_bytes) ≡ false) (sym kin_f) sys, nl, nc));
           masked = matches.masked;
           masked_code = matches.masked_code;
           fetch = λ a inside.
@@ -861,6 +896,13 @@ wait-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to f
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          sp_room = sp_f ∙ matches.sp_room;
+          room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
+          claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
+          unclaimed = λ none. let (unmapped, rest) = matches.unclaimed none in (unmapped, λ a inside.
+            let (rd, wr, sys, nl, nc) = rest a inside in
+            (subst (λ x. can_read x.pages a ≡ true) (sym kin_f) rd, subst (λ x. can_write x.pages a ≡ true) (sym kin_f) wr,
+             subst (λ x. x.system (a / page_bytes) ≡ false) (sym kin_f) sys, nl, nc));
           masked = matches.masked;
           masked_code = matches.masked_code;
           fetch = λ a inside.

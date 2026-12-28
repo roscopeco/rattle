@@ -138,6 +138,7 @@ pub record Settled {abi : Abi arm64_chip} (X Y : Middle (processor_of arm64_chip
   pub stable : Y.stable ≡ X.stable
   pub leaving : Y.leaving ≡ X.leaving
   pub set_up : Y.is_set_up ≡ X.is_set_up
+  pub has_stack : Y.has_stack ≡ X.has_stack
 
 pub settles : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     (X : Middle (processor_of arm64_chip abi)) (act : Action) (task : Task (processor_of arm64_chip abi))
@@ -146,10 +147,10 @@ pub settles : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip
       × ProcessSteps host (with_task (with_action X 0 act) 0 task) labels Y × Settled X Y task act
 settles {abi} {host} X (Action.loads old) task drained _ =
     ([], with_task X 0 task, ProcessSteps.stays,
-      record { tasks = refl; buffers = refl; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl; set_up = refl })
+      record { tasks = refl; buffers = refl; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl; set_up = refl; has_stack = refl })
 settles {abi} {host} X (Action.locks old new) task drained _ =
     ([], with_task (with_action X 0 (Action.locks old new)) 0 task, ProcessSteps.stays,
-      record { tasks = refl; buffers = refl; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl; set_up = refl })
+      record { tasks = refl; buffers = refl; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl; set_up = refl; has_stack = refl })
 settles {abi} {host} X (Action.stores it) task drained running =
     let W = with_task (with_action X 0 (Action.stores it)) 0 task in
     let queued : W.memory.buffers 0 ≡ it ∷ [] = rw drained refl in
@@ -158,7 +159,7 @@ settles {abi} {host} X (Action.stores it) task drained running =
         (λ other. rw other refl)) in
     ([ Label.landing 0 ], record W { memory = record { ram = patched it.patch W.memory.ram; buffers = assigned W.memory.buffers 0 [] } },
       ProcessSteps.then_steps 0 running (ProcessStep.flushes it [] queued) ProcessSteps.stays,
-      record { tasks = refl; buffers = back; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl; set_up = refl })
+      record { tasks = refl; buffers = back; ram = λ c. refl; mapped = refl; trace = refl; ended = refl; ledger = refl; stable = refl; leaving = refl; set_up = refl; has_stack = refl })
 
 -- ## The whole step
 
@@ -238,6 +239,12 @@ ordinary-follows {abi} {host} {full} {p} {q} {A} matches quiet sound keeps_sp st
               errno = λ c mem. matches.errno c (subst (λ m. (host.is_loaded c || m c) ≡ true) settled.mapped mem);
               room = λ a lo hi. matches.room a (rw sp_kept at lo) (rw sp_kept at hi);
               mapped_apart = λ c m. matches.mapped_apart c (subst (λ x. x c ≡ true) settled.mapped m);
+              sp_room = rw sp_kept matches.sp_room;
+              room_start = matches.room_start;
+              claim_words = matches.claim_words;
+              unclaimed = λ none.
+                let (unmapped, rest) = matches.unclaimed (sym settled.has_stack ∙ none) in
+                (λ a. ap (λ m. m a) settled.mapped ∙ unmapped a, rest);
               masked = matches.masked;
               masked_code = matches.masked_code;
               fetch = matches.fetch;

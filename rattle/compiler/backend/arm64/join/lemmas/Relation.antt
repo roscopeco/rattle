@@ -4,6 +4,7 @@
 -- How a process of the model and one of threads' machine stand for each other, and what threads' soundness says of an
 -- instruction that the model's process runs.
 
+from RattleLanguage.Bytes use end_of
 from Arm64.Decode use Instr
 from Arm64.Execute use Bytes, set_registers
 from RattleFunction.Processor use Image
@@ -132,6 +133,18 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   -- What threads' thread has mapped is apart from the loaded program and from the code's range: maps take pages that
   -- were free, and unmaps only shrink it.
   pub mapped_apart : (a : ℕ) → A.mapped a ≡ true → (host.is_loaded a ≡ false) × (in_range full.code a ≡ false)
+  -- SP is dyld's at the entry, 32 KiB above the room the start claims its stack from, and that room starts at the
+  -- process's stack's start. The three numbers the claim asks for are words.
+  pub sp_room : p.registers.sp % 2 ^ 64 ≡ end_of host.stack_room + 32768
+  pub room_start : (p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64 ≡ host.stack_room.start
+  pub claim_words : (p.thread_self < 2 ^ 64) × (p.stack_top < 2 ^ 64) × (p.stack_bytes < 2 ^ 64)
+  -- Until threads' machine has claimed its stack, it has mapped nothing, and the room is the program's to read and
+  -- write, off the system's pages, apart from what is loaded and from the code.
+  pub unclaimed : A.has_stack ≡ false
+      → ((a : ℕ) → A.mapped a ≡ false)
+        × ((a : ℕ) → in_range host.stack_room a ≡ true
+            → (can_read p.pages a ≡ true) × (can_write p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false)
+              × (host.is_loaded a ≡ false) × (in_range full.code a ≡ false))
   -- The program's memory is below 2^47.
   pub low : (a : ℕ) → (host.is_loaded a || A.mapped a) ≡ true → a < 2 ^ 47
   -- `errno` is an `int` on a system page.

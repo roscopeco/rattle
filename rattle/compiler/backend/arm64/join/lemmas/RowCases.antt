@@ -627,7 +627,7 @@ report-from {abi} {host} {full} {A} {B} {p} {q} it loading at start to function 
         let done = report-done {host = host} {image = full} {readable = readable} {writable = writable}
             B C p q0 t' it reply (transfers T) start matches
             refl (λ n. let no : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 (λ same. omega same) in rw no refl)
-            (ap (λ f. f 0) (replied-buffers Bask p.registers T reply matches.drained) ∙ matches.drained) refl refl refl refl
+            (ap (λ f. f 0) (replied-buffers Bask p.registers T reply matches.drained) ∙ matches.drained) refl refl refl refl refl
             (λ c. replied-ram Bask p.registers T reply matches.drained fit c)
             (trace_t ∙ ap (λ x. x.trace) is_t) refl refl answers refl sp_q0 fills_low unfilled errno_small errno_q0
             (resumes_here reply.result) (sym at_pc) in
