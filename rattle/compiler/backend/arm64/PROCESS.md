@@ -615,7 +615,14 @@ Next, in this order:
      `free_apart` in Map's lemmas asked errno apart from every page the process doesn't have, which can't hold of
      errno's own page; it now takes that the page isn't the system's, as `maps` gives (`free-apart` proves it);
      and Limit's place may lie above SP as well as below the save.
-     Left of it: `Write` (the report), the rows, and the claim, still `others`; then Unmap, and `QuietRuns`.
+     Since, from threads at the entered state, the rows and the report no longer take what a call reads and fills:
+     `reading-sends` and `entered-reads-fine` (the reads agree with threads' memory: they are pinned, so loaded or
+     mapped, and start below 2^64), `entered-reads-readable` and `entered-fills-writable` (the process's rights over
+     them). hosted's `foreign-arrival` gives the arrival's memory (ENTER and the stores write only below SP).
+     Left of it: `Write` (the report: its table load from `host-table`, X0 at the arrival, its reading), the rows
+     (the row and the reading at the arrival: `Sound` makes threads' kernel find a transfer by `IsFound`, so the
+     model's lookup succeeds, which is `enters-transfer` read the other way), and the claim, still `others`; then
+     Unmap, and `QuietRuns`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
