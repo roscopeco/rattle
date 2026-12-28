@@ -40,7 +40,9 @@ writes are run, and what they do is compared with what the model says that they 
 
 ## Merging (decided 2026-12-28)
 
-PR roscopeco/rattle#1 merges `arm64-verified` into `review-base`, where step 3 began. It is to merge once:
+The work lands on `arm64-verified` as it is done. PR roscopeco/rattle#1 is the review window: its base, `review-base`,
+is where step 3 began, so its diff is all that is unreviewed, and merging it only moves `review-base` up, which marks
+`arm64-verified`'s head as a reviewed checkpoint. It is to merge once:
 
 1. the full check (`both-clean.sh`) is green at the PR's head: on arm64 only the six known failures (`runtime_theory`,
    `assembler_theory`, `x64_routines`, `x64_encode`, `beside`, `inlined`), x86 every crate, the suite as before, and
@@ -50,7 +52,7 @@ PR roscopeco/rattle#1 merges `arm64-verified` into `review-base`, where step 3 b
 3. the review agent has reviewed the whole range for merge, not only its last commits, and nothing it found is open;
 4. the user has approved the merge.
 
-After it, `review-base` moves with each merge, and each later PR is one step of this plan, small enough to review whole.
+After it, a new review PR from `arm64-verified` into `review-base` covers the next step, small enough to review whole.
 
 ## Found on the way
 
