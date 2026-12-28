@@ -605,7 +605,17 @@ Next, in this order:
      piece starts after the piece, and the image holds the load there.
      `ordinary-sound` (done): where no service is at the registers, `UserStep.begins` and `Sound` give the
      `IsSound` that `ordinary-from` asks.
-     Left: the dispatch over `Pieces.at`; then Unmap, the claim, and `QuietRuns`.
+     The dispatch (`Dispatch.antt`, `matched-from`, a `FromBound`: `FromDone` for processes with the start's
+     bindings and stack limits, which no step changes, `path-bound`, `path-limit`). Done: the ordinary step, the
+     traps, and every block but `Write` and `Unmap`: Yield, Exit, Signal, Wait, the wakes, the timed wait, Limit,
+     Map, each from its `-from` with `Laid`'s facts. A block whose service has a guard meets it, and one that names
+     no service (Spawn, Detach, EndThread, the thread queries) is never reached: `quiet-piece`, as threads' thread
+     would run an instruction there and the abstract image has none (`Laid.absent`). From threads at the entered
+     state: the waited word (`entered-waits-word`), the place a size goes (`entered-fills-place`). Found on the way:
+     `free_apart` in Map's lemmas asked errno apart from every page the process doesn't have, which can't hold of
+     errno's own page; it now takes that the page isn't the system's, as `maps` gives (`free-apart` proves it);
+     and Limit's place may lie above SP as well as below the save.
+     Left of it: `Write` (the report), the rows, and the claim, still `others`; then Unmap, and `QuietRuns`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
