@@ -203,6 +203,7 @@ yield-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to 
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          frame_bound = subst (λ x. x.frame_room ≤ 16384) (sym kin_f) matches.frame_bound;
           sp_room = sp_f ∙ matches.sp_room;
           room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
           claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
@@ -350,6 +351,7 @@ signal-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          frame_bound = subst (λ x. x.frame_room ≤ 16384) (sym kin_f) matches.frame_bound;
           sp_room = sp_f ∙ matches.sp_room;
           room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
           claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
@@ -477,6 +479,7 @@ wake-follows {abi} {host} {full} {A} {image} {readable} {writable} which h addre
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          frame_bound = subst (λ x. x.frame_room ≤ 16384) (sym kin_f) matches.frame_bound;
           sp_room = sp_f ∙ matches.sp_room;
           room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
           claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
@@ -603,6 +606,7 @@ timed-wait-follows {abi} {host} {full} {A} {image} {readable} {writable} which h
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          frame_bound = subst (λ x. x.frame_room ≤ 16384) (sym kin_f) matches.frame_bound;
           sp_room = sp_f ∙ matches.sp_room;
           room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
           claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
@@ -777,6 +781,7 @@ limit-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to 
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          frame_bound = subst (λ x. x.frame_room ≤ 16384) (sym kin_f) matches.frame_bound;
           sp_room = sp_f ∙ matches.sp_room;
           room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
           claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
@@ -896,6 +901,7 @@ wait-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to f
             (subst (λ pg. can_write pg a ≡ true) (sym pages) w, subst (λ pg. can_read pg a ≡ true) (sym pages) r,
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = matches.mapped_apart;
+          frame_bound = subst (λ x. x.frame_room ≤ 16384) (sym kin_f) matches.frame_bound;
           sp_room = sp_f ∙ matches.sp_room;
           room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
           claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;

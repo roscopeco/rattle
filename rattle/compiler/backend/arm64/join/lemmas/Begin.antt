@@ -88,7 +88,7 @@ pub start-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
     → ((a : ℕ) → A.leaving a ≡ false) → A.is_set_up ≡ false
     -- The claim's room, which the host takes from `Starts`: 32 KiB below SP, from the stack's start, the program's to
     -- read and write, and none of the system's, the loaded program's or the code's.
-    → p.registers.sp % 2 ^ 64 ≡ end_of host.stack_room + 32768
+    → p.registers.sp % 2 ^ 64 ≡ end_of host.stack_room + 32768 → room ≤ 16384
     → (p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64 ≡ host.stack_room.start
     → (p.thread_self < 2 ^ 64) × (p.stack_top < 2 ^ 64) × (p.stack_bytes < 2 ^ 64)
     → ((a : ℕ) → in_range host.stack_room a ≡ true
@@ -96,7 +96,7 @@ pub start-matches : {abi : Abi arm64_chip} {host : Executable (processor_of arm6
           × (host.is_loaded a ≡ false) × (in_range full.code a ≡ false))
     → Matches host full p A
 start-matches {abi} {host} {full} p A starts loader ready others drained unmapped memory trace ended asked refused_maps
-    refused_threads leaving set_up sp_room room_start claim_words room_pages =
+    refused_threads leaving set_up sp_room small room_start claim_words room_pages =
   let (running, killed, trace_p, ignores, mapped_p, unmappings_p, refused_p) = starts.is_new in
   let loaded = λ (a : ℕ) (mem : (host.is_loaded a || A.mapped a) ≡ true). or-false-true _ (rw (unmapped a) at mem) in
   let loaded_w = λ (a : ℕ) (mem : (host.is_loaded_writable a || A.mapped a) ≡ true). or-false-true _ (rw (unmapped a) at mem) in
@@ -133,6 +133,7 @@ start-matches {abi} {host} {full} p A starts loader ready others drained unmappe
     room = loader.room;
     mapped_apart = λ a m. absurd (false≢true (sym (unmapped a) ∙ m));
     sp_room = sp_room;
+    frame_bound = rw starts.has_room small;
     room_start = room_start;
     claim_words = claim_words;
     unclaimed = λ _. (unmapped, room_pages);

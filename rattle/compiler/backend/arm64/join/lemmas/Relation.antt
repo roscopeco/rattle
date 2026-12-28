@@ -136,6 +136,8 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
   -- SP is dyld's at the entry, 32 KiB above the room the start claims its stack from, and that room starts at the
   -- process's stack's start. The three numbers the claim asks for are words.
   pub sp_room : p.registers.sp % 2 ^ 64 ≡ end_of host.stack_room + 32768
+  -- libSystem's frame is at most 16 KiB (`frame_room_bound`), so it lies in those 32 KiB.
+  pub frame_bound : p.frame_room ≤ 16384
   pub room_start : (p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64 ≡ host.stack_room.start
   pub claim_words : (p.thread_self < 2 ^ 64) × (p.stack_top < 2 ^ 64) × (p.stack_bytes < 2 ^ 64)
   -- Until threads' machine has claimed its stack, it has mapped nothing, and the room is the program's to read and

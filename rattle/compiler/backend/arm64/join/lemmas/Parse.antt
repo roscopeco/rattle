@@ -137,4 +137,4 @@ begin-matches {abi} {host} {full} p A start starts loaded writable small image r
     start-matches p A starts (start-loader p starts loaded writable small image)
       (rw registers at start.is_ready) start.is_new.no_others start.no_stores unmapped memory start.is_new.no_trace
       start.is_new.is_running start.is_new.asks_nothing refused_maps refused_threads start.none_leaving set_up
-      sp_room room_start claim_words room_pages
+      sp_room small room_start claim_words room_pages

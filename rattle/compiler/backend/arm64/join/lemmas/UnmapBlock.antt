@@ -218,6 +218,7 @@ unmap-follows {abi} {host} {full} {A} {readable} {writable} at start to function
               (rd a out ∙ rr),
               ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
           mapped_apart = λ c m. matches.mapped_apart c ((and-eq-true_iff _ _).0 m).1;
+          frame_bound = subst (λ x. x.frame_room ≤ 16384) (sym kin_f) matches.frame_bound;
           sp_room = sp_f ∙ matches.sp_room;
           room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
           claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
