@@ -867,6 +867,10 @@ Next, in this order:
      state to the asking state), so every piece's first step from a `Done` has the advance in its witness's reach, and
      `stage-labels` with `tighten-labels` read it off the next tracking. The ordinary step's and the traps' `Done`
      carry theirs in the `Done`'s own steps.
+     **Done (c):** rows rooted at the entered state (`row-enters`); `FromDone`, `FromBound` and every `-from` lemma give
+     `Advanced` (the stage with `Advanced0 (stage-labels st)`); `moved-on` keeps labels and `tree-step-w` carries the
+     advance. Next: `tracked-step` to return the advance of its reach when it steps from a `Done` (tighten's reach is
+     the stage's), then (b) the waiting shape and (d) progress.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
