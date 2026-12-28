@@ -79,13 +79,27 @@ CallsMmap flags = WithLabel λ anywhere. WithLabel λ asked. WithLabel λ failed
 abbrev pub MapsStack : Fragment
 MapsStack = CallsMmap (pos 0x1002)
 
-abbrev pub UnmapCode : Fragment
-UnmapCode = WithLabel λ done.
-    Is (Alu Cmp Rsi (Imm (pos 0)))
+-- `munmap` of the whole 16 KiB pages inside `rdi`'s `rsi` bytes, if there are any: the start rounded up, then what is
+-- left rounded down. macOS removes whole pages, so only those can it remove of the range alone.
+abbrev pub UnmapsWhole : Fragment
+UnmapsWhole = WithLabel λ done.
+    Is (Mov Rcx (Imm (pos 0)))
+    ▹ Is (Alu Sub Rcx (Reg Rdi))
+    ▹ Is (ShiftImm Shl Rcx 50)
+    ▹ Is (ShiftImm Shr Rcx 50)
+    ▹ Is (Alu Cmp Rsi (Reg Rcx))
+    ▹ RefersToLabel (JumpIf BelowOrEqual) done
+    ▹ Is (Alu Sub Rsi (Reg Rcx))
+    ▹ Is (Alu Add Rdi (Reg Rcx))
+    ▹ Is (ShiftImm Shr Rsi 14)
+    ▹ Is (ShiftImm Shl Rsi 14)
+    ▹ Is (Alu Cmp Rsi (Imm (pos 0)))
     ▹ RefersToLabel (JumpIf Equal) done
     ▹ CallsHost Unmap
     ▹ Binds done
-    ▹ Is Ret
+
+abbrev pub UnmapCode : Fragment
+UnmapCode = UnmapsWhole ▹ Is Ret
 
 abbrev pub RemapCode : Fragment
 RemapCode = Is (Mov Rax (Imm (pos 0))) ▹ Is Ret
@@ -197,7 +211,7 @@ UnmapsRegion region =
     ▹ LoadsLocalsSize
     ▹ Is (Alu Add Rsi (Reg Rcx))
     ▹ Is (Alu Sub Rsi (Reg Rdi))
-    ▹ CallsHost Unmap
+    ▹ UnmapsWhole
 
 -- ## Slots
 
@@ -245,7 +259,7 @@ Releases slot reserve = WithLabel λ done.
     TakesFrom slot Rdi
     ▹ RefersToLabel (JumpIf Equal) done
     ▹ FindsDefaultSize reserve
-    ▹ CallsHost Unmap
+    ▹ UnmapsWhole
     ▹ Binds done
 
 abbrev pub MakesRoom : (reserve : ℤ) → Fragment

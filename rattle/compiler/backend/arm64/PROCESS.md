@@ -648,13 +648,30 @@ Next, in this order:
      piece's words, which threads' soundness for this host rules out, so **the program is to unmap so: a new
      obligation on the runtime**, with the other premises of threads' soundness for this host. macOS's `pages.rt`
      passes the caller's start and size straight to `munmap`, so today it holds only where the callers ask for whole
-     pages. To be decided with that proof: round the range inward to whole 16 KiB pages in the runtime (unmapping
-     less refines MIR, where touching unmapped memory is undefined). The join's side: `Same` keeps only the callee's
+     pages. **Decided, after the review of 45e5b672a..25130a5b5**: threads' `grants_pages` may
+     give a start that is only 4 KiB-aligned, so even freeing exactly what was mapped can fail the guard, and
+     `Sound` covers every such prefix. So macOS's `pages::unmap` rounds inward before the block: the start up and
+     the end down to 16 KiB, from the end so nothing overflows, skipping an empty interior. Unmapping less refines
+     MIR, where touching unmapped memory is undefined. Left to the runtime's threads-level proof: that the kept
+     fragments meet the upstream memory and resource contracts. The direct `Host::Unmap` uses in `slots.rt` and
+     `thread.rt` are to be checked the same way. The join's side: `Same` keeps only the callee's
      frame writable (f5dc21a5c), hosted's `unmap-block` (6f58c9dfc), and `Matches.mapped_apart` (f1d6eb55c), as the
      pages removed must miss the loaded program and the code's range. **Done (b6247e4b0)**: `unmap-follows` and `unmap-from`
      (`lemmas/UnmapBlock.antt`), at the block's rights less threads' range (`agrees-fewer`), with the model's pages
      removed exactly threads' range (`unmapped-exact`) and what is unmapped threads' mapped memory from threads'
      soundness (`entered-unmaps-mapped`). The dispatch's one open case is now the claim of the stack (`claims`).
+     **The claim, as planned.** Its piece (`ClaimsStack` up to `Mov Rsi R13`) is three blocks of kind `Ignored`
+     (`ThreadSelf`, `StackTop`, `StackSize`, each hosted's `ignored-own-call` with the model's `names_self`,
+     `gives_stack_address` and `gives_stack_size`), with x86 moves between (`rdi ← rax`, `r13 ← rax`,
+     `r13 -= rax`), the two words that put SP less 32 KiB in `rsp` (X4), and `rsi ← r13`. Hosted: a `claim-call`
+     chaining the three with the theory's `sets` for each move, ending with the probe (the region's start, from
+     `Starts`) in `rsi` and `r13` and `rsp` 32 KiB below SP: `Gives (claim probe top _ true)`. A shallow stack
+     (`deep` false) is `ends_process overflowed`, which the piece never resumes from. The join: threads'
+     `grants_stack`, with dyld's bytes as `bytes` and mapped memory then `stack_above probe` alone; `Matches` again
+     needs that region readable and writable (`Starts.stack_writable`, `stack_readable_all`), off the system's pages,
+     apart from the image (`stack_apart`) and from the room below SP (32 KiB is more than 128 and
+     `frame_room_bound`), and `mapped_apart` for it. Threads' mapped memory before the claim is none (`start-matches`),
+     so nothing of it is lost.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,

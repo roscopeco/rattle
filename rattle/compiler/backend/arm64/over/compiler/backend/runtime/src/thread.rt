@@ -413,7 +413,7 @@ fn unmap(asm: &mut Assembler, region: Register)
     load_locals_size(asm);
     asm.emit(Alu(Add, Rsi, Reg(Rcx)));
     asm.emit(Alu(Sub, Rsi, Reg(Rdi)));
-    macos::call(asm, Host::Unmap);
+    pages::unmap_whole(asm);
 }
 
 /// Turns the stack's size in `rsi` into its region's, in whole pages. A size beyond the address
