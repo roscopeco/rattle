@@ -672,6 +672,13 @@ Next, in this order:
      apart from the image (`stack_apart`) and from the room below SP (32 KiB is more than 128 and
      `frame_room_bound`), and `mapped_apart` for it. Threads' mapped memory before the claim is none (`start-matches`),
      so nothing of it is lost.
+     **Hosted side done (08b566136)**: `claim-call`, 556 bytes from `pthread_self`'s call to `rsi ← r13`. Two
+     findings on the way. The model couldn't decode `mov x4, sp` (`add x4, sp, #0`): its constant add left out
+     register 31 as the source, which is SP there, so the macOS start was undefined in the model at that word;
+     the decoder now reads SP for it (fb5e89012). And the theory's `HasExecuted` says nothing of SP, which the
+     blocks after a move need kept, so the claim's moves and subtract run at the chip level from their words
+     (`rdi-rax-runs`, `sub-r13-rax-runs` and the rest), where SP is kept by computation. Next: the join's case,
+     with threads' `grants_stack`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
