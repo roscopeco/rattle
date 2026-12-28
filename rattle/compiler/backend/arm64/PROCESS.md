@@ -635,8 +635,13 @@ Next, in this order:
      saves' pre-indexed stores, which move SP. The theorem was vacuous for any layout with a piece. The fix
      (decided): `Matches host full p A`, with `full` the loaded image: its code and image fields are about `full`,
      with a field that every byte of the masked image is `full`'s; the pieces' lemmas run on `full`; `Laid`'s code
-     facts are about `full`, and `absent` and `KeepsSp` about the masked image. Then a check that one block's
-     premises hold with its save words only in the full image.
+     facts are about `full`, and `absent` and `KeepsSp` about the masked image. **Done (844b84fe9)**: `Matches host
+     full p A` and the relation's types after it; `masked`/`masked_code` fields (`masked-word` takes threads' word
+     to the full image for `fetches`); the row's return word after the piece is ordinary code, so `RowLaid.word` is
+     about threads' image; `image-loaded` takes the images' relation as hypotheses, for the link to prove.
+     `one-trap-laid` checks that `Laid` and `KeepsSp` hold together for a layout with a trap. The same for a block
+     needs the runtime's whole `HasCode`, which is what proving `Laid` of the linked file gives; that proof is the
+     real test, and is next after Unmap and the claim.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
