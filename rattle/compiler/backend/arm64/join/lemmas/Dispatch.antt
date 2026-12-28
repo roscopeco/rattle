@@ -17,7 +17,11 @@ from Rattle.runtime.types use macos-Host as Host, Map, Unmap, Wait, WaitAtMost, 
 from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
 from Rattle.arm64_theory.specs.Chip use wanted
 from RattleFunction.Processor use plain
-from Rattle.arm64_join.specs.Lemmas.Blocks use yield-from
+from Rattle.arm64_join.specs.Lemmas.Blocks use exit-from, signal-from, yield-from
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use and-eq-true_iff, ◌&&◌
+from RattleLanguage.Bytes use range
 from std.Path use ap, subst, ◌∙◌
 from Arm64.Decode use decode
 from Prim.Native.Nat use ℕ, ◌%◌
@@ -31,6 +35,9 @@ from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, Matches
 from Rattle.arm64_join.specs.Lemmas.Stage use FromBound, Reach, Stage, from-matched-bound, piece_readable, piece_writable, resumes-at, ordinary-from, trap-from
 from Rattle.arm64_join.specs.Lemmas.Entered use Sound
 from Rattle.arm64_join.specs.Lemmas.Return use ordinary-sound
+from Rattle.arm64_join.specs.Lemmas.Ordinary use Runnable, runnable
+from std.Option use none-ne-some
+from std.Path use sym
 from RattleThreads.Machine use Host as Executable, Process as Middle
 from RattleThreads.Kernel use Service
 from std.Bool use Bool, false, true
@@ -94,6 +101,20 @@ pub record BlockLaid (image : Image) (binds : ℕ → Option Callee) (h : Host) 
 pub record Laid (pieces : Pieces) (image : Image) (binds : ℕ → Option Callee) : Type 0 where
   pub traps : (pc : ℕ) (status : Status) → pieces.at pc ≡ some (Piece.trap status) → TrapLaid image pc status
   pub blocks : (pc : ℕ) (h : Host) → pieces.at pc ≡ some (Piece.block h) → BlockLaid image binds h pc
+  -- The abstract image has none of the pieces' words.
+  pub absent : (pc : ℕ) (piece : Piece) → pieces.at pc ≡ some piece → image.bytes pc ≡ none
+
+-- So where a piece is, its service is due: were none, threads' thread would run an instruction there, and the
+-- abstract image has no word to fetch.
+pub quiet-piece : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process}
+    → Sound host A → Reach host A B → Matches host p B → host.kernel.service_at p.registers ≡ none
+    → host.image.bytes p.registers.pc ≡ none → ⊥
+quiet-piece {abi} {host} {A} {B} {p} sound reach matches quiet gone =
+    let run : Runnable host p B = runnable {host = host} {p = p} {A = B} (ordinary-sound sound reach matches quiet) in
+    let byte = run.next.has_word.byte 0 (omega tt) in
+    let at : p.registers.pc + 0 ≡ p.registers.pc = omega tt in
+    none-ne-some _ (sym gone ∙ subst (λ x. host.image.bytes x ≡ some (run.next.word / 256 ^ 0 % 256)) at byte)
 
 -- ## What a matched process may read of the image
 
@@ -163,6 +184,29 @@ matched-from {abi} pieces image loaded loaded_writable limit room A binds sound 
                         (λ after r. resumes-at {abi = abi} pieces p.registers (Piece.block Yield) (pos 0) after at_y r)
                         l.code l.fragment (reads-image matches) l.aligned l.low l.holds l.small bound_f l.holds0 l.small0
                         bound_e (slot-allowed matches l.holds l.slot_low) (slot-allowed matches l.holds0 l.slot0_low) step
+                  | Exit ↦ λ at_e l.
+                      let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers
+                          ≡ some (Service.ends_process (Status.exited (p.registers.x 7 % 2 ^ 64 % 256))) = rw at_e refl in
+                      let bound_f : p.bound l.function ≡ some (Callee.own Own.exit) = ap (λ f. f l.function) bound ∙ l.bound in
+                      exit-from l.at p.registers.pc l.to l.function p reach matches refl l.code l.fragment (reads-image matches)
+                        l.aligned (omega l.low) l.holds l.small bound_f (slot-allowed matches l.holds l.slot_low) service step
+                  | Signal ↦ λ at_s l.
+                      let guard = eqb (p.registers.x 7 % 2 ^ 64 % 2 ^ 32) 13 && eqb (p.registers.x 6 % 2 ^ 64) 1 in
+                      cond-split guard
+                        (λ yes.
+                          let (pipe_b, ignore_b) = (and-eq-true_iff _ _).0 yes in
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some (Service.sets_up (range 0 0)) =
+                              rw (at_s, yes) refl in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.handle) = ap (λ f. f l.function) bound ∙ l.bound in
+                          signal-from l.at p.registers.pc l.to l.function p reach matches refl
+                            (λ after r. resumes-at {abi = abi} pieces p.registers (Piece.block Signal) (pos 0) after at_s r)
+                            l.code l.fragment (reads-image matches) l.aligned (omega l.low) l.holds l.small bound_f
+                            (slot-allowed matches l.holds l.slot_low) ((eqb-eq-true_iff _ _).0 pipe_b)
+                            ((eqb-eq-true_iff _ _).0 ignore_b) service step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_s, no) refl in
+                          absurd (quiet-piece sound reach matches quiet
+                            (laid.absent p.registers.pc (Piece.block Signal) at_s)))
                   | other ↦ λ at_o _. others B p q (Piece.block other) bound reach matches at_o refl step
                 ] at_x l
             | Piece.row symbol fixed answer ↦ λ at_x. others B p q (Piece.row symbol fixed answer) bound reach matches at_x refl step
