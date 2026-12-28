@@ -679,6 +679,14 @@ Next, in this order:
      blocks after a move need kept, so the claim's moves and subtract run at the chip level from their words
      (`rdi-rax-runs`, `sub-r13-rax-runs` and the rest), where SP is kept by computation. Next: the join's case,
      with threads' `grants_stack`.
+     **The join's case needs the start's facts**, which `Matches` doesn't carry: that the model's pages over
+     dyld's region are readable and writable and off the system's (`Starts.stack_writable`, `stack_readable_all`),
+     that the piece's `probe` is the process's `stack_top - stack_bytes` and its `top` SP less 32 KiB (so SP is
+     still the entry's), and that threads has mapped nothing yet (`grants_stack` makes mapped memory the claimed
+     region alone). All hold where the start reaches the claim and nowhere else. So the plan: not a case of the
+     steady state's `matched-from`, but a lemma of the start's own run, from `start-matches` through the limit's
+     block to the claim, with `Starts` at hand; `claims` in `matched-from` is then discharged by `Laid` saying the
+     claim's piece is the start's alone, reached only there (as the image's other words never jump to it).
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
