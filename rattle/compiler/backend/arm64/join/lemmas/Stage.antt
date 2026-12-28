@@ -23,7 +23,7 @@ from std.Option use Option, none, some
 from Arm64Process.Runs use Defined, Path, Reachable
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.arm64_hosted.specs.Lemmas.Steps use Move, MovedAt, ProcRuns, Still, Trail, explain-runs, weaken-runs
-from Rattle.arm64_join.specs.Lemmas.Pieces use Catches, CatchesFrom, EndsAs, Solo, StuckAs, is_calling, not-at-root, solo-with
+from Rattle.arm64_join.specs.Lemmas.Pieces use Catches, CatchesFrom, EndsAs, Solo, StuckAs, WaitShape, calls-none, calls-not, is_calling, not-at-root, not-calling, solo-with
 from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, LedgerWithin, Matches
 from RattleMacos.Calls use Row
 from Arm64Process.Calls use Reading
@@ -90,7 +90,7 @@ abbrev pub Witnessed : {abi : Abi arm64_chip} → Executable (processor_of arm64
     → Middle (processor_of arm64_chip abi) → Process → Type 0
 Witnessed {abi} host A q =
     (B : Middle (processor_of arm64_chip abi)) × Reach host A B × LooksLike {processor = processor_of arm64_chip abi} B (snapshot q)
-    × Solo B
+    × Solo B × WaitShape B q
 
 -- A step that threads' machine explains: it goes from `s` to `s'`, which looks like the process after the step and
 -- has one thread.
@@ -98,7 +98,7 @@ abbrev pub Explains : {abi : Abi arm64_chip} → Executable (processor_of arm64_
     → Middle (processor_of arm64_chip abi) → Process → Middle (processor_of arm64_chip abi) → Type 0
 Explains {abi} host s q s' =
     (labels : List Label) × ProcessSteps host s labels s' × LooksLike {processor = processor_of arm64_chip abi} s' (snapshot q)
-    × Solo s'
+    × Solo s' × WaitShape s' q
 
 -- A tree with no moves stays at its state, and is a tree that threads' machine explains.
 pub still-trail : {Sv : Type 0} {sv sv' : Sv} → Trail (Still {Sv = Sv}) sv sv' → sv' ≡ sv
@@ -203,6 +203,76 @@ abbrev pub FromDone : {abi : Abi arm64_chip} → Executable (processor_of arm64_
     → Middle (processor_of arm64_chip abi) → Type 0
 FromDone {abi} host full A = (p q : Process) → Done host full A p → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 
+-- ## Where the process calls
+
+-- No step of the runtime's own leaves the process calling.
+pub own-not-calling : {p a : Process} {which : Own} → OwnStep p which a → is_calling a.activity ≡ false
+own-not-calling (OwnStep.gives_errno _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.maps _ _ _ _ _ _ _ _ _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.refuses_map _ _ _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.unmaps _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.waits_on _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.stops_waiting _ _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.wakes _ _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.yields _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling OwnStep.exits = refl
+own-not-calling (OwnStep.ignores _ _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.sizes_stack _ _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.names_self _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.gives_stack_top _ _ is) = ap (λ x. is_calling x.activity) is
+own-not-calling (OwnStep.gives_stack_size _ _ is) = ap (λ x. is_calling x.activity) is
+
+-- A step that leaves the process calling is a request, which adds an event to the trace.
+pub step-calling : {p q : Process} → Step p q → is_calling q.activity ≡ true
+    → (x : Event) × (q.trace ≡ p.trace ++ [ x ])
+step-calling (Step.runs _ _ _ _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.panics _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.overflows _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.strays _ _ _) h = absurd (false≢true h)
+step-calling (Step.faults _ _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.is_unknown _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.calls _ r it _ _ _ _ _ _) h = (_, refl)
+step-calling (Step.calls_badly _ _ _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.replies _ _ _ _ _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.calls_unlisted _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.calls_own _ _ _ _ own) h = absurd (false≢true (sym (own-not-calling own) ∙ h))
+step-calling (Step.lacks_room _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.breaks_pipe _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.reports _ _ _ _ _ _) h = (_, refl)
+step-calling (Step.reports_badly _ _ _) h = absurd (false≢true h)
+step-calling (Step.calls_unknown _ _ _ _ _) h = absurd (false≢true h)
+step-calling (Step.is_killed _) h = absurd (false≢true h)
+
+-- A list isn't itself with one more at its end.
+abbrev pub drop-head : {A : Type 0} → List A → List A
+drop-head [] = []
+drop-head (_ ∷ rest) = rest
+
+abbrev pub is_nil : {A : Type 0} → List A → Bool
+is_nil [] = true
+is_nil (_ ∷ _) = false
+
+pub not-longer : {A : Type 0} (xs : List A) (x : A) → xs ≡ xs ++ [ x ] → ⊥
+not-longer [] x eq = false≢true (sym (ap is_nil eq))
+not-longer (y ∷ ys) x eq = not-longer ys x (ap drop-head eq)
+
+-- So a step that keeps what the process shows doesn't leave it calling.
+pub quiet-not-calling : {p q : Process} → Step p q → snapshot q ≡ snapshot p → is_calling q.activity ≡ false
+quiet-not-calling {p} {q} step same = elim (is_calling q.activity) as (λ b. is_calling q.activity ≡ b → b ≡ false) [
+  | true ↦ λ calling. let (x, grows) = step-calling step calling in
+      absurd (not-longer p.trace x (sym (ap (λ s. s.trace) same) ∙ grows))
+  | false ↦ λ _. refl
+] refl
+
+-- An ending isn't a call.
+pub ended-not-calling : (a : Activity) → has_ended a ≡ true → is_calling a ≡ false
+ended-not-calling (Activity.exited _) _ = refl
+ended-not-calling (Activity.signalled _) _ = refl
+ended-not-calling Activity.running never = absurd (false≢true never)
+ended-not-calling (Activity.calling _ _) never = absurd (false≢true never)
+ended-not-calling Activity.stuck never = absurd (false≢true never)
+ended-not-calling Activity.undefined never = absurd (false≢true never)
+
 -- ## What threads' machine shows of a matched process
 
 abbrev pub is_final : Status → Bool
@@ -251,21 +321,22 @@ matched-looks matches = record {
 pub done-looks : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
     {A : Middle (processor_of arm64_chip abi)} (q : Process) → Done host full A q
     → Witnessed host A q
-done-looks q (B, reach, inl matches) = (B, reach, matched-looks matches, matches-solo matches)
+done-looks q (B, reach, inl matches) = (B, reach, matched-looks matches, matches-solo matches,
+    calls-not (ap is_calling matches.running.1))
 done-looks q (B, reach, inr (inl (ended, killed, at_end, trace, ledger, solo))) = (B, reach, record {
     status = ended-status B (status_of q) (ended-final q ended killed) at_end;
     trace = trace;
     asked = ledger.asked;
     refused_maps = ledger.refused_maps;
     refused_threads = ledger.refused_threads;
-  }, solo)
+  }, solo, calls-not (ended-not-calling q.activity ended))
 done-looks q (B, reach, inr (inr (stuck, running, all_stuck, trace, ledger, solo))) = (B, reach, record {
     status = rw stuck (running, all_stuck);
     trace = trace;
     asked = ledger.asked;
     refused_maps = ledger.refused_maps;
     refused_threads = ledger.refused_threads;
-  }, solo)
+  }, solo, calls-not (ap is_calling stuck))
 
 -- And that state has one thread.
 pub done-solo-at : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
@@ -381,18 +452,11 @@ KilledAt {abi} host A q = Witnessed host A q × (q.killed ≡ true) × (has_ende
 pub killed-witnessed : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     {A : Middle (processor_of arm64_chip abi)} {p q : Process}
     → Witnessed host A p → p.killed ≡ false → Step p q → q.killed ≡ true → KilledAt host A q
-killed-witnessed {abi} {host} {A} {p} {q} (B, reach, looks, solo) alive step dead = elim (step-killed step) [
+killed-witnessed {abi} {host} {A} {p} {q} (B, reach, looks, solo, _) alive step dead = elim (step-killed step) [
   | inl same ↦ absurd (false≢true (sym alive ∙ sym same ∙ dead))
   | inr (is_q, which) ↦
-      (subst (λ x. Witnessed host A x) (sym is_q) (B, reach, kill-looks {p = p} looks which, solo), dead, rw is_q refl)
+      (subst (λ x. Witnessed host A x) (sym is_q) (B, reach, kill-looks {p = p} looks which, solo, calls-none {q = record p { activity = Activity.signalled SIGKILL; killed = true }} (λ r it calling. false≢true (ap is_calling calling))), dead, rw is_q refl)
 ]
-
--- A step that keeps the snapshot keeps the explanation.
-pub quiet-witnessed : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    {A : Middle (processor_of arm64_chip abi)} {p q : Process}
-    → Witnessed host A p → snapshot q ≡ snapshot p → Witnessed host A q
-quiet-witnessed {abi} (B, reach, looks, solo) same =
-    (B, reach, subst (λ s. LooksLike {processor = processor_of arm64_chip abi} B s) (sym same) looks, solo)
 
 -- Where a step from an explained node goes: the world's kill, or a node explained by the step's state.
 pub moved-on : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
@@ -407,10 +471,10 @@ moved-on {abi} {host} {A} {P} {p} {q} w alive step m rest = elim m.how [
               subst (λ sn. LooksLike {processor = processor_of arm64_chip abi} w.0 sn) (sym same) w.2 in
           inr ((m.to, (w.1.0, subst (λ x. ProcessSteps host A w.1.0 x) (sym kept) w.1.1),
             subst (λ x. LooksLike {processor = processor_of arm64_chip abi} x (snapshot q)) (sym kept) looks_q,
-            subst (λ x. Solo x) (sym kept) w.3), rest, λ h. h)
+            subst (λ x. Solo x) (sym kept) w.3, calls-not (quiet-not-calling step same)), rest, λ h. h)
       | inr dead ↦ inl (killed-witnessed {p = p} {q = q} w alive step dead)
     ]
-  | inr e ↦ inr ((m.to, (w.1.0 ++ e.0, steps-append w.1.1 e.1), e.2, e.3), rest, λ h. any-append-left w.1.0 e.0 h)
+  | inr e ↦ inr ((m.to, (w.1.0 ++ e.0, steps-append w.1.1 e.1), e.2, e.3, e.4), rest, λ h. any-append-left w.1.0 e.0 h)
 ]
 
 -- So a step down a tree from an explained node that the world hasn't killed: at its leaf already, or killed, or on
@@ -601,7 +665,7 @@ pub piece-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_c
     → ProcRuns (Explains host) (λ sv f. CatchesFrom host full sv p f) B' p → p.activity ≡ Activity.running → p.killed ≡ false
     → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
 piece-from {abi} {host} {full} {A} {B} {B'} {p} {q} {labels} reach looks solo entering adv tree running alive step =
-    let w0 : Witnessed host A p = (B', (reach.0 ++ labels, steps-append reach.1 entering), looks, solo) in
+    let w0 : Witnessed host A p = (B', (reach.0 ++ labels, steps-append reach.1 entering), looks, solo, calls-not (ap is_calling running)) in
     elim (tree-step-w w0 alive tree step) [
       | inl at_root ↦ absurd (not-at-root p running at_root)
       | inr (inl (_, dead, _)) ↦ inl dead
@@ -1011,7 +1075,7 @@ pub explained-shown : {abi : Abi arm64_chip} {host : Executable (processor_of ar
     → FromDone host full A → Stage host full A start → start.killed ≡ false
     → (now : Process) → Reachable start now → IsShown source (snapshot now)
 explained-shown follows from first alive now reached =
-    let (B, (labels, steps), looks, _) = explained-path from first alive now reached in
+    let (B, (labels, steps), looks, _, _) = explained-path from first alive now reached in
     follows.is_explained labels B steps (snapshot now) looks
 
 -- ## Nothing reached is undefined
@@ -1090,66 +1154,5 @@ pub explained-shown-bound : {abi : Abi arm64_chip} {host : Executable (processor
     → FromBound host full A start.bound start.stack_limit → Stage host full A start → start.killed ≡ false
     → (now : Process) → Reachable start now → IsShown source (snapshot now)
 explained-shown-bound follows from first alive now reached =
-    let (B, (labels, steps), looks, _) = explained-path-bound from first alive now reached in
+    let (B, (labels, steps), looks, _, _) = explained-path-bound from first alive now reached in
     follows.is_explained labels B steps (snapshot now) looks
-
--- ## Where the process calls
-
--- No step of the runtime's own leaves the process calling.
-pub own-not-calling : {p a : Process} {which : Own} → OwnStep p which a → is_calling a.activity ≡ false
-own-not-calling (OwnStep.gives_errno _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling (OwnStep.maps _ _ _ _ _ _ _ _ _ _ _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling (OwnStep.refuses_map _ _ _ _ _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling (OwnStep.unmaps _ _ _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling (OwnStep.waits_on _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling (OwnStep.stops_waiting _ _ _ _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling (OwnStep.wakes _ _ _ _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling (OwnStep.yields _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling OwnStep.exits = refl
-own-not-calling (OwnStep.ignores _ _ _ _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling (OwnStep.sizes_stack _ _ _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling (OwnStep.names_self _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling (OwnStep.gives_stack_top _ _ is) = ap (λ x. is_calling x.activity) is
-own-not-calling (OwnStep.gives_stack_size _ _ is) = ap (λ x. is_calling x.activity) is
-
--- A step that leaves the process calling is a request, which adds an event to the trace.
-pub step-calling : {p q : Process} → Step p q → is_calling q.activity ≡ true
-    → (x : Event) × (q.trace ≡ p.trace ++ [ x ])
-step-calling (Step.runs _ _ _ _ _ _ _) h = absurd (false≢true h)
-step-calling (Step.panics _ _ _ _) h = absurd (false≢true h)
-step-calling (Step.overflows _ _ _ _) h = absurd (false≢true h)
-step-calling (Step.strays _ _ _) h = absurd (false≢true h)
-step-calling (Step.faults _ _ _ _ _) h = absurd (false≢true h)
-step-calling (Step.is_unknown _ _ _ _) h = absurd (false≢true h)
-step-calling (Step.calls _ r it _ _ _ _ _ _) h = (_, refl)
-step-calling (Step.calls_badly _ _ _ _ _ _) h = absurd (false≢true h)
-step-calling (Step.replies _ _ _ _ _ _ _ _) h = absurd (false≢true h)
-step-calling (Step.calls_unlisted _ _ _ _) h = absurd (false≢true h)
-step-calling (Step.calls_own _ _ _ _ own) h = absurd (false≢true (sym (own-not-calling own) ∙ h))
-step-calling (Step.lacks_room _ _ _ _) h = absurd (false≢true h)
-step-calling (Step.breaks_pipe _ _ _ _) h = absurd (false≢true h)
-step-calling (Step.reports _ _ _ _ _ _) h = (_, refl)
-step-calling (Step.reports_badly _ _ _) h = absurd (false≢true h)
-step-calling (Step.calls_unknown _ _ _ _ _) h = absurd (false≢true h)
-step-calling (Step.is_killed _) h = absurd (false≢true h)
-
--- A list isn't itself with one more at its end.
-abbrev pub drop-head : {A : Type 0} → List A → List A
-drop-head [] = []
-drop-head (_ ∷ rest) = rest
-
-abbrev pub is_nil : {A : Type 0} → List A → Bool
-is_nil [] = true
-is_nil (_ ∷ _) = false
-
-pub not-longer : {A : Type 0} (xs : List A) (x : A) → xs ≡ xs ++ [ x ] → ⊥
-not-longer [] x eq = false≢true (sym (ap is_nil eq))
-not-longer (y ∷ ys) x eq = not-longer ys x (ap drop-head eq)
-
--- So a step that keeps what the process shows doesn't leave it calling.
-pub quiet-not-calling : {p q : Process} → Step p q → snapshot q ≡ snapshot p → is_calling q.activity ≡ false
-quiet-not-calling {p} {q} step same = elim (is_calling q.activity) as (λ b. is_calling q.activity ≡ b → b ≡ false) [
-  | true ↦ λ calling. let (x, grows) = step-calling step calling in
-      absurd (not-longer p.trace x (sym (ap (λ s. s.trace) same) ∙ grows))
-  | false ↦ λ _. refl
-] refl

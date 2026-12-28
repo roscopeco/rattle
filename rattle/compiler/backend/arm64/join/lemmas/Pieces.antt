@@ -51,14 +51,14 @@ solo-with t solo = record {
   }
 
 -- Where the process waits on a call, threads' first thread is asking for it.
-abbrev pub WaitShape : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Process → Type 0
-WaitShape {abi} B q = (r : Row) (it : Reading) → q.activity ≡ Activity.calling r it
-    → (s : Registers) × (sent : List (List ℕ)) × (B.tasks 0 ≡ Task.in_kernel s (transfers (transfer_with r it)) (Phase.asking sent))
+pub record WaitShape {abi : Abi arm64_chip} (B : Middle (processor_of arm64_chip abi)) (q : Process) : Type 0 where
+  pub asking : (r : Row) (it : Reading) → q.activity ≡ Activity.calling r it
+      → (s : Registers) × (sent : List (List ℕ)) × (B.tasks 0 ≡ Task.in_kernel s (transfers (transfer_with r it)) (Phase.asking sent))
 
 -- Which a process that isn't calling has at once.
 pub calls-none : {abi : Abi arm64_chip} {B : Middle (processor_of arm64_chip abi)} {q : Process}
     → ((r : Row) (it : Reading) → q.activity ≡ Activity.calling r it → ⊥) → WaitShape B q
-calls-none never r it calling = absurd (never r it calling)
+calls-none never = record { asking = λ r it calling. absurd (never r it calling) }
 
 -- A running, stuck or ended process isn't calling.
 abbrev pub is_calling : Activity → Bool
@@ -112,3 +112,8 @@ absurd-activity never = false≢true (ap (λ a. elim a [ Activity.running ↦ tr
 
 pub stuck-stopped : (a : Activity) → a ≡ Activity.stuck → a ≡ Activity.running → ⊥
 stuck-stopped a stuck run = absurd-activity (sym stuck ∙ run)
+
+-- So a process whose activity isn't a call has the waiting shape at once.
+pub calls-not : {abi : Abi arm64_chip} {B : Middle (processor_of arm64_chip abi)} {q : Process}
+    → is_calling q.activity ≡ false → WaitShape B q
+calls-not {q = q} other = calls-none (not-calling {q = q} other)

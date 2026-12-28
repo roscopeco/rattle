@@ -55,7 +55,7 @@ from Rattle.arm64_join.specs.Lemmas.Stage use Done, Explains, any-append-right, 
 from RattleThreads.Runs use LooksLike
 from Arm64Process.Process use snapshot
 from Rattle.arm64_hosted.specs.Lemmas.Steps use weaken-runs
-from Rattle.arm64_join.specs.Lemmas.Pieces use Catches, Solo, solo-with
+from Rattle.arm64_join.specs.Lemmas.Pieces use Catches, Solo, WaitShape, calls-not, is_calling, solo-with
 from Rattle.arm64_join.specs.Lemmas.Resume use long-row-gives, row-keeps
 from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
 from Rattle.runtime.types use Write
@@ -85,7 +85,8 @@ from RattleThreads.Machine use code_bytes
 from RattleIntegers.Integer use ℤ
 from native.Bool use eqb, eqb-eq-false_iff
 from Prim.Native.Nat use suc, ◌/◌, ◌≤◌
-from Rattle.arm64_hosted.specs.Lemmas.Steps use Moves, ProcRuns, Quiet, Still, advances-by, explained-move, killed-move, then-runs-still, answered, answers-on, asked, asks-on, reports-on, then-runs
+from std.Option use some-injective
+from Rattle.arm64_hosted.specs.Lemmas.Steps use waits_on, Moves, ProcRuns, Quiet, Still, advances-by, explained-move, killed-move, then-runs-still, answered, answers-on, asked, asks-on, reports-on, then-runs
 from Rattle.arm64_join.specs.Lemmas.RowReply use replied-buffers, replied-ram, replied-task, replied-trace, replied_in, reply-steps
 from Rattle.arm64_join.specs.Lemmas.Replies use may-reply-allows, received-fit
 from Rattle.arm64_join.specs.Lemmas.Resume use result-fits
@@ -181,6 +182,16 @@ replied-solo {A = A} {s = s} {T = T} {reply = reply} solo = record {
     stored = λ n. ap (λ b. b (suc n)) (replied-buffers A s T reply solo.drained) ∙ solo.stored n;
   }
 
+-- Where the process has asked, threads' task asks for the same transfer.
+pub asked-shape : {abi : Abi arm64_chip} {A : Middle (processor_of arm64_chip abi)} {s : Registers} {q0 : Process} {r : Row}
+    {it : Reading} → WaitShape (asking_in (entered_in A s (transfer_with r it)) s r it) (asked q0 r it)
+asked-shape {A = A} {s = s} {q0 = q0} {r = r} {it = it} = record { asking = λ r' it' calling.
+    let same : (r, it) ≡ (r', it') = some-injective _ _ (ap waits_on calling) in
+    (s, sent_from (seen_by (entered_in A s (transfer_with r it)).memory 0) (transfer_with r it),
+      subst (λ x. (asking_in (entered_in A s (transfer_with r it)) s r it).tasks 0
+          ≡ Task.in_kernel s (transfers (transfer_with x.0 x.1)) (Phase.asking (sent_from (seen_by (entered_in A s (transfer_with r it)).memory 0) (transfer_with r it))))
+        same refl) }
+
 pub request-phase-with : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
     (Held : Type 0) (A : Middle (processor_of arm64_chip abi)) (p q0 : Process) (find : (ℕ → ℕ) → Option Transfer)
     (symbol : String) (r : Row) (it : Reading)
@@ -209,7 +220,7 @@ request-phase-with {abi} {host} Held A p q0 find symbol r it to_q0 active bound 
     let at_q0 : Held → ProcRuns (Explains host) L (entered_in A p.registers (transfer_with r it)) q0 = λ e.
         advances-by (asked q0 r it, Step.calls symbol r it active bound row reading reads fills)
           (λ t step. asks-on {F = Moves (Explains host) L (entered_in A p.registers (transfer_with r it)) q0} symbol r it active bound row reading reads fills room
-            (explained-move {sv' = (asking_in (entered_in A p.registers (transfer_with r it)) p.registers r it)} (_, rest, explain _ (e, leaf), asking-solo {s = p.registers} {r = r} {it = it} solo) (ProcRuns.arrives (e, leaf, refl)))
+            (explained-move {sv' = (asking_in (entered_in A p.registers (transfer_with r it)) p.registers r it)} (_, rest, explain _ (e, leaf), asking-solo {s = p.registers} {r = r} {it = it} solo, asked-shape {A = A} {s = p.registers} {q0 = q0} {r = r} {it = it}) (ProcRuns.arrives (e, leaf, refl)))
             (λ t dead. killed-move dead) step) in
     then-runs-still to_q0 (λ q arrived. let (e, is) = arrived in
       subst (λ x. ProcRuns (Explains host) L (entered_in A p.registers (transfer_with r it)) x) (sym is) (at_q0 e))
@@ -261,7 +272,7 @@ reply-phase {abi} {host} B s sent q0 r it call at running drained solo named cal
       (λ t step. answers-on {F = Moves (Explains host) L B q} r it refl
         (λ reply registers bytes may answers.
           let rr = answer reply registers bytes may answers in
-          explained-move {sv' = replied_in B s (transfer_with r it) reply} (rr.6, rr.7, explain _ rr, replied-solo solo) (ProcRuns.arrives (rr, refl)))
+          explained-move {sv' = replied_in B s (transfer_with r it) reply} (rr.6, rr.7, explain _ rr, replied-solo solo, calls-not (ap (λ x. is_calling x.activity) rr.3)) (ProcRuns.arrives (rr, refl)))
         (λ never. absurd (false≢true (sym never ∙ ignores))) (λ t dead. killed-move dead) step)
 
 -- ## The piece's end: threads' thread resumes, and the two match again
@@ -488,7 +499,7 @@ report-request-phase-with {abi} {host} Held A p q0 find it to_q0 active bound tw
     let at_q0 : Held → ProcRuns (Explains host) L (entered_in A p.registers (transfer_with report_row it)) q0 = λ e.
         advances-by (asked q0 report_row it, Step.reports it active (bound e) two reading reads)
           (λ t step. reports-on {F = Moves (Explains host) L (entered_in A p.registers (transfer_with report_row it)) q0} it active (bound e) two reading reads room
-            (explained-move {sv' = (asking_in (entered_in A p.registers (transfer_with report_row it)) p.registers report_row it)} (_, rest, explain _ (e, leaf), asking-solo {s = p.registers} {r = report_row} {it = it} solo) (ProcRuns.arrives (e, leaf, refl)))
+            (explained-move {sv' = (asking_in (entered_in A p.registers (transfer_with report_row it)) p.registers report_row it)} (_, rest, explain _ (e, leaf), asking-solo {s = p.registers} {r = report_row} {it = it} solo, asked-shape {A = A} {s = p.registers} {q0 = q0} {r = report_row} {it = it}) (ProcRuns.arrives (e, leaf, refl)))
             (λ t dead. killed-move dead) step) in
     then-runs-still to_q0 (λ q arrived. let (e, is) = arrived in
       subst (λ x. ProcRuns (Explains host) L (entered_in A p.registers (transfer_with report_row it)) x) (sym is) (at_q0 e))
@@ -670,7 +681,8 @@ asked-run {abi} {host} {full} {A} {B} {p} {q} {q0} {r} {it} Held call reach matc
               (row-replies {q0 = q0} {t = t} {r = r} {it = it} call matches kin named calls accepted sends fine small set_up
                 pipes leaf))) in
     phased-from (λ sv t. Held × RowAsked host B p.registers r it q0 t × (sv ≡ (asking_in (entered_in B p.registers (transfer_with r it)) p.registers r it))) ((entered_in B p.registers (transfer_with r it)), (reach.0 ++ (Label.advancing 0 ∷ []), steps-append reach.1 entering), entered-looks (Task.in_kernel p.registers (transfers (transfer_with r it)) Phase.entered) matches,
-        solo-with {Z = B} (Task.in_kernel p.registers (transfers (transfer_with r it)) Phase.entered) (matches-solo matches)) request next
+        solo-with {Z = B} (Task.in_kernel p.registers (transfers (transfer_with r it)) Phase.entered) (matches-solo matches),
+        calls-not (ap is_calling matches.running.1)) request next
       (λ at_root. asked-not-root {host = host} {A = B} {s = p.registers} {r = r} {it = it} {q0 = q0} matches.running.1 at_root.1)
       (any-append-right reach.0 (Label.advancing 0 ∷ []) refl) matches.alive step
 

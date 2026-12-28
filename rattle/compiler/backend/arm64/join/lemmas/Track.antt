@@ -48,7 +48,7 @@ pub tighten : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip
       × LooksLike {processor = processor_of arm64_chip abi} Z' (snapshot q) × Solo Z'
 tighten {q = q} (inl (B, reach, how)) =
     (B, reach, inl (B, ([], ProcessSteps.stays), how), done-looks-at q (B, reach, how), done-solo-at q (B, reach, how))
-tighten (inr (w, tree)) = (w.0, w.1, inr ((w.0, ([], ProcessSteps.stays), w.2, w.3), tree), w.2, w.3)
+tighten (inr (w, tree)) = (w.0, w.1, inr ((w.0, ([], ProcessSteps.stays), w.2, w.3, w.4), tree), w.2, w.3)
 
 -- `tighten` keeps the labels of the stage's steps.
 pub tighten-labels : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}

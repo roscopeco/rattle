@@ -19,7 +19,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, view
 from Rattle.arm64_join.specs.Kernel use Piece, Resumes
 from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
 from Rattle.arm64_join.specs.Lemmas.Maps use unmapped-exact
-from Rattle.arm64_join.specs.Lemmas.Pieces use CatchesFrom
+from Rattle.arm64_join.specs.Lemmas.Pieces use calls-not, is_calling, CatchesFrom
 from Rattle.arm64_join.specs.Lemmas.Stage use Advanced, Aimed, Explains, aimed-explains, moved-aimed
 from Rattle.arm64_hosted.specs.Lemmas.Host use unmap-keeps
 from RattleIntegers.Integer use pos
@@ -287,7 +287,7 @@ unmap-follows {abi} {host} {full} {A} {readable} {writable} at start to function
           ];
           refused_maps = λ h. rw refused_a (matches.ledger.refused_maps h);
           refused_threads = matches.ledger.refused_threads;
-        }, record { drained = matches.drained; alone = λ n. let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in rw (other, matches.alone n) refl; stored = matches.others_stored }), refl))))
+        }, record { drained = matches.drained; alone = λ n. let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in rw (other, matches.alone n) refl; stored = matches.others_stored }, calls-not (ap is_calling running_a)), refl))))
 
 
 -- ## From the dispatch: the block's rights less threads' range
