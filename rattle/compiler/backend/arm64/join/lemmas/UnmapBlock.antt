@@ -277,7 +277,7 @@ unmap-follows {abi} {host} {full} {A} {readable} {writable} at start to function
         let steps : ProcessSteps host A1 (Label.other_step ∷ []) A3 =
             ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.removes_pages (pos 0) matches.drained))
               ProcessSteps.stays in
-        inr (A3, ((_, steps, (record {
+        inr (A3, ((_, steps, record {
           status = rw running_a matches.running.0;
           trace = matches.trace ∙ sym trace_a;
           asked = λ res. elim res as (λ res. (ledger_of a).asked res ≤ (charged A.ledger (unmaps part)).asked res) [
@@ -287,7 +287,7 @@ unmap-follows {abi} {host} {full} {A} {readable} {writable} at start to function
           ];
           refused_maps = λ h. rw refused_a (matches.ledger.refused_maps h);
           refused_threads = matches.ledger.refused_threads;
-        })), refl))))
+        }, record { drained = matches.drained; alone = λ n. let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in rw (other, matches.alone n) refl; stored = matches.others_stored }), refl))))
 
 
 -- ## From the dispatch: the block's rights less threads' range

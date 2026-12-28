@@ -387,13 +387,13 @@ map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to fu
               let A2 = with_task (record A1 { ledger = charged A1.ledger (maps size) }) 0 (Task.in_kernel p.registers (maps size) Phase.working) in
               let steps : ProcessSteps host A1 (Label.other_step ∷ []) A2 =
                   ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl KernelStep.reserves_pages) ProcessSteps.stays in
-              inr (A2, ((_, steps, (record {
+              inr (A2, ((_, steps, record {
                 status = rw running_a matches.running.0;
                 trace = matches.trace ∙ sym trace_a;
                 asked = asked_of mapped_a unmapped_a;
                 refused_maps = λ h. rw refused_a (matches.ledger.refused_maps h);
                 refused_threads = matches.ledger.refused_threads;
-              })), inl ((λ neg. omega (g.x0, neg, g.fits, g.not_zero)), refl)))
+              }, record { drained = matches.drained; alone = λ n. let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in rw (other, matches.alone n) refl; stored = matches.others_stored }), inl ((λ neg. omega (g.x0, neg, g.fits, g.not_zero)), refl)))
           | inr f ↦
               let mapped_a : a.mapped ≡ p.mapped + bytes_for size =
                   ap (λ x. x.mapped) f.same ∙ ap (λ v. v + bytes_for (Arm64.State.reg q.registers 1)) (ap (λ x. x.mapped) is_q)
@@ -413,13 +413,13 @@ map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to fu
                 }) 0 (Task.in_kernel p.registers (maps size) (Phase.answered (negsuc 11))) in
               let steps : ProcessSteps host A1 (Label.other_step ∷ []) A2 =
                   ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.refuses_pages 11)) ProcessSteps.stays in
-              inr (A2, ((_, steps, (record {
+              inr (A2, ((_, steps, record {
                 status = rw running_a matches.running.0;
                 trace = matches.trace ∙ sym trace_a;
                 asked = asked_of mapped_a unmapped_a;
                 refused_maps = λ h. rw (refused_a, count-snoc h p.refused size) (omega (matches.ledger.refused_maps h));
                 refused_threads = matches.ledger.refused_threads;
-              })), inr (f.x0, refl)))
+              }, record { drained = matches.drained; alone = λ n. let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in rw (other, matches.alone n) refl; stored = matches.others_stored }), inr (f.x0, refl)))
         ]))
 
 
