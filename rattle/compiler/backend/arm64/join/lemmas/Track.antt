@@ -14,7 +14,7 @@ from Rattle.arm64_join.specs.Kernel use Pieces, macos_host
 from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp
 from Rattle.arm64_join.specs.Lemmas.Entered use Sound
 from Rattle.arm64_join.specs.Lemmas.Dispatch use Laid, matched-from
-from Rattle.arm64_join.specs.Lemmas.Stage use KilledAt, Reach, Stage, done-looks-at, done-solo-at, reach-more, stage-step, step-bound, step-limit, steps-append
+from Rattle.arm64_join.specs.Lemmas.Stage use Advanced0, KilledAt, done-looks, killed-witnessed, stage-labels, Reach, Stage, done-looks-at, done-solo-at, reach-more, stage-step, step-bound, step-limit, steps-append
 from RattleThreads.Runs use LooksLike
 from Rattle.arm64_join.specs.Lemmas.Pieces use Solo
 from Arm64Process.Process use snapshot
@@ -50,6 +50,20 @@ tighten {q = q} (inl (B, reach, how)) =
     (B, reach, inl (B, ([], ProcessSteps.stays), how), done-looks-at q (B, reach, how), done-solo-at q (B, reach, how))
 tighten (inr (w, tree)) = (w.0, w.1, inr ((w.0, ([], ProcessSteps.stays), w.2, w.3), tree), w.2, w.3)
 
+-- `tighten` keeps the labels of the stage's steps.
+pub tighten-labels : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {Z : Middle (processor_of arm64_chip abi)} {q : Process} (st : Stage host full Z q)
+    → (tighten st).1.0 ≡ stage-labels st
+unfolding tighten
+tighten-labels (inl (B, reach, how)) = refl
+tighten-labels (inr (w, tree)) = refl
+
+-- A stage at a matched (or ended, or stuck) state.
+abbrev pub IsDone : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {Z : Middle (processor_of arm64_chip abi)} {q : Process} → Stage host full Z q → Type 0
+IsDone (inl _) = Unit
+IsDone (inr _) = ⊥
+
 -- A step of a process in the relation at `Z`, where threads' soundness holds: the world's kill, or the relation at a
 -- state that `Z` reaches. The dispatch runs from `Z`.
 pub tracked-step : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
@@ -58,17 +72,28 @@ pub tracked-step : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image)
     → Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) Z
     → KeepsSp image → limit ≡ limits.0 % 2 ^ 64 → Laid pieces image full binds room
     → p.bound ≡ binds → p.stack_limit ≡ limits → p.killed ≡ false
-    → Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full Z p → Step p q
+    → (at_p : Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full Z p) → Step p q
     → KilledAt (macos_host {abi = abi} pieces image loaded loaded_writable limit room) Z q
-      ⊎ ((Z' : Middle (processor_of arm64_chip abi)) × Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) Z Z'
+      ⊎ ((Z' : Middle (processor_of arm64_chip abi)) × (reach : Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) Z Z')
           × Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full Z' q
-          × LooksLike {processor = processor_of arm64_chip abi} Z' (snapshot q) × Solo Z')
+          × LooksLike {processor = processor_of arm64_chip abi} Z' (snapshot q) × Solo Z'
+          -- From a matched state, threads' steps advance its first thread.
+          × (IsDone at_p → Advanced0 reach.0))
 tracked-step {abi} pieces image full loaded loaded_writable limit room binds limits {Z} {p} {q} sound keeps limit_is laid bound
-    lim alive at_p step =
+    lim alive (inl done) step =
+    elim (matched-from pieces image full loaded loaded_writable limit room Z binds limits sound keeps limit_is laid p q bound lim done
+        step) [
+      | inl dead ↦ inl (killed-witnessed (done-looks p done) alive step dead)
+      | inr (st, adv) ↦
+          let (Z', reach, st', looks, solo) = tighten st in
+          inr (Z', reach, st', looks, solo, λ _. subst (λ l. Advanced0 l) (sym (tighten-labels st)) adv)
+    ]
+tracked-step {abi} pieces image full loaded loaded_writable limit room binds limits {Z} {p} {q} sound keeps limit_is laid bound
+    lim alive (inr node) step =
     elim (stage-step (λ done. matched-from pieces image full loaded loaded_writable limit room Z binds limits sound keeps limit_is
-        laid p q bound lim done step) alive at_p step) [
+        laid p q bound lim done step) alive (inr node) step) [
       | inl dead ↦ inl dead
-      | inr at_q ↦ inr (tighten at_q)
+      | inr at_q ↦ let (Z', reach, st', looks, solo) = tighten at_q in inr (Z', reach, st', looks, solo, λ never. absurd never)
     ]
 
 -- ## Along a run
@@ -83,6 +108,11 @@ pub record Tracking {abi : Abi arm64_chip} (host : Executable (processor_of arm6
   pub looks : LooksLike {processor = processor_of arm64_chip abi} at (snapshot q)
   pub solo : Solo at
 
+-- A run's step rather than its wait.
+abbrev pub IsStep : {p q : Process} → Step p q ⊎ (CanWait p × (q ≡ p)) → Type 0
+IsStep (inl _) = Unit
+IsStep (inr _) = ⊥
+
 -- A run's step or wait, for threads: its next state, with threads' steps from the last. A wait keeps threads where it
 -- is.
 pub tracking-next : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
@@ -92,16 +122,18 @@ pub tracking-next : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image
     → KeepsSp image → limit ≡ limits.0 % 2 ^ 64 → Laid pieces image full binds room
     → p.bound ≡ binds → p.stack_limit ≡ limits → p.killed ≡ false → q.killed ≡ false
     → (now : Tracking (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A p)
-    → Step p q ⊎ (CanWait p × (q ≡ p))
+    → (moving : Step p q ⊎ (CanWait p × (q ≡ p)))
     → (next : Tracking (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q)
-      × Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) now.at next.at
+      × (reach : Reach (macos_host {abi = abi} pieces image loaded loaded_writable limit room) now.at next.at)
+      -- A step from a matched state advances threads' first thread.
+      × (IsStep moving → IsDone now.stage → Advanced0 reach.0)
 tracking-next {abi} pieces image full loaded loaded_writable limit room binds limits {A} {p} {q} sound keeps limit_is laid bound lim
     alive alive_q now (inl step) =
     elim (tracked-step pieces image full loaded loaded_writable limit room binds limits (sound-at sound now.reach) keeps limit_is
         laid bound lim alive now.stage step) [
       | inl (_, dead, _) ↦ absurd (false≢true (sym alive_q ∙ dead))
-      | inr (Z', reach, at_q, looks, solo) ↦
-          (record { at = Z'; reach = reach-more now.reach reach.1; stage = at_q; looks = looks; solo = solo }, reach)
+      | inr (Z', reach, at_q, looks, solo, adv) ↦
+          (record { at = Z'; reach = reach-more now.reach reach.1; stage = at_q; looks = looks; solo = solo }, reach, λ _ done. adv done)
     ]
 tracking-next {abi} pieces image full loaded loaded_writable limit room binds limits {A} {p} {q} sound keeps limit_is laid bound lim
     alive alive_q now (inr (_, same)) =
@@ -111,7 +143,7 @@ tracking-next {abi} pieces image full loaded loaded_writable limit room binds li
         stage = subst (λ x. Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full now.at x) (sym same) now.stage;
         looks = subst (λ x. LooksLike {processor = processor_of arm64_chip abi} now.at (snapshot x)) (sym same) now.looks;
         solo = now.solo;
-      }, ([], ProcessSteps.stays))
+      }, ([], ProcessSteps.stays), λ never _. absurd never)
 
 -- A run keeps its bindings and stack limit.
 pub run-bound : {start : Process} (run : Run start) (t : ℕ) → (run.state t).bound ≡ start.bound
