@@ -642,6 +642,16 @@ Next, in this order:
      `one-trap-laid` checks that `Laid` and `KeepsSp` hold together for a layout with a trap. The same for a block
      needs the runtime's whole `HasCode`, which is what proving `Laid` of the linked file gives; that proof is the
      real test, and is next after Unmap and the claim.
+     **Unmap, decided**: macOS removes whole 16 KiB pages and threads' kernel 4 KiB ones (`whole_pages`), so the two
+     remove the same bytes only for a 16 KiB-aligned start and a size that is a multiple of 16 KiB. The host's
+     service now asks for exactly that (`Services.antt`). A thread whose unmap fails the test would run into the
+     piece's words, which threads' soundness for this host rules out, so **the program is to unmap so: a new
+     obligation on the runtime**, with the other premises of threads' soundness for this host. macOS's `pages.rt`
+     passes the caller's start and size straight to `munmap`, so today it holds only where the callers ask for whole
+     pages. To be decided with that proof: round the range inward to whole 16 KiB pages in the runtime (unmapping
+     less refines MIR, where touching unmapped memory is undefined). The join's side: `Same` keeps only the callee's
+     frame writable (f5dc21a5c), hosted's `unmap-block` (6f58c9dfc), and `Matches.mapped_apart` (f1d6eb55c), as the
+     pages removed must miss the loaded program and the code's range.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,

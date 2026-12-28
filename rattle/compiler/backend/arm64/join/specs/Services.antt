@@ -20,7 +20,7 @@ from Rattle.runtime.types use
     WakeAll, WakeOne, Write, Yield, macos-Host as Host
 from native.Bool use eqb, ltb
 from std.Bool use cond, ◌&&◌
-from Arm64Process.Process use report_reading, report_row
+from Arm64Process.Process use page_bytes, report_reading, report_row
 from RattleLanguage.Options use bind
 from RattleLanguage.Bytes use Range
 from Arm64Process.Calls use Reading
@@ -82,7 +82,11 @@ service_of_host Map s =
     only_if (ltb 0 (rsi s) && eqb (rdx s) 3 && eqb (r10 s) 0x1002
         && eqb (r8 s % 2 ^ 32) (2 ^ 32 - 1) && eqb (r9 s) 0)
       (maps (rsi s))
-service_of_host Unmap s = only_if (eqb (rdi s % 4096) 0 && ltb 0 (rsi s)) (unmaps (range (rdi s) (rsi s)))
+-- `munmap(start, size)` of whole 16 KiB pages from a page's start. macOS removes whole pages and threads' kernel 4 KiB
+-- ones (`whole_pages`), so only there do the two remove the same bytes. **The program is to unmap so**: threads'
+-- soundness for this host asks it, as a thread whose unmap fails the test runs on into the piece's words.
+service_of_host Unmap s =
+    only_if (eqb (rdi s % page_bytes) 0 && ltb 0 (rsi s) && eqb (rsi s % page_bytes) 0) (unmaps (range (rdi s) (rsi s)))
 -- `os_sync_wait_on_address(address, value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE)`
 service_of_host Wait s = only_if (eqb (rdx s) 4 && eqb (r10 s) 0) (waits (rdi s) (rsi s % 2 ^ 32) none)
 -- `os_sync_wait_on_address_with_timeout(address, value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE,
