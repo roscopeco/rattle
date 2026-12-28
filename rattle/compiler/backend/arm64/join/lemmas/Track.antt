@@ -21,7 +21,7 @@ from Rattle.arm64_join.specs.Kernel use Pieces, macos_host
 from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp
 from Rattle.arm64_join.specs.Lemmas.Entered use Sound
 from Rattle.arm64_join.specs.Lemmas.Dispatch use Laid, matched-from
-from Rattle.arm64_join.specs.Lemmas.Stage use Lt, stage-rank, Advanced0, KilledAt, done-looks, killed-witnessed, stage-labels, Reach, Stage, done-looks-at, done-shape-at, done-solo-at, reach-more, stage-step, step-bound, step-limit, steps-append
+from Rattle.arm64_join.specs.Lemmas.Stage use Lt, Rank, stage-defined, stage-rank, Advanced0, KilledAt, done-looks, killed-witnessed, stage-labels, Reach, Stage, done-looks-at, done-shape-at, done-solo-at, reach-more, stage-step, step-bound, step-limit, steps-append
 from RattleThreads.Runs use LooksLike
 from Rattle.arm64_join.specs.Lemmas.Pieces use Solo, WaitShape
 from Arm64Process.Process use snapshot
@@ -35,7 +35,7 @@ from std.List use List
 from native.List use length
 from native.Bool use eqb
 from RattleThreads.Machine use Label
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌^◌, ◌≤◌
 from std.List use []
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -312,3 +312,80 @@ waits-fair {abi} {Z} {q} may_hang labels alive defined looks shape may =
       rw (ending-ended Z (status_of q) looks.status (rw (is, alive) (signal-ending signal))) refl
   | Activity.undefined ↦ λ is. absurd (defined is)
 ] refl
+
+-- ## Thread 0's progress
+
+-- What `to_threads` asks of thread 0, at a state and the labels of its step.
+abbrev pub Fair0 : {abi : Abi arm64_chip} → HangingCalls → Middle (processor_of arm64_chip abi) → List Label → Type 0
+Fair0 may_hang Z labels = (is_some Z.ended || any (is_advance_of 0) labels || may_stay may_hang (Z.tasks 0)) ≡ true
+
+pub or3-second : (a c : Bool) → (a || true || c) ≡ true
+or3-second true _ = refl
+or3-second false _ = refl
+
+-- The tracked run's step at each time advances thread 0 or lowers the stage's rank.
+pub track-descends : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ)
+    {A : Middle (processor_of arm64_chip abi)} {start : Process}
+    → (sound : Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A)
+    → (keeps : KeepsSp image) → (limit_is : limit ≡ limits.0 % 2 ^ 64) → (laid : Laid pieces image full binds room)
+    → (bound : start.bound ≡ binds) → (lim : start.stack_limit ≡ limits)
+    → (run : Run start) → (alive : IsNeverKilled run)
+    → (first : Tracking (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A start)
+    → (t : ℕ) → IsStep (run.steps t)
+    → Advanced0 (track-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t).0 ⊎ Lt (stage-rank (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first (suc t)).stage) (stage-rank (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t).stage)
+unfolding track tracking-next track-steps
+track-descends pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t =
+    (tracking-next pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid
+      (run-bound run t ∙ bound) (run-limit run t ∙ lim) (never-killed run alive t) (never-killed run alive (suc t))
+      (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t) (run.steps t)).2
+
+-- At each time the run waits, which is fair to thread 0, or steps: advancing it, or lowering the rank.
+pub waits-or-steps : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ)
+    {A : Middle (processor_of arm64_chip abi)} {start : Process}
+    → (sound : Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A)
+    → (keeps : KeepsSp image) → (limit_is : limit ≡ limits.0 % 2 ^ 64) → (laid : Laid pieces image full binds room)
+    → (bound : start.bound ≡ binds) → (lim : start.stack_limit ≡ limits)
+    → (run : Run start) → (alive : IsNeverKilled run)
+    → (first : Tracking (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A start)
+    → (may_hang : HangingCalls) → IsFair may_hang run
+    → (t : ℕ)
+    → (Lt (stage-rank (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first (suc t)).stage) (stage-rank (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t).stage)
+        → (later : ℕ) × (t ≤ later) × Fair0 may_hang (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first later).at (track-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first later).0)
+    → (later : ℕ) × (t ≤ later) × Fair0 may_hang (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first later).at (track-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first later).0
+waits-or-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair t lower =
+    let now = (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t) in
+    elim (run.steps t) as (λ m. run.steps t ≡ m
+        → (later : ℕ) × (t ≤ later) × Fair0 may_hang (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first later).at (track-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first later).0) [
+      | inl step ↦ λ is. elim (track-descends pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t (subst (λ m. IsStep m) (sym is) tt)) [
+          | inl adv ↦ (t, omega, rw adv (or3-second (is_some now.at.ended) (may_stay may_hang (now.at.tasks 0))))
+          | inr down ↦ lower down
+        ]
+      | inr (waits, same) ↦ λ _.
+          (t, omega, waits-fair may_hang (track-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t).0 (never-killed run alive t)
+            (stage-defined (run.state t) (never-killed run alive t) now.stage) now.looks now.shape
+            (may-wait-at may_hang (run.state t) (fair t (waits, same))))
+    ] refl
+
+-- So, by the rank: from any time, a later time is fair to thread 0.
+pub progress : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ)
+    {A : Middle (processor_of arm64_chip abi)} {start : Process}
+    → (sound : Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A)
+    → (keeps : KeepsSp image) → (limit_is : limit ≡ limits.0 % 2 ^ 64) → (laid : Laid pieces image full binds room)
+    → (bound : start.bound ≡ binds) → (lim : start.stack_limit ≡ limits)
+    → (run : Run start) → (alive : IsNeverKilled run)
+    → (first : Tracking (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A start)
+    → (may_hang : HangingCalls) → IsFair may_hang run
+    → (r : Rank) (t : ℕ) → stage-rank (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first t).stage ≡ r
+    → (later : ℕ) × (t ≤ later) × Fair0 may_hang (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first later).at (track-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first later).0
+progress pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair Rank.base t ranked =
+    waits-or-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair t
+      (λ down. absurd (subst (λ x. Lt (stage-rank (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first (suc t)).stage) x) ranked down))
+progress pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair (Rank.up p f) t ranked =
+    waits-or-steps pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair t (λ down.
+      let (q, step, at_f) = subst (λ x. Lt (stage-rank (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first (suc t)).stage) x) ranked down in
+      let (later, after, fair0) = progress pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair (f q step) (suc t) at_f in
+      let before : t ≤ later = omega in
+      (later, before, fair0))
