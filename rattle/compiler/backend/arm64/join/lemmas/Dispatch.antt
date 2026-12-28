@@ -340,6 +340,24 @@ matched-from {abi} pieces image loaded loaded_writable limit room A binds limits
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
                           absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Limit) at_k)))
+                  | Spawn ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Spawn) at_k))
+                  | Detach ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Detach) at_k))
+                  | EndThread ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block EndThread) at_k))
+                  | ThreadSelf ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block ThreadSelf) at_k))
+                  | StackTop ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block StackTop) at_k))
+                  | StackSize ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block StackSize) at_k))
                   | other ↦ λ at_o _. others B p q (Piece.block other) bound reach matches at_o refl step
                 ] at_x l
             | Piece.row symbol fixed answer ↦ λ at_x. others B p q (Piece.row symbol fixed answer) bound reach matches at_x refl step
