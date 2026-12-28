@@ -580,14 +580,22 @@ Next, in this order:
      side of the transfer: `row-transfer` (hosted's arrival keeps X0 to X7, `slot-arrival-regs`, and memory, so
      `enters-transfer` applies). MIR's call is the row's (`call-of-row`, `named-call`). So a row's case takes, beyond
      its layout facts, only that the rows of its name fix its count of fixed arguments, and acceptance.
-     Acceptance (decided): MIR's call is undefined unless it accepts what is sent, and threads proves this of a sound
-     source (`Proofs/Steps/Calling.antt`, `was_accepted`) but `IsSound` doesn't export it. It is to be a new
-     `IsSound` field at `asking sent` (`accepted`: the host's call for the transfer's name accepts `sent`), proven in
-     `Proofs/Steps/Sound.antt` as `gathered` is, from `makes_request` and `was_accepted`; the cases then take it from
-     `Sound` at the asking state.
+     Acceptance (done, by the review of 1bf96013b..6d7dbe7b4's route): MIR's call is undefined unless it accepts what
+     is sent, and threads proved this of a sound source (`was_accepted`) without exporting it. `HasRequested` now
+     records it for the visible request (`request_for transfer sent`, which drops the unshown header and list), and
+     `IsSound.accepted` exports it at `entered`, for `sent_from (seen_by now.memory id) it`; Rehost, Unveil and Boot
+     pass it on. The join's `entered-accepted` takes it, and `request-same` turns it into the model's request.
+     The report's transfer (done): `report-args` (X0 to X2 at the arrival are `c_registers`'), and
+     `entered-found-at` with the arrival's memory, which agrees with the model's on the program's (the save writes
+     only below SP, apart from it by `Matches.stack`).
+     Fixed-argument counts (done): the rows' cases took a fact over every `Row` value, which can't be given; it is
+     now `FixedFits` over `rows`, a Bool, and `routines-fixed` checks it for every routine the runtime makes.
      Left: the dispatch over `Pieces.at` with a record per piece of its layout facts (code, slots, bindings, the
-     words' bounds), acceptance (above), the report's transfer in the model's memory (its reads miss the save),
-     the x86 return word's place, Unmap, the claim, and `QuietRuns` for the trees.
+     words' bounds); the x86 return word's place (`stack_top`, `stack`, `ret_*`): the word at X4 that LEAVE's
+     `ldr x30, [x4], #8` reads after the piece. Its rights are threads' at the resumed state (the abstract machine
+     runs that load: `IsSound.instruction` after `resumes`), which threads' machine reaches by itself (an allowed
+     reply exists by `can_answer`); hosted's `keeps` asks K writable, more than the load's read gives, so either the
+     word is shown writable or hosted's K is relaxed to loaded memory. Then Unmap, the claim, and `QuietRuns`.
    - The claim: it runs in the start, so it is a step of `Prepares` (`asks_for_stack`), which `IsStart.prepares`
      asks of threads' machine from the first state; and a step of the simulation, where `grants_stack` makes threads'
      mapped memory the claimed stack alone, with dyld's bytes there. Its hosted side is three `ignored-own-call`s for
