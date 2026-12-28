@@ -18,6 +18,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
 from Rattle.arm64_theory.specs.Chip use wanted
 from RattleFunction.Processor use plain
 from Rattle.arm64_join.specs.Lemmas.MapBlock use map-from
+from Rattle.arm64_join.specs.Lemmas.RowCases use reads-image, slot-allowed
 from Rattle.arm64_join.specs.Lemmas.Blocks use limit-from, exit-from, signal-from, timed-wait-from, wait-from, wake-from, yield-from
 from Rattle.arm64_hosted.specs.Lemmas.Host use wait-at-most-keeps, wait-at-most-step, wait-at-most-steps, wake-all-keeps, wake-all-step, wake-all-steps, wake-one-keeps, wake-one-step, wake-one-steps
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
@@ -130,26 +131,6 @@ quiet-piece {abi} {host} {A} {B} {p} sound reach matches quiet gone =
     let byte = run.next.has_word.byte 0 (omega tt) in
     let at : p.registers.pc + 0 ≡ p.registers.pc = omega tt in
     none-ne-some _ (sym gone ∙ subst (λ x. host.image.bytes x ≡ some (run.next.word / 256 ^ 0 % 256)) at byte)
-
--- ## What a matched process may read of the image
-
-pub reads-image : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    {p : Process} {B : Middle (processor_of arm64_chip abi)} → Matches host p B
-    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
-reads-image matches a n has = let (_, _, loaded, _, _) = matches.image a n has in rw loaded refl
-
-pub slot-allowed : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    {p : Process} {B : Middle (processor_of arm64_chip abi)} {a w : ℕ} → Matches host p B
-    → ImageHolds host.image a w → a + 8 < 2 ^ 47
-    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads a 8)))
-slot-allowed {abi} {host} {p} {B} {a} {w} matches holds low = record {
-  each = λ c above below.
-    let i = c - a in
-    let at : a + i ≡ c = omega above in
-    reads-image matches c (w / 256 ^ i % 256)
-      (subst (λ x. host.image.bytes x ≡ some (w / 256 ^ i % 256)) at (holds i (omega (above, below))));
-  is_low = low;
-}
 
 abbrev pub is_trap : Piece → Bool
 is_trap (Piece.trap _) = true

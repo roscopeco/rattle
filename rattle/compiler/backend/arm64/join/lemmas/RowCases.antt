@@ -115,6 +115,10 @@ from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 from std.List use List
 from Rattle.arm64_join.specs.Lemmas.Return use return-word
+from Rattle.arm64_join.specs.Lemmas.Rows use AnswerFits, answer-from
+from Rattle.arm64_join.specs.Kernel use answer_length
+from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
+from Rattle.assembler.specs.Follows use ReadsImage
 from Rattle.arm64_join.specs.Kernel use arrival_of
 from Rattle.arm64_hosted.specs.Lemmas.Calling use after_slot_call
 from Rattle.arm64_join.specs.Lemmas.Entered use entered-finds, entered-sent-agrees, entered-fills-writable, entered-reads-fine, entered-reads-readable
@@ -662,3 +666,51 @@ row-at-arrival {abi} {host} {A} {B} {p} symbol fixed slot loading sound reach ma
     (r, it,
      subst (λ m. row_for symbol X.registers m ≡ some r) (sym bytes_X) row_M,
      subst (λ m. reading_of r X.registers m ≡ some it) (sym bytes_X) read_M)
+
+-- ## What a matched process may read of the image
+
+pub reads-image : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {B : Middle (processor_of arm64_chip abi)} → Matches host p B
+    → ReadsImage host.image (plain (piece_readable host B p) (piece_writable host B p))
+reads-image matches a n has = let (_, _, loaded, _, _) = matches.image a n has in rw loaded refl
+
+pub slot-allowed : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
+    {p : Process} {B : Middle (processor_of arm64_chip abi)} {a w : ℕ} → Matches host p B
+    → ImageHolds host.image a w → a + 8 < 2 ^ 47
+    → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads a 8)))
+slot-allowed {abi} {host} {p} {B} {a} {w} matches holds low = record {
+  each = λ c above below.
+    let i = c - a in
+    let at : a + i ≡ c = omega above in
+    reads-image matches c (w / 256 ^ i % 256)
+      (subst (λ x. host.image.bytes x ≡ some (w / 256 ^ i % 256)) at (holds i (omega (above, below))));
+  is_low = low;
+}
+
+-- ## A row's piece, as the link lays it down
+
+pub record RowLaid (image : Image) (binds : ℕ → Option Callee) (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer)
+    (start : ℕ) : Type 0 where
+  pub at : Placement
+  pub slot : ℕ
+  pub to : ℕ
+  pub code : HasCode image at.image
+  pub lay : ForeignLayout image at slot fixed answer start to
+  pub decodes : IsSlotLoad slot
+  pub aligned : start % 4 ≡ 0
+  pub low : lay.answer_end + 40 < 2 ^ 47
+  pub four : 104 ≤ lay.land
+  pub function : ℕ
+  pub holds : ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * slot) % 2 ^ 64) function
+  pub small : function < 2 ^ 64
+  pub bound : binds function ≡ some (Callee.system symbol)
+  pub slot_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * slot) % 2 ^ 64 + 8 < 2 ^ 47
+  pub efun : ℕ
+  pub holds0 : ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun
+  pub small0 : efun < 2 ^ 64
+  pub bound0 : binds efun ≡ some (Callee.own Own.error_address)
+  pub slot0_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64 + 8 < 2 ^ 47
+  pub next : lay.land + 8 + answer_length answer + 32 ≡ start + piece_length (Piece.row symbol fixed answer)
+  pub word : HasWord image (start + piece_length (Piece.row symbol fixed answer)) 0xF840_849E
+  pub fixed_ok : all rows (FixedFits symbol fixed) ≡ true
+  pub answer_ok : all rows (AnswerFits symbol answer) ≡ true
