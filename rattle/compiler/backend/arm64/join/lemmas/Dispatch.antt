@@ -18,7 +18,10 @@ from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
 from Rattle.arm64_theory.specs.Chip use wanted
 from RattleFunction.Processor use plain
 from Rattle.arm64_join.specs.Lemmas.MapBlock use map-from
-from Rattle.arm64_join.specs.Lemmas.RowCases use reads-image, slot-allowed
+from Rattle.arm64_join.specs.Lemmas.RowCases use RowLaid, int-row-case, long-row-case, reads-image, slot-allowed, unsigned-row-case
+from Rattle.runtime.types use macos-Answer as RuntimeAnswer, Int, Long, Unsigned
+from Prim.Native.String use String
+from Rattle.arm64_join.specs.Kernel use piece_length
 from Rattle.arm64_join.specs.Lemmas.Blocks use limit-from, exit-from, signal-from, timed-wait-from, wait-from, wake-from, yield-from
 from Rattle.arm64_hosted.specs.Lemmas.Host use wait-at-most-keeps, wait-at-most-step, wait-at-most-steps, wake-all-keeps, wake-all-step, wake-all-steps, wake-one-keeps, wake-one-step, wake-one-steps
 from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
@@ -117,6 +120,9 @@ pub record BlockLaid (image : Image) (binds : ℕ → Option Callee) (h : Host) 
 pub record Laid (pieces : Pieces) (image : Image) (binds : ℕ → Option Callee) : Type 0 where
   pub traps : (pc : ℕ) (status : Status) → pieces.at pc ≡ some (Piece.trap status) → TrapLaid image pc status
   pub blocks : (pc : ℕ) (h : Host) → pieces.at pc ≡ some (Piece.block h) → BlockLaid image binds h pc
+  pub rows : (pc : ℕ) (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer)
+      → pieces.at pc ≡ some (Piece.row symbol fixed answer)
+      → RowLaid image binds symbol fixed answer pc × (pieces.at (pc + piece_length (Piece.row symbol fixed answer)) ≡ none)
   -- The abstract image has none of the pieces' words.
   pub absent : (pc : ℕ) (piece : Piece) → pieces.at pc ≡ some piece → image.bytes pc ≡ none
 
@@ -401,7 +407,25 @@ matched-from {abi} pieces image loaded loaded_writable limit room A binds limits
                           absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Map) at_k)))
                   | other ↦ λ at_o _. others B p q (Piece.block other) bound reach matches at_o refl step
                 ] at_x l
-            | Piece.row symbol fixed answer ↦ λ at_x. others B p q (Piece.row symbol fixed answer) bound reach matches at_x refl step
+            | Piece.row symbol fixed answer ↦ λ at_x.
+                elim answer as (λ a. pieces.at p.registers.pc ≡ some (Piece.row symbol fixed a)
+                    → (q.killed ≡ true) ⊎ Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A q) [
+                  | Long ↦ λ at_r.
+                      let (l, after_none) = laid.rows p.registers.pc symbol fixed Long at_r in
+                      long-row-case symbol fixed l sound reach matches bound (rw at_r refl)
+                        (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.row symbol fixed Long) result after at_r r)
+                        (λ s pc_s. rw (pc_s, after_none) refl) refl step
+                  | Int ↦ λ at_r.
+                      let (l, after_none) = laid.rows p.registers.pc symbol fixed Int at_r in
+                      int-row-case symbol fixed l sound reach matches bound (rw at_r refl)
+                        (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.row symbol fixed Int) result after at_r r)
+                        (λ s pc_s. rw (pc_s, after_none) refl) refl step
+                  | Unsigned ↦ λ at_r.
+                      let (l, after_none) = laid.rows p.registers.pc symbol fixed Unsigned at_r in
+                      unsigned-row-case symbol fixed l sound reach matches bound (rw at_r refl)
+                        (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.row symbol fixed Unsigned) result after at_r r)
+                        (λ s pc_s. rw (pc_s, after_none) refl) refl step
+                ] at_x
             | Piece.claim probe top length deep ↦ λ at_x. others B p q (Piece.claim probe top length deep) bound reach matches at_x refl step
           ] at
       ] refl)
