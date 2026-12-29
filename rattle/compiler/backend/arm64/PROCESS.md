@@ -941,6 +941,10 @@ Next, in this order:
      only constant bytes, and the table's slots aren't: dyld fills them, then makes them read-only. So the full image
      is `image_of` with dyld's table words added; `HasCode` carries over (the table is outside the code), and each
      `SlotBound` is then the loader's binding of that slot.
+     **`SlotBound`'s source, planned:** `Starts.binds` (`BindsAll`) gives, for each bind of the file, the word dyld
+     loaded at its slot and that `bound` names `callee_named` of its name. The file's binds are `made_of`'s, at
+     `LocalsEnd + 8 * i` for the `i`th of `imports()`, now proved `Macos.imports`; so each host's, `__error`'s and
+     each row's slot is a bind, and its callee is `callee_named` of that import, by computation over the list.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
