@@ -5,9 +5,9 @@
 -- runtime's own theorem gives it (`IsRuntime`). This is what `Laid` and the start's `Prepares` read, as
 -- `runtime_theory`'s `has_fragment` is on Linux.
 
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
 from Rattle.arm64_linking.specs.Lemmas.Items use address_of, is_loaded, items, linked_of
-from Rattle.arm64_linking.specs.Mapped use Mapped
+from Rattle.arm64_linking.specs.Mapped use Mapped, is_code
 from Rattle.assembler.specs.Assembler use Fragment, HasFragment, Placement
 from Rattle.runtime.specs.Macos use CallsHost
 from Rattle.runtime.specs.Routines use CallsMain, CallsMmap, EndsChild, FindsRegion, IgnoresBrokenPipes, MakesRoom, MapCode, MapsStack, Releases, ReportCode, RunsChild, RunsMain, SpawnCode, UnmapCode, UnmapsRegion, UnmapsWhole, WaitCode, WakeCode
@@ -20,6 +20,17 @@ from RattleIntegers.Integer use pos, ℤ
 from Rattle.object.specs.Object use Definition, Object
 from Rattle.object.types use symbol-Runtime as Runtime, symbol-Symbol as Symbol, symbol-Symbol as Symbols
 from Rattle.assembler.types use Rbx, Rdx, instruction-Register as Register
+from Rattle.arm64_join.specs.Lemmas.Dispatch use TrapLaid
+from Rattle.arm64_join.specs.Lemmas.Relation use overflow-unknown, panic-unknown
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use are-words, is-words
+from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, has_words
+from Rattle.arm64_theory.specs.Chip use HasWord
+from Rattle.assembler.specs.Follows use HasCode
+from Arm64Process.Process use overflow_word, panic_word
+from RattleFunction.Processor use Image
+from RattleBehavior.Behavior use Status
+from std.Logic use inl, inr
+from Rattle.object.types use Overflow, Panic
 from Rattle.runtime.specs.Object use HasIfWanted, IsRuntime, Provides, call_named
 from Rattle.runtime.specs.Macos use ForeignCode, routine_for
 from RattleMacos.Calls use Row, every_row
@@ -33,7 +44,7 @@ from RattleLemmas.Text use codes
 from RattleTables.Table use IsIn
 from native.List use length
 from native.List use get_or
-from std.Path use refl, subst, sym, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌≡◌
 
 -- A routine that the runtime's object provides, in an image where the linker placed the object's definitions.
 pub runtime-fragment : (mapped : Mapped) {runtime : Object} {name : Runtime} {fragment : Fragment}
@@ -49,6 +60,17 @@ runtime-fragment mapped placed (i, it, below, at, routine) =
         has_symbol = routine.has_symbol;
         has_contents = routine.is_code;
       }) refl)
+
+-- And its address is a word's.
+pub runtime-aligned : (mapped : Mapped) {runtime : Object} {name : Runtime} {fragment : Fragment}
+    → ((i : ℕ) (it : Definition) → i < length runtime.definitions → get_or runtime.definitions i it ≡ it
+        → IsIn it (items mapped))
+    → Provides runtime name fragment
+    → address_of mapped (Symbols.Runtime name) % 4 ≡ 0
+runtime-aligned mapped placed (i, it, below, at, routine) =
+    let placed_it = mapped.is_placed it (placed i it below at) in
+    let (aligned, _, _, _) = placed_it.if_code (ap is_code routine.is_code) in
+    subst (λ s. mapped.layout.address s % 4 ≡ 0) routine.has_symbol aligned
 
 -- ## The blocks in the routines
 
@@ -291,4 +313,52 @@ start-claim {to = to} w =
       failed_is = r.code.rest.rest.rest.rest.rest.first.1;
       gives_up_end = to;
       gives_up = subst (λ x. GivesUp _ x to) r.code.rest.rest.rest.rest.rest.first.0 r.code.rest.rest.rest.rest.rest.rest;
+    }
+
+-- ## The traps
+
+pub first-word : {image : Image} {a w : ℕ} {rest : List ℕ} → HasWords image a (w ∷ rest) → HasWord image a w
+first-word (HasWords.then here _) = here
+
+-- The panic's word, where the panic routine is.
+pub panic-laid : {image : Image} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → HasCode image (linked_of mapped)
+    → TrapLaid image (address_of mapped (Symbols.Runtime Panic)) Status.panicked
+panic-laid {image} mapped {object = object} it placed code =
+    let has = runtime-fragment mapped {runtime = object} placed it.panic in
+    let (words, _, aligned, _) = is-words {image = image} {at = placement_of has} code has.meets in
+    record {
+      word = panic_word;
+      has_word = first-word {rest = []} words;
+      aligned = aligned;
+      unknown = panic-unknown;
+      is_trap = inl refl;
+      panic_status = λ _. refl;
+      overflow_status = λ same. absurd (omega same);
+    }
+
+-- The overflow's word, where the overflow routine is: a breakpoint, then a word of zeros.
+pub overflow-laid : {image : Image} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → HasCode image (linked_of mapped)
+    → TrapLaid image (address_of mapped (Symbols.Runtime Overflow)) Status.overflowed
+unfolding Rattle.assembler.specs.Encoding.code_bytes Rattle.object.specs.Code.little_endian
+overflow-laid {image} mapped {object = object} it placed code =
+    let has = runtime-fragment mapped {runtime = object} placed it.overflow in
+    let loaded = has.meets in
+    let words = has_words image (linked_of mapped) [ overflow_word, 0 ] (address_of mapped (Symbols.Runtime Overflow)) code
+        loaded.has_text (are-words [ overflow_word, 0 ] refl) in
+    record {
+      word = overflow_word;
+      has_word = first-word words;
+      aligned = runtime-aligned mapped {runtime = object} placed it.overflow;
+      unknown = overflow-unknown;
+      is_trap = inr refl;
+      panic_status = λ same. absurd (omega same);
+      overflow_status = λ _. refl;
     }
