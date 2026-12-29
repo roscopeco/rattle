@@ -48,7 +48,9 @@ from RattleBehavior.Behavior use Status
 from std.Logic use inl, inr
 from Rattle.object.types use Overflow, Panic
 from Rattle.runtime.specs.Object use HasIfWanted, IsRuntime, Provides, call_named
-from Rattle.runtime.specs.Macos use ForeignCode, routine_for
+from Rattle.runtime.specs.Macos use ForeignAnswer, ForeignCode, ReadsErrorIfFailed, routine_for
+from Rattle.runtime.types use macos-Answer as Answer
+from Rattle.arm64_join.specs.Kernel use answer_length
 from RattleMacos.Calls use Row, every_row
 from RattleLemmas.Quantifiers use All
 from Prim.Native.Nat use suc
@@ -712,3 +714,21 @@ claim-entry-laid {full} mapped {binds} {room} {at} same {reserve} c laid at_is f
             (subst (λ r. fails_claim room r ≡ true) (sym reserve_is) fails), omega tt, tt)
       | false ↦ λ _. (laid, omega tt, tt)
     ] refl
+
+-- ## The rows' layout
+
+-- A failed call's read of `errno` is 44 bytes, and so each answer is as long as `answer_length` says.
+pub reads-error-ends : {at : Placement} {from to : ℕ} → ReadsErrorIfFailed at from to → to ≡ from + 44
+reads-error-ends r =
+    let first = r.first.1 in
+    let slot = r.rest.first.first.ends in
+    let slot_words = r.rest.first.rest.1 in
+    let last = r.rest.rest.1 in
+    omega (first, slot, slot_words, last, code-length [ 0xB100_041F, 0x5400_0141 ],
+      code-length [ 0xF940_0170 + 0 * 1024, 0xD63F_0200 ], code-length [ 0xB980_0000, 0xCB00_03E0 ])
+
+pub foreign-answer-ends : (answer : Answer) {at : Placement} {from to : ℕ} → ForeignAnswer answer at from to
+    → to ≡ from + answer_length answer
+foreign-answer-ends Answer.Long r = reads-error-ends r
+foreign-answer-ends Answer.Int r = omega (r.first.1, reads-error-ends r.rest, code-length [ 0x9340_7C00 ])
+foreign-answer-ends Answer.Unsigned r = omega (r.1, code-length [ 0x2A00_03E0 ])
