@@ -902,6 +902,14 @@ Next, in this order:
      macOS's layouts); `KeepsSp` and `Laid` (code generator and linker); `ImageLoaded` and the code's
      range (linker and loader); and the first state's memory, maps, ledger and room. Then the passes' theorem to the
      source as written, and `IsCompiledFrom`.
+     **Next, decided: one foundation for `Laid` and `IsStart.prepares`.** Both read where the runtime's code is in
+     the linked image, word for word: `Laid` its pieces' words (each `macos::call` block, each row's `ForeignCode`,
+     the claim, the traps), and `prepares` the start's routines run over threads' machine (`AsksForLimit`,
+     `PicksSize`, `ClaimsStack`, the settings, up to `sets_up`). Linux has this as `runtime_theory`'s `IsBuilt` with
+     `HasRoutines` (each routine's fragment at its symbol's linked address), proved of the link's output from the
+     code generator's theorem. macOS gets its own record of the same shape over `Macos.antt`'s fragments, proved the
+     same way; then `pieces` is defined from it (each block and row where its routine is), `Laid` is read off it, and
+     `prepares` is the start's run with it, as `runtime_theory`'s `Prepare.antt` is on Linux.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
