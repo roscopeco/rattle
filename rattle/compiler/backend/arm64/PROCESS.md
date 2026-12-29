@@ -929,6 +929,14 @@ Next, in this order:
      `PieceLaid`), with `absent` by construction. **Next:** the runtime's list (blocks, rows, claim, traps), each
      entry's `PieceLaid` (`RowLaid` and `ClaimLaid`/`ShallowLaid` still to build), then `EachLaid` given that no two
      entries share a start and no piece starts right after a row.
+     **Done: `runtime-laid`** gives `Laid` for `runtime_pieces` (every block, called row, the claim and the traps of
+     the linked runtime) with threads' image the full one without their bytes. On the way: `table-fits` and
+     `slot-loads` (the table's agreement by symbol and each row's slot load, by computation over the 92 rows),
+     `row-laid`, `claim-laid`, `shallow-laid` (the claim deep exactly where its check passes), `reads-error-ends`.
+     **Its hypotheses are the obligations left of `Laid`:** HasCode of the full image over `arm64_linking`'s linked
+     one (the linker); `SlotBound` for each host's slot, `__error`'s and each row's (dyld's binding); the room's top
+     (`Starts`); the claim's `GivesUp` near, and its label's and the overflow's heights (the assembler); no piece
+     covering or starting at the word after a row's piece (the layout: routines are apart, `Mapped.are_apart`).
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
