@@ -546,3 +546,28 @@ each-laid {full} {binds} {room} list all =
       laid = λ pc piece is. (found pc piece is).0;
       filled = λ pc piece is. (found pc piece is).1;
     }
+
+pub all-append : {masked full : Image} {binds : ℕ → Option Callee} {room : Range} {pieces : Pieces}
+    (xs ys : List (ℕ × Piece)) → AllLaid masked full binds room pieces xs → AllLaid masked full binds room pieces ys
+    → AllLaid masked full binds room pieces (xs ++ ys)
+all-append [] ys _ later = later
+all-append {masked} {full} {binds} {room} {pieces} ((pc, piece) ∷ rest) ys (here, long, others) later =
+    (here, long, all-append {masked = masked} {full = full} {binds = binds} {room = room} {pieces = pieces} rest ys others later)
+
+-- The blocks, each at its start.
+abbrev pub blocks_list : {image : Linked} → Placed image → List (ℕ × Piece)
+blocks_list [] = []
+blocks_list ((_, _, h, b) ∷ rest) = (b.start, Piece.block h) ∷ blocks_list rest
+
+-- Each laid out, given the image's code and the bindings of the slots of the hosts and of `__error`.
+pub blocks-laid : {full : Image} (mapped : Mapped) {binds : ℕ → Option Callee} {room : Range} {masked : Image}
+    {pieces : Pieces}
+    → HasCode full (linked_of mapped)
+    → ((h : Host) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (host_slot h)
+        (Callee.own (own_for h)))
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
+    → (placed : Placed (linked_of mapped)) → AllLaid masked full binds room pieces (blocks_list placed)
+blocks-laid mapped code slots error [] = tt
+blocks-laid {full} mapped {binds} {room} {masked} {pieces} code slots error ((at, same, h, b) ∷ rest) =
+    (block-laid mapped code at same h b (slots h) error, omega tt,
+      blocks-laid {full = full} mapped {binds = binds} {room = room} {masked = masked} {pieces = pieces} code slots error rest)
