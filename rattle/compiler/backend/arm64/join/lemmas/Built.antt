@@ -571,3 +571,19 @@ blocks-laid mapped code slots error [] = tt
 blocks-laid {full} mapped {binds} {room} {masked} {pieces} code slots error ((at, same, h, b) ∷ rest) =
     (block-laid mapped code at same h b (slots h) error, omega tt,
       blocks-laid {full = full} mapped {binds = binds} {room = room} {masked = masked} {pieces = pieces} code slots error rest)
+
+-- The traps' two words, at the panic's and the overflow's routines.
+abbrev pub traps_list : Mapped → List (ℕ × Piece)
+traps_list mapped =
+    [ (address_of mapped (Symbols.Runtime Panic), Piece.trap Status.panicked),
+      (address_of mapped (Symbols.Runtime Overflow), Piece.trap Status.overflowed) ]
+
+pub traps-laid : {full : Image} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → HasCode full (linked_of mapped)
+    → {binds : ℕ → Option Callee} {room : Range} {masked : Image} {pieces : Pieces}
+    → AllLaid masked full binds room pieces (traps_list mapped)
+traps-laid mapped it placed code =
+    (panic-laid mapped it placed code, omega tt, (overflow-laid mapped it placed code, omega tt, tt))
