@@ -3,4 +3,5 @@
 
 pub mod Services
 pub mod Kernel
+pub mod Internal
 pub mod Lemmas

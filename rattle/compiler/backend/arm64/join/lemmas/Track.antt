@@ -10,6 +10,9 @@ from Arm64Process.Calls use request_of
 from RattleBehavior.Behavior use Status
 from RattleThreads.Runs use FairRun, FollowsSource, HasStatus, is_stuck
 from RattleInstances.Behavior use Allows, Source
+from Rattle.arm64_join.specs.Internal use RunsAs
+from Rattle.arm64_join.specs.Lemmas.Relation use Matches
+from Rattle.arm64_join.specs.Lemmas.Stage use Done, FromBound, defined-path-bound, explained-shown-bound
 from RattleThreads.Machine use Phase, Task
 from RattleThreads.Kernel use Service
 from std.Option use none
@@ -445,3 +448,45 @@ unfolding track fair-run
 allowed pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first follows may_hang fair =
     follows.is_allowed may_hang (fair-run pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first may_hang fair) (λ time. snapshot (run.state time)) refl
       (λ time. (track pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive first time).looks)
+
+-- ## RunsAs
+
+-- The first tracking, at the start, where the two machines match.
+pub start-tracking : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} {start : Process}
+    → Matches host full start A → Tracking host full A start
+start-tracking {host = host} {full = full} {A = A} {start = start} matches =
+    let d : Done host full A start = (A, ([], ProcessSteps.stays), inl matches) in
+    record {
+      at = A;
+      reach = ([], ProcessSteps.stays);
+      stage = inl d;
+      looks = done-looks-at start d;
+      solo = done-solo-at start d;
+      shape = done-shape-at start d;
+    }
+
+-- So the process runs as the source, where threads' machine from the matching state follows it.
+pub runs-as : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ)
+    {A : Middle (processor_of arm64_chip abi)} {start : Process} {source : Source} (may_hang : HangingCalls)
+    → Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A
+    → KeepsSp image → limit ≡ limits.0 % 2 ^ 64 → Laid pieces image full binds room
+    → start.bound ≡ binds → start.stack_limit ≡ limits → start.killed ≡ false
+    → Matches (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full start A
+    → FollowsSource (macos_host {abi = abi} pieces image loaded loaded_writable limit room) source A
+    → RunsAs source may_hang start
+unfolding start-tracking
+runs-as {abi} pieces image full loaded loaded_writable limit room binds limits {A} {start} may_hang sound keeps limit_is laid bound lim
+    alive_start matches follows =
+    let from : FromBound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A start.bound start.stack_limit = λ p q b l done step.
+        matched-from pieces image full loaded loaded_writable limit room A binds limits sound keeps limit_is laid p q
+          (b ∙ bound) (l ∙ lim) done step in
+    let first_stage : Stage (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A start = inl (A, ([], ProcessSteps.stays), inl matches) in
+    record {
+      is_defined = defined-path-bound from first_stage alive_start;
+      is_explained = λ now reached. ∣ explained-shown-bound follows from first_stage alive_start now reached ∣₁;
+      is_allowed = λ run fair alive.
+        allowed pieces image full loaded loaded_writable limit room binds limits sound keeps limit_is laid bound lim run alive
+          (start-tracking matches) follows may_hang fair;
+    }

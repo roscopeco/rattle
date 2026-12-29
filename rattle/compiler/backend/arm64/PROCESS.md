@@ -887,6 +887,12 @@ Next, in this order:
      `allowed` is `RunsAs.is_allowed`, given `FollowsSource` from the first tracking's state. **Left for
      `is_allowed`:** the first `Tracking` at threads' initial state, from the start (with task 3d), and the
      hypotheses that every lemma here shares (`Sound`, `KeepsSp`, `Laid` and the start's bindings and limits).
+     **Done, `runs-as`:** `RunsAs` whole, from `Matches` at the start (`start-matches` gives it; `start-tracking` is
+     the first tracking, at threads' matching state), `FollowsSource` there, and those shared hypotheses. **Decided:**
+     it is of a source with instances (`join/specs/Internal.antt`'s `RunsAs`, the model's word for word), because
+     threads' theorem follows that one, as on Linux, where `Internal/Executable.antt` is the backend's statement and
+     the passes' theorem (`passes/quick-specialize/executable`) takes it to the source as written. macOS needs the
+     same step at the top, with `IsCompiledFrom`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
