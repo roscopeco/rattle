@@ -16,7 +16,7 @@ from Rattle.arm64_join.specs.Kernel use Piece, Pieces, piece_length
 from RattleLanguage.Bytes use Range, end_of
 from Prim.Native.Nat use ◌≤◌
 from native.Bool use eqb, leb, ltb, eqb-eq-true_iff, leb-eq-true_iff, ltb-eq-true_iff
-from std.Bool use cond, not, ◌&&◌, ◌||◌
+from std.Bool use and-eq-true_iff, cond, not, ◌&&◌, ◌||◌
 from std.Option use none, none-ne-some, some-injective
 from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
 from Arm64Process.Process use Callee, Own
@@ -51,7 +51,10 @@ from Rattle.runtime.specs.Object use HasIfWanted, IsRuntime, Provides, call_name
 from Rattle.runtime.specs.Macos use ForeignAnswer, ForeignCode, ReadsErrorIfFailed, routine_for
 from Rattle.runtime.types use macos-Answer as Answer
 from Rattle.arm64_join.specs.Kernel use answer_length
-from RattleMacos.Calls use Row, every_row
+from RattleMacos.Calls use Row, every_row, rows
+from Rattle.arm64_join.specs.Lemmas.Rows use AnswerFits, FixedFits
+from std.List use all
+from Rattle.runtime.specs.Macos use answer_of, fixed_of
 from RattleLemmas.Quantifiers use All
 from Prim.Native.Nat use suc
 from RattleBehavior.Budget use RuntimeConfig
@@ -305,6 +308,15 @@ report-blocks mapped {wanted = wanted} {object = object} it placed =
 
 -- ## The rows' routines
 
+-- Rows with one symbol agree on their fixed arguments and their answers, as each row's piece asks.
+abbrev pub table_fits : Row → Bool
+table_fits row =
+    all rows (FixedFits row.symbol (fixed_of row.fixed)) && all rows (AnswerFits row.symbol (answer_of row.result))
+
+pub table-fits : all every_row table_fits ≡ true
+unfolding all
+table-fits = refl
+
 -- A row's routine, where the linker put it.
 abbrev pub RowRoutine : Linked → (Symbol → ℕ) → Row → Type 0
 RowRoutine image address row =
@@ -316,13 +328,17 @@ pub wanted-rows : (mapped : Mapped) {wanted : ℕ → Bool} {object : Object}
     → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
         → IsIn d (items mapped))
     → (rows : List Row) → All (λ row. HasIfWanted wanted object.definitions (routine_for row)) rows
-    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row)
-wanted-rows mapped placed [] _ = []
-wanted-rows mapped {wanted = wanted} {object = object} placed (row ∷ rest) all =
-    let later = wanted-rows mapped {wanted = wanted} {object = object} placed rest (λ i d below. all (suc i) d (omega below)) in
+    → all rows table_fits ≡ true
+    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true))
+unfolding all
+wanted-rows mapped placed [] _ _ = []
+wanted-rows mapped {wanted = wanted} {object = object} placed (row ∷ rest) every fits =
+    let (fits_here, fits_rest) = (and-eq-true_iff _ _).0 fits in
+    let later = wanted-rows mapped {wanted = wanted} {object = object} placed rest (λ i d below. every (suc i) d (omega below))
+        fits_rest in
     elim (wanted (item_id [ (routine_for row).0 ])) as (λ b. wanted (item_id [ (routine_for row).0 ]) ≡ b
-        → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row)) [
-      | true ↦ λ has. (row, runtime-fragment mapped {runtime = object} placed (all 0 row (omega tt) has)) ∷ later
+        → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true))) [
+      | true ↦ λ has. (row, runtime-fragment mapped {runtime = object} placed (every 0 row (omega tt) has), fits_here) ∷ later
       | false ↦ λ _. later
     ] refl
 
@@ -331,9 +347,9 @@ pub row-routines : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {de
     {object : Object} (it : IsRuntime wanted main defaults reserve object)
     → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
         → IsIn d (items mapped))
-    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row)
+    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true))
 row-routines mapped {wanted = wanted} {object = object} it placed =
-    wanted-rows mapped {wanted = wanted} {object = object} placed every_row it.calls
+    wanted-rows mapped {wanted = wanted} {object = object} placed every_row it.calls table-fits
 
 -- ## The start's claim
 
