@@ -910,6 +910,16 @@ Next, in this order:
      code generator's theorem. macOS gets its own record of the same shape over `Macos.antt`'s fragments, proved the
      same way; then `pieces` is defined from it (each block and row where its routine is), `Laid` is read off it, and
      `prepares` is the start's run with it, as `runtime_theory`'s `Prepare.antt` is on Linux.
+     **Done:** `runtime-fragment` (`lemmas/Built.antt`): a routine that the runtime's object `Provides`, at its
+     symbol's address in `arm64_linking`'s `Mapped` image. **`pieces` from it, decided:** a fragment is a predicate,
+     but its witness is data: each `▹` holds its midpoint and `WithLabel` its label's offset. So a lemma for each
+     routine reads, from its `HasFragment`, each `CallsHost h` in it (22 in `Routines.antt`, `Launch.antt` and
+     `Macos.antt`) as `(start, to, CallsHost h at start to)`; the rows' routines are `ForeignCode` whole; the claim
+     and the traps likewise. `pieces` is then a finite list of `(pc, piece)` from those witnesses, `pieces.at`
+     its lookup, and the masked image the full one without the listed pieces' words, so `Laid.absent` holds by
+     construction and each `-Laid` record's placed fragment is the witness's. Left as obligations of the layout:
+     no two listed pieces overlap; the word after a row's piece is no piece's; and the slots' words and bindings
+     (`ImageHolds`, `binds`), which are dyld's.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
