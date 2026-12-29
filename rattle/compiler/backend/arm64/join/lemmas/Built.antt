@@ -11,7 +11,9 @@ from Rattle.arm64_linking.specs.Mapped use Mapped
 from Rattle.assembler.specs.Assembler use Fragment, HasFragment, Placement
 from Rattle.runtime.specs.Macos use CallsHost
 from Rattle.runtime.specs.Routines use CallsMain, CallsMmap, EndsChild, FindsRegion, IgnoresBrokenPipes, MakesRoom, MapCode, MapsStack, Releases, ReportCode, RunsChild, RunsMain, SpawnCode, UnmapCode, UnmapsRegion, UnmapsWhole, WaitCode, WakeCode
-from Rattle.runtime.specs.Launch use AsksForLimit, RunsProgram, StartCode
+from Rattle.runtime.specs.Launch use AsksForLimit, ClaimsStack, GivesUp, RunsProgram, StartCode
+from Rattle.assembler.specs.Assembler use label_address
+from Rattle.assembler.specs.Assembler use Label
 from Rattle.runtime.types use macos-Host as Host, Map, Unmap, Wait, WaitAtMost, WakeOne, WakeAll, Yield, Exit, Spawn, Detach, EndThread, Signal, Write, Limit
 from std.List use List, [], ◌++◌, ◌∷◌
 from RattleIntegers.Integer use pos, ℤ
@@ -31,7 +33,7 @@ from RattleLemmas.Text use codes
 from RattleTables.Table use IsIn
 from native.List use length
 from native.List use get_or
-from std.Path use refl, ◌≡◌
+from std.Path use refl, subst, sym, ◌≡◌
 
 -- A routine that the runtime's object provides, in an image where the linker placed the object's definitions.
 pub runtime-fragment : (mapped : Mapped) {runtime : Object} {name : Runtime} {fragment : Fragment}
@@ -262,3 +264,31 @@ pub row-routines : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {de
     → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row)
 row-routines mapped {wanted = wanted} {object = object} it placed =
     wanted-rows mapped {wanted = wanted} {object = object} placed every_row it.calls
+
+-- ## The start's claim
+
+-- The claim of the main thread's stack in the start, with where it fails to and the jump to the overflow there.
+pub record ClaimAt (at : Placement) (reserve : ℤ) : Type 0 where
+  pub failed : Label
+  pub start : ℕ
+  pub to : ℕ
+  pub code : ClaimsStack reserve failed at start to
+  pub failed_at : ℕ
+  pub failed_is : label_address at failed ≡ failed_at
+  pub gives_up_end : ℕ
+  pub gives_up : GivesUp at failed_at gives_up_end
+
+pub start-claim : {main : Symbol} {stack tables : ℕ} {reserve : ℤ} {Fills : Fragment} {at : Placement} {from to : ℕ}
+    → StartCode main stack tables reserve Fills at from to → ClaimAt at reserve
+start-claim {to = to} w =
+    let r = w.rest.rest.rest in
+    record {
+      failed = r.label;
+      start = r.code.rest.middle;
+      to = r.code.rest.rest.middle;
+      code = r.code.rest.rest.first;
+      failed_at = r.code.rest.rest.rest.rest.middle;
+      failed_is = r.code.rest.rest.rest.rest.rest.first.1;
+      gives_up_end = to;
+      gives_up = subst (λ x. GivesUp _ x to) r.code.rest.rest.rest.rest.rest.first.0 r.code.rest.rest.rest.rest.rest.rest;
+    }
