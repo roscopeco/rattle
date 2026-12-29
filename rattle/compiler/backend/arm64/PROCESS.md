@@ -971,9 +971,13 @@ Next, in this order:
      `with_base`). Code is under 128 MiB (the CLI refuses more), so a distance is in `(-2^27, 2^27)`: a positive
      one's top byte is `00`–`07`, which A64 leaves unallocated; a negative one's is `F8`–`FF`, and `F8` (the 64-bit
      load and store class, which writes back to SP with base 31 and mode pre or post) only for a reference more than
-     112 MiB back. **Decided fix:** cap the code at 112 MiB (`2^27 - 2^24`), where the CLI caps it at 128, and prove
-     `KeepsSp` of data words from that bound and a lemma that the model decodes no word with top byte `00`–`07` or
-     `F9`–`FF` as a write of SP (by its fields), with the code's own words by computation over `words_of`.
+     112 MiB back. A first fix, a cap on the code at 112 MiB, is not
+     enough: a `LoadAddress` also reaches the constants and the variables, so a distance spans the whole image, which
+     near references allow up to `2^31` (`Mapped`'s `reaches`), and positive distances from `0x38000000` are the
+     byte, half and word loads and stores, which write back too; a cap on the whole image would refuse programs with
+     large statics. **Decided:** keep the CLI's cap, and ask `KeepsSp` only of the words that threads' machine runs,
+     which are the instructions' own: the code generator's theorem is to say that every word a run executes is one of
+     an instruction's `words_of`, never a distance; `KeepsSp` of those is then a computation over `words_of`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
