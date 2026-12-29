@@ -56,7 +56,11 @@ from Rattle.arm64_join.specs.Lemmas.Rows use AnswerFits, FixedFits
 from Rattle.arm64_hosted.specs.Lemmas.Calling use IsSlotLoad
 from Arm64.Decode use decode
 from std.List use all
-from Rattle.runtime.specs.Macos use answer_of, fixed_of
+from Rattle.runtime.specs.Macos use answer_of, fixed_of, imports, index_of, leave, same
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use foreign-layout
+from Rattle.arm64_hosted.specs.Lemmas.Routine use leave_words
+from Rattle.arm64_join.specs.Lemmas.Resume use stores-length
+from Rattle.arm64_join.specs.Kernel use stores_length
 from RattleLemmas.Quantifiers use All
 from Prim.Native.Nat use suc
 from RattleBehavior.Budget use RuntimeConfig
@@ -763,3 +767,94 @@ pub foreign-answer-ends : (answer : Answer) {at : Placement} {from to : ℕ} →
 foreign-answer-ends Answer.Long r = reads-error-ends r
 foreign-answer-ends Answer.Int r = omega (r.first.1, reads-error-ends r.rest, code-length [ 0x9340_7C00 ])
 foreign-answer-ends Answer.Unsigned r = omega (r.1, code-length [ 0x2A00_03E0 ])
+
+-- The return word after a row's piece: the ninth of LEAVE's.
+pub ninth-word : {image : Image} {a : ℕ} → HasWords image a leave_words → HasWord image (a + 32) 0xF840_849E
+ninth-word {image} {a} (HasWords.then _ (HasWords.then _ (HasWords.then _ (HasWords.then _ (HasWords.then _
+    (HasWords.then _ (HasWords.then _ (HasWords.then _ (HasWords.then w _))))))))) =
+    subst (λ x. HasWord image x 0xF840_849E) (omega tt) w
+
+-- A word of the full image that no piece covers is threads'.
+pub masked-word-of : {full : Image} {list : List (ℕ × Piece)} {a w : ℕ} → HasWord full a w
+    → ((i : ℕ) → i < 4 → in_pieces list (a + i) ≡ false) → HasWord (masked_of full list) a w
+masked-word-of hw outside = record {
+  is_word = hw.is_word;
+  byte = λ i below. rw (outside i below) (hw.byte i below);
+  is_code = hw.is_code;
+}
+
+-- A slot is below the table's length, which is small.
+pub index-below : (l : List (List ℕ)) (w : List ℕ) → index_of l w ≤ length l
+index-below [] _ = omega tt
+index-below (first ∷ rest) w =
+    elim (same first w) as (λ b. same first w ≡ b → index_of (first ∷ rest) w ≤ length (first ∷ rest)) [
+      | true ↦ λ e. rw e (omega tt)
+      | false ↦ λ e. rw e (omega (index-below rest w))
+    ] refl
+
+pub imports-few : ltb (length imports) 4096 ≡ true
+imports-few = refl
+
+pub slot-small : (row : Row) → (routine_for row).1 < 4096
+slot-small row = omega (index-below imports (codes row.symbol), (ltb-eq-true_iff (length imports) 4096).0 imports-few)
+
+-- The variadic stores are whole words.
+pub stores-whole : (fixed : ℕ) → stores_length fixed % 4 ≡ 0
+stores-whole fixed = elim (eqb fixed 2 || eqb fixed 3) as (λ b. (eqb fixed 2 || eqb fixed 3) ≡ b → stores_length fixed % 4 ≡ 0) [
+  | true ↦ λ e. rw e refl
+  | false ↦ λ e. rw e refl
+] refl
+
+-- So a row's `RowLaid`, given its slot's binding and `__error`'s, and that no piece covers the word after it.
+pub row-laid : {full : Image} (mapped : Mapped) {binds : ℕ → Option Callee} {list : List (ℕ × Piece)}
+    → HasCode full (linked_of mapped)
+    → (row : Row) (has : RowRoutine (linked_of mapped) (address_of mapped) row)
+    → table_fits row ≡ true → IsSlotLoad (routine_for row).1
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (routine_for row).1
+        (Callee.system row.symbol)
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
+    → ((i : ℕ) → i < 4 → in_pieces list (address_of mapped (Symbols.Runtime (call_named (routine_for row).0))
+        + piece_length (Piece.row row.symbol (fixed_of row.fixed) (answer_of row.result)) + i) ≡ false)
+    → RowLaid (masked_of full list) full binds row.symbol (fixed_of row.fixed) (answer_of row.result)
+        (address_of mapped (Symbols.Runtime (call_named (routine_for row).0)))
+row-laid {full} mapped {binds} {list} code row has fits load slot error outside =
+    let start = address_of mapped (Symbols.Runtime (call_named (routine_for row).0)) in
+    let lay = foreign-layout {image = full} {at = placement_of has} code (slot-small row) has.meets in
+    let mid : lay.midlen ≡ stores_length (fixed_of row.fixed) = stores-length full (fixed_of row.fixed) (start + 52) lay.midlen
+        lay.after_fixed in
+    let slot_aligned = refers-aligned lay.table in
+    let whole = stores-whole (fixed_of row.fixed) in
+    let leave_end = has.meets.rest.rest.rest.rest in
+    let leave_inside = leave_end.0.is_inside.1 in
+    let leave_ends = leave_end.1 in
+    let leave_length = code-length leave in
+    let (above_page, high) = mapped.is_low in
+    let (above_base, _) = mapped.has_symbol (Symbols.Runtime (call_named (routine_for row).0)) in
+    let answer_ends = foreign-answer-ends (answer_of row.result) lay.answers in
+    let (fixed_fits, answer_fits) = (and-eq-true_iff _ _).0 fits in
+    record {
+      at = placement_of has;
+      slot = (routine_for row).1;
+      to = has.to;
+      code = code;
+      lay = lay;
+      decodes = load;
+      aligned = omega (slot_aligned, mid, whole);
+      low = omega (lay.ends, leave_inside, leave_ends, leave_length, high);
+      four = omega (lay.lands, above_page, above_base);
+      function = slot.function;
+      holds = slot.holds;
+      small = slot.small;
+      bound = slot.bound;
+      slot_low = slot.low;
+      efun = error.function;
+      holds0 = error.holds;
+      small0 = error.small;
+      bound0 = error.bound;
+      slot0_low = error.low;
+      next = omega (lay.lands, mid);
+      word = masked-word-of {list = list}
+          (subst (λ x. HasWord full x 0xF840_849E) (omega (answer_ends, lay.lands, mid)) (ninth-word lay.leave)) outside;
+      fixed_ok = fixed_fits;
+      answer_ok = answer_fits;
+    }
