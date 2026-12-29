@@ -9,7 +9,13 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
 from Rattle.arm64_linking.specs.Lemmas.Items use address_of, is_loaded, items, linked_of
 from Rattle.arm64_linking.specs.Mapped use Mapped, is_code
 from Rattle.assembler.specs.Assembler use Fragment, HasFragment, Placement
-from Rattle.runtime.specs.Macos use CallsHost, arguments, save
+from Rattle.runtime.specs.Macos use CallsHost, arguments, host_slot, save
+from Rattle.arm64_join.specs.Lemmas.Dispatch use BlockLaid, own_for
+from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
+from Arm64Process.Process use Callee, Own
+from std.Option use Option, some
+from Prim.Native.Nat use ◌*◌
+from Rattle.object.types use LocalsEnd
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use code-length
 from Rattle.assembler.specs.Assembler use RefersToAddress
 from Rattle.assembler.specs.Instructions use RelativeOp
@@ -391,4 +397,45 @@ overflow-laid {image} mapped {object = object} it placed code =
       is_trap = inr refl;
       panic_status = λ same. absurd (omega same);
       overflow_status = λ _. refl;
+    }
+
+-- ## A block's layout
+
+-- dyld's binding of a slot of the table: the word there is a function's address, bound to `callee`. This is what the
+-- loader is to give.
+pub record SlotBound (image : Image) (binds : ℕ → Option Callee) (table slot : ℕ) (callee : Callee) : Type 0 where
+  pub function : ℕ
+  pub holds : ImageHolds image ((table + 8 * slot) % 2 ^ 64) function
+  pub small : function < 2 ^ 64
+  pub bound : binds function ≡ some callee
+  pub low : (table + 8 * slot) % 2 ^ 64 + 8 < 2 ^ 47
+
+-- So a block's `BlockLaid`, from its routine's placement, the image's code, and the bindings of its slot and of
+-- `__error`'s.
+pub block-laid : {image : Image} (mapped : Mapped) {binds : ℕ → Option Callee}
+    → HasCode image (linked_of mapped)
+    → (at : Placement) → at.image ≡ linked_of mapped → (h : Host) → (b : Block at h)
+    → SlotBound image binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (host_slot h) (Callee.own (own_for h))
+    → SlotBound image binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
+    → BlockLaid image binds h b.start
+block-laid {image} mapped {binds} code at same h b slot error =
+    let table : at.image.address (Symbol.Marker LocalsEnd) ≡ (linked_of mapped).address (Symbol.Marker LocalsEnd) =
+        ap (λ (i : Linked). i.address (Symbol.Marker LocalsEnd)) same in
+    record {
+      at = at;
+      to = b.to;
+      code = subst (λ (i : Linked). HasCode image i) (sym same) code;
+      fragment = b.code;
+      aligned = block-aligned b;
+      low = block-low mapped same b;
+      function = slot.function;
+      holds = subst (λ t. ImageHolds image ((t + 8 * host_slot h) % 2 ^ 64) slot.function) (sym table) slot.holds;
+      small = slot.small;
+      bound = slot.bound;
+      slot_low = subst (λ t. (t + 8 * host_slot h) % 2 ^ 64 + 8 < 2 ^ 47) (sym table) slot.low;
+      efun = error.function;
+      holds0 = subst (λ t. ImageHolds image ((t + 8 * 0) % 2 ^ 64) error.function) (sym table) error.holds;
+      small0 = error.small;
+      bound0 = error.bound;
+      slot0_low = subst (λ t. (t + 8 * 0) % 2 ^ 64 + 8 < 2 ^ 47) (sym table) error.low;
     }
