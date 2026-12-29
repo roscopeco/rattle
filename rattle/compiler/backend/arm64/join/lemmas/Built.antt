@@ -24,7 +24,9 @@ from std.Option use Option, some
 from Prim.Native.Nat use ◌*◌
 from Rattle.object.types use LocalsEnd
 from Arm64.Execute use load
-from Arm64Process.Loading use BindsAll, callee_named
+from Arm64Process.Loading use BindsAll, Executable, callee_named, executable_of
+from Rattle.arm64_macho_reads.specs.Lemmas.Loads use writes-loads
+from Rattle.arm64_macho.specs use Writes, sizes_of, table_place
 from Rattle.arm64_macho_reads.specs.Lemmas.Chain use binds_from
 from Arm64Process.Process use Process
 from native.Numerals use unary_clauses
@@ -1125,3 +1127,18 @@ dyld-slots {image} binds t at low = record {
   rows = λ row named below. slot-bound {image = image} imports binds t at low (routine_for row).1
       ((ltb-eq-true_iff _ _).0 below) named;
 }
+
+-- The file's binds, where the file is one that `write` gives with no other library: one for each import, at the
+-- table's place.
+pub written-binds : {constants code variables : List ℕ} {constants_size code_size variables_size entry name : ℕ}
+    {imports : List (List ℕ)} {file : List ℕ} {executable : Executable}
+    → Writes constants constants_size code code_size variables variables_size entry imports [] none name file
+    → executable_of file ≡ some executable
+    → executable.binds
+      ≡ binds_from (table_place (sizes_of (length constants) constants_size (length code) code_size (length variables)
+          variables_size)).address 0 imports
+written-binds {constants} {code} {variables} {constants_size} {code_size} {variables_size} {entry} {name} {imports} {file}
+    writes parses =
+    ap (λ (e : Executable). e.binds)
+      (some-injective _ _ (sym parses ∙ writes-loads constants code variables constants_size code_size variables_size entry name
+        imports file writes))
