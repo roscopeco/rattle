@@ -5,11 +5,14 @@
 -- runtime's own theorem gives it (`IsRuntime`). This is what `Laid` and the start's `Prepares` read, as
 -- `runtime_theory`'s `has_fragment` is on Linux.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
 from Rattle.arm64_linking.specs.Lemmas.Items use address_of, is_loaded, items, linked_of
 from Rattle.arm64_linking.specs.Mapped use Mapped, is_code
 from Rattle.assembler.specs.Assembler use Fragment, HasFragment, Placement
-from Rattle.runtime.specs.Macos use CallsHost
+from Rattle.runtime.specs.Macos use CallsHost, arguments, save
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use code-length
+from Rattle.assembler.specs.Assembler use RefersToAddress
+from Rattle.assembler.specs.Instructions use RelativeOp
 from Rattle.runtime.specs.Routines use CallsMain, CallsMmap, EndsChild, FindsRegion, IgnoresBrokenPipes, MakesRoom, MapCode, MapsStack, Releases, ReportCode, RunsChild, RunsMain, SpawnCode, UnmapCode, UnmapsRegion, UnmapsWhole, WaitCode, WakeCode
 from Rattle.runtime.specs.Launch use AsksForLimit, ClaimsStack, GivesUp, RunsProgram, StartCode
 from Rattle.assembler.specs.Assembler use label_address
@@ -205,6 +208,33 @@ pub StartCode-blocks : {main : Symbol} {stack : ℕ} {tables : ℕ} {reserve : �
   → StartCode main stack tables reserve Fills at from to → Blocks at
 StartCode-blocks {main} {stack} {tables} {reserve} {Fills} {at} {from} {to} w =
     RunsProgram-blocks {main = main} {stack = stack} {tables = tables} {reserve = reserve} {Fills = Fills} {at = at} {from = w.rest.rest.middle} {to = to} w.rest.rest.rest
+
+-- A block starts at a word: its call of the slot does, as every reference's first instruction does, and the save and
+-- the arguments before it are whole words.
+pub refers-aligned : {address : ℕ} {r : Register} {at : Placement} {from to : ℕ}
+    → RefersToAddress (RelativeOp.LoadAddress r) address at from to → from % 4 ≡ 0
+refers-aligned (RefersToAddress.from_near (_, is, _)) = is.is_aligned
+refers-aligned (RefersToAddress.from_far far) = far.leaves.1.is_aligned
+
+pub block-aligned : {at : Placement} {h : Host} (b : Block at h) → b.start % 4 ≡ 0
+block-aligned b =
+    let c = b.code in
+    let save_ends = c.first.1 in
+    let arguments_ends = c.rest.first.1 in
+    let slot_aligned = refers-aligned c.rest.rest.first.first.code in
+    let save_length = code-length save in
+    let arguments_length = code-length arguments in
+    omega (save_ends, arguments_ends, slot_aligned, save_length, arguments_length)
+
+-- And it is low enough: its save is loaded in the image, which ends a page below the top of the address space.
+pub block-low : (mapped : Mapped) {at : Placement} → at.image ≡ linked_of mapped → {h : Host} (b : Block at h)
+    → b.start + 224 < 2 ^ 47
+block-low mapped same b =
+    let inside = b.code.first.0.is_inside.1 in
+    let image_end : _ = ap (λ (i : Linked). i.end) same in
+    let save_length = code-length save in
+    let (_, high) = mapped.is_low in
+    omega (inside, image_end, save_length, high)
 
 -- ## The runtime's blocks in the image
 
