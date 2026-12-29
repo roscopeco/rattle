@@ -858,3 +858,35 @@ row-laid {full} mapped {binds} {list} code row has fits load slot error outside 
       fixed_ok = fixed_fits;
       answer_ok = answer_fits;
     }
+
+-- A row's routine's address, and its piece.
+abbrev pub row_start : Mapped → Row → ℕ
+row_start mapped row = address_of mapped (Symbols.Runtime (call_named (routine_for row).0))
+
+abbrev pub row_piece : Row → Piece
+row_piece row = Piece.row row.symbol (fixed_of row.fixed) (answer_of row.result)
+
+abbrev pub RowEntry : Mapped → Type 0
+RowEntry mapped = (row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true)
+    × IsSlotLoad (routine_for row).1
+
+abbrev pub rows_list : {mapped : Mapped} → List (RowEntry mapped) → List (ℕ × Piece)
+rows_list {mapped} [] = []
+rows_list {mapped} ((row, _, _, _) ∷ rest) = (row_start mapped row, row_piece row) ∷ rows_list {mapped = mapped} rest
+
+-- Each laid out, given each row's slot's binding, `__error`'s, and that no piece covers the word after its piece or
+-- starts there.
+pub rows-laid : {full : Image} (mapped : Mapped) {binds : ℕ → Option Callee} {room : Range} {list : List (ℕ × Piece)}
+    → HasCode full (linked_of mapped)
+    → ((row : Row) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (routine_for row).1
+        (Callee.system row.symbol))
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
+    → ((row : Row) (i : ℕ) → i < 4 → in_pieces list (row_start mapped row + piece_length (row_piece row) + i) ≡ false)
+    → ((row : Row) → find_piece list (row_start mapped row + piece_length (row_piece row)) ≡ none)
+    → (entries : List (RowEntry mapped))
+    → AllLaid (masked_of full list) full binds room (pieces_of list) (rows_list {mapped = mapped} entries)
+rows-laid mapped code slots error outside after [] = tt
+rows-laid {full} mapped {binds} {room} {list} code slots error outside after ((row, has, fits, load) ∷ rest) =
+    ((row-laid mapped {binds = binds} {list = list} code row has fits load (slots row) error (outside row), after row),
+      omega tt,
+      rows-laid {full = full} mapped {binds = binds} {room = room} {list = list} code slots error outside after rest)
