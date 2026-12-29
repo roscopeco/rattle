@@ -937,6 +937,10 @@ Next, in this order:
      one (the linker); `SlotBound` for each host's slot, `__error`'s and each row's (dyld's binding); the room's top
      (`Starts`); the claim's `GivesUp` near, and its label's and the overflow's heights (the assembler); no piece
      covering or starting at the word after a row's piece (the layout: routines are apart, `Mapped.are_apart`).
+     **The full image, decided:** `arm64_linking`'s `image_of` (whose `image_has_code` is the `HasCode` asked) holds
+     only constant bytes, and the table's slots aren't: dyld fills them, then makes them read-only. So the full image
+     is `image_of` with dyld's table words added; `HasCode` carries over (the table is outside the code), and each
+     `SlotBound` is then the loader's binding of that slot.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
