@@ -24,7 +24,7 @@ from std.Option use Option, some
 from Prim.Native.Nat use ◌*◌
 from Rattle.object.types use LocalsEnd
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use code-length
-from Rattle.assembler.specs.Assembler use RefersToAddress
+from Rattle.assembler.specs.Assembler use RefersTo, RefersToAddress
 from Rattle.assembler.specs.Instructions use RelativeOp
 from Rattle.runtime.specs.Routines use CallsMain, CallsMmap, EndsChild, FindsRegion, IgnoresBrokenPipes, MakesRoom, MapCode, MapsStack, Releases, ReportCode, RunsChild, RunsMain, SpawnCode, UnmapCode, UnmapsRegion, UnmapsWhole, WaitCode, WakeCode
 from Rattle.runtime.specs.Launch use AsksForLimit, ClaimsStack, GivesUp, RunsProgram, StartCode
@@ -387,22 +387,33 @@ panic-laid {image} mapped {object = object} it placed code =
     }
 
 -- The overflow's word, where the overflow routine is: a breakpoint, then a word of zeros.
+pub overflow-word : {image : Image} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → HasCode image (linked_of mapped)
+    → HasWord image (address_of mapped (Symbols.Runtime Overflow)) overflow_word
+      × (address_of mapped (Symbols.Runtime Overflow) % 4 ≡ 0)
+unfolding Rattle.assembler.specs.Encoding.code_bytes Rattle.object.specs.Code.little_endian
+overflow-word {image} mapped {object = object} it placed code =
+    let has = runtime-fragment mapped {runtime = object} placed it.overflow in
+    let loaded = has.meets in
+    let words = has_words image (linked_of mapped) [ overflow_word, 0 ] (address_of mapped (Symbols.Runtime Overflow)) code
+        loaded.has_text (are-words [ overflow_word, 0 ] refl) in
+    (first-word words, runtime-aligned mapped {runtime = object} placed it.overflow)
+
 pub overflow-laid : {image : Image} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
     {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
     → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
         → IsIn d (items mapped))
     → HasCode image (linked_of mapped)
     → TrapLaid image (address_of mapped (Symbols.Runtime Overflow)) Status.overflowed
-unfolding Rattle.assembler.specs.Encoding.code_bytes Rattle.object.specs.Code.little_endian
 overflow-laid {image} mapped {object = object} it placed code =
-    let has = runtime-fragment mapped {runtime = object} placed it.overflow in
-    let loaded = has.meets in
-    let words = has_words image (linked_of mapped) [ overflow_word, 0 ] (address_of mapped (Symbols.Runtime Overflow)) code
-        loaded.has_text (are-words [ overflow_word, 0 ] refl) in
+    let (word, aligned) = overflow-word mapped it placed code in
     record {
       word = overflow_word;
-      has_word = first-word words;
-      aligned = runtime-aligned mapped {runtime = object} placed it.overflow;
+      has_word = word;
+      aligned = aligned;
       unknown = overflow-unknown;
       is_trap = inr refl;
       panic_status = λ same. absurd (omega same);
@@ -642,3 +653,32 @@ claim-laid {full} mapped {binds} {room} {at} same {reserve} c code high self top
       bound3 = size.bound;
       slot3_low = subst (λ t. (t + 8 * 17) % 2 ^ 64 + 8 < 2 ^ 47) (sym table) size.low;
     }
+
+-- And `ShallowLaid`, where the room is too small: the claim jumps to its label, whose `GivesUp` is a near jump (as the
+-- arm64 assembler, which never stubs it, gives) to the overflow's trap.
+pub shallow-laid : {full : Image} (mapped : Mapped) {binds : ℕ → Option Callee} {room : Range}
+    {at : Placement} → at.image ≡ linked_of mapped → {reserve : ℤ} (c : ClaimAt at reserve)
+    → (laid : ClaimLaid full binds room c.start room.start (end_of room) 556)
+    → laid.at ≡ at → laid.failed ≡ c.failed
+    → RefersTo RelativeOp.Jump (address_of mapped (Symbols.Runtime Overflow)) at c.failed_at c.gives_up_end
+    → HasWord full (address_of mapped (Symbols.Runtime Overflow)) overflow_word
+      × (address_of mapped (Symbols.Runtime Overflow) % 4 ≡ 0)
+    → c.failed_at < 2 ^ 47 → address_of mapped (Symbols.Runtime Overflow) < 2 ^ 47
+    → ltb (end_of room) (Rattle.assembler.specs.Machine.wrap (Rattle.assembler.specs.Machine.wrap
+        (room.start + Rattle.assembler.specs.Machine.immediate_word laid.reserve) + 4112)) ≡ true
+    → ShallowLaid full binds room c.start room.start (end_of room) 556
+shallow-laid mapped {at = at} same c laid at_is failed_is near (word, aligned) failed_low overflow_low fails = record {
+  claim = laid;
+  failed_at = c.failed_at;
+  overflow_at = address_of mapped (Symbols.Runtime Overflow);
+  gives_up_end = c.gives_up_end;
+  failed_is = subst (λ (a : Placement). label_address a laid.failed ≡ c.failed_at) (sym at_is)
+      (subst (λ l. label_address at l ≡ c.failed_at) (sym failed_is) c.failed_is);
+  gives_up = subst (λ (a : Placement). RefersTo RelativeOp.Jump (address_of mapped (Symbols.Runtime Overflow)) a c.failed_at
+      c.gives_up_end) (sym at_is) near;
+  failed_low = failed_low;
+  overflow_low = overflow_low;
+  trap_word = word;
+  trap_aligned = aligned;
+  fails = fails;
+}
