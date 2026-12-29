@@ -895,9 +895,9 @@ Next, in this order:
      same step at the top, with `IsCompiledFrom`.
      **Done, `started-runs-as` (`lemmas/Whole.antt`):** the join whole. From threads' `IsStart` at `A`, `IsLinked` at
      each place and `IsSafe` (threads' `threads_are_correct` gives `FollowsSource`), the model's `Starts`, and
-     `begin-matches`' facts, to `RunsAs`. **What is left is exactly its hypotheses:** `IsStart`'s `prepares` (the
+     `begin-matches`' facts, to `RunsAs`; `Sound` is `FollowsSource.is_sound`. **What is left is exactly its hypotheses:** `IsStart`'s `prepares` (the
      start code, 3d) and its other fields of threads' first state; `IsLinked` (the code generator's theorem, at
-     macOS's layouts); `Sound` at `A`; `KeepsSp` and `Laid` (code generator and linker); `ImageLoaded` and the code's
+     macOS's layouts); `KeepsSp` and `Laid` (code generator and linker); `ImageLoaded` and the code's
      range (linker and loader); and the first state's memory, maps, ledger and room. Then the passes' theorem to the
      source as written, and `IsCompiledFrom`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
