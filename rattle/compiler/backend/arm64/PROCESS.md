@@ -958,6 +958,14 @@ Next, in this order:
      `Macos.imports` for a program that names no other library (refused with no imports), so the written file's
      binds are the ones `dyld-runs-as` asks. A stage1 build compiles and runs a program with both generators. The
      full check at 39df60454 matched the baseline (172/39/6 known, 729, fixed point, x86 209).
+     **Found, open: `KeepsSp` may be false of a real image.** It asks that no decodable word of threads' image writes
+     SP, and quantifies over every word, data too. The abstract machine's stack is X4 (`push_word`, `pop_word`), so
+     `Mov Rsp` and the code's pushes are not SP writes, and the runtime writes SP only inside pieces. But a
+     `LoadAddress` or a far jump leaves its distance as a data word in the code, jumped over (`relative_words`), and a
+     negative distance's top byte is `F8`–`FF`, the class of A64's 64-bit loads and stores, some with writeback to
+     their base: a large enough program may hold a distance that decodes as a write of SP, which makes the theorem
+     vacuous for it. **To do:** ask `KeepsSp` only of words that threads' machine may run (the instructions that
+     `Implements` runs, not data), and check which distances the model decodes as SP writes.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
