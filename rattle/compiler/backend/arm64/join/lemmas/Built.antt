@@ -1,0 +1,33 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The runtime in the linked image: each of its routines, where the linker put it, holds the fragment that the
+-- runtime's own theorem gives it (`IsRuntime`). This is what `Laid` and the start's `Prepares` read, as
+-- `runtime_theory`'s `has_fragment` is on Linux.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.arm64_linking.specs.Lemmas.Items use address_of, is_loaded, items, linked_of
+from Rattle.arm64_linking.specs.Mapped use Mapped
+from Rattle.assembler.specs.Assembler use Fragment, HasFragment
+from Rattle.object.specs.Object use Definition, Object
+from Rattle.object.types use symbol-Runtime as Runtime, symbol-Symbol as Symbols
+from Rattle.runtime.specs.Object use Provides
+from RattleTables.Table use IsIn
+from native.List use length
+from native.List use get_or
+from std.Path use refl, ◌≡◌
+
+-- A routine that the runtime's object provides, in an image where the linker placed the object's definitions.
+pub runtime-fragment : (mapped : Mapped) {runtime : Object} {name : Runtime} {fragment : Fragment}
+    → ((i : ℕ) (it : Definition) → i < length runtime.definitions → get_or runtime.definitions i it ≡ it
+        → IsIn it (items mapped))
+    → Provides runtime name fragment
+    → HasFragment (linked_of mapped) (address_of mapped (Symbols.Runtime name)) fragment
+runtime-fragment mapped placed (i, it, below, at, routine) =
+    routine.meets (linked_of mapped) _
+      (is_loaded mapped (record {
+        it = it;
+        is_listed = placed i it below at;
+        has_symbol = routine.has_symbol;
+        has_contents = routine.is_code;
+      }) refl)
