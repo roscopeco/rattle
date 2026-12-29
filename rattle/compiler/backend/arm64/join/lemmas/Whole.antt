@@ -33,7 +33,14 @@ from std.Path use ◌≡◌
 from Rattle.arm64_join.specs.Lemmas.Built use SlotBound, find_piece, in_pieces, masked_of, pieces_of, placement_of, row_piece,
     row_start, runtime-fragment, runtime-laid, runtime_pieces, start-claim
 from Rattle.arm64_linking.specs.Mapped use Mapped
-from Rattle.arm64_linking.specs.Lemmas.Items use address_of, items, linked_of
+from Rattle.arm64_linking.specs.Lemmas.Items use address_of, image_has_code, image_of, items, linked_of
+from Rattle.arm64_join.specs.Lemmas.Built use dyld-slots, table-code, with_table
+from Rattle.arm64_macho_reads.specs.Lemmas.Chain use binds_from
+from Arm64Process.Loading use BindsAll
+from RattleFunction.Processor use Routine
+from native.Bool use leb
+from std.Bool use ◌&&◌
+from std.Path use subst
 from Rattle.runtime.specs.Object use IsRuntime
 from Rattle.runtime.specs.Macos use host_slot, imports, routine_for
 from Arm64Process.Loading use callee_named
@@ -52,7 +59,7 @@ from RattleBehavior.Budget use RuntimeConfig
 from RattleTables.Table use IsIn
 from RattleLanguage.Bytes use end_of
 from native.List use get_or, length
-from Prim.Native.Nat use ◌+◌, ◌<◌
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌<◌
 from std.Option use none, some
 from std.List use [], ◌∷◌
 
@@ -159,3 +166,75 @@ runtime-runs-as {abi} mapped it placed full loaded loaded_writable limit room bi
     started-runs-as (pieces_of (runtime_pieces mapped it placed room)) (masked_of full (runtime_pieces mapped it placed room))
       full loaded loaded_writable limit room binds limits may_hang p A start linked safe starts keeps limit_is
       (runtime-laid mapped it placed room code slots error row_slots high claim_near overflow_low outside after)
+
+-- The table's address in the linked image.
+abbrev pub table_at : Mapped → ℕ
+table_at mapped = (linked_of mapped).address (Symbol.Marker LocalsEnd)
+
+-- The full image: the linked one's constants, with dyld's table.
+abbrev pub dyld_image : (mapped : Mapped) → (Routine → Option Symbol) → Process → Image
+dyld_image mapped symbol_for p = with_table (image_of mapped symbol_for) (table_at mapped) (length imports) p.bytes
+
+-- A slot bound by `p.bound` is bound by what equals it.
+pub rebind : {image : Image} {binds binds' : ℕ → Option Callee} {t k : ℕ} {callee : Callee} → binds' ≡ binds
+    → SlotBound image binds' t k callee → SlotBound image binds t k callee
+rebind same slot = subst (λ b. SlotBound _ b _ _ _) same slot
+
+-- And so the process that dyld starts runs as the source, with the full image the linked one's and dyld's table.
+pub dyld-runs-as : {abi : Abi arm64_chip} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    (placed : (i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    (symbol_for : Routine → Option Symbol) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ) (table_offset : ℕ) (p : Process)
+    {source : Source} {layouts : Layouts (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) source} {file : File} {launch : Launch} {frame : ℕ}
+    (may_hang : HangingCalls) (A : Middle (processor_of arm64_chip abi))
+    -- threads' side: the start, the link and the source.
+    → (start : IsStart (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) layouts A)
+    → ((place : layouts.Place) → IsLinked (layouts.build place))
+    → IsSafe source
+    -- The model's: dyld's start.
+    → (starts : Starts file launch frame p)
+    -- What the dispatch takes.
+    → KeepsSp (masked_of (dyld_image mapped symbol_for p) (runtime_pieces mapped it placed room)) → limit ≡ limits.0 % 2 ^ 64
+    -- What `runtime-laid` takes: the linker's, dyld's, the room's, the assembler's and the layout's.
+    -- The link's and dyld's: the table is apart from the code, where the file's is, below 2^47, and bound as the file says.
+    → ((a n : ℕ) → (linked_of mapped).text a ≡ some n
+        → (leb (table_at mapped) a && ltb a (table_at mapped + 8 * length imports)) ≡ false)
+    → table_at mapped ≡ starts.executable.base + starts.slide + table_offset
+    → table_at mapped + 8 * length imports < 2 ^ 47
+    → starts.executable.binds ≡ binds_from table_offset 0 imports
+    → 128 ≤ end_of room
+    → (let start = runtime-fragment mapped {runtime = object} placed it.start in
+       let claim = start-claim start.meets in
+       RefersTo RelativeOp.Jump (address_of mapped (Symbols.Runtime Overflow)) (placement_of start) claim.failed_at
+         claim.gives_up_end
+       × (claim.failed_at < 2 ^ 47))
+    → address_of mapped (Symbols.Runtime Overflow) < 2 ^ 47
+    → ((row : Row) (i : ℕ) → i < 4 → in_pieces (runtime_pieces mapped it placed room)
+        (row_start mapped row + piece_length (row_piece row) + i) ≡ false)
+    → ((row : Row) → find_piece (runtime_pieces mapped it placed room) (row_start mapped row + piece_length (row_piece row))
+        ≡ none)
+    → p.bound ≡ binds → p.stack_limit ≡ limits
+    -- What the start's match takes.
+    → loaded ≡ loaded_by starts.slide (drop_first starts.executable.segments)
+    → loaded_writable ≡ loaded_writable_by starts.slide (drop_first starts.executable.segments)
+    → frame ≤ frame_room_bound
+    → ImageLoaded (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) (dyld_image mapped symbol_for p) p
+    → start.registers ≡ p.registers
+    → ((a : ℕ) → A.mapped a ≡ false)
+    → ((a : ℕ) → loaded a ≡ true → A.memory.ram a ≡ p.bytes a)
+    → ((h : ℕ → Bool) → A.ledger.refused_maps h ≡ 0) → A.ledger.refused_threads ≡ 0
+    → A.is_set_up ≡ false
+    → room ≡ record { start = p.stack_top - p.stack_bytes; size = p.registers.sp - 32768 - (p.stack_top - p.stack_bytes) }
+    → ((a : ℕ) → in_range (dyld_image mapped symbol_for p).code a ≡ true → loaded a ≡ true)
+    → RunsAs source may_hang p
+dyld-runs-as {abi} mapped it placed symbol_for loaded loaded_writable limit room binds limits table_offset p may_hang A start linked
+    safe starts keeps limit_is apart at low binds_are high claim_near overflow_low outside after bound lim =
+    let slots = dyld-slots {image = image_of mapped symbol_for} {p = p}
+        (subst (λ bs. BindsAll p starts.executable.base starts.slide bs) binds_are starts.binds) (table_at mapped) at low in
+    runtime-runs-as mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room binds limits may_hang p A
+      start linked safe starts keeps limit_is
+      (table-code {image = image_of mapped symbol_for} {linked = linked_of mapped} {start = table_at mapped} {count = length imports} {ram = p.bytes} (image_has_code mapped symbol_for) apart)
+      (λ h. rebind bound (slots.hosts h)) (rebind bound slots.error) (λ row named below. rebind bound (slots.rows row named below))
+      high claim_near overflow_low outside after bound lim
