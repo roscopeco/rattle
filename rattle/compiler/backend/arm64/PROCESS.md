@@ -953,6 +953,11 @@ Next, in this order:
      table's rows. **Left of `Laid`'s side:** the table apart from the linked code and where the file's is (the
      link's layout), the file's binds being `binds_from … imports` (macho reads' `loads` for the written file), the
      claim's `GivesUp` near (the assembler), and the rows' tails apart (the layout).
+     **Done since:** `written-binds` (a file that `Writes` gives has `binds_from` of its imports, by macho reads'
+     `writes-loads`), and the CLI's `executable_alone` (`mac.rt`), whose contract is `made_of`'s with
+     `Macos.imports` for a program that names no other library (refused with no imports), so the written file's
+     binds are the ones `dyld-runs-as` asks. A stage1 build compiles and runs a program with both generators. The
+     full check at 39df60454 matched the baseline (172/39/6 known, 729, fixed point, x86 209).
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
