@@ -77,7 +77,7 @@ from RattleLemmas.Text use codes
 from RattleTables.Table use IsIn
 from native.List use length
 from native.List use get_or
-from std.Path use ap, refl, subst, sym, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- A routine that the runtime's object provides, in an image where the linker placed the object's definitions.
 pub runtime-fragment : (mapped : Mapped) {runtime : Object} {name : Runtime} {fragment : Fragment}
@@ -338,31 +338,55 @@ pub slot-loads : SlotLoads every_row
 unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
 slot-loads = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
+-- What dyld binds each row's slot to: the row's own function in the system's library.
+abbrev pub RowCallees : List Row → Type 0
+RowCallees [] = Unit
+RowCallees (row ∷ rest) =
+    (callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol)) × RowCallees rest
+
+pub row-callees : RowCallees every_row
+unfolding Arm64Process.Loading.own_in Arm64Process.Loading.same_bytes Arm64Process.Loading.symbol_in
+row-callees = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+-- And each row's slot is one of the table's.
+abbrev pub RowsBelow : List Row → Type 0
+RowsBelow [] = Unit
+RowsBelow (row ∷ rest) = (ltb (routine_for row).1 (length imports) ≡ true) × RowsBelow rest
+
+pub rows-below : RowsBelow every_row
+rows-below = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
 -- A row's routine, where the linker put it.
 abbrev pub RowRoutine : Linked → (Symbol → ℕ) → Row → Type 0
 RowRoutine image address row =
     HasFragment image (address (Symbols.Runtime (call_named (routine_for row).0)))
       (ForeignCode (routine_for row).1 (routine_for row).2 (routine_for row).3)
 
+-- A called row, with its routine and what the table gives of it.
+abbrev pub RowEntry : Mapped → Type 0
+RowEntry mapped = (row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true)
+    × IsSlotLoad (routine_for row).1
+    × (callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol))
+    × (ltb (routine_for row).1 (length imports) ≡ true)
+
 -- Of the rows from `rows` that the program calls, each with its routine.
 pub wanted-rows : (mapped : Mapped) {wanted : ℕ → Bool} {object : Object}
     → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
         → IsIn d (items mapped))
     → (rows : List Row) → All (λ row. HasIfWanted wanted object.definitions (routine_for row)) rows
-    → all rows table_fits ≡ true → SlotLoads rows
-    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true)
-        × IsSlotLoad (routine_for row).1)
+    → all rows table_fits ≡ true → SlotLoads rows → RowCallees rows → RowsBelow rows
+    → List (RowEntry mapped)
 unfolding all
-wanted-rows mapped placed [] _ _ _ = []
-wanted-rows mapped {wanted = wanted} {object = object} placed (row ∷ rest) every fits (load, loads) =
+wanted-rows mapped placed [] _ _ _ _ _ = []
+wanted-rows mapped {wanted = wanted} {object = object} placed (row ∷ rest) every fits (load, loads) (callee, callees)
+    (below, belows) =
     let (fits_here, fits_rest) = (and-eq-true_iff _ _).0 fits in
     let later = wanted-rows mapped {wanted = wanted} {object = object} placed rest (λ i d below. every (suc i) d (omega below))
-        fits_rest loads in
+        fits_rest loads callees belows in
     elim (wanted (item_id [ (routine_for row).0 ])) as (λ b. wanted (item_id [ (routine_for row).0 ]) ≡ b
-        → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true)
-            × IsSlotLoad (routine_for row).1)) [
-      | true ↦ λ has. (row, runtime-fragment mapped {runtime = object} placed (every 0 row (omega tt) has), fits_here, load)
-          ∷ later
+        → List (RowEntry mapped)) [
+      | true ↦ λ has. (row, runtime-fragment mapped {runtime = object} placed (every 0 row (omega tt) has), fits_here, load,
+            callee, below) ∷ later
       | false ↦ λ _. later
     ] refl
 
@@ -371,10 +395,10 @@ pub row-routines : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {de
     {object : Object} (it : IsRuntime wanted main defaults reserve object)
     → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
         → IsIn d (items mapped))
-    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true)
-        × IsSlotLoad (routine_for row).1)
+    → List (RowEntry mapped)
 row-routines mapped {wanted = wanted} {object = object} it placed =
-    wanted-rows mapped {wanted = wanted} {object = object} placed every_row it.calls table-fits slot-loads
+    wanted-rows mapped {wanted = wanted} {object = object} placed every_row it.calls table-fits slot-loads row-callees
+      rows-below
 
 -- ## The start's claim
 
@@ -872,28 +896,26 @@ row_start mapped row = address_of mapped (Symbols.Runtime (call_named (routine_f
 abbrev pub row_piece : Row → Piece
 row_piece row = Piece.row row.symbol (fixed_of row.fixed) (answer_of row.result)
 
-abbrev pub RowEntry : Mapped → Type 0
-RowEntry mapped = (row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true)
-    × IsSlotLoad (routine_for row).1
-
 abbrev pub rows_list : {mapped : Mapped} → List (RowEntry mapped) → List (ℕ × Piece)
 rows_list {mapped} [] = []
-rows_list {mapped} ((row, _, _, _) ∷ rest) = (row_start mapped row, row_piece row) ∷ rows_list {mapped = mapped} rest
+rows_list {mapped} ((row, _, _, _, _, _) ∷ rest) = (row_start mapped row, row_piece row) ∷ rows_list {mapped = mapped} rest
 
 -- Each laid out, given each row's slot's binding, `__error`'s, and that no piece covers the word after its piece or
 -- starts there.
 pub rows-laid : {full : Image} (mapped : Mapped) {binds : ℕ → Option Callee} {room : Range} {list : List (ℕ × Piece)}
     → HasCode full (linked_of mapped)
-    → ((row : Row) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (routine_for row).1
-        (Callee.system row.symbol))
+    → ((row : Row) → callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol)
+        → ltb (routine_for row).1 (length imports) ≡ true
+        → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (routine_for row).1
+          (Callee.system row.symbol))
     → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
     → ((row : Row) (i : ℕ) → i < 4 → in_pieces list (row_start mapped row + piece_length (row_piece row) + i) ≡ false)
     → ((row : Row) → find_piece list (row_start mapped row + piece_length (row_piece row)) ≡ none)
     → (entries : List (RowEntry mapped))
     → AllLaid (masked_of full list) full binds room (pieces_of list) (rows_list {mapped = mapped} entries)
 rows-laid mapped code slots error outside after [] = tt
-rows-laid {full} mapped {binds} {room} {list} code slots error outside after ((row, has, fits, load) ∷ rest) =
-    ((row-laid mapped {binds = binds} {list = list} code row has fits load (slots row) error (outside row), after row),
+rows-laid {full} mapped {binds} {room} {list} code slots error outside after ((row, has, fits, load, callee, below) ∷ rest) =
+    ((row-laid mapped {binds = binds} {list = list} code row has fits load (slots row callee below) error (outside row), after row),
       omega tt,
       rows-laid {full = full} mapped {binds = binds} {room = room} {list = list} code slots error outside after rest)
 
@@ -924,8 +946,10 @@ pub runtime-laid : {full : Image} (mapped : Mapped) {wanted : ℕ → Bool} {mai
     → ((h : Host) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (host_slot h)
         (Callee.own (own_for h)))
     → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
-    → ((row : Row) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (routine_for row).1
-        (Callee.system row.symbol))
+    → ((row : Row) → callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol)
+        → ltb (routine_for row).1 (length imports) ≡ true
+        → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (routine_for row).1
+          (Callee.system row.symbol))
     -- The room's, from `Starts`.
     → 128 ≤ end_of room
     -- The start's claim fails to a near jump to the overflow, low in the address space.
@@ -996,16 +1020,6 @@ table-holds {start = start} {count = count} {ram = ram} addr above below i lt =
     let high : ltb (addr + i) (start + 8 * count) ≡ true = (ltb-eq-true_iff _ _).1 (omega (below, lt)) in
     rw (low, high) (ap some (sym (load8-byte addr ram i lt)))
 
--- What dyld binds each row's slot to: the row's own function in the system's library.
-abbrev pub RowCallees : List Row → Type 0
-RowCallees [] = Unit
-RowCallees (row ∷ rest) =
-    (callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol)) × RowCallees rest
-
-pub row-callees : RowCallees every_row
-unfolding Arm64Process.Loading.own_in Arm64Process.Loading.same_bytes Arm64Process.Loading.symbol_in
-row-callees = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-
 -- And each host's slot to the runtime's own function for it, and the first slot to `__error`.
 pub host-callee : (h : Host) → callee_named (95 ∷ get_or imports (host_slot h) []) ≡ some (Callee.own (own_for h))
 unfolding Arm64Process.Loading.own_in Arm64Process.Loading.same_bytes Arm64Process.Loading.symbol_in
@@ -1046,3 +1060,29 @@ bind-at {p} {base} {slide} {table} (name ∷ rest) j (BindsAll.one_more _ _ _ _ 
     let (function, callee, named, bound, loaded) = bind-at {p = p} {base = base} {slide = slide} {table = table} rest (suc j)
         more k (omega below) in
     (function, callee, named, bound, subst (λ x. load 8 (base + slide + x) p.bytes ≡ function) (omega tt) loaded)
+
+pub load8-small : (a : ℕ) (b : ℕ → ℕ) → load 8 a b < 2 ^ 64
+unfolding load
+load8-small a b = simp unary_clauses (omega tt)
+
+-- So each slot's `SlotBound`, in the image with dyld's table at `t`, where the file's table is.
+pub slot-bound : {image : Image} {p : Process} {base slide table : ℕ} (names : List (List ℕ))
+    → BindsAll p base slide (binds_from table 0 names)
+    → (t : ℕ) → t ≡ base + slide + table → t + 8 * length names < 2 ^ 47
+    → (k : ℕ) → k < length names
+    → {callee : Callee} → callee_named (95 ∷ get_or names k []) ≡ some callee
+    → SlotBound (with_table image t (length names) p.bytes) p.bound t k callee
+slot-bound {image} {p} {base} {slide} {table} names binds t at low k below {callee} expected =
+    let (function, found, named, bound, loaded) = bind-at {p = p} {base = base} {slide = slide} {table = table} names 0 binds k
+        below in
+    let same : found ≡ callee = some-injective _ _ (sym named ∙ expected) in
+    let address : (t + 8 * k) % 2 ^ 64 ≡ base + slide + (table + 8 * (0 + k)) = omega (at, low, below) in
+    let word : load 8 ((t + 8 * k) % 2 ^ 64) p.bytes ≡ function = ap (λ a. load 8 a p.bytes) address ∙ loaded in
+    record {
+      function = load 8 ((t + 8 * k) % 2 ^ 64) p.bytes;
+      holds = table-holds {image = image} {start = t} {count = length names} {ram = p.bytes} ((t + 8 * k) % 2 ^ 64)
+          (omega (low, below)) (omega (low, below));
+      small = load8-small _ _;
+      bound = subst (λ f. p.bound f ≡ some callee) (sym word) (subst (λ c. p.bound function ≡ some c) same bound);
+      low = omega (low, below);
+    }
