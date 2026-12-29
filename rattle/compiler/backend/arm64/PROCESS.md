@@ -978,6 +978,12 @@ Next, in this order:
      large statics. **Decided:** keep the CLI's cap, and ask `KeepsSp` only of the words that threads' machine runs,
      which are the instructions' own: the code generator's theorem is to say that every word a run executes is one of
      an instruction's `words_of`, never a distance; `KeepsSp` of those is then a computation over `words_of`.
+     **Found on looking:** neither the chip's `MayRun` (any decodable next word) nor threads' `IsSound` (the step is
+     allowed: `MayBeAlone`) says the word is an instruction's, so that fact would have to come out of the code
+     generator's theorem through threads' (an upstream change). The other way is an encoding whose data words never
+     decode: each distance as two half-words, each in the low 16 bits of a word whose top half is zero (`UDF`), joined
+     by the loads; it costs a word and an instruction per reference, and changes the encoder's and the linker's proofs.
+     Not yet chosen; it is the next soundness item after the layout's.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
