@@ -53,6 +53,8 @@ from Rattle.runtime.types use macos-Answer as Answer
 from Rattle.arm64_join.specs.Kernel use answer_length
 from RattleMacos.Calls use Row, every_row, rows
 from Rattle.arm64_join.specs.Lemmas.Rows use AnswerFits, FixedFits
+from Rattle.arm64_hosted.specs.Lemmas.Calling use IsSlotLoad
+from Arm64.Decode use decode
 from std.List use all
 from Rattle.runtime.specs.Macos use answer_of, fixed_of
 from RattleLemmas.Quantifiers use All
@@ -317,6 +319,15 @@ pub table-fits : all every_row table_fits ≡ true
 unfolding all
 table-fits = refl
 
+-- And each row's call of its slot decodes as the load of that slot, by computation over the table.
+abbrev pub SlotLoads : List Row → Type 0
+SlotLoads [] = Unit
+SlotLoads (row ∷ rest) = IsSlotLoad (routine_for row).1 × SlotLoads rest
+
+pub slot-loads : SlotLoads every_row
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+slot-loads = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
 -- A row's routine, where the linker put it.
 abbrev pub RowRoutine : Linked → (Symbol → ℕ) → Row → Type 0
 RowRoutine image address row =
@@ -328,17 +339,20 @@ pub wanted-rows : (mapped : Mapped) {wanted : ℕ → Bool} {object : Object}
     → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
         → IsIn d (items mapped))
     → (rows : List Row) → All (λ row. HasIfWanted wanted object.definitions (routine_for row)) rows
-    → all rows table_fits ≡ true
-    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true))
+    → all rows table_fits ≡ true → SlotLoads rows
+    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true)
+        × IsSlotLoad (routine_for row).1)
 unfolding all
-wanted-rows mapped placed [] _ _ = []
-wanted-rows mapped {wanted = wanted} {object = object} placed (row ∷ rest) every fits =
+wanted-rows mapped placed [] _ _ _ = []
+wanted-rows mapped {wanted = wanted} {object = object} placed (row ∷ rest) every fits (load, loads) =
     let (fits_here, fits_rest) = (and-eq-true_iff _ _).0 fits in
     let later = wanted-rows mapped {wanted = wanted} {object = object} placed rest (λ i d below. every (suc i) d (omega below))
-        fits_rest in
+        fits_rest loads in
     elim (wanted (item_id [ (routine_for row).0 ])) as (λ b. wanted (item_id [ (routine_for row).0 ]) ≡ b
-        → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true))) [
-      | true ↦ λ has. (row, runtime-fragment mapped {runtime = object} placed (every 0 row (omega tt) has), fits_here) ∷ later
+        → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true)
+            × IsSlotLoad (routine_for row).1)) [
+      | true ↦ λ has. (row, runtime-fragment mapped {runtime = object} placed (every 0 row (omega tt) has), fits_here, load)
+          ∷ later
       | false ↦ λ _. later
     ] refl
 
@@ -347,9 +361,10 @@ pub row-routines : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {de
     {object : Object} (it : IsRuntime wanted main defaults reserve object)
     → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
         → IsIn d (items mapped))
-    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true))
+    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true)
+        × IsSlotLoad (routine_for row).1)
 row-routines mapped {wanted = wanted} {object = object} it placed =
-    wanted-rows mapped {wanted = wanted} {object = object} placed every_row it.calls table-fits
+    wanted-rows mapped {wanted = wanted} {object = object} placed every_row it.calls table-fits slot-loads
 
 -- ## The start's claim
 
