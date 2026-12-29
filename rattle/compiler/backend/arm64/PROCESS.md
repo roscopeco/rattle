@@ -893,6 +893,13 @@ Next, in this order:
      threads' theorem follows that one, as on Linux, where `Internal/Executable.antt` is the backend's statement and
      the passes' theorem (`passes/quick-specialize/executable`) takes it to the source as written. macOS needs the
      same step at the top, with `IsCompiledFrom`.
+     **Done, `started-runs-as` (`lemmas/Whole.antt`):** the join whole. From threads' `IsStart` at `A`, `IsLinked` at
+     each place and `IsSafe` (threads' `threads_are_correct` gives `FollowsSource`), the model's `Starts`, and
+     `begin-matches`' facts, to `RunsAs`. **What is left is exactly its hypotheses:** `IsStart`'s `prepares` (the
+     start code, 3d) and its other fields of threads' first state; `IsLinked` (the code generator's theorem, at
+     macOS's layouts); `Sound` at `A`; `KeepsSp` and `Laid` (code generator and linker); `ImageLoaded` and the code's
+     range (linker and loader); and the first state's memory, maps, ledger and room. Then the passes' theorem to the
+     source as written, and `IsCompiledFrom`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
