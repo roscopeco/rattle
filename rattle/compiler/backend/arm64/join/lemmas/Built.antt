@@ -512,3 +512,37 @@ laid-of {list} {full} each = record {
   rows = λ pc symbol fixed answer found. each.laid pc _ found;
   absent = λ pc piece found. rw (found-in list pc piece found (each.filled pc piece found)) refl;
 }
+
+-- Each piece of the list is laid out, as the list finds it: where the first of those at its start is.
+abbrev pub AllLaid : (masked full : Image) (binds : ℕ → Option Callee) (room : Range) (pieces : Pieces)
+    → List (ℕ × Piece) → Type 0
+AllLaid masked full binds room pieces [] = Unit
+AllLaid masked full binds room pieces ((pc, piece) ∷ rest) =
+    PieceLaid masked full binds room pieces pc piece × (0 < piece_length piece)
+    × AllLaid masked full binds room pieces rest
+
+pub all-laid : {masked full : Image} {binds : ℕ → Option Callee} {room : Range} {pieces : Pieces}
+    (list : List (ℕ × Piece)) → AllLaid masked full binds room pieces list
+    → (pc : ℕ) (piece : Piece) → find_piece list pc ≡ some piece
+    → PieceLaid masked full binds room pieces pc piece × (0 < piece_length piece)
+all-laid [] _ pc piece never = absurd (none-ne-some _ never)
+all-laid {masked} {full} {binds} {room} {pieces} ((at, first) ∷ rest) (here, long, later) pc piece found =
+    elim (eqb at pc) as (λ b. eqb at pc ≡ b → PieceLaid masked full binds room pieces pc piece × (0 < piece_length piece)) [
+      | true ↦ λ same.
+          let is_first : first ≡ piece = some-injective _ _ (rw same at found) in
+          let at_is : at ≡ pc = (eqb-eq-true_iff _ _).0 same in
+          subst (λ x. PieceLaid masked full binds room pieces pc x × (0 < piece_length x)) is_first
+            (subst (λ y. PieceLaid masked full binds room pieces y first × (0 < piece_length first)) at_is (here, long))
+      | false ↦ λ other. all-laid {masked = masked} {full = full} {binds = binds} {room = room} {pieces = pieces} rest later pc piece (rw other at found)
+    ] refl
+
+-- So `EachLaid`, from each listed piece's layout.
+pub each-laid : {full : Image} {binds : ℕ → Option Callee} {room : Range} (list : List (ℕ × Piece))
+    → AllLaid (masked_of full list) full binds room (pieces_of list) list → EachLaid list full binds room
+each-laid {full} {binds} {room} list all =
+    let found = all-laid {masked = masked_of full list} {full = full} {binds = binds} {room = room} {pieces = pieces_of list}
+        list all in
+    record {
+      laid = λ pc piece is. (found pc piece is).0;
+      filled = λ pc piece is. (found pc piece is).1;
+    }
