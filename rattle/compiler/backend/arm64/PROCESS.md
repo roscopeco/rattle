@@ -945,6 +945,14 @@ Next, in this order:
      loaded at its slot and that `bound` names `callee_named` of its name. The file's binds are `made_of`'s, at
      `LocalsEnd + 8 * i` for the `i`th of `imports()`, now proved `Macos.imports`; so each host's, `__error`'s and
      each row's slot is a bind, and its callee is `callee_named` of that import, by computation over the list.
+     **Done:** `with_table`, `table-code`, `table-holds` (with `load8-byte`), `bind-at` and `slot-bound` (from
+     `Starts.binds` over macho reads' `binds_from`), `row-callees`, `host-callee`, `error-callee`, `rows-below`,
+     `host-below` (by computation: no row's symbol is shadowed by one of the runtime's own), `dyld-slots`, and
+     **`dyld-runs-as`** (`lemmas/Whole.antt`): `RunsAs` with the runtime's pieces, the full image `dyld_image`
+     (`image_of` with dyld's table) and `binds` the process's. `runtime-laid` now asks a row's binding only of the
+     table's rows. **Left of `Laid`'s side:** the table apart from the linked code and where the file's is (the
+     link's layout), the file's binds being `binds_from … imports` (macho reads' `loads` for the written file), the
+     claim's `GivesUp` near (the assembler), and the rows' tails apart (the layout).
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
