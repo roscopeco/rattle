@@ -18,10 +18,16 @@ from RattleIntegers.Integer use pos, ℤ
 from Rattle.object.specs.Object use Definition, Object
 from Rattle.object.types use symbol-Runtime as Runtime, symbol-Symbol as Symbol, symbol-Symbol as Symbols
 from Rattle.assembler.types use Rbx, Rdx, instruction-Register as Register
-from Rattle.runtime.specs.Object use IsRuntime, Provides
+from Rattle.runtime.specs.Object use HasIfWanted, IsRuntime, Provides, call_named
+from Rattle.runtime.specs.Macos use ForeignCode, routine_for
+from RattleMacos.Calls use Row, every_row
+from RattleLemmas.Quantifiers use All
+from Prim.Native.Nat use suc
 from RattleBehavior.Budget use RuntimeConfig
 from Rattle.assembler.specs.Loaded use Linked
-from std.Bool use Bool
+from std.Bool use Bool, false, true
+from Rattle.base.specs.Item use item_id
+from RattleLemmas.Text use codes
 from RattleTables.Table use IsIn
 from native.List use length
 from native.List use get_or
@@ -210,3 +216,49 @@ runtime-blocks mapped {object = object} it placed =
     ++ in-place wait (WaitCode-blocks wait.meets)
     ++ in-place wake (WakeCode-blocks wake.meets)
     ++ in-place spawn (SpawnCode-blocks spawn.meets)
+
+-- The report's block, where the program has the report's routine.
+pub report-blocks : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig} {reserve : ℕ}
+    {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → Placed (linked_of mapped)
+report-blocks mapped {wanted = wanted} {object = object} it placed =
+    elim (wanted (item_id [ codes "report" ])) as (λ b. wanted (item_id [ codes "report" ]) ≡ b → Placed (linked_of mapped)) [
+      | true ↦ λ has.
+          let report = runtime-fragment mapped {runtime = object} placed (it.report has) in
+          in-place report (ReportCode-blocks report.meets)
+      | false ↦ λ _. []
+    ] refl
+
+-- ## The rows' routines
+
+-- A row's routine, where the linker put it.
+abbrev pub RowRoutine : Linked → (Symbol → ℕ) → Row → Type 0
+RowRoutine image address row =
+    HasFragment image (address (Symbols.Runtime (call_named (routine_for row).0)))
+      (ForeignCode (routine_for row).1 (routine_for row).2 (routine_for row).3)
+
+-- Of the rows from `rows` that the program calls, each with its routine.
+pub wanted-rows : (mapped : Mapped) {wanted : ℕ → Bool} {object : Object}
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → (rows : List Row) → All (λ row. HasIfWanted wanted object.definitions (routine_for row)) rows
+    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row)
+wanted-rows mapped placed [] _ = []
+wanted-rows mapped {wanted = wanted} {object = object} placed (row ∷ rest) all =
+    let later = wanted-rows mapped {wanted = wanted} {object = object} placed rest (λ i d below. all (suc i) d (omega below)) in
+    elim (wanted (item_id [ (routine_for row).0 ])) as (λ b. wanted (item_id [ (routine_for row).0 ]) ≡ b
+        → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row)) [
+      | true ↦ λ has. (row, runtime-fragment mapped {runtime = object} placed (all 0 row (omega tt) has)) ∷ later
+      | false ↦ λ _. later
+    ] refl
+
+-- Every row's routine that the program has.
+pub row-routines : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig} {reserve : ℕ}
+    {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → List ((row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row)
+row-routines mapped {wanted = wanted} {object = object} it placed =
+    wanted-rows mapped {wanted = wanted} {object = object} placed every_row it.calls
