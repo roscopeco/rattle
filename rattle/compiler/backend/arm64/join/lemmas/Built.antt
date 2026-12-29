@@ -10,7 +10,13 @@ from Rattle.arm64_linking.specs.Lemmas.Items use address_of, is_loaded, items, l
 from Rattle.arm64_linking.specs.Mapped use Mapped, is_code
 from Rattle.assembler.specs.Assembler use Fragment, HasFragment, Placement
 from Rattle.runtime.specs.Macos use CallsHost, arguments, host_slot, save
-from Rattle.arm64_join.specs.Lemmas.Dispatch use BlockLaid, own_for
+from Rattle.arm64_join.specs.Lemmas.Dispatch use BlockLaid, ClaimLaid, Laid, ShallowLaid, own_for
+from Rattle.arm64_join.specs.Lemmas.RowCases use RowLaid
+from Rattle.arm64_join.specs.Kernel use Piece, Pieces, piece_length
+from RattleLanguage.Bytes use Range
+from native.Bool use eqb, leb, ltb, eqb-eq-true_iff, leb-eq-true_iff, ltb-eq-true_iff
+from std.Bool use cond, ◌&&◌, ◌||◌
+from std.Option use none, none-ne-some, some-injective
 from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
 from Arm64Process.Process use Callee, Own
 from std.Option use Option, some
@@ -439,3 +445,70 @@ block-laid {image} mapped {binds} code at same h b slot error =
       bound0 = error.bound;
       slot0_low = subst (λ t. (t + 8 * 0) % 2 ^ 64 + 8 < 2 ^ 47) (sym table) error.low;
     }
+
+-- ## The pieces, from a list of them
+
+abbrev pub find_piece : List (ℕ × Piece) → ℕ → Option Piece
+find_piece [] _ = none
+find_piece ((at, piece) ∷ rest) pc = cond (eqb at pc) (some piece) (find_piece rest pc)
+
+abbrev pub in_pieces : List (ℕ × Piece) → ℕ → Bool
+in_pieces [] _ = false
+in_pieces ((at, piece) ∷ rest) a = (leb at a && ltb a (at + piece_length piece)) || in_pieces rest a
+
+abbrev pub pieces_of : List (ℕ × Piece) → Pieces
+pieces_of list = record { at = find_piece list }
+
+-- threads' image: the full one, without the pieces' bytes.
+abbrev pub masked_of : Image → List (ℕ × Piece) → Image
+masked_of full list = record full { bytes = λ a. cond (in_pieces list a) none (full.bytes a) }
+
+-- What `Laid` asks of a piece at `pc`.
+abbrev pub PieceLaid : (masked full : Image) (binds : ℕ → Option Callee) (room : Range) (pieces : Pieces) (pc : ℕ) → Piece
+    → Type 0
+PieceLaid masked full binds room pieces pc (Piece.claim probe top length true) = ClaimLaid full binds room pc probe top length
+PieceLaid masked full binds room pieces pc (Piece.claim probe top length false) = ShallowLaid full binds room pc probe top length
+PieceLaid masked full binds room pieces pc (Piece.trap status) = TrapLaid full pc status
+PieceLaid masked full binds room pieces pc (Piece.block h) = BlockLaid full binds h pc
+PieceLaid masked full binds room pieces pc (Piece.row symbol fixed answer) =
+    RowLaid masked full binds symbol fixed answer pc × (pieces.at (pc + piece_length (Piece.row symbol fixed answer)) ≡ none)
+
+-- Each listed piece, as the list finds it, is laid out, and takes some room.
+pub record EachLaid (list : List (ℕ × Piece)) (full : Image) (binds : ℕ → Option Callee) (room : Range) : Type 0 where
+  pub laid : (pc : ℕ) (piece : Piece) → find_piece list pc ≡ some piece
+      → PieceLaid (masked_of full list) full binds room (pieces_of list) pc piece
+  pub filled : (pc : ℕ) (piece : Piece) → find_piece list pc ≡ some piece → 0 < piece_length piece
+
+pub or-true : (b : Bool) → (b || true) ≡ true
+or-true true = refl
+or-true false = refl
+
+-- A piece that the list finds is in the list's bytes.
+pub found-in : (list : List (ℕ × Piece)) (pc : ℕ) (piece : Piece) → find_piece list pc ≡ some piece
+    → 0 < piece_length piece → in_pieces list pc ≡ true
+found-in [] pc piece never _ = absurd (none-ne-some _ never)
+found-in ((at, first) ∷ rest) pc piece found long =
+    elim (eqb at pc) as (λ b. eqb at pc ≡ b → in_pieces ((at, first) ∷ rest) pc ≡ true) [
+      | true ↦ λ same.
+          let is_first : first ≡ piece = some-injective _ _ (rw same at found) in
+          let at_is : at ≡ pc = (eqb-eq-true_iff _ _).0 same in
+          let starts : leb at pc ≡ true = (leb-eq-true_iff _ _).1 (omega at_is) in
+          let below : ltb pc (at + piece_length first) ≡ true =
+              (ltb-eq-true_iff _ _).1 (omega (at_is, subst (λ x. 0 < piece_length x) (sym is_first) long)) in
+          rw (starts, below) refl
+      | false ↦ λ other.
+          let later = found-in rest pc piece (rw other at found) long in
+          rw later (or-true (leb at pc && ltb pc (at + piece_length first)))
+    ] refl
+
+-- So `Laid`.
+pub laid-of : {list : List (ℕ × Piece)} {full : Image} {binds : ℕ → Option Callee} {room : Range}
+    → EachLaid list full binds room → Laid (pieces_of list) (masked_of full list) full binds room
+laid-of {list} {full} each = record {
+  claims = λ pc probe top length found. each.laid pc _ found;
+  shallow_claims = λ pc probe top length found. each.laid pc _ found;
+  traps = λ pc status found. each.laid pc _ found;
+  blocks = λ pc h found. each.laid pc _ found;
+  rows = λ pc symbol fixed answer found. each.laid pc _ found;
+  absent = λ pc piece found. rw (found-in list pc piece found (each.filled pc piece found)) refl;
+}
