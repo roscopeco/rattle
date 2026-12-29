@@ -18,7 +18,10 @@ from RattleIntegers.Integer use pos, ℤ
 from Rattle.object.specs.Object use Definition, Object
 from Rattle.object.types use symbol-Runtime as Runtime, symbol-Symbol as Symbol, symbol-Symbol as Symbols
 from Rattle.assembler.types use Rbx, Rdx, instruction-Register as Register
-from Rattle.runtime.specs.Object use Provides
+from Rattle.runtime.specs.Object use IsRuntime, Provides
+from RattleBehavior.Budget use RuntimeConfig
+from Rattle.assembler.specs.Loaded use Linked
+from std.Bool use Bool
 from RattleTables.Table use IsIn
 from native.List use length
 from native.List use get_or
@@ -172,3 +175,38 @@ pub StartCode-blocks : {main : Symbol} {stack : ℕ} {tables : ℕ} {reserve : �
   → StartCode main stack tables reserve Fills at from to → Blocks at
 StartCode-blocks {main} {stack} {tables} {reserve} {Fills} {at} {from} {to} w =
     RunsProgram-blocks {main = main} {stack = stack} {tables = tables} {reserve = reserve} {Fills = Fills} {at = at} {from = w.rest.rest.middle} {to = to} w.rest.rest.rest
+
+-- ## The runtime's blocks in the image
+
+-- Where a fragment's witness places it.
+abbrev pub placement_of : {image : Linked} {base : ℕ} {fragment : Fragment} → HasFragment image base fragment → Placement
+placement_of {image} {base} has = record { image = image; base = base; offset = has.offset; has_label = has.has_label }
+
+-- Blocks, each with its routine's placement in the image.
+abbrev pub Placed : Linked → Type 0
+Placed image = List ((at : Placement) × (at.image ≡ image) × (h : Host) × Block at h)
+
+pub in-place : {image : Linked} {base : ℕ} {fragment : Fragment} (has : HasFragment image base fragment)
+    → Blocks (placement_of has) → Placed image
+in-place has [] = []
+in-place has ((h, b) ∷ rest) = (placement_of has, refl, h, b) ∷ in-place has rest
+
+-- Every block of the routines that every program has: the start, maps and unmaps, waits and wakes, and spawns.
+pub runtime-blocks : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig} {reserve : ℕ}
+    {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → Placed (linked_of mapped)
+runtime-blocks mapped {object = object} it placed =
+    let start = runtime-fragment mapped {runtime = object} placed it.start in
+    let map = runtime-fragment mapped {runtime = object} placed it.map in
+    let unmap = runtime-fragment mapped {runtime = object} placed it.unmap in
+    let wait = runtime-fragment mapped {runtime = object} placed it.wait in
+    let wake = runtime-fragment mapped {runtime = object} placed it.wake in
+    let spawn = runtime-fragment mapped {runtime = object} placed it.spawn in
+    in-place start (StartCode-blocks start.meets)
+    ++ in-place map (MapCode-blocks map.meets)
+    ++ in-place unmap (UnmapCode-blocks unmap.meets)
+    ++ in-place wait (WaitCode-blocks wait.meets)
+    ++ in-place wake (WakeCode-blocks wake.meets)
+    ++ in-place spawn (SpawnCode-blocks spawn.meets)
