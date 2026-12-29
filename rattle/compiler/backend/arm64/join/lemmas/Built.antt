@@ -24,6 +24,7 @@ from std.Option use Option, some
 from Prim.Native.Nat use ◌*◌
 from Rattle.object.types use LocalsEnd
 from Arm64.Execute use load
+from Arm64Process.Loading use callee_named
 from native.Numerals use unary_clauses
 from Prim.Native.Nat use zero, ◌/◌
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use code-length
@@ -992,3 +993,38 @@ table-holds {start = start} {count = count} {ram = ram} addr above below i lt =
     let low : leb start (addr + i) ≡ true = (leb-eq-true_iff _ _).1 (omega (above)) in
     let high : ltb (addr + i) (start + 8 * count) ≡ true = (ltb-eq-true_iff _ _).1 (omega (below, lt)) in
     rw (low, high) (ap some (sym (load8-byte addr ram i lt)))
+
+-- What dyld binds each row's slot to: the row's own function in the system's library.
+abbrev pub RowCallees : List Row → Type 0
+RowCallees [] = Unit
+RowCallees (row ∷ rest) =
+    (callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol)) × RowCallees rest
+
+pub row-callees : RowCallees every_row
+unfolding Arm64Process.Loading.own_in Arm64Process.Loading.same_bytes Arm64Process.Loading.symbol_in
+row-callees = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+-- And each host's slot to the runtime's own function for it, and the first slot to `__error`.
+pub host-callee : (h : Host) → callee_named (95 ∷ get_or imports (host_slot h) []) ≡ some (Callee.own (own_for h))
+unfolding Arm64Process.Loading.own_in Arm64Process.Loading.same_bytes Arm64Process.Loading.symbol_in
+host-callee Map = refl
+host-callee Unmap = refl
+host-callee Wait = refl
+host-callee WaitAtMost = refl
+host-callee WakeOne = refl
+host-callee WakeAll = refl
+host-callee Yield = refl
+host-callee Exit = refl
+host-callee Spawn = refl
+host-callee Detach = refl
+host-callee EndThread = refl
+host-callee Signal = refl
+host-callee Write = refl
+host-callee Limit = refl
+host-callee ThreadSelf = refl
+host-callee StackTop = refl
+host-callee StackSize = refl
+
+pub error-callee : callee_named (95 ∷ get_or imports 0 []) ≡ some (Callee.own Own.error_address)
+unfolding Arm64Process.Loading.own_in Arm64Process.Loading.same_bytes Arm64Process.Loading.symbol_in
+error-callee = refl
