@@ -35,9 +35,10 @@ pub struct Linked<'a> {
 
 /// Gives nothing if the file isn't laid out as the linker does it.
 pub fn executable(program: &[u8], name: &str, linked: &Linked<'_>) -> Option<Vec<u8>> {
+    let imports = runtime::macos_imports();
     match linked.foreign {
-        Some(it) => made_of(program, name, runtime::MACOS_IMPORTS, Some(it.library), &it.names, linked.has_stubs),
-        None => made_of(program, name, runtime::MACOS_IMPORTS, None, &[], linked.has_stubs),
+        Some(it) => made_of(program, name, &imports, Some(it.library), &it.names, linked.has_stubs),
+        None => made_of(program, name, &imports, None, &[], linked.has_stubs),
     }
 }
 
@@ -124,7 +125,7 @@ pub fn library_path(file: &[u8]) -> Option<&str> {
 /// A function of the other library, whose pointer is in the table's slot after macOS's functions and the library's
 /// before it: `adrp x16, table; add x16, x16, table; ldr x16, [x16, #8 * slot]; br x16`.
 pub fn stub(index: usize) -> Option<Code> {
-    let slot = u32::try_from(runtime::MACOS_IMPORTS.len().checked_add(index)?).ok()?;
+    let slot = u32::try_from(runtime::macos_imports().len().checked_add(index)?).ok()?;
     if slot >= 4096 {
         return None;
     }

@@ -5,7 +5,7 @@
 //! macOS keeps the numbers of its kernel's calls private, and changes them. A program reaches the kernel through the
 //! functions of `libSystem` instead, which macOS's loader binds in a table of pointers when the process starts. The
 //! table lies at `Marker::LocalsEnd`, the first page after the program's own, and has a slot for each name of
-//! [`IMPORTS`]. The compiler writes the file that asks for those, in `cli/src/mac/macho.rt`.
+//! [`imports`]. The compiler writes the file that asks for those, in `cli/src/mac/macho.rt`.
 //!
 //! A program's own calls come through a routine for each, which `foreign` makes. The runtime's code instead uses
 //! [`call`], which does what Linux's `syscall` instruction did for it: it takes the arguments in `rdi`, `rsi`, `rdx`,
@@ -26,7 +26,7 @@ use assembler::Register::R11;
 use assembler::RelativeOp::LoadAddress;
 use object::{Code, Field, Marker, Relocation, Symbol};
 
-pub use calls::{CALLS, IMPORTS};
+pub use calls::{CALLS, imports};
 
 /// The functions that the runtime calls.
 #[derive(Clone, Copy)]
@@ -87,7 +87,7 @@ const ERROR_SLOT: u32 = 0;
 /// The slot of `_exit`, which ends a process.
 pub const EXIT_SLOT: u32 = 8;
 
-/// Each function's slot in [`IMPORTS`], where the runtime's own come first, and how its result says that it failed.
+/// Each function's slot in [`imports`], where the runtime's own come first, and how its result says that it failed.
 /// `logic/macos/calls/tests/table.py --check` compares these slots with the list.
 fn slot_of(host: Host) -> (u32, Kind)
     ensures { result ≡ (spec.host_slot host, spec.host_kind host) }
