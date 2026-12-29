@@ -1086,3 +1086,42 @@ slot-bound {image} {p} {base} {slide} {table} names binds t at low k below {call
       bound = subst (λ f. p.bound f ≡ some callee) (sym word) (subst (λ c. p.bound function ≡ some c) same bound);
       low = omega (low, below);
     }
+
+-- Each host's slot is one of the table's.
+pub host-below : (h : Host) → ltb (host_slot h) (length imports) ≡ true
+host-below Map = refl
+host-below Unmap = refl
+host-below Wait = refl
+host-below WaitAtMost = refl
+host-below WakeOne = refl
+host-below WakeAll = refl
+host-below Yield = refl
+host-below Exit = refl
+host-below Spawn = refl
+host-below Detach = refl
+host-below EndThread = refl
+host-below Signal = refl
+host-below Write = refl
+host-below Limit = refl
+host-below ThreadSelf = refl
+host-below StackTop = refl
+host-below StackSize = refl
+
+-- So every `SlotBound` that `runtime-laid` asks, from dyld's binds of the file's table, which the image holds.
+pub record DyldSlots (image : Image) (binds : ℕ → Option Callee) (t : ℕ) : Type 0 where
+  pub hosts : (h : Host) → SlotBound image binds t (host_slot h) (Callee.own (own_for h))
+  pub error : SlotBound image binds t 0 (Callee.own Own.error_address)
+  pub rows : (row : Row) → callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol)
+      → ltb (routine_for row).1 (length imports) ≡ true → SlotBound image binds t (routine_for row).1 (Callee.system row.symbol)
+
+pub dyld-slots : {image : Image} {p : Process} {base slide table : ℕ}
+    → BindsAll p base slide (binds_from table 0 imports)
+    → (t : ℕ) → t ≡ base + slide + table → t + 8 * length imports < 2 ^ 47
+    → DyldSlots (with_table image t (length imports) p.bytes) p.bound t
+dyld-slots {image} binds t at low = record {
+  hosts = λ h. slot-bound {image = image} imports binds t at low (host_slot h) ((ltb-eq-true_iff _ _).0 (host-below h))
+      (host-callee h);
+  error = slot-bound {image = image} imports binds t at low 0 (omega tt) error-callee;
+  rows = λ row named below. slot-bound {image = image} imports binds t at low (routine_for row).1
+      ((ltb-eq-true_iff _ _).0 below) named;
+}
