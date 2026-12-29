@@ -966,6 +966,14 @@ Next, in this order:
      their base: a large enough program may hold a distance that decodes as a write of SP, which makes the theorem
      vacuous for it. **To do:** ask `KeepsSp` only of words that threads' machine may run (the instructions that
      `Implements` runs, not data), and check which distances the model decodes as SP writes.
+     **Sized:** the arm64 chip's `MayRun` lets any decodable next word run, so threads' facts don't keep data out,
+     and the model decodes pre- and post-indexed loads and stores with any base, SP included (`indexed`,
+     `with_base`). Code is under 128 MiB (the CLI refuses more), so a distance is in `(-2^27, 2^27)`: a positive
+     one's top byte is `00`–`07`, which A64 leaves unallocated; a negative one's is `F8`–`FF`, and `F8` (the 64-bit
+     load and store class, which writes back to SP with base 31 and mode pre or post) only for a reference more than
+     112 MiB back. **Decided fix:** cap the code at 112 MiB (`2^27 - 2^24`), where the CLI caps it at 128, and prove
+     `KeepsSp` of data words from that bound and a lemma that the model decodes no word with top byte `00`–`07` or
+     `F9`–`FF` as a write of SP (by its fields), with the code's own words by computation over `words_of`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
