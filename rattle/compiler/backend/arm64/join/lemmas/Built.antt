@@ -24,7 +24,9 @@ from std.Option use Option, some
 from Prim.Native.Nat use ◌*◌
 from Rattle.object.types use LocalsEnd
 from Arm64.Execute use load
-from Arm64Process.Loading use callee_named
+from Arm64Process.Loading use BindsAll, callee_named
+from Rattle.arm64_macho_reads.specs.Lemmas.Chain use binds_from
+from Arm64Process.Process use Process
 from native.Numerals use unary_clauses
 from Prim.Native.Nat use zero, ◌/◌
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use code-length
@@ -1028,3 +1030,19 @@ host-callee StackSize = refl
 pub error-callee : callee_named (95 ∷ get_or imports 0 []) ≡ some (Callee.own Own.error_address)
 unfolding Arm64Process.Loading.own_in Arm64Process.Loading.same_bytes Arm64Process.Loading.symbol_in
 error-callee = refl
+
+-- ## The slots' bindings, from dyld's
+
+-- The `k`th of the file's binds: dyld's word in memory at its slot, and what it is bound to.
+pub bind-at : {p : Process} {base slide table : ℕ} (names : List (List ℕ)) (j : ℕ)
+    → BindsAll p base slide (binds_from table j names) → (k : ℕ) → k < length names
+    → (function : ℕ) × (callee : Callee) × (callee_named (95 ∷ get_or names k []) ≡ some callee)
+      × (p.bound function ≡ some callee) × (load 8 (base + slide + (table + 8 * (j + k))) p.bytes ≡ function)
+bind-at [] j _ k never = absurd (omega never)
+bind-at {p} {base} {slide} {table} (name ∷ rest) j (BindsAll.one_more function callee named bound _ loaded _) zero _ =
+    (function, callee, named, bound,
+      subst (λ x. load 8 (base + slide + x) p.bytes ≡ function) (omega tt) loaded)
+bind-at {p} {base} {slide} {table} (name ∷ rest) j (BindsAll.one_more _ _ _ _ _ _ more) (suc k) below =
+    let (function, callee, named, bound, loaded) = bind-at {p = p} {base = base} {slide = slide} {table = table} rest (suc j)
+        more k (omega below) in
+    (function, callee, named, bound, subst (λ x. load 8 (base + slide + x) p.bytes ≡ function) (omega tt) loaded)
