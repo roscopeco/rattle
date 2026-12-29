@@ -7,7 +7,7 @@
 -- code generator (`KeepsSp`). threads' soundness, which the dispatch takes, is threads' own theorem's.
 
 from Arm64Process.Loading use File, Launch, Starts, drop_first
-from Arm64Process.Process use Callee, Process
+from Arm64Process.Process use Callee, Own, Process
 from Arm64Process.Theorem use frame_room_bound
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌-◌, ◌^◌, ◌≤◌
 from Rattle.arm64_join.specs.Internal use RunsAs
@@ -23,13 +23,34 @@ from RattleBehavior.Behavior use HangingCalls
 from RattleFunction.Processor use Image
 from RattleInstances.Behavior use IsSafe, Source
 from RattleLanguage.Bytes use Range, in_range
-from RattleThreads.Machine use Process as Middle
+from RattleThreads.Machine use Host as Executable, Process as Middle
 from RattleThreads.Proofs.Theorem use threads_are_correct
 from RattleThreads.Start use IsStart, Layouts
 from RattleThreads.Theorem use IsLinked
 from std.Bool use Bool, false, true
 from std.Option use Option
 from std.Path use ◌≡◌
+from Rattle.arm64_join.specs.Lemmas.Built use SlotBound, find_piece, in_pieces, masked_of, pieces_of, placement_of, row_piece,
+    row_start, runtime-fragment, runtime-laid, runtime_pieces, start-claim
+from Rattle.arm64_linking.specs.Mapped use Mapped
+from Rattle.arm64_linking.specs.Lemmas.Items use address_of, items, linked_of
+from Rattle.runtime.specs.Object use IsRuntime
+from Rattle.runtime.specs.Macos use host_slot, routine_for
+from Rattle.object.specs.Object use Definition, Object
+from Rattle.object.types use LocalsEnd, Overflow, symbol-Symbol as Symbol, symbol-Symbol as Symbols
+from Rattle.assembler.specs.Follows use HasCode
+from Rattle.assembler.specs.Assembler use RefersTo
+from Rattle.assembler.specs.Instructions use RelativeOp
+from Rattle.arm64_join.specs.Lemmas.Dispatch use own_for
+from Rattle.arm64_join.specs.Kernel use piece_length
+from Rattle.runtime.types use macos-Host as Host
+from RattleMacos.Calls use Row
+from RattleBehavior.Budget use RuntimeConfig
+from RattleTables.Table use IsIn
+from RattleLanguage.Bytes use end_of
+from native.List use get_or, length
+from Prim.Native.Nat use ◌+◌, ◌<◌
+from std.Option use none
 
 pub started-runs-as : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
     (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ)
@@ -67,3 +88,68 @@ started-runs-as {abi} pieces image full loaded loaded_writable limit room binds 
       (begin-matches p A start starts is_loaded is_writable small image_loaded registers unmapped memory refused_maps
         refused_threads set_up room_is code_in)
       follows
+
+abbrev pub runtime_host : {abi : Abi arm64_chip} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    (placed : (i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    (full : Image) (loaded loaded_writable : ℕ → Bool) (limit : ℕ) (room : Range)
+    → Executable (processor_of arm64_chip abi)
+runtime_host {abi} mapped it placed full loaded loaded_writable limit room =
+    macos_host {abi = abi} (pieces_of (runtime_pieces mapped it placed room)) (masked_of full (runtime_pieces mapped it placed room))
+      loaded loaded_writable limit room
+
+-- The same, for the runtime's own pieces where the linker put them, with `runtime-laid`'s hypotheses for `Laid`.
+pub runtime-runs-as : {abi : Abi arm64_chip} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    (placed : (i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    (full : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ)
+    {source : Source} {layouts : Layouts (runtime_host {abi = abi} mapped it placed full loaded loaded_writable limit room) source} {file : File} {launch : Launch} {frame : ℕ}
+    (may_hang : HangingCalls) (p : Process) (A : Middle (processor_of arm64_chip abi))
+    -- threads' side: the start, the link and the source.
+    → (start : IsStart (runtime_host {abi = abi} mapped it placed full loaded loaded_writable limit room) layouts A)
+    → ((place : layouts.Place) → IsLinked (layouts.build place))
+    → IsSafe source
+    -- The model's: dyld's start.
+    → (starts : Starts file launch frame p)
+    -- What the dispatch takes.
+    → KeepsSp (masked_of full (runtime_pieces mapped it placed room)) → limit ≡ limits.0 % 2 ^ 64
+    -- What `runtime-laid` takes: the linker's, dyld's, the room's, the assembler's and the layout's.
+    → HasCode full (linked_of mapped)
+    → ((h : Host) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (host_slot h)
+        (Callee.own (own_for h)))
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
+    → ((row : Row) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (routine_for row).1
+        (Callee.system row.symbol))
+    → 128 ≤ end_of room
+    → (let start = runtime-fragment mapped {runtime = object} placed it.start in
+       let claim = start-claim start.meets in
+       RefersTo RelativeOp.Jump (address_of mapped (Symbols.Runtime Overflow)) (placement_of start) claim.failed_at
+         claim.gives_up_end
+       × (claim.failed_at < 2 ^ 47))
+    → address_of mapped (Symbols.Runtime Overflow) < 2 ^ 47
+    → ((row : Row) (i : ℕ) → i < 4 → in_pieces (runtime_pieces mapped it placed room)
+        (row_start mapped row + piece_length (row_piece row) + i) ≡ false)
+    → ((row : Row) → find_piece (runtime_pieces mapped it placed room) (row_start mapped row + piece_length (row_piece row))
+        ≡ none)
+    → p.bound ≡ binds → p.stack_limit ≡ limits
+    -- What the start's match takes.
+    → loaded ≡ loaded_by starts.slide (drop_first starts.executable.segments)
+    → loaded_writable ≡ loaded_writable_by starts.slide (drop_first starts.executable.segments)
+    → frame ≤ frame_room_bound
+    → ImageLoaded (runtime_host {abi = abi} mapped it placed full loaded loaded_writable limit room) full p
+    → start.registers ≡ p.registers
+    → ((a : ℕ) → A.mapped a ≡ false)
+    → ((a : ℕ) → loaded a ≡ true → A.memory.ram a ≡ p.bytes a)
+    → ((h : ℕ → Bool) → A.ledger.refused_maps h ≡ 0) → A.ledger.refused_threads ≡ 0
+    → A.is_set_up ≡ false
+    → room ≡ record { start = p.stack_top - p.stack_bytes; size = p.registers.sp - 32768 - (p.stack_top - p.stack_bytes) }
+    → ((a : ℕ) → in_range full.code a ≡ true → loaded a ≡ true)
+    → RunsAs source may_hang p
+runtime-runs-as {abi} mapped it placed full loaded loaded_writable limit room binds limits may_hang p A start linked safe
+    starts keeps limit_is code slots error row_slots high claim_near overflow_low outside after =
+    started-runs-as (pieces_of (runtime_pieces mapped it placed room)) (masked_of full (runtime_pieces mapped it placed room))
+      full loaded loaded_writable limit room binds limits may_hang p A start linked safe starts keeps limit_is
+      (runtime-laid mapped it placed room code slots error row_slots high claim_near overflow_low outside after)
