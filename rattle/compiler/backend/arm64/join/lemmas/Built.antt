@@ -30,7 +30,7 @@ from Rattle.runtime.specs.Routines use CallsMain, CallsMmap, EndsChild, FindsReg
 from Rattle.runtime.specs.Launch use AsksForLimit, ClaimsStack, GivesUp, RunsProgram, StartCode
 from Rattle.assembler.specs.Assembler use label_address
 from Rattle.assembler.specs.Assembler use Label
-from Rattle.runtime.types use macos-Host as Host, ThreadSelf, Map, Unmap, Wait, WaitAtMost, WakeOne, WakeAll, Yield, Exit, Spawn, Detach, EndThread, Signal, Write, Limit
+from Rattle.runtime.types use macos-Host as Host, ThreadSelf, StackTop, StackSize, Map, Unmap, Wait, WaitAtMost, WakeOne, WakeAll, Yield, Exit, Spawn, Detach, EndThread, Signal, Write, Limit
 from std.List use List, [], ◌++◌, ◌∷◌
 from RattleIntegers.Integer use pos, ℤ
 from Rattle.object.specs.Object use Definition, Object
@@ -890,3 +890,68 @@ rows-laid {full} mapped {binds} {room} {list} code slots error outside after ((r
     ((row-laid mapped {binds = binds} {list = list} code row has fits load (slots row) error (outside row), after row),
       omega tt,
       rows-laid {full = full} mapped {binds = binds} {room = room} {list = list} code slots error outside after rest)
+
+-- ## The runtime's pieces
+
+-- Every piece of the runtime, where the linker put it: the blocks, the rows' routines, the start's claim and the traps.
+abbrev pub runtime_pieces : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} → IsRuntime wanted main defaults reserve object
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → Range → List (ℕ × Piece)
+runtime_pieces mapped {reserve = reserve} {object = object} it placed room =
+    let start = runtime-fragment mapped {runtime = object} placed it.start in
+    let claim = start-claim start.meets in
+    blocks_list (runtime-blocks mapped it placed ++ report-blocks mapped it placed)
+    ++ (rows_list {mapped = mapped} (row-routines mapped it placed)
+      ++ (claim_list claim.start room (pos reserve) ++ traps_list mapped))
+
+-- So `Laid`, for the runtime's pieces, given what the linker, dyld and the layout are to give.
+pub runtime-laid : {full : Image} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    (placed : (i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    {binds : ℕ → Option Callee} (room : Range)
+    -- The linker's: the image's code is the linked one's.
+    → HasCode full (linked_of mapped)
+    -- dyld's: the slots' words and what they are bound to.
+    → ((h : Host) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (host_slot h)
+        (Callee.own (own_for h)))
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
+    → ((row : Row) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (routine_for row).1
+        (Callee.system row.symbol))
+    -- The room's, from `Starts`.
+    → 128 ≤ end_of room
+    -- The start's claim fails to a near jump to the overflow, low in the address space.
+    → (let start = runtime-fragment mapped {runtime = object} placed it.start in
+       let claim = start-claim start.meets in
+       RefersTo RelativeOp.Jump (address_of mapped (Symbols.Runtime Overflow)) (placement_of start) claim.failed_at
+         claim.gives_up_end
+       × (claim.failed_at < 2 ^ 47))
+    → address_of mapped (Symbols.Runtime Overflow) < 2 ^ 47
+    -- The layout's: no piece covers the word after a row's piece, or starts there.
+    → ((row : Row) (i : ℕ) → i < 4 → in_pieces (runtime_pieces mapped it placed room)
+        (row_start mapped row + piece_length (row_piece row) + i) ≡ false)
+    → ((row : Row) → find_piece (runtime_pieces mapped it placed room) (row_start mapped row + piece_length (row_piece row))
+        ≡ none)
+    → Laid (pieces_of (runtime_pieces mapped it placed room)) (masked_of full (runtime_pieces mapped it placed room)) full
+        binds room
+unfolding claim-laid
+runtime-laid {full} mapped {reserve = reserve} {object = object} it placed {binds} room code slots error row_slots high
+    (near, failed_low) overflow_low outside after =
+    let list = runtime_pieces mapped it placed room in
+    let start = runtime-fragment mapped {runtime = object} placed it.start in
+    let claim = start-claim start.meets in
+    let blocks = runtime-blocks mapped it placed ++ report-blocks mapped it placed in
+    let rows = row-routines mapped it placed in
+    let laid = claim-laid mapped {binds = binds} {room = room} refl claim code high (slots ThreadSelf) (slots StackTop)
+        (slots StackSize) in
+    laid-of (each-laid {full = full} {binds = binds} {room = room} list
+      (all-append {masked = masked_of full list} {full = full} {binds = binds} {room = room} {pieces = pieces_of list} (blocks_list blocks) (rows_list {mapped = mapped} rows ++ (claim_list claim.start room (pos reserve) ++ traps_list mapped))
+        (blocks-laid mapped {binds = binds} {room = room} {masked = masked_of full list} {pieces = pieces_of list} code slots error blocks)
+        (all-append {masked = masked_of full list} {full = full} {binds = binds} {room = room} {pieces = pieces_of list} (rows_list {mapped = mapped} rows) (claim_list claim.start room (pos reserve) ++ traps_list mapped)
+          (rows-laid mapped {binds = binds} {room = room} {list = list} code row_slots error outside after rows)
+          (all-append {masked = masked_of full list} {full = full} {binds = binds} {room = room} {pieces = pieces_of list} (claim_list claim.start room (pos reserve)) (traps_list mapped)
+            (claim-entry-laid mapped refl claim laid refl refl refl near (overflow-word mapped it placed code) failed_low
+              overflow_low {masked = masked_of full list} {pieces = pieces_of list})
+            (traps-laid mapped it placed code {binds = binds} {room = room} {masked = masked_of full list} {pieces = pieces_of list})))))
