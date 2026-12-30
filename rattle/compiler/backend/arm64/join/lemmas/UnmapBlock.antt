@@ -1,0 +1,422 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `Unmap`'s block, as threads' `unmaps` service for whole 16 KiB pages from a page's start: both machines remove the
+-- same bytes, which miss the program, the code, the room below SP and `errno`.
+
+from Arm64.State use Registers
+from Arm64Process.Calls use in_frame
+from Arm64Process.Process use
+    Activity, Callee, Own, Process, Writable, can_execute, can_read, can_write, in_pages, ledger_of, page_bytes, pages_for,
+    rights_at, running_with, unmap_pages, Step
+from Arm64.Execute use Access, wrap
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Answer use stands-self
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds, unmap-block
+from Rattle.arm64_hosted.specs.Lemmas.Host use MissesPages, unmapped-same
+from Rattle.arm64_hosted.specs.Lemmas.Steps use Agrees, ProcRuns, view
+from Rattle.arm64_join.specs.Kernel use Piece, Resumes
+from Rattle.arm64_join.specs.Lemmas.Blocks use block-keeps
+from Rattle.arm64_join.specs.Lemmas.Maps use unmapped-exact
+from Rattle.arm64_join.specs.Lemmas.Pieces use calls-not, is_calling, CatchesFrom
+from Rattle.arm64_join.specs.Lemmas.Stage use Advanced, Aimed, Explains, aimed-explains, moved-aimed
+from Rattle.arm64_hosted.specs.Lemmas.Host use unmap-keeps
+from RattleIntegers.Integer use pos
+from Rattle.arm64_join.specs.Lemmas.Stage use
+    Stage, Reach, block-errno, block-frame, block-from, block-room, in-room, in_room, matches-agrees, not-true, or-false-right', or3-cases,
+    piece_readable, piece_writable
+from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, Matches
+from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.assembler.specs.Assembler use Placement
+from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage, core_of
+from Rattle.assembler.specs.Running use Abi, processor_of
+from Rattle.object.types use LocalsEnd, symbol-Symbol as Symbol
+from Rattle.runtime.specs.Macos use CallsHost, host_kind
+from Rattle.runtime.types use Narrow, Unmap
+from RattleBehavior.Budget use Resource
+from RattleFunction.Processor use Image, plain
+from RattleIntegers.Integer use ℤ
+from RattleLanguage.Syntax use i64
+from RattleLanguage.Value use from_bits
+from RattleLanguage.Bytes use in_range, range
+from RattleThreads.Kernel use unmaps, whole_pages
+from RattleThreads.Machine use
+    Host as Executable, KernelStep, Label, Phase, Process as Middle, ProcessStep, Task, UserStep, charged, with_task
+from RattleThreads.Runs use ProcessSteps
+from native.Bool use eqb, eqb-eq-false_iff
+from std.Bool use and-eq-true_iff
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌, false≢true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- The block, from a matched process, with rights that miss what threads unmaps, where that is threads' mapped memory.
+pub unmap-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A : Middle (processor_of arm64_chip abi)} {readable writable : ℕ → Bool}
+    (at : Placement) (start to function efun : ℕ) (p : Process)
+    → Matches host full p A → A.has_stack ≡ true → p.registers.pc ≡ start
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.block Unmap) p.registers result after
+        → host.kernel.Resumes p.registers result after)
+    → p.registers.x 7 % 2 ^ 64 % page_bytes ≡ 0 → 0 < p.registers.x 6 % 2 ^ 64 → p.registers.x 6 % 2 ^ 64 % page_bytes ≡ 0
+    -- What threads unmaps it has mapped.
+    → ((c : ℕ) → in_range (whole_pages (range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64))) c ≡ true → A.mapped c ≡ true)
+    → MissesPages (p.registers.x 7 % 2 ^ 64 / page_bytes) (pages_for (p.registers.x 6 % 2 ^ 64)) full readable writable
+    → ((i : ℕ) → i < p.frame_room
+        → in_pages (p.registers.x 7 % 2 ^ 64 / page_bytes) (pages_for (p.registers.x 6 % 2 ^ 64))
+            (wrap (p.registers.sp % 2 ^ 64 - 128 - p.frame_room + i) / page_bytes) ≡ false)
+    → HasCode full at.image → CallsHost Unmap at start to
+    → Agrees full (plain readable writable) p → ReadsImage full (plain readable writable)
+    → start % 4 ≡ 0 → start + 224 < 2 ^ 47
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → writable a ≡ true)
+    → ((a : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ a → a < p.registers.sp % 2 ^ 64 → readable a ≡ true)
+    → ImageHolds full ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 2) % 2 ^ 64) function → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.unmap)
+    → ImageHolds full ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 2) % 2 ^ 64) 8)))
+    → Allows (plain readable writable) (wanted (some (Access.reads ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) 8)))
+    → Writable p.pages (record { start = p.registers.sp % 2 ^ 64 - 128 - p.frame_room; size = p.frame_room })
+    → p.errno_at < 2 ^ 64
+    → ((i : ℕ) → i < 4 → in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room (p.errno_at + i) ≡ false)
+    → ProcRuns (Explains host) (λ sv f. CatchesFrom host full sv p f) (with_task A 0
+        (Task.in_kernel p.registers (unmaps (range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64))) Phase.entered)) p
+unfolding can_read can_write can_execute rights_at
+unmap-follows {abi} {host} {full} {A} {readable} {writable} at start to function efun p matches has_stack at_pc resumes_here
+ aligned_start positive whole inside_mapped misses frame_misses code fragment agrees reads aligned low room back holds7
+ small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out =
+    let apart = pieces-apart 128 omega matches in
+    let part = range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64) in
+    let W = whole_pages part in
+    let first = p.registers.x 7 % 2 ^ 64 / page_bytes in
+    let count = pages_for (p.registers.x 6 % 2 ^ 64) in
+    let A1 = with_task A 0 (Task.in_kernel p.registers (unmaps part) Phase.entered) in
+    let Wp = W in
+    let A2s = record A1 {
+        ledger = charged A1.ledger (unmaps part);
+        mapped = λ c. not (in_range Wp c) && A1.mapped c;
+        leaving = λ c. not (in_range Wp c) && A1.leaving c;
+        stable = λ other c. not (in_range Wp c) && A1.stable other c;
+      } in
+    let D = with_task A2s 0 (Task.in_kernel p.registers (unmaps part) (Phase.answered (pos 0))) in
+    -- Neither the loaded program nor the code's range nor the room below SP is threads' to unmap.
+    let loaded_out : (c : ℕ) → host.is_loaded c ≡ true → in_range W c ≡ false = λ c l.
+        cond-split (in_range W c)
+          (λ inside. absurd (false≢true (sym (matches.mapped_apart c (inside_mapped c inside)).0 ∙ l)))
+          (λ out. out) in
+    let code_out : (c : ℕ) → in_range full.code c ≡ true → in_range W c ≡ false = λ c is_code.
+        cond-split (in_range W c)
+          (λ inside. absurd (false≢true (sym (matches.mapped_apart c (inside_mapped c inside)).1 ∙ is_code)))
+          (λ out. out) in
+    let room_out : (c : ℕ) → p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ c → c < p.registers.sp % 2 ^ 64
+        → in_range W c ≡ false = λ c lo hi.
+        cond-split (in_range W c)
+          (λ inside.
+            let mem : (host.is_loaded c || A.mapped c) ≡ true = rw (inside_mapped c inside) (or-false-right' (host.is_loaded c)) in
+            absurd (elim (matches.stack c mem) [ | inl below ↦ omega (below, lo) | inr above ↦ omega (above, hi) ]))
+          (λ out. out) in
+    let page_out : (c : ℕ) → in_range W c ≡ false → in_pages first count (c / page_bytes) ≡ false = λ c out.
+        unmapped-exact (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64) c aligned_start whole ∙ out in
+    aimed-explains (unmap-block {E = Aimed (λ _ x. x ≡ D) host} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} at start to function efun p code fragment
+      agrees reads (stands-self (view p) start at_pc) aligned low (omega matches.deep.0) matches.deep.1 room back holds7 small7
+      bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out aligned_start positive misses frame_misses
+      (λ sv' a m f agrees_f st_f sp_f x0_f kin_f mem_f.
+        let pages : f.pages ≡ unmap_pages p.pages first count = ap (λ x. x.pages) kin_f in
+        let system : f.system ≡ p.system = ap (λ x. x.system) kin_f in
+        let bound : f.bound ≡ p.bound = ap (λ x. x.bound) kin_f in
+        let trace : f.trace ≡ p.trace = ap (λ x. x.trace) kin_f in
+        let frame_f : f.frame_room ≡ p.frame_room = ap (λ x. x.frame_room) kin_f in
+        let same : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → f.bytes c ≡ p.bytes c = λ c mem.
+            let (save, frame_c, _) = apart c mem in mem_f c save frame_c in
+        let page : (c : ℕ) → in_range W c ≡ false → f.pages (c / page_bytes) ≡ p.pages (c / page_bytes) = λ c out.
+            ap (λ g. g (c / page_bytes)) pages ∙ unmapped-same p.pages first count c (page_out c out) in
+        let rd = λ (c : ℕ) (out : in_range W c ≡ false).
+            ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.read | none ↦ false ]) (page c out) in
+        let wr = λ (c : ℕ) (out : in_range W c ≡ false).
+            ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.write | none ↦ false ]) (page c out) in
+        let ex = λ (c : ℕ) (out : in_range W c ≡ false).
+            ap (λ o. elim o as (λ _. Bool) [ some it ↦ it.execute | none ↦ false ]) (page c out) in
+        -- What threads still has after the unmap, it had before, outside the range.
+        let shrunk : (c : ℕ) → (host.is_loaded c || (not (in_range W c) && A.mapped c)) ≡ true
+            → ((host.is_loaded c || A.mapped c) ≡ true) × (in_range W c ≡ false) = λ c mem.
+            cond-split (in_range W c)
+              (λ inside. cond-split (host.is_loaded c)
+                (λ l. absurd (false≢true (sym (loaded_out c l) ∙ inside)))
+                (λ nl. absurd (false≢true (rw (nl, inside) at mem))))
+              (λ out. (rw out at mem, out)) in
+        let shrunk_w : (c : ℕ) → (host.is_loaded_writable c || (not (in_range W c) && A.mapped c)) ≡ true
+            → ((host.is_loaded_writable c || A.mapped c) ≡ true) × (in_range W c ≡ false) = λ c mem.
+            cond-split (in_range W c)
+              (λ inside. cond-split (host.is_loaded_writable c)
+                (λ l. absurd (false≢true (sym (loaded_out c (matches.writable_loaded c l)) ∙ inside)))
+                (λ nl. absurd (false≢true (rw (nl, inside) at mem))))
+              (λ out. (rw out at mem, out)) in
+        let r = from_bits i64 (f.registers.x 0 % 2 ^ 64) in
+        let resumed : Resumes (Piece.block Unmap) p.registers r f.registers = record {
+          is_next = st_f.is_at ∙ ap (λ s. s + 224) (sym at_pc);
+          gives = refl;
+          keeps_others = block-keeps Unmap (f.registers.x 0 % 2 ^ 64) (view f) (view p) (start + 224) st_f;
+          keeps_sp = sp_f;
+        } in
+        let A2 = record A1 {
+            ledger = charged A1.ledger (unmaps part);
+            mapped = λ c. not (in_range W c) && A1.mapped c;
+            leaving = λ c. not (in_range W c) && A1.leaving c;
+            stable = λ other c. not (in_range W c) && A1.stable other c;
+          } in
+        let A3 = with_task A2 0 (Task.in_kernel p.registers (unmaps part) (Phase.answered r)) in
+        let B = with_task A3 0 (Task.ready f.registers) in
+        let steps : ProcessSteps host A1 (Label.other_step ∷ Label.other_step ∷ []) B =
+            ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.removes_pages r matches.drained))
+              (ProcessSteps.then_steps 0 matches.running.0
+                (ProcessStep.by_user refl (UserStep.resumes (resumes_here r f.registers resumed))) ProcessSteps.stays) in
+        let matched : Matches host full f B = record {
+          alone = λ n.
+            let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in
+            rw (other, matches.alone n) refl;
+          ready = refl;
+          drained = matches.drained;
+          others_stored = matches.others_stored;
+          bytes = λ c mem. let (held, _) = shrunk c mem in matches.bytes c held ∙ sym (same c held);
+          image = λ a x has.
+            let (byte, unwritten, loaded, fixed, low_a) = matches.image a x has in
+            let mem : (host.is_loaded a || A.mapped a) ≡ true = rw loaded refl in
+            let out = loaded_out a loaded in
+            (same a mem ∙ byte, (wr a out ∙ unwritten), loaded,
+              rw out fixed, low_a);
+          readable = λ c mem. let (held, out) = shrunk c mem in
+            (rd c out ∙ matches.readable c held);
+          writable = λ c mem. let (held, out) = shrunk_w c mem in
+            (wr c out ∙ matches.writable c held);
+          apart = λ c mem. ap (λ s. s (c / page_bytes)) system ∙ matches.apart c (shrunk c mem).0;
+          code = λ c n has.
+            let (exec, byte, sys) = matches.code c n has in
+            let loaded : host.is_loaded c ≡ true = matches.code_loaded c (rw has refl) in
+            let mem : (host.is_loaded c || A.mapped c) ≡ true = rw loaded refl in
+            let out = loaded_out c loaded in
+            ((ex c out ∙ exec), same c mem ∙ byte,
+              ap (λ s. s (c / page_bytes)) system ∙ sys);
+          unbound = λ c is_code. ap (λ b. b c) bound ∙ matches.unbound c is_code;
+          code_low = matches.code_low;
+          writable_loaded = matches.writable_loaded;
+          code_fixed = λ c is_code. rw (loaded_out c (matches.code_loaded c is_code)) (matches.code_fixed c is_code);
+          holds_bytes = agrees_f.holds_bytes;
+          code_loaded = matches.code_loaded;
+          trace = matches.trace ∙ sym trace;
+          running = (matches.running.0, agrees_f.is_running);
+          ledger = record {
+            asked = λ res.
+              let m : f.mapped ≡ p.mapped = ap (λ x. x.mapped) kin_f in
+              let u : f.unmappings ≡ p.unmappings + 1 = ap (λ x. x.unmappings) kin_f in
+              elim res as (λ res. (ledger_of f).asked res ≤ (charged A.ledger (unmaps part)).asked res) [
+                | Resource.mapped_bytes ↦ rw m (omega (matches.ledger.asked Resource.mapped_bytes))
+                | Resource.unmappings ↦ rw u (omega (matches.ledger.asked Resource.unmappings))
+                | Resource.new_threads ↦ omega (matches.ledger.asked Resource.new_threads)
+              ];
+            refused_maps = λ h. rw (ap (λ x. x.refused) kin_f) (matches.ledger.refused_maps h);
+            refused_threads = matches.ledger.refused_threads;
+          };
+          quiet = λ c. cond-split (in_range W c) (λ inside. rw inside refl) (λ out. rw out (matches.quiet c));
+          alive = ap (λ x. x.killed) kin_f ∙ matches.alive;
+          pipes = λ set. ap (λ x. x.ignores_broken_pipes) kin_f ∙ matches.pipes set;
+          stack = λ c mem. rw (sp_f, frame_f) (matches.stack c (shrunk c mem).0);
+          room = λ a lo hi.
+            let lo_p : p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a = omega (lo, sp_f, frame_f) in
+            let hi_p : a < p.registers.sp % 2 ^ 64 = omega (hi, sp_f) in
+            let (w, rr, sys, lw) = matches.room a lo_p hi_p in
+            let out = room_out a lo_p hi_p in
+            ((wr a out ∙ w),
+              (rd a out ∙ rr),
+              ap (λ s. s (a / page_bytes)) system ∙ sys, lw);
+          mapped_apart = λ c m. matches.mapped_apart c ((and-eq-true_iff _ _).0 m).1;
+          frame_bound = subst (λ x. x.frame_room ≤ 16384) (sym kin_f) matches.frame_bound;
+          sp_room = sp_f ∙ matches.sp_room;
+          room_start = ap (λ x. (x.stack_top + 2 ^ 64 - x.stack_bytes) % 2 ^ 64) kin_f ∙ matches.room_start;
+          claim_words = subst (λ x. (x.thread_self < 2 ^ 64) × (x.stack_top < 2 ^ 64) × (x.stack_bytes < 2 ^ 64)) (sym kin_f) matches.claim_words;
+          unclaimed = λ none. absurd (false≢true (sym none ∙ has_stack));
+          masked = matches.masked;
+          masked_code = matches.masked_code;
+          fetch = λ a inside.
+            let (e, sys, unb, lw) = matches.fetch a inside in
+            let out = code_out a inside in
+            ((ex a out ∙ e), ap (λ s. s (a / page_bytes)) system ∙ sys,
+              ap (λ b. b a) bound ∙ unb, lw);
+          low = λ c mem. matches.low c (shrunk c mem).0;
+          errno_word = rw (ap (λ x. x.errno_at) kin_f, system) matches.errno_word;
+          deep = (omega (sp_f, frame_f, matches.deep.0), omega (sp_f, matches.deep.1));
+          errno = λ c mem. rw (ap (λ x. x.errno_at) kin_f) (matches.errno c (shrunk c mem).0);
+        } in
+        let resumes_steps : ProcessSteps host A3 (Label.other_step ∷ []) B =
+            ProcessSteps.then_steps 0 matches.running.0
+              (ProcessStep.by_user refl (UserStep.resumes (resumes_here r f.registers resumed))) ProcessSteps.stays in
+        let r_is : r ≡ pos 0 = rw x0_f refl in
+        elim (moved-aimed {T = λ _ x. x ≡ D} {host = host} {a = a} m) [
+          | inl at_root ↦ ProcRuns.arrives (subst (λ x. CatchesFrom host full x p f) (sym at_root) ((Label.other_step ∷ Label.other_step ∷ [], B, steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc))))
+          | inr at_end ↦ ProcRuns.arrives (subst (λ x. CatchesFrom host full x p f) (sym at_end)
+              (subst (λ v. CatchesFrom host full (with_task A2 0 (Task.in_kernel p.registers (unmaps part) (Phase.answered v))) p f) r_is
+                ((Label.other_step ∷ [], B, resumes_steps, inl matched), inl (λ same_pc. omega (resumed.is_next, same_pc)))))
+        ])
+      (λ a q is_q st.
+        let (_, same) = unmap-keeps st in
+        let part = range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64) in
+        let mapped_a : a.mapped ≡ p.mapped = ap (λ x. x.mapped) same ∙ ap (λ x. x.mapped) is_q in
+        let unmapped_a : a.unmappings ≡ p.unmappings + 1 = ap (λ x. x.unmappings) same ∙ ap (λ x. x.unmappings + 1) is_q in
+        let refused_a : a.refused ≡ p.refused = ap (λ x. x.refused) same ∙ ap (λ x. x.refused) is_q in
+        let trace_a : a.trace ≡ p.trace = ap (λ x. x.trace) same ∙ ap (λ x. x.trace) is_q in
+        let running_a : a.activity ≡ Activity.running = ap (λ x. x.activity) same in
+        let A1 = with_task A 0 (Task.in_kernel p.registers (unmaps part) Phase.entered) in
+        let W = whole_pages part in
+        let A2 = record A1 {
+            ledger = charged A1.ledger (unmaps part);
+            mapped = λ c. not (in_range W c) && A1.mapped c;
+            leaving = λ c. not (in_range W c) && A1.leaving c;
+            stable = λ other c. not (in_range W c) && A1.stable other c;
+          } in
+        let A3 = with_task A2 0 (Task.in_kernel p.registers (unmaps part) (Phase.answered (pos 0))) in
+        let steps : ProcessSteps host A1 (Label.other_step ∷ []) A3 =
+            ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl (KernelStep.removes_pages (pos 0) matches.drained))
+              ProcessSteps.stays in
+        inr (A3, ((_, steps, record {
+          status = rw running_a matches.running.0;
+          trace = matches.trace ∙ sym trace_a;
+          asked = λ res. elim res as (λ res. (ledger_of a).asked res ≤ (charged A.ledger (unmaps part)).asked res) [
+            | Resource.mapped_bytes ↦ rw mapped_a (omega (matches.ledger.asked Resource.mapped_bytes))
+            | Resource.unmappings ↦ rw unmapped_a (omega (matches.ledger.asked Resource.unmappings))
+            | Resource.new_threads ↦ omega (matches.ledger.asked Resource.new_threads)
+          ];
+          refused_maps = λ h. rw refused_a (matches.ledger.refused_maps h);
+          refused_threads = matches.ledger.refused_threads;
+        }, record { drained = matches.drained; alone = λ n. let other : eqb (suc n) 0 ≡ false = (eqb-eq-false_iff _ _).1 omega in rw (other, matches.alone n) refl; stored = matches.others_stored }, calls-not (ap is_calling running_a)), refl))))
+
+
+-- ## From the dispatch: the block's rights less threads' range
+
+-- Fewer rights, agreement still.
+pub agrees-fewer : {image : Image} {readable writable fewer_r fewer_w : ℕ → Bool} {p : Process}
+    → Agrees image (plain readable writable) p
+    → ((a : ℕ) → fewer_r a ≡ true → readable a ≡ true) → ((a : ℕ) → fewer_w a ≡ true → writable a ≡ true)
+    → Agrees image (plain fewer_r fewer_w) p
+agrees-fewer agrees r w = record {
+  is_running = agrees.is_running;
+  holds_bytes = agrees.holds_bytes;
+  code = agrees.code;
+  fetch = agrees.fetch;
+  reads = λ b may. agrees.reads b (r b may);
+  writes = λ b may. agrees.writes b (w b may);
+  fixed = agrees.fixed;
+  errno_apart = λ b may. agrees.errno_apart b (w b may);
+}
+
+-- What the pieces may reach is below 2^47.
+pub piece-low : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {p : Process} {A : Middle (processor_of arm64_chip abi)} → Matches host full p A
+    → (a : ℕ) → (piece_readable host A p a ≡ true) ⊎ (piece_writable host A p a ≡ true) → a < 2 ^ 47
+piece-low {abi} {host} {full} {p} {A} matches a either = elim either [
+  | inl r ↦ elim (or3-cases (host.is_loaded a) (A.mapped a) (in_room p a) r) [
+      | inl mem ↦ matches.low a mem
+      | inr room ↦ let (lo, hi) = in-room p a room in (matches.room a lo hi).3
+    ]
+  | inr w ↦ elim (or3-cases (host.is_loaded_writable a) (A.mapped a) (in_room p a) w) [
+      | inl memw ↦
+          let mem : (host.is_loaded a || A.mapped a) ≡ true = cond-split (host.is_loaded_writable a)
+              (λ is_w. rw (matches.writable_loaded a is_w) refl)
+              (λ not_w. let m : A.mapped a ≡ true = rw not_w at memw in rw m (or-false-right' (host.is_loaded a))) in
+          matches.low a mem
+      | inr room ↦ let (lo, hi) = in-room p a room in (matches.room a lo hi).3
+    ]
+]
+
+pub unmap-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
+    → Reach host A B
+    → Matches host full p B
+    → B.has_stack ≡ true
+    → p.registers.pc ≡ start
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.block Unmap) p.registers result after → host.kernel.Resumes p.registers result after)
+    → p.registers.x 7 % 2 ^ 64 % page_bytes ≡ 0 → 0 < p.registers.x 6 % 2 ^ 64 → p.registers.x 6 % 2 ^ 64 % page_bytes ≡ 0
+    → ((c : ℕ) → in_range (whole_pages (range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64))) c ≡ true → B.mapped c ≡ true)
+    → HasCode full at.image
+    → CallsHost Unmap at start to
+    → start % 4 ≡ 0
+    → start + 224 < 2 ^ 47
+    → ImageHolds full ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 2) % 2 ^ 64) function
+    → function < 2 ^ 64
+    → p.bound function ≡ some (Callee.own Own.unmap)
+    → ImageHolds full ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun
+    → efun < 2 ^ 64
+    → p.bound efun ≡ some (Callee.own Own.error_address)
+    → (at.image.address (Symbol.Marker LocalsEnd) + 8 * 2) % 2 ^ 64 + 8 < 2 ^ 47
+    → (at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64 + 8 < 2 ^ 47
+    → host.kernel.service_at p.registers ≡ some (unmaps (range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64)))
+    → Step p q → (q.killed ≡ true) ⊎ Advanced host full A q
+unmap-from {abi} {host} {full} {A} {B} {q} at start to function efun p reach matches has_stack at_pc resumes_here aligned_start positive
+ whole inside_mapped code fragment aligned low holds7 small7 bound7 holds0 small0 bound0 slot7_low slot0_low service the_step =
+    let W = whole_pages (range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64)) in
+    let first = p.registers.x 7 % 2 ^ 64 / page_bytes in
+    let count = pages_for (p.registers.x 6 % 2 ^ 64) in
+    let R = λ (a : ℕ). piece_readable host B p a && not (in_range W a) in
+    let Wr = λ (a : ℕ). piece_writable host B p a && not (in_range W a) in
+    let loaded_out : (c : ℕ) → host.is_loaded c ≡ true → in_range W c ≡ false = λ c l.
+        cond-split (in_range W c)
+          (λ inside. absurd (false≢true (sym (matches.mapped_apart c (inside_mapped c inside)).0 ∙ l)))
+          (λ out. out) in
+    let code_out : (c : ℕ) → in_range full.code c ≡ true → in_range W c ≡ false = λ c is_code.
+        cond-split (in_range W c)
+          (λ inside. absurd (false≢true (sym (matches.mapped_apart c (inside_mapped c inside)).1 ∙ is_code)))
+          (λ out. out) in
+    let room_out : (c : ℕ) → p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ c → c < p.registers.sp % 2 ^ 64
+        → in_range W c ≡ false = λ c lo hi.
+        cond-split (in_range W c)
+          (λ inside.
+            let mem : (host.is_loaded c || B.mapped c) ≡ true = rw (inside_mapped c inside) (or-false-right' (host.is_loaded c)) in
+            absurd (elim (matches.stack c mem) [ | inl below ↦ omega (below, lo) | inr above ↦ omega (above, hi) ]))
+          (λ out. out) in
+    let page_out : (c : ℕ) → in_range W c ≡ false → in_pages first count (c / page_bytes) ≡ false = λ c out.
+        unmapped-exact (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64) c aligned_start whole ∙ out in
+    let both = λ (x y : Bool) (hx : x ≡ true) (hy : y ≡ false). (and-eq-true_iff x (not y)).1 (hx, rw hy refl) in
+    let image_r : (c x : ℕ) → full.bytes c ≡ some x → R c ≡ true = λ c x has.
+        let (_, _, loaded, _, _) = matches.image c x has in
+        both (piece_readable host B p c) (in_range W c) (rw loaded refl) (loaded_out c loaded) in
+    let agrees = agrees-fewer {fewer_r = R} {fewer_w = Wr} (matches-agrees matches)
+        (λ a h. ((and-eq-true_iff _ _).0 h).0) (λ a h. ((and-eq-true_iff _ _).0 h).0) in
+    let reads : ReadsImage full (plain R Wr) = image_r in
+    let allowed = λ (a w : ℕ) (holds : ImageHolds full a w) (lw : a + 8 < 2 ^ 47).
+        let it : Allows (plain R Wr) (wanted (some (Access.reads a 8))) = record {
+          each = λ c above below.
+            let i = c - a in
+            let at_c : a + i ≡ c = omega above in
+            image_r c (w / 256 ^ i % 256) (subst (λ x. full.bytes x ≡ some (w / 256 ^ i % 256)) at_c (holds i (omega (above, below))));
+          is_low = lw;
+        } in it in
+    let wrap_low = λ (c : ℕ) (lw : c < 2 ^ 47). let is : wrap c ≡ c = omega lw in is in
+    let misses : MissesPages first count full R Wr = record {
+      code = λ c inside.
+        let lw = (matches.fetch c inside).3 in
+        subst (λ x. in_pages first count (x / page_bytes) ≡ false) (sym (wrap_low c lw)) (page_out c (code_out c inside));
+      reads = λ c may.
+        let (r, nw) = (and-eq-true_iff _ _).0 may in
+        let lw = piece-low matches c (inl r) in
+        subst (λ x. in_pages first count (x / page_bytes) ≡ false) (sym (wrap_low c lw)) (page_out c (not-true _ nw));
+      writes = λ c may.
+        let (w, nw) = (and-eq-true_iff _ _).0 may in
+        let lw = piece-low matches c (inr w) in
+        subst (λ x. in_pages first count (x / page_bytes) ≡ false) (sym (wrap_low c lw)) (page_out c (not-true _ nw));
+      fixed = λ c x has. let (_, _, loaded, _, _) = matches.image c x has in page_out c (loaded_out c loaded);
+    } in
+    let frame_misses = λ (i : ℕ) (small : i < p.frame_room).
+        let d = p.registers.sp % 2 ^ 64 - 128 - p.frame_room + i in
+        let lo : p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ d = omega tt in
+        let hi : d < p.registers.sp % 2 ^ 64 = omega (small, matches.deep.0) in
+        subst (λ x. in_pages first count (x / page_bytes) ≡ false) (sym (wrap_low d (omega (hi, matches.deep.1))))
+          (page_out d (room_out d lo hi)) in
+    let room_w = λ (a : ℕ) (lo : p.registers.sp % 2 ^ 64 - 128 ≤ a) (hi : a < p.registers.sp % 2 ^ 64).
+        both (piece_writable host B p a) (in_range W a) ((block-room matches).0 a lo hi) (room_out a (omega lo) hi) in
+    let room_r = λ (a : ℕ) (lo : p.registers.sp % 2 ^ 64 - 128 ≤ a) (hi : a < p.registers.sp % 2 ^ 64).
+        both (piece_readable host B p a) (in_range W a) ((block-room matches).1 a lo hi) (room_out a (omega lo) hi) in
+    block-from (unmaps (range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64))) reach matches service
+      (unmap-follows {readable = R} {writable = Wr} at start to function efun p matches has_stack at_pc resumes_here aligned_start
+        positive whole inside_mapped misses frame_misses code fragment agrees reads aligned low room_w room_r holds7 small7
+        bound7 holds0 small0 bound0 (allowed _ function holds7 slot7_low) (allowed _ efun holds0 slot0_low)
+        (block-frame matches) (omega matches.errno_word.2) (block-errno matches))
+      the_step

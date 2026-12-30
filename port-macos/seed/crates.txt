@@ -194,7 +194,8 @@ interpreter compiler/interpreter/src/lib.rt core layout base stack goal_lemmas s
 lower compiler/lower/src/lib.rt core foreign object base stack walk body known goal_lemmas std_lemmas limits mir types std 
 lang_items compiler/types/lang_items/src/lib.rt core goal_lemmas types std 
 driver compiler/driver/src/lib.rt core foreign layout recipes mir_library codegen x64_backend object assembler base memo stack body borrowck files elaborate encoding engine interpreter known goal_lemmas std_lemmas limits lower field_order mir pool parallel resolve syntax expansion traits held typeck types lang_items std 
-cli compiler/cli/src/lib.rt core adapters foreign hosted mir_library codegen link link_prune link_versions object runtime base file_header compiler_source sparse_file driver files elaborate encoding engine goal_lemmas limits lower pool parallel resolve syntax traits alloc global std 
+arm64_macho compiler/backend/arm64/macho/src/lib.rt core goal_lemmas std_lemmas std 
+cli compiler/cli/src/lib.rt arm64_macho core adapters foreign hosted mir_library codegen link link_prune link_versions object runtime base file_header compiler_source sparse_file driver files elaborate encoding engine goal_lemmas limits lower pool parallel resolve syntax traits alloc global std 
 quote compiler/proving/quote/src/lib.rt core antt base stack goal_lemmas mir std 
 drafts compiler/proving/drafts/src/lib.rt core antt base goal_lemmas types std 
 statements compiler/proving/statements/src/lib.rt core antt base stack walk body encoding goal_lemmas std_lemmas limits pool parallel drafts quote syntax types std 

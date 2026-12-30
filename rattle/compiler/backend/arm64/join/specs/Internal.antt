@@ -1,0 +1,27 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the join proves of a macOS process: the model's `RunsAs` (`../../process/src/Theorem.antt`), word for word,
+-- but of a source with instances, which is what threads' theorem follows. The passes' theorem is to take it to the
+-- source as written, as it takes Linux's `Internal/Executable.antt`.
+
+from Arm64Process.Process use Process, snapshot
+from Arm64Process.Runs use Defined, IsFair, IsNeverKilled, Reachable, Run
+from Prim.Native.Nat use ℕ
+from RattleBehavior.Behavior use HangingCalls, Snapshot
+from RattleInstances.Behavior use Allows, Explains, Source, StartsIn
+use RattleInstances.Fairness as Mir
+
+-- Some run of MIR looks like this at some time.
+abbrev pub MayShow : Source → Snapshot → Type 0
+MayShow source seen = ∥ (
+    (run : Mir.Run source.program) × (time : ℕ) × StartsIn source (run.state 0)
+    × Explains source run time seen) ∥₁
+
+pub record RunsAs (source : Source) (may_hang : HangingCalls) (start : Process) : Type 0 where
+  -- No run does anything that the model doesn't describe.
+  pub is_defined : Defined start
+  -- On any run, even one that is killed.
+  pub is_explained : (now : Process) → Reachable start now → MayShow source (snapshot now)
+  pub is_allowed : (run : Run start) → IsFair may_hang run → IsNeverKilled run
+      → Allows source may_hang λ time. snapshot (run.state time)

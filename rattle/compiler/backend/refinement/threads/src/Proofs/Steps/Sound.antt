@@ -729,6 +729,13 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
           makes_request given id (inside_of given id core it.is_in) it.awake {code = it.code}
             {mir = it.mir} (transfer_in it.serves).0 in
         made.is_found find (ap given.build.host.kernel.service_at it.has_registers ∙ found);
+    accepted = λ _ transfer found_row is_task is_host.
+        let it = has_entered given id core is_task tt in
+        let made =
+          makes_request given id (inside_of given id core it.is_in) it.awake {code = it.code}
+            {mir = it.mir} (transfer_in it.serves).0 in
+        rw (same_sent (seen_by now.memory id) it.now.cpu.bytes transfer.sent made.was_seen)
+          (made.accepts found_row is_host);
     lends = λ _ transfer is_task.
         let it = has_entered given id core is_task tt in
         let (may, has_return) = transfer_in it.serves in

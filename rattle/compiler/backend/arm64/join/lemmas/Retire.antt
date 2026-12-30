@@ -1,0 +1,150 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- An ordinary instruction of the process, as threads' machine runs it: one action, its read, its write or both, and
+-- the registers that the model's `execute` leaves, which `MayRetire` asks for under any rights and any bytes that hold
+-- what it read.
+
+from Arm64.Decode use Instr, decode
+from Arm64.Execute use Access, access_of, execute, set_bytes, set_registers, next_pc
+from Arm64.State use Registers, with_pc
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split, set_bytes-outside
+from Rattle.arm64_join.specs.Lemmas.Frame use in-reads, reads_at, same-reads, same-writes, writes_at
+from Rattle.arm64_theory.specs.Chip use HasWord, IsNext, arm64_chip, cpu_of, machine_of, wanted
+from Rattle.assembler.specs.Follows use AllPass, Allows
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleFunction.Processor use Cpu, Rights, atomic, plain
+from RattleLanguage.Bytes use end_of, in_range, range
+from RattleThreads.Buffers use
+    Action, Covers, Holds, IsWithin, Patch, Permits, Replays, locks, loads, no_patch, patched, read_by, replayed, stores,
+    written_by
+from RattleThreads.Machine use Host as Executable, MayBeAlone, MayRetire
+from native.Bool use leb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌, false≢true
+from std.Option use Option, none, some, some-injective
+from RattleLanguage.Options use is_some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌≡◌, ◌∙◌
+from std.List use [], ◌∷◌
+
+-- What an instruction reads, from these bytes, and what it writes.
+abbrev pub read_patch : Option Access → (bytes : ℕ → ℕ) → Patch
+read_patch made bytes a = cond (reads_at made a) (some (bytes a)) none
+
+abbrev pub write_patch : Instr → Registers → (bytes : ℕ → ℕ) → Patch
+write_patch i s bytes a = cond (writes_at (access_of i s) a) (some (set_bytes i s bytes a)) none
+
+abbrev pub action_with : Option Access → (read write : Patch) → Action
+action_with none _ _ = loads no_patch
+action_with (some (Access.reads _ _)) read _ = loads read
+action_with (some (Access.writes _ _)) _ write = stores (record { patch = write; is_unordered = false })
+action_with (some (Access.updates _ _)) read write = locks read write
+
+abbrev pub action_of : Instr → Registers → (bytes : ℕ → ℕ) → Action
+action_of i s bytes = action_with (access_of i s) (read_patch (access_of i s) bytes) (write_patch i s bytes)
+
+pub read-of : (made : Option Access) (bytes : ℕ → ℕ) (write : Patch) (a : ℕ)
+    → read_by (action_with made (read_patch made bytes) write) a ≡ read_patch made bytes a
+read-of none bytes write a = refl
+read-of (some (Access.reads _ _)) bytes write a = refl
+read-of (some (Access.writes _ _)) bytes write a = refl
+read-of (some (Access.updates _ _)) bytes write a = refl
+
+pub written-of : (made : Option Access) (read : Patch) (f : ℕ → ℕ) (a : ℕ)
+    → written_by (action_with made read (λ x. cond (writes_at made x) (some (f x)) none)) a
+      ≡ cond (writes_at made a) (some (f a)) none
+written-of none read f a = refl
+written-of (some (Access.reads _ _)) read f a = refl
+written-of (some (Access.writes _ _)) read f a = refl
+written-of (some (Access.updates _ _)) read f a = refl
+
+-- The image's word at an address is one.
+pub same-word : {image : RattleFunction.Processor.Image} {address w w' : ℕ}
+    → HasWord image address w → HasWord image address w' → w ≡ w'
+same-word {image} {address} {w} {w'} one other =
+    let at = λ (i : ℕ) (small : i < 4). some-injective _ _ (sym (one.byte i small) ∙ other.byte i small) in
+    let b0 : w / 256 ^ 0 % 256 ≡ w' / 256 ^ 0 % 256 = at 0 omega in
+    let b1 : w / 256 ^ 1 % 256 ≡ w' / 256 ^ 1 % 256 = at 1 omega in
+    let b2 : w / 256 ^ 2 % 256 ≡ w' / 256 ^ 2 % 256 = at 2 omega in
+    let b3 : w / 256 ^ 3 % 256 ≡ w' / 256 ^ 3 % 256 = at 3 omega in
+    omega (b0, b1, b2, b3, one.is_word, other.is_word)
+
+pub same-instruction : {image : RattleFunction.Processor.Image} {s : Registers} {i j : Instr}
+    → IsNext image s i → IsNext image s j → i ≡ j
+same-instruction one other =
+    some-injective _ _ (sym one.means ∙ ap decode (same-word one.has_word other.has_word) ∙ other.means)
+
+-- ## What the rights permit
+
+-- The bounds of a range that an access names, as `AllPass` and `Covers` see them.
+pub in-range-of : (start size c : ℕ) → in_range (range start size) c ≡ (leb start c && ltb c (start + size))
+in-range-of start size c = refl
+
+pub within-pass : {allows : ℕ → Bool} {start size : ℕ} (f : ℕ → ℕ) (bytes : ℕ → ℕ)
+    → AllPass allows (range start size)
+    → IsWithin (λ x. cond (leb start x && ltb x (start + size)) (some (f x)) none) allows
+within-pass {allows} {start} {size} f bytes pass x some_x = cond-split (leb start x && ltb x (start + size))
+    (λ inside. let (low, high) = in-reads start size x inside in pass.each x low high)
+    (λ outside.
+      let none_x : is_some (cond (leb start x && ltb x (start + size)) (some (f x)) none) ≡ false = rw outside refl in
+      absurd (false≢true (sym none_x ∙ some_x)))
+
+pub covers-of : {start size : ℕ} (f : ℕ → ℕ)
+    → Covers (λ x. cond (leb start x && ltb x (start + size)) (some (f x)) none) (range start size)
+covers-of {start} {size} f x = cond-split (leb start x && ltb x (start + size))
+    (λ inside. rw inside refl)
+    (λ outside. rw outside refl)
+
+pub nothing-within : (area : ℕ → Bool) → IsWithin no_patch area
+nothing-within area x never = absurd (false≢true never)
+
+pub permits-of : (rights : Rights) (made : Option Access) (bytes f : ℕ → ℕ)
+    → Allows rights (wanted made)
+    → Permits rights (action_with made (read_patch made bytes) (λ x. cond (writes_at made x) (some (f x)) none))
+permits-of (plain readable writable) none bytes f _ = (nothing-within readable, nothing-within writable)
+permits-of (plain readable writable) (some (Access.reads start size)) bytes f pass =
+    (within-pass bytes bytes pass, nothing-within writable)
+permits-of (plain readable writable) (some (Access.writes start size)) bytes f pass =
+    (nothing-within readable, within-pass f bytes pass)
+permits-of (plain readable writable) (some (Access.updates start size)) bytes f never = absurd never
+permits-of (atomic only) none bytes f never = absurd never
+permits-of (atomic only) (some (Access.reads start size)) bytes f allowed =
+    subst (λ o. Permits (atomic o) (loads (read_patch (some (Access.reads start size)) bytes))) allowed.0 (covers-of bytes)
+permits-of (atomic only) (some (Access.writes start size)) bytes f allowed =
+    subst (λ o. Permits (atomic o) (stores (record {
+        patch = λ x. cond (writes_at (some (Access.writes start size)) x) (some (f x)) none; is_unordered = false })))
+      allowed.0 (covers-of f, refl)
+permits-of (atomic only) (some (Access.updates start size)) bytes f allowed =
+    subst (λ o. Permits (atomic o) (locks (read_patch (some (Access.updates start size)) bytes)
+        (λ x. cond (writes_at (some (Access.updates start size)) x) (some (f x)) none)))
+      allowed.0 (covers-of bytes, covers-of f)
+
+-- ## The retire
+
+-- Where an instruction doesn't write, it leaves the byte.
+pub unwritten : (i : Instr) (s : Registers) (bytes : ℕ → ℕ) (a : ℕ) → writes_at (access_of i s) a ≡ false
+    → set_bytes i s bytes a ≡ bytes a
+unwritten i s bytes a outside = set_bytes-outside i s bytes a outside
+
+pub may-retire : {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (stable : ℕ → Bool)
+    (i : Instr) (start : Registers) (b : ℕ → ℕ)
+    → IsNext host.image start i
+    → MayRetire host stable start [] (action_of i start b) (with_pc (next_pc i start) (set_registers i b start))
+may-retire {abi} host stable i start b next rights bytes alone =
+    let j = alone.may_run.0 in
+    let same : j ≡ i = same-instruction alone.may_run.1 next in
+    let allows : Allows rights (wanted (access_of i start)) =
+        subst (λ k. Allows rights (wanted (access_of k start))) same alone.may_run.2 in
+    let act = action_of i start b in
+    (permits-of rights (access_of i start) b (set_bytes i start b) allows,
+      λ replays.
+        let agree : (c : ℕ) → reads_at (access_of i start) c ≡ true → b c ≡ bytes c = λ c inside.
+            sym (replays.0 c (b c) (read-of (access_of i start) b (write_patch i start b) c ∙ rw inside refl)) in
+        let regs : with_pc (next_pc i start) (set_registers i b start) ≡ with_pc (next_pc i start) (set_registers i bytes start) =
+            ap (with_pc (next_pc i start)) (same-reads i start b bytes agree) in
+        let each : (c : ℕ) → replayed [ act ] bytes c ≡ set_bytes i start bytes c = λ c.
+            let shown = written-of (access_of i start) (read_patch (access_of i start) b) (set_bytes i start b) c in
+            cond-split (writes_at (access_of i start) c)
+              (λ inside. rw (shown, inside) (same-writes i start b bytes agree c inside))
+              (λ outside. rw (shown, outside) (sym (unwritten i start bytes c outside))) in
+        (i, next, rw (regs, fun_ext each) refl))

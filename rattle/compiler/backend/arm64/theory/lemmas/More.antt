@@ -78,12 +78,12 @@ rotates_by a (suc less) fits =
         (sym (div-add-mod a (2 ^ suc less)))
         (sym (pow-add 2 (suc less) (64 - suc less)) ∙ whole (suc less) fits.1))
 
-rotates : (a count : ℕ)
+pub rotates : (a count : ℕ)
     → a < 2 ^ 64
     → Execute.shifted rorv a (count % 64) % 2 ^ 64 ≡ rotate_right a count
 rotates a count fits = rotates_by a (count % 64) (fits, omega only)
 
-displaces : (a n : ℕ)
+pub displaces : (a n : ℕ)
     → n < 2 ^ 32
     → wrap (total a ((if ltb n (2 ^ 31) then n else n + (2 ^ 64 - 2 ^ 32)) % 2 ^ 64) 0) % 2 ^ 64
       ≡ displace a n

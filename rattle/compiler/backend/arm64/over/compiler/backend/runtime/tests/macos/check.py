@@ -12,8 +12,11 @@ def const(name):
     body = re.search(rf"const {name}: &\[u32\] = &\[(.*?)\];", source, re.S)[1]
     return [int(w.replace("_", ""), 16) for w in re.findall(r"0x[0-9A-Fa-f_]+", re.sub(r"//[^\n]*", "", body))]
 W = {n: const(n) for n in "SAVE ARGUMENTS RESTORE IF_FAILED READ_ERROR SIGN_EXTEND NEGATE_STATUS ENTER AFTER_TWO AFTER_THREE ZERO_EXTEND LEAVE".split()}
-first = re.search(r"bytes_of\(&\[(0x[0-9A-F_]+), (0x[0-9A-F_]+), (0x[0-9A-F_]+) \+ slot \* 1024, (0x[0-9A-F_]+)\]\)", source)
-table_call = lambda slot: [int(first[1].replace("_", ""), 16), int(first[2].replace("_", ""), 16), int(first[3].replace("_", ""), 16) + slot * 1024, int(first[4].replace("_", ""), 16)]
+# `LoadAddress(R11)` of the table, as the assembler writes it, with its distance still 0, then the slot's load and the
+# call, whose words `call_slot` has.
+last = re.search(r"raw\(asm, &\[(0x[0-9A-F_]+) \+ slot \* 1024, (0x[0-9A-F_]+)\]\)", source)
+table_call = lambda slot: [0x1000_00B0, 0x9800_0071, 0x8B11_020B, 0x1400_0002, 0,
+                           int(last[1].replace("_", ""), 16) + slot * 1024, int(last[2].replace("_", ""), 16)]
 reads_error = lambda: W["IF_FAILED"] + table_call(0) + W["READ_ERROR"]
 text = " ".join(subprocess.run([antt, "nf", "--whole", "src/Calls.antt", "rows"], capture_output=True, text=True, check=True).stdout.split())
 rows = [(re.match(r'"(\w+)"', r)[1], re.search(r'symbol = "(\w+)"', r)[1], re.search(r"fixed = (?:none|some (\d+))", r)[1],
@@ -35,20 +38,19 @@ def ours_host(slot, kind):
     return W["SAVE"] + W["ARGUMENTS"] + table_call(slot) + answer + W["RESTORE"]
 
 # The same in assembly, as clang reads it.
-call = lambda n: f"adrp x16, table@PAGE\nadd x16, x16, table@PAGEOFF\nldr x16, [x16, #{8 * n}]\nblr x16\n"
+call = lambda n: f"adr x16, 3f\nldrsw x17, 2f\nadd x11, x16, x17\nb 3f\n2: .word 0\n3:\nldr x16, [x11, #{8 * n}]\nblr x16\n"
 error = "cmn x0, #1\nb.ne 1f\n" + call(0) + "ldrsw x0, [x0]\nneg x0, x0\n1:\n"
 def their_routine(slot, fixed, answer):
-    text = "sub sp, sp, #96\nstp x3, x4, [sp, #32]\nstp x5, x12, [sp, #48]\nstp x13, x14, [sp, #64]\nstr x15, [sp, #80]\n"
+    text = "str x16, [sp, #-96]!\nstr x3, [sp, #32]\nstr x4, [sp, #40]\nstr x5, [sp, #48]\nstr x12, [sp, #56]\nstr x13, [sp, #64]\nstr x14, [sp, #72]\nstr x15, [sp, #80]\n"
     text += "mov x3, x1\nmov x0, x7\nmov x1, x6\nmov x4, x8\nmov x5, x9\n"
-    text += {"2": "stp x2, x3, [sp]\n", "3": "stp x3, x4, [sp]\n"}.get(fixed, "") + call(slot)
+    text += {"2": "str x2, [sp]\nstr x3, [sp, #8]\n", "3": "str x3, [sp]\nstr x4, [sp, #8]\n"}.get(fixed, "") + call(slot)
     text += {"Long": error, "Int": "sxtw x0, w0\n" + error, "Unsigned": "mov w0, w0\n"}[answer]
-    return text + "ldp x3, x4, [sp, #32]\nldp x5, x12, [sp, #48]\nldp x13, x14, [sp, #64]\nldr x15, [sp, #80]\nadd sp, sp, #96\nldr x30, [x4], #8\nret\n"
+    return text + "ldr x3, [sp, #32]\nldr x4, [sp, #40]\nldr x5, [sp, #48]\nldr x12, [sp, #56]\nldr x13, [sp, #64]\nldr x14, [sp, #72]\nldr x15, [sp, #80]\nldr x16, [sp], #96\nldr x30, [x4], #8\nret\n"
 def their_host(slot, kind):
-    text = "sub sp, sp, #128\nstp x2, x3, [sp]\nstp x4, x5, [sp, #16]\nstp x6, x7, [sp, #32]\nstp x8, x9, [sp, #48]\n"
-    text += "stp x10, x12, [sp, #64]\nstp x13, x14, [sp, #80]\nstp x15, x30, [sp, #96]\nmrs x16, nzcv\nstr x16, [sp, #112]\n"
+    text = "str x2, [sp, #-128]!\nstr x3, [sp, #8]\nstr x4, [sp, #16]\nstr x5, [sp, #24]\nstr x6, [sp, #32]\nstr x7, [sp, #40]\nstr x8, [sp, #48]\nstr x9, [sp, #56]\nstr x10, [sp, #64]\nstr x12, [sp, #72]\nstr x13, [sp, #80]\nstr x14, [sp, #88]\nstr x15, [sp, #96]\nstr x30, [sp, #104]\nmrs x16, nzcv\nstr x16, [sp, #112]\n"
     text += "mov x0, x7\nmov x1, x6\nmov x3, x10\nmov x4, x8\nmov x5, x9\n" + call(slot)
     text += {"Wide": error, "Narrow": "sxtw x0, w0\n" + error, "Status": "sxtw x0, w0\nneg x0, x0\n", "Ignored": ""}[kind]
-    return text + "ldr x16, [sp, #112]\nmsr nzcv, x16\nldp x2, x3, [sp]\nldp x4, x5, [sp, #16]\nldp x6, x7, [sp, #32]\nldp x8, x9, [sp, #48]\nldp x10, x12, [sp, #64]\nldp x13, x14, [sp, #80]\nldp x15, x30, [sp, #96]\nadd sp, sp, #128\n"
+    return text + "ldr x16, [sp, #112]\nmsr nzcv, x16\nldr x3, [sp, #8]\nldr x4, [sp, #16]\nldr x5, [sp, #24]\nldr x6, [sp, #32]\nldr x7, [sp, #40]\nldr x8, [sp, #48]\nldr x9, [sp, #56]\nldr x10, [sp, #64]\nldr x12, [sp, #72]\nldr x13, [sp, #80]\nldr x14, [sp, #88]\nldr x15, [sp, #96]\nldr x30, [sp, #104]\nldr x2, [sp], #128\n"
 
 cases = [(f"{n}", ours_routine(slot_of[n], f, ANSWER[r]), their_routine(slot_of[n], f, ANSWER[r])) for n, _, f, r in rows]
 cases += [(f"Host::{h}", ours_host(s, k), their_host(s, k)) for h, (s, k) in HOSTS.items()]

@@ -1,0 +1,1144 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The runtime in the linked image: each of its routines, where the linker put it, holds the fragment that the
+-- runtime's own theorem gives it (`IsRuntime`). This is what `Laid` and the start's `Prepares` read, as
+-- `runtime_theory`'s `has_fragment` is on Linux.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
+from Rattle.arm64_linking.specs.Lemmas.Items use address_of, is_loaded, items, linked_of
+from Rattle.arm64_linking.specs.Mapped use Mapped, is_code
+from Rattle.assembler.specs.Assembler use Fragment, HasFragment, Placement
+from Rattle.runtime.specs.Macos use CallsHost, arguments, host_slot, save
+from Rattle.arm64_join.specs.Lemmas.Dispatch use BlockLaid, ClaimLaid, Laid, ShallowLaid, own_for
+from Rattle.arm64_join.specs.Lemmas.RowCases use RowLaid
+from Rattle.arm64_join.specs.Kernel use Piece, Pieces, piece_length
+from RattleLanguage.Bytes use Range, end_of
+from Prim.Native.Nat use ◌≤◌
+from native.Bool use eqb, leb, ltb, eqb-eq-true_iff, leb-eq-true_iff, ltb-eq-true_iff
+from std.Bool use and-eq-true_iff, cond, not, ◌&&◌, ◌||◌
+from std.Option use none, none-ne-some, some-injective
+from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
+from Arm64Process.Process use Callee, Own
+from std.Option use Option, some
+from Prim.Native.Nat use ◌*◌
+from Rattle.object.types use LocalsEnd
+from Arm64.Execute use load
+from Arm64Process.Loading use BindsAll, Executable, callee_named, executable_of
+from Rattle.arm64_macho_reads.specs.Lemmas.Loads use writes-loads
+from Rattle.arm64_macho.specs use Writes, sizes_of, table_place
+from Rattle.arm64_macho_reads.specs.Lemmas.Chain use binds_from
+from Arm64Process.Process use Process
+from native.Numerals use unary_clauses
+from Prim.Native.Nat use zero, ◌/◌
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use code-length
+from Rattle.assembler.specs.Assembler use RefersTo, RefersToAddress
+from Rattle.assembler.specs.Instructions use RelativeOp
+from Rattle.runtime.specs.Routines use CallsMain, CallsMmap, EndsChild, FindsRegion, IgnoresBrokenPipes, MakesRoom, MapCode, MapsStack, Releases, ReportCode, RunsChild, RunsMain, SpawnCode, UnmapCode, UnmapsRegion, UnmapsWhole, WaitCode, WakeCode
+from Rattle.runtime.specs.Launch use AsksForLimit, ClaimsStack, GivesUp, RunsProgram, StartCode
+from Rattle.assembler.specs.Assembler use label_address
+from Rattle.assembler.specs.Assembler use Label
+from Rattle.runtime.types use macos-Host as Host, ThreadSelf, StackTop, StackSize, Map, Unmap, Wait, WaitAtMost, WakeOne, WakeAll, Yield, Exit, Spawn, Detach, EndThread, Signal, Write, Limit
+from std.List use List, [], ◌++◌, ◌∷◌
+from RattleIntegers.Integer use pos, ℤ
+from Rattle.object.specs.Object use Definition, Object
+from Rattle.object.types use symbol-Runtime as Runtime, symbol-Symbol as Symbol, symbol-Symbol as Symbols
+from Rattle.assembler.types use Rbx, Rdx, instruction-Register as Register
+from Rattle.arm64_join.specs.Lemmas.Dispatch use TrapLaid
+from Rattle.arm64_join.specs.Lemmas.Relation use overflow-unknown, panic-unknown
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use are-words, is-words
+from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, has_words
+from Rattle.arm64_theory.specs.Chip use HasWord
+from Rattle.assembler.specs.Follows use HasCode
+from Arm64Process.Process use overflow_word, panic_word
+from RattleFunction.Processor use Image
+from RattleBehavior.Behavior use Status
+from std.Logic use inl, inr
+from Rattle.object.types use Overflow, Panic
+from Rattle.runtime.specs.Object use HasIfWanted, IsRuntime, Provides, call_named
+from Rattle.runtime.specs.Macos use ForeignAnswer, ForeignCode, ReadsErrorIfFailed, routine_for
+from Rattle.runtime.types use macos-Answer as Answer
+from Rattle.arm64_join.specs.Kernel use answer_length
+from RattleMacos.Calls use Row, every_row, rows
+from Rattle.arm64_join.specs.Lemmas.Rows use AnswerFits, FixedFits
+from Rattle.arm64_hosted.specs.Lemmas.Calling use IsSlotLoad
+from Arm64.Decode use decode
+from std.List use all
+from Rattle.runtime.specs.Macos use answer_of, fixed_of, imports, index_of, leave, same
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use foreign-layout
+from Rattle.arm64_hosted.specs.Lemmas.Routine use leave_words
+from Rattle.arm64_join.specs.Lemmas.Resume use stores-length
+from Rattle.arm64_join.specs.Kernel use stores_length
+from RattleLemmas.Quantifiers use All
+from Prim.Native.Nat use suc
+from RattleBehavior.Budget use RuntimeConfig
+from Rattle.assembler.specs.Loaded use Linked
+from std.Bool use Bool, false, true
+from Rattle.base.specs.Item use item_id
+from RattleLemmas.Text use codes
+from RattleTables.Table use IsIn
+from native.List use length
+from native.List use get_or
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A routine that the runtime's object provides, in an image where the linker placed the object's definitions.
+pub runtime-fragment : (mapped : Mapped) {runtime : Object} {name : Runtime} {fragment : Fragment}
+    → ((i : ℕ) (it : Definition) → i < length runtime.definitions → get_or runtime.definitions i it ≡ it
+        → IsIn it (items mapped))
+    → Provides runtime name fragment
+    → HasFragment (linked_of mapped) (address_of mapped (Symbols.Runtime name)) fragment
+runtime-fragment mapped placed (i, it, below, at, routine) =
+    routine.meets (linked_of mapped) _
+      (is_loaded mapped (record {
+        it = it;
+        is_listed = placed i it below at;
+        has_symbol = routine.has_symbol;
+        has_contents = routine.is_code;
+      }) refl)
+
+-- And its address is a word's.
+pub runtime-aligned : (mapped : Mapped) {runtime : Object} {name : Runtime} {fragment : Fragment}
+    → ((i : ℕ) (it : Definition) → i < length runtime.definitions → get_or runtime.definitions i it ≡ it
+        → IsIn it (items mapped))
+    → Provides runtime name fragment
+    → address_of mapped (Symbols.Runtime name) % 4 ≡ 0
+runtime-aligned mapped placed (i, it, below, at, routine) =
+    let placed_it = mapped.is_placed it (placed i it below at) in
+    let (aligned, _, _, _) = placed_it.if_code (ap is_code routine.is_code) in
+    subst (λ s. mapped.layout.address s % 4 ≡ 0) routine.has_symbol aligned
+
+-- ## The blocks in the routines
+
+-- A `macos::call` block for `h`, placed from `start` to `to`.
+pub record Block (at : Placement) (h : Host) : Type 0 where
+  pub start : ℕ
+  pub to : ℕ
+  pub code : CallsHost h at start to
+
+-- Every block in a fragment, in order.
+abbrev pub Blocks : Placement → Type 0
+Blocks at = List ((h : Host) × Block at h)
+
+-- Each fragment that holds a block, read from its witness: each `▹` holds its midpoint, each `WithLabel` its label.
+-- Generated by `tests/blocks.py` from `Routines.antt` and `Launch.antt`; the claim's calls (`ClaimsStack`) are the claim's
+-- piece.
+
+pub CallsMmap-blocks : {flags : ℤ} {at : Placement} {from to : ℕ}
+  → CallsMmap flags at from to → Blocks at
+CallsMmap-blocks {flags} {at} {from} {to} w =
+    [ (Map, record { start = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; to = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; code = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.first }) ]
+
+pub MapsStack-blocks : {at : Placement} {from to : ℕ}
+  → MapsStack at from to → Blocks at
+MapsStack-blocks {at} {from} {to} w =
+    CallsMmap-blocks {flags = (pos 0x1002)} {at = at} {from = from} {to = to} w
+
+pub UnmapsWhole-blocks : {at : Placement} {from to : ℕ}
+  → UnmapsWhole at from to → Blocks at
+UnmapsWhole-blocks {at} {from} {to} w =
+    [ (Unmap, record { start = w.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; to = w.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; code = w.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.first }) ]
+
+pub UnmapCode-blocks : {at : Placement} {from to : ℕ}
+  → UnmapCode at from to → Blocks at
+UnmapCode-blocks {at} {from} {to} w =
+    UnmapsWhole-blocks {at = at} {from = from} {to = w.middle} w.first
+
+pub WaitCode-blocks : {at : Placement} {from to : ℕ}
+  → WaitCode at from to → Blocks at
+WaitCode-blocks {at} {from} {to} w =
+    [ (WaitAtMost, record { start = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; to = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; code = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.first }) ]
+    ++ [ (Wait, record { start = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; to = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; code = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.first }) ]
+    ++ [ (Yield, record { start = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; to = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; code = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.first }) ]
+
+pub WakeCode-blocks : {at : Placement} {from to : ℕ}
+  → WakeCode at from to → Blocks at
+WakeCode-blocks {at} {from} {to} w =
+    [ (WakeAll, record { start = w.code.code.rest.rest.rest.rest.rest.rest.middle; to = w.code.code.rest.rest.rest.rest.rest.rest.rest.middle; code = w.code.code.rest.rest.rest.rest.rest.rest.rest.first }) ]
+    ++ [ (WakeOne, record { start = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; to = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; code = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.first }) ]
+
+pub ReportCode-blocks : {at : Placement} {from to : ℕ}
+  → ReportCode at from to → Blocks at
+ReportCode-blocks {at} {from} {to} w =
+    [ (Write, record { start = w.rest.rest.middle; to = w.rest.rest.rest.middle; code = w.rest.rest.rest.first }) ]
+
+pub UnmapsRegion-blocks : {region : Register} {at : Placement} {from to : ℕ}
+  → UnmapsRegion region at from to → Blocks at
+UnmapsRegion-blocks {region} {at} {from} {to} w =
+    UnmapsWhole-blocks {at = at} {from = w.rest.rest.rest.middle} {to = to} w.rest.rest.rest.rest
+
+pub Releases-blocks : {slot : ℤ} {reserve : ℤ} {at : Placement} {from to : ℕ}
+  → Releases slot reserve at from to → Blocks at
+Releases-blocks {slot} {reserve} {at} {from} {to} w =
+    UnmapsWhole-blocks {at = at} {from = w.code.rest.rest.middle} {to = w.code.rest.rest.rest.middle} w.code.rest.rest.rest.first
+
+pub MakesRoom-blocks : {reserve : ℤ} {at : Placement} {from to : ℕ}
+  → MakesRoom reserve at from to → Blocks at
+MakesRoom-blocks {reserve} {at} {from} {to} w =
+    Releases-blocks {slot = (pos 112)} {reserve = reserve} {at = at} {from = from} {to = w.middle} w.first
+    ++ Releases-blocks {slot = (pos 120)} {reserve = reserve} {at = at} {from = w.middle} {to = to} w.rest
+
+pub MapCode-blocks : {reserve : ℤ} {at : Placement} {from to : ℕ}
+  → MapCode reserve at from to → Blocks at
+MapCode-blocks {reserve} {at} {from} {to} w =
+    CallsMmap-blocks {flags = (pos 0x1002)} {at = at} {from = w.code.rest.middle} {to = w.code.rest.rest.middle} w.code.rest.rest.first
+    ++ MakesRoom-blocks {reserve = reserve} {at = at} {from = w.code.rest.rest.rest.rest.rest.middle} {to = w.code.rest.rest.rest.rest.rest.rest.middle} w.code.rest.rest.rest.rest.rest.rest.first
+
+pub CallsMain-blocks : {main : Symbol} {at : Placement} {from to : ℕ}
+  → CallsMain main at from to → Blocks at
+CallsMain-blocks {main} {at} {from} {to} w =
+    [ (Exit, record { start = w.rest.middle; to = to; code = w.rest.rest }) ]
+
+pub IgnoresBrokenPipes-blocks : {at : Placement} {from to : ℕ}
+  → IgnoresBrokenPipes at from to → Blocks at
+IgnoresBrokenPipes-blocks {at} {from} {to} w =
+    [ (Signal, record { start = w.rest.middle; to = to; code = w.rest.rest }) ]
+
+pub RunsMain-blocks : {main : Symbol} {reserve : ℤ} {Fills : Fragment} {at : Placement} {from to : ℕ}
+  → RunsMain main reserve Fills at from to → Blocks at
+RunsMain-blocks {main} {reserve} {Fills} {at} {from} {to} w =
+    IgnoresBrokenPipes-blocks {at = at} {from = w.rest.rest.rest.rest.rest.middle} {to = w.rest.rest.rest.rest.rest.rest.middle} w.rest.rest.rest.rest.rest.rest.first
+    ++ CallsMain-blocks {main = main} {at = at} {from = w.rest.rest.rest.rest.rest.rest.middle} {to = to} w.rest.rest.rest.rest.rest.rest.rest
+
+pub EndsChild-blocks : {reserve : ℤ} {at : Placement} {from to : ℕ}
+  → EndsChild reserve at from to → Blocks at
+EndsChild-blocks {reserve} {at} {from} {to} w =
+    UnmapsRegion-blocks {region = Rbx} {at = at} {from = w.code.code.rest.rest.rest.rest.rest.rest.rest.middle} {to = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.middle} w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.first
+    ++ [ (EndThread, record { start = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; to = to; code = w.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest }) ]
+
+pub RunsChild-blocks : {reserve : ℤ} {at : Placement} {from to : ℕ}
+  → RunsChild reserve at from to → Blocks at
+RunsChild-blocks {reserve} {at} {from} {to} w =
+    EndsChild-blocks {reserve = reserve} {at = at} {from = w.rest.rest.rest.rest.rest.middle} {to = to} w.rest.rest.rest.rest.rest.rest
+
+pub FindsRegion-blocks : {at : Placement} {from to : ℕ}
+  → FindsRegion at from to → Blocks at
+FindsRegion-blocks {at} {from} {to} w =
+    MapsStack-blocks {at = at} {from = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle} {to = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle} w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.first
+
+pub SpawnCode-blocks : {reserve : ℤ} {at : Placement} {from to : ℕ}
+  → SpawnCode reserve at from to → Blocks at
+SpawnCode-blocks {reserve} {at} {from} {to} w =
+    FindsRegion-blocks {at = at} {from = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.middle} {to = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle} w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.first
+    ++ [ (Spawn, record { start = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; to = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; code = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.first }) ]
+    ++ [ (Detach, record { start = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; to = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle; code = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.first }) ]
+    ++ UnmapsRegion-blocks {region = Rdx} {at = at} {from = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle} {to = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle} w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.first
+    ++ MakesRoom-blocks {reserve = reserve} {at = at} {from = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle} {to = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle} w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.first
+    ++ RunsChild-blocks {reserve = reserve} {at = at} {from = w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.middle} {to = to} w.code.code.code.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest.rest
+
+pub AsksForLimit-blocks : {at : Placement} {from to : ℕ}
+  → AsksForLimit at from to → Blocks at
+AsksForLimit-blocks {at} {from} {to} w =
+    [ (Limit, record { start = w.rest.middle; to = to; code = w.rest.rest }) ]
+
+pub RunsProgram-blocks : {main : Symbol} {stack : ℕ} {tables : ℕ} {reserve : ℤ} {Fills : Fragment} {at : Placement} {from to : ℕ}
+  → RunsProgram main stack tables reserve Fills at from to → Blocks at
+RunsProgram-blocks {main} {stack} {tables} {reserve} {Fills} {at} {from} {to} w =
+    AsksForLimit-blocks {at = at} {from = from} {to = w.code.middle} w.code.first
+    ++ RunsMain-blocks {main = main} {reserve = reserve} {Fills = Fills} {at = at} {from = w.code.rest.rest.rest.middle} {to = w.code.rest.rest.rest.rest.middle} w.code.rest.rest.rest.rest.first
+
+pub StartCode-blocks : {main : Symbol} {stack : ℕ} {tables : ℕ} {reserve : ℤ} {Fills : Fragment} {at : Placement} {from to : ℕ}
+  → StartCode main stack tables reserve Fills at from to → Blocks at
+StartCode-blocks {main} {stack} {tables} {reserve} {Fills} {at} {from} {to} w =
+    RunsProgram-blocks {main = main} {stack = stack} {tables = tables} {reserve = reserve} {Fills = Fills} {at = at} {from = w.rest.rest.middle} {to = to} w.rest.rest.rest
+
+-- A block starts at a word: its call of the slot does, as every reference's first instruction does, and the save and
+-- the arguments before it are whole words.
+pub refers-aligned : {address : ℕ} {r : Register} {at : Placement} {from to : ℕ}
+    → RefersToAddress (RelativeOp.LoadAddress r) address at from to → from % 4 ≡ 0
+refers-aligned (RefersToAddress.from_near (_, is, _)) = is.is_aligned
+refers-aligned (RefersToAddress.from_far far) = far.leaves.1.is_aligned
+
+pub block-aligned : {at : Placement} {h : Host} (b : Block at h) → b.start % 4 ≡ 0
+block-aligned b =
+    let c = b.code in
+    let save_ends = c.first.1 in
+    let arguments_ends = c.rest.first.1 in
+    let slot_aligned = refers-aligned c.rest.rest.first.first.code in
+    let save_length = code-length save in
+    let arguments_length = code-length arguments in
+    omega (save_ends, arguments_ends, slot_aligned, save_length, arguments_length)
+
+-- And it is low enough: its save is loaded in the image, which ends a page below the top of the address space.
+pub block-inside : (mapped : Mapped) {at : Placement} → at.image ≡ linked_of mapped → {h : Host} (b : Block at h)
+    → (b.start + 64 ≤ mapped.layout.end) × (mapped.layout.end + 4096 ≤ 2 ^ 47)
+block-inside mapped same b =
+    let inside = b.code.first.0.is_inside.1 in
+    let image_end : _ = ap (λ (i : Linked). i.end) same in
+    let save_length = code-length save in
+    (omega (inside, image_end, save_length), mapped.is_low.1)
+
+pub block-low : (mapped : Mapped) {at : Placement} → at.image ≡ linked_of mapped → {h : Host} (b : Block at h)
+    → b.start + 224 < 2 ^ 47
+block-low mapped same b = let (inside, high) = block-inside mapped same b in omega (inside, high)
+
+-- ## The runtime's blocks in the image
+
+-- Where a fragment's witness places it.
+abbrev pub placement_of : {image : Linked} {base : ℕ} {fragment : Fragment} → HasFragment image base fragment → Placement
+placement_of {image} {base} has = record { image = image; base = base; offset = has.offset; has_label = has.has_label }
+
+-- Blocks, each with its routine's placement in the image.
+abbrev pub Placed : Linked → Type 0
+Placed image = List ((at : Placement) × (at.image ≡ image) × (h : Host) × Block at h)
+
+pub in-place : {image : Linked} {base : ℕ} {fragment : Fragment} (has : HasFragment image base fragment)
+    → Blocks (placement_of has) → Placed image
+in-place has [] = []
+in-place has ((h, b) ∷ rest) = (placement_of has, refl, h, b) ∷ in-place has rest
+
+-- Every block of the routines that every program has: the start, maps and unmaps, waits and wakes, and spawns.
+pub runtime-blocks : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig} {reserve : ℕ}
+    {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → Placed (linked_of mapped)
+runtime-blocks mapped {object = object} it placed =
+    let start = runtime-fragment mapped {runtime = object} placed it.start in
+    let map = runtime-fragment mapped {runtime = object} placed it.map in
+    let unmap = runtime-fragment mapped {runtime = object} placed it.unmap in
+    let wait = runtime-fragment mapped {runtime = object} placed it.wait in
+    let wake = runtime-fragment mapped {runtime = object} placed it.wake in
+    let spawn = runtime-fragment mapped {runtime = object} placed it.spawn in
+    in-place start (StartCode-blocks start.meets)
+    ++ in-place map (MapCode-blocks map.meets)
+    ++ in-place unmap (UnmapCode-blocks unmap.meets)
+    ++ in-place wait (WaitCode-blocks wait.meets)
+    ++ in-place wake (WakeCode-blocks wake.meets)
+    ++ in-place spawn (SpawnCode-blocks spawn.meets)
+
+-- The report's block, where the program has the report's routine.
+pub report-blocks : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig} {reserve : ℕ}
+    {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → Placed (linked_of mapped)
+report-blocks mapped {wanted = wanted} {object = object} it placed =
+    elim (wanted (item_id [ codes "report" ])) as (λ b. wanted (item_id [ codes "report" ]) ≡ b → Placed (linked_of mapped)) [
+      | true ↦ λ has.
+          let report = runtime-fragment mapped {runtime = object} placed (it.report has) in
+          in-place report (ReportCode-blocks report.meets)
+      | false ↦ λ _. []
+    ] refl
+
+-- ## The rows' routines
+
+-- Rows with one symbol agree on their fixed arguments and their answers, as each row's piece asks.
+abbrev pub table_fits : Row → Bool
+table_fits row =
+    all rows (FixedFits row.symbol (fixed_of row.fixed)) && all rows (AnswerFits row.symbol (answer_of row.result))
+
+pub table-fits : all every_row table_fits ≡ true
+unfolding all
+table-fits = refl
+
+-- And each row's call of its slot decodes as the load of that slot, by computation over the table.
+abbrev pub SlotLoads : List Row → Type 0
+SlotLoads [] = Unit
+SlotLoads (row ∷ rest) = IsSlotLoad (routine_for row).1 × SlotLoads rest
+
+pub slot-loads : SlotLoads every_row
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+slot-loads = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+-- What dyld binds each row's slot to: the row's own function in the system's library.
+abbrev pub RowCallees : List Row → Type 0
+RowCallees [] = Unit
+RowCallees (row ∷ rest) =
+    (callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol)) × RowCallees rest
+
+pub row-callees : RowCallees every_row
+unfolding Arm64Process.Loading.own_in Arm64Process.Loading.same_bytes Arm64Process.Loading.symbol_in
+row-callees = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+-- And each row's slot is one of the table's.
+abbrev pub RowsBelow : List Row → Type 0
+RowsBelow [] = Unit
+RowsBelow (row ∷ rest) = (ltb (routine_for row).1 (length imports) ≡ true) × RowsBelow rest
+
+pub rows-below : RowsBelow every_row
+rows-below = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+-- A row's routine, where the linker put it.
+abbrev pub RowRoutine : Linked → (Symbol → ℕ) → Row → Type 0
+RowRoutine image address row =
+    HasFragment image (address (Symbols.Runtime (call_named (routine_for row).0)))
+      (ForeignCode (routine_for row).1 (routine_for row).2 (routine_for row).3)
+
+-- A called row, with its routine and what the table gives of it.
+abbrev pub RowEntry : Mapped → Type 0
+RowEntry mapped = (row : Row) × RowRoutine (linked_of mapped) (address_of mapped) row × (table_fits row ≡ true)
+    × IsSlotLoad (routine_for row).1
+    × (callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol))
+    × (ltb (routine_for row).1 (length imports) ≡ true)
+
+-- Of the rows from `rows` that the program calls, each with its routine.
+pub wanted-rows : (mapped : Mapped) {wanted : ℕ → Bool} {object : Object}
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → (rows : List Row) → All (λ row. HasIfWanted wanted object.definitions (routine_for row)) rows
+    → all rows table_fits ≡ true → SlotLoads rows → RowCallees rows → RowsBelow rows
+    → List (RowEntry mapped)
+unfolding all
+wanted-rows mapped placed [] _ _ _ _ _ = []
+wanted-rows mapped {wanted = wanted} {object = object} placed (row ∷ rest) every fits (load, loads) (callee, callees)
+    (below, belows) =
+    let (fits_here, fits_rest) = (and-eq-true_iff _ _).0 fits in
+    let later = wanted-rows mapped {wanted = wanted} {object = object} placed rest (λ i d below. every (suc i) d (omega below))
+        fits_rest loads callees belows in
+    elim (wanted (item_id [ (routine_for row).0 ])) as (λ b. wanted (item_id [ (routine_for row).0 ]) ≡ b
+        → List (RowEntry mapped)) [
+      | true ↦ λ has. (row, runtime-fragment mapped {runtime = object} placed (every 0 row (omega tt) has), fits_here, load,
+            callee, below) ∷ later
+      | false ↦ λ _. later
+    ] refl
+
+-- Every row's routine that the program has.
+pub row-routines : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig} {reserve : ℕ}
+    {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → List (RowEntry mapped)
+row-routines mapped {wanted = wanted} {object = object} it placed =
+    wanted-rows mapped {wanted = wanted} {object = object} placed every_row it.calls table-fits slot-loads row-callees
+      rows-below
+
+-- ## The start's claim
+
+-- The claim of the main thread's stack in the start, with where it fails to and the jump to the overflow there.
+pub record ClaimAt (at : Placement) (reserve : ℤ) : Type 0 where
+  pub failed : Label
+  pub start : ℕ
+  pub to : ℕ
+  pub code : ClaimsStack reserve failed at start to
+  pub failed_at : ℕ
+  pub failed_is : label_address at failed ≡ failed_at
+  pub gives_up_end : ℕ
+  pub gives_up : GivesUp at failed_at gives_up_end
+
+pub start-claim : {main : Symbol} {stack tables : ℕ} {reserve : ℤ} {Fills : Fragment} {at : Placement} {from to : ℕ}
+    → StartCode main stack tables reserve Fills at from to → ClaimAt at reserve
+start-claim {to = to} w =
+    let r = w.rest.rest.rest in
+    record {
+      failed = r.label;
+      start = r.code.rest.middle;
+      to = r.code.rest.rest.middle;
+      code = r.code.rest.rest.first;
+      failed_at = r.code.rest.rest.rest.rest.middle;
+      failed_is = r.code.rest.rest.rest.rest.rest.first.1;
+      gives_up_end = to;
+      gives_up = subst (λ x. GivesUp _ x to) r.code.rest.rest.rest.rest.rest.first.0 r.code.rest.rest.rest.rest.rest.rest;
+    }
+
+-- ## The traps
+
+pub first-word : {image : Image} {a w : ℕ} {rest : List ℕ} → HasWords image a (w ∷ rest) → HasWord image a w
+first-word (HasWords.then here _) = here
+
+-- The panic's word, where the panic routine is.
+pub panic-laid : {image : Image} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → HasCode image (linked_of mapped)
+    → TrapLaid image (address_of mapped (Symbols.Runtime Panic)) Status.panicked
+panic-laid {image} mapped {object = object} it placed code =
+    let has = runtime-fragment mapped {runtime = object} placed it.panic in
+    let (words, _, aligned, _) = is-words {image = image} {at = placement_of has} code has.meets in
+    record {
+      word = panic_word;
+      has_word = first-word {rest = []} words;
+      aligned = aligned;
+      unknown = panic-unknown;
+      is_trap = inl refl;
+      panic_status = λ _. refl;
+      overflow_status = λ same. absurd (omega same);
+    }
+
+-- The overflow's word, where the overflow routine is: a breakpoint, then a word of zeros.
+pub overflow-word : {image : Image} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → HasCode image (linked_of mapped)
+    → HasWord image (address_of mapped (Symbols.Runtime Overflow)) overflow_word
+      × (address_of mapped (Symbols.Runtime Overflow) % 4 ≡ 0)
+unfolding Rattle.assembler.specs.Encoding.code_bytes Rattle.object.specs.Code.little_endian
+overflow-word {image} mapped {object = object} it placed code =
+    let has = runtime-fragment mapped {runtime = object} placed it.overflow in
+    let loaded = has.meets in
+    let words = has_words image (linked_of mapped) [ overflow_word, 0 ] (address_of mapped (Symbols.Runtime Overflow)) code
+        loaded.has_text (are-words [ overflow_word, 0 ] refl) in
+    (first-word words, runtime-aligned mapped {runtime = object} placed it.overflow)
+
+pub overflow-laid : {image : Image} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → HasCode image (linked_of mapped)
+    → TrapLaid image (address_of mapped (Symbols.Runtime Overflow)) Status.overflowed
+overflow-laid {image} mapped {object = object} it placed code =
+    let (word, aligned) = overflow-word mapped it placed code in
+    record {
+      word = overflow_word;
+      has_word = word;
+      aligned = aligned;
+      unknown = overflow-unknown;
+      is_trap = inr refl;
+      panic_status = λ same. absurd (omega same);
+      overflow_status = λ _. refl;
+    }
+
+-- ## A block's layout
+
+-- dyld's binding of a slot of the table: the word there is a function's address, bound to `callee`. This is what the
+-- loader is to give.
+pub record SlotBound (image : Image) (binds : ℕ → Option Callee) (table slot : ℕ) (callee : Callee) : Type 0 where
+  pub function : ℕ
+  pub holds : ImageHolds image ((table + 8 * slot) % 2 ^ 64) function
+  pub small : function < 2 ^ 64
+  pub bound : binds function ≡ some callee
+  pub low : (table + 8 * slot) % 2 ^ 64 + 8 < 2 ^ 47
+
+-- So a block's `BlockLaid`, from its routine's placement, the image's code, and the bindings of its slot and of
+-- `__error`'s.
+pub block-laid : {image : Image} (mapped : Mapped) {binds : ℕ → Option Callee}
+    → HasCode image (linked_of mapped)
+    → (at : Placement) → at.image ≡ linked_of mapped → (h : Host) → (b : Block at h)
+    → SlotBound image binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (host_slot h) (Callee.own (own_for h))
+    → SlotBound image binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
+    → BlockLaid image binds h b.start
+block-laid {image} mapped {binds} code at same h b slot error =
+    let table : at.image.address (Symbol.Marker LocalsEnd) ≡ (linked_of mapped).address (Symbol.Marker LocalsEnd) =
+        ap (λ (i : Linked). i.address (Symbol.Marker LocalsEnd)) same in
+    record {
+      at = at;
+      to = b.to;
+      code = subst (λ (i : Linked). HasCode image i) (sym same) code;
+      fragment = b.code;
+      aligned = block-aligned b;
+      low = block-low mapped same b;
+      function = slot.function;
+      holds = subst (λ t. ImageHolds image ((t + 8 * host_slot h) % 2 ^ 64) slot.function) (sym table) slot.holds;
+      small = slot.small;
+      bound = slot.bound;
+      slot_low = subst (λ t. (t + 8 * host_slot h) % 2 ^ 64 + 8 < 2 ^ 47) (sym table) slot.low;
+      efun = error.function;
+      holds0 = subst (λ t. ImageHolds image ((t + 8 * 0) % 2 ^ 64) error.function) (sym table) error.holds;
+      small0 = error.small;
+      bound0 = error.bound;
+      slot0_low = subst (λ t. (t + 8 * 0) % 2 ^ 64 + 8 < 2 ^ 47) (sym table) error.low;
+    }
+
+-- ## The pieces, from a list of them
+
+abbrev pub find_piece : List (ℕ × Piece) → ℕ → Option Piece
+find_piece [] _ = none
+find_piece ((at, piece) ∷ rest) pc = cond (eqb at pc) (some piece) (find_piece rest pc)
+
+abbrev pub in_pieces : List (ℕ × Piece) → ℕ → Bool
+in_pieces [] _ = false
+in_pieces ((at, piece) ∷ rest) a = (leb at a && ltb a (at + piece_length piece)) || in_pieces rest a
+
+abbrev pub pieces_of : List (ℕ × Piece) → Pieces
+pieces_of list = record { at = find_piece list }
+
+-- threads' image: the full one, without the pieces' bytes.
+abbrev pub masked_of : Image → List (ℕ × Piece) → Image
+masked_of full list = record full { bytes = λ a. cond (in_pieces list a) none (full.bytes a) }
+
+-- What `Laid` asks of a piece at `pc`.
+abbrev pub PieceLaid : (masked full : Image) (binds : ℕ → Option Callee) (room : Range) (pieces : Pieces) (pc : ℕ) → Piece
+    → Type 0
+PieceLaid masked full binds room pieces pc (Piece.claim probe top length true) = ClaimLaid full binds room pc probe top length
+PieceLaid masked full binds room pieces pc (Piece.claim probe top length false) = ShallowLaid full binds room pc probe top length
+PieceLaid masked full binds room pieces pc (Piece.trap status) = TrapLaid full pc status
+PieceLaid masked full binds room pieces pc (Piece.block h) = BlockLaid full binds h pc
+PieceLaid masked full binds room pieces pc (Piece.row symbol fixed answer) =
+    RowLaid masked full binds symbol fixed answer pc × (pieces.at (pc + piece_length (Piece.row symbol fixed answer)) ≡ none)
+
+-- Each listed piece, as the list finds it, is laid out, and takes some room.
+pub record EachLaid (list : List (ℕ × Piece)) (full : Image) (binds : ℕ → Option Callee) (room : Range) : Type 0 where
+  pub laid : (pc : ℕ) (piece : Piece) → find_piece list pc ≡ some piece
+      → PieceLaid (masked_of full list) full binds room (pieces_of list) pc piece
+  pub filled : (pc : ℕ) (piece : Piece) → find_piece list pc ≡ some piece → 0 < piece_length piece
+
+pub or-true : (b : Bool) → (b || true) ≡ true
+or-true true = refl
+or-true false = refl
+
+-- A piece that the list finds is in the list's bytes.
+pub found-in : (list : List (ℕ × Piece)) (pc : ℕ) (piece : Piece) → find_piece list pc ≡ some piece
+    → 0 < piece_length piece → in_pieces list pc ≡ true
+found-in [] pc piece never _ = absurd (none-ne-some _ never)
+found-in ((at, first) ∷ rest) pc piece found long =
+    elim (eqb at pc) as (λ b. eqb at pc ≡ b → in_pieces ((at, first) ∷ rest) pc ≡ true) [
+      | true ↦ λ same.
+          let is_first : first ≡ piece = some-injective _ _ (rw same at found) in
+          let at_is : at ≡ pc = (eqb-eq-true_iff _ _).0 same in
+          let starts : leb at pc ≡ true = (leb-eq-true_iff _ _).1 (omega at_is) in
+          let below : ltb pc (at + piece_length first) ≡ true =
+              (ltb-eq-true_iff _ _).1 (omega (at_is, subst (λ x. 0 < piece_length x) (sym is_first) long)) in
+          rw (starts, below) refl
+      | false ↦ λ other.
+          let later = found-in rest pc piece (rw other at found) long in
+          rw later (or-true (leb at pc && ltb pc (at + piece_length first)))
+    ] refl
+
+-- So `Laid`.
+pub laid-of : {list : List (ℕ × Piece)} {full : Image} {binds : ℕ → Option Callee} {room : Range}
+    → EachLaid list full binds room → Laid (pieces_of list) (masked_of full list) full binds room
+laid-of {list} {full} each = record {
+  claims = λ pc probe top length found. each.laid pc _ found;
+  shallow_claims = λ pc probe top length found. each.laid pc _ found;
+  traps = λ pc status found. each.laid pc _ found;
+  blocks = λ pc h found. each.laid pc _ found;
+  rows = λ pc symbol fixed answer found. each.laid pc _ found;
+  absent = λ pc piece found. rw (found-in list pc piece found (each.filled pc piece found)) refl;
+}
+
+-- Each piece of the list is laid out, as the list finds it: where the first of those at its start is.
+abbrev pub AllLaid : (masked full : Image) (binds : ℕ → Option Callee) (room : Range) (pieces : Pieces)
+    → List (ℕ × Piece) → Type 0
+AllLaid masked full binds room pieces [] = Unit
+AllLaid masked full binds room pieces ((pc, piece) ∷ rest) =
+    PieceLaid masked full binds room pieces pc piece × (0 < piece_length piece)
+    × AllLaid masked full binds room pieces rest
+
+pub all-laid : {masked full : Image} {binds : ℕ → Option Callee} {room : Range} {pieces : Pieces}
+    (list : List (ℕ × Piece)) → AllLaid masked full binds room pieces list
+    → (pc : ℕ) (piece : Piece) → find_piece list pc ≡ some piece
+    → PieceLaid masked full binds room pieces pc piece × (0 < piece_length piece)
+all-laid [] _ pc piece never = absurd (none-ne-some _ never)
+all-laid {masked} {full} {binds} {room} {pieces} ((at, first) ∷ rest) (here, long, later) pc piece found =
+    elim (eqb at pc) as (λ b. eqb at pc ≡ b → PieceLaid masked full binds room pieces pc piece × (0 < piece_length piece)) [
+      | true ↦ λ same.
+          let is_first : first ≡ piece = some-injective _ _ (rw same at found) in
+          let at_is : at ≡ pc = (eqb-eq-true_iff _ _).0 same in
+          subst (λ x. PieceLaid masked full binds room pieces pc x × (0 < piece_length x)) is_first
+            (subst (λ y. PieceLaid masked full binds room pieces y first × (0 < piece_length first)) at_is (here, long))
+      | false ↦ λ other. all-laid {masked = masked} {full = full} {binds = binds} {room = room} {pieces = pieces} rest later pc piece (rw other at found)
+    ] refl
+
+-- So `EachLaid`, from each listed piece's layout.
+pub each-laid : {full : Image} {binds : ℕ → Option Callee} {room : Range} (list : List (ℕ × Piece))
+    → AllLaid (masked_of full list) full binds room (pieces_of list) list → EachLaid list full binds room
+each-laid {full} {binds} {room} list all =
+    let found = all-laid {masked = masked_of full list} {full = full} {binds = binds} {room = room} {pieces = pieces_of list}
+        list all in
+    record {
+      laid = λ pc piece is. (found pc piece is).0;
+      filled = λ pc piece is. (found pc piece is).1;
+    }
+
+pub all-append : {masked full : Image} {binds : ℕ → Option Callee} {room : Range} {pieces : Pieces}
+    (xs ys : List (ℕ × Piece)) → AllLaid masked full binds room pieces xs → AllLaid masked full binds room pieces ys
+    → AllLaid masked full binds room pieces (xs ++ ys)
+all-append [] ys _ later = later
+all-append {masked} {full} {binds} {room} {pieces} ((pc, piece) ∷ rest) ys (here, long, others) later =
+    (here, long, all-append {masked = masked} {full = full} {binds = binds} {room = room} {pieces = pieces} rest ys others later)
+
+-- The blocks, each at its start.
+abbrev pub blocks_list : {image : Linked} → Placed image → List (ℕ × Piece)
+blocks_list [] = []
+blocks_list ((_, _, h, b) ∷ rest) = (b.start, Piece.block h) ∷ blocks_list rest
+
+-- Each laid out, given the image's code and the bindings of the slots of the hosts and of `__error`.
+pub blocks-laid : {full : Image} (mapped : Mapped) {binds : ℕ → Option Callee} {room : Range} {masked : Image}
+    {pieces : Pieces}
+    → HasCode full (linked_of mapped)
+    → ((h : Host) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (host_slot h)
+        (Callee.own (own_for h)))
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
+    → (placed : Placed (linked_of mapped)) → AllLaid masked full binds room pieces (blocks_list placed)
+blocks-laid mapped code slots error [] = tt
+blocks-laid {full} mapped {binds} {room} {masked} {pieces} code slots error ((at, same, h, b) ∷ rest) =
+    (block-laid mapped code at same h b (slots h) error, omega tt,
+      blocks-laid {full = full} mapped {binds = binds} {room = room} {masked = masked} {pieces = pieces} code slots error rest)
+
+-- The traps' two words, at the panic's and the overflow's routines.
+abbrev pub traps_list : Mapped → List (ℕ × Piece)
+traps_list mapped =
+    [ (address_of mapped (Symbols.Runtime Panic), Piece.trap Status.panicked),
+      (address_of mapped (Symbols.Runtime Overflow), Piece.trap Status.overflowed) ]
+
+pub traps-laid : {full : Image} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → HasCode full (linked_of mapped)
+    → {binds : ℕ → Option Callee} {room : Range} {masked : Image} {pieces : Pieces}
+    → AllLaid masked full binds room pieces (traps_list mapped)
+traps-laid mapped it placed code =
+    (panic-laid mapped it placed code, omega tt, (overflow-laid mapped it placed code, omega tt, tt))
+
+-- ## The claim's layout
+
+-- The claim's first block, the call of `pthread_self`.
+abbrev pub claim_block : {at : Placement} {reserve : ℤ} → ClaimAt at reserve → Block at ThreadSelf
+claim_block c = record { start = c.start; to = c.code.middle; code = c.code.first }
+
+-- `ClaimLaid`, from the start's claim, the image's code, the room's top, and the bindings of the three slots that the
+-- claim calls.
+pub claim-laid : {full : Image} (mapped : Mapped) {binds : ℕ → Option Callee} {room : Range}
+    {at : Placement} → at.image ≡ linked_of mapped → {reserve : ℤ} (c : ClaimAt at reserve)
+    → HasCode full (linked_of mapped)
+    → 128 ≤ end_of room
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 15 (Callee.own Own.self)
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 16 (Callee.own Own.stack_address)
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 17 (Callee.own Own.stack_size)
+    → ClaimLaid full binds room c.start room.start (end_of room) 556
+claim-laid {full} mapped {binds} {room} {at} same {reserve} c code high self top size =
+    let table : at.image.address (Symbol.Marker LocalsEnd) ≡ (linked_of mapped).address (Symbol.Marker LocalsEnd) =
+        ap (λ (i : Linked). i.address (Symbol.Marker LocalsEnd)) same in
+    let first = claim_block c in
+    let (inside, high_end) = block-inside mapped same first in
+    record {
+      at = at;
+      reserve = reserve;
+      failed = c.failed;
+      to = c.to;
+      code = subst (λ (i : Linked). HasCode full i) (sym same) code;
+      fragment = c.code;
+      aligned = block-aligned first;
+      low = omega (inside, high_end);
+      length_is = refl;
+      probe_is = refl;
+      top_is = refl;
+      room_high = high;
+      fself = self.function;
+      holds1 = subst (λ t. ImageHolds full ((t + 8 * 15) % 2 ^ 64) self.function) (sym table) self.holds;
+      small1 = self.small;
+      bound1 = self.bound;
+      slot1_low = subst (λ t. (t + 8 * 15) % 2 ^ 64 + 8 < 2 ^ 47) (sym table) self.low;
+      ftop = top.function;
+      holds2 = subst (λ t. ImageHolds full ((t + 8 * 16) % 2 ^ 64) top.function) (sym table) top.holds;
+      small2 = top.small;
+      bound2 = top.bound;
+      slot2_low = subst (λ t. (t + 8 * 16) % 2 ^ 64 + 8 < 2 ^ 47) (sym table) top.low;
+      fsize = size.function;
+      holds3 = subst (λ t. ImageHolds full ((t + 8 * 17) % 2 ^ 64) size.function) (sym table) size.holds;
+      small3 = size.small;
+      bound3 = size.bound;
+      slot3_low = subst (λ t. (t + 8 * 17) % 2 ^ 64 + 8 < 2 ^ 47) (sym table) size.low;
+    }
+
+-- And `ShallowLaid`, where the room is too small: the claim jumps to its label, whose `GivesUp` is a near jump (as the
+-- arm64 assembler, which never stubs it, gives) to the overflow's trap.
+pub shallow-laid : {full : Image} (mapped : Mapped) {binds : ℕ → Option Callee} {room : Range}
+    {at : Placement} → at.image ≡ linked_of mapped → {reserve : ℤ} (c : ClaimAt at reserve)
+    → (laid : ClaimLaid full binds room c.start room.start (end_of room) 556)
+    → laid.at ≡ at → laid.failed ≡ c.failed
+    → RefersTo RelativeOp.Jump (address_of mapped (Symbols.Runtime Overflow)) at c.failed_at c.gives_up_end
+    → HasWord full (address_of mapped (Symbols.Runtime Overflow)) overflow_word
+      × (address_of mapped (Symbols.Runtime Overflow) % 4 ≡ 0)
+    → c.failed_at < 2 ^ 47 → address_of mapped (Symbols.Runtime Overflow) < 2 ^ 47
+    → ltb (end_of room) (Rattle.assembler.specs.Machine.wrap (Rattle.assembler.specs.Machine.wrap
+        (room.start + Rattle.assembler.specs.Machine.immediate_word laid.reserve) + 4112)) ≡ true
+    → ShallowLaid full binds room c.start room.start (end_of room) 556
+shallow-laid mapped {at = at} same c laid at_is failed_is near (word, aligned) failed_low overflow_low fails = record {
+  claim = laid;
+  failed_at = c.failed_at;
+  overflow_at = address_of mapped (Symbols.Runtime Overflow);
+  gives_up_end = c.gives_up_end;
+  failed_is = subst (λ (a : Placement). label_address a laid.failed ≡ c.failed_at) (sym at_is)
+      (subst (λ l. label_address at l ≡ c.failed_at) (sym failed_is) c.failed_is);
+  gives_up = subst (λ (a : Placement). RefersTo RelativeOp.Jump (address_of mapped (Symbols.Runtime Overflow)) a c.failed_at
+      c.gives_up_end) (sym at_is) near;
+  failed_low = failed_low;
+  overflow_low = overflow_low;
+  trap_word = word;
+  trap_aligned = aligned;
+  fails = fails;
+}
+
+-- Whether the claim's check fails: the room has no place for a call above the probe's page.
+abbrev pub fails_claim : Range → ℤ → Bool
+fails_claim room reserve =
+    ltb (end_of room) (Rattle.assembler.specs.Machine.wrap (Rattle.assembler.specs.Machine.wrap
+      (room.start + Rattle.assembler.specs.Machine.immediate_word reserve) + 4112))
+
+-- The claim's entry, deep exactly where its check passes.
+abbrev pub claim_list : (start : ℕ) (room : Range) (reserve : ℤ) → List (ℕ × Piece)
+claim_list start room reserve = [ (start, Piece.claim room.start (end_of room) 556 (not (fails_claim room reserve))) ]
+
+pub claim-entry-laid : {full : Image} (mapped : Mapped) {binds : ℕ → Option Callee} {room : Range}
+    {at : Placement} (same : at.image ≡ linked_of mapped) {reserve : ℤ} (c : ClaimAt at reserve)
+    → (laid : ClaimLaid full binds room c.start room.start (end_of room) 556)
+    → laid.at ≡ at → laid.failed ≡ c.failed → laid.reserve ≡ reserve
+    → RefersTo RelativeOp.Jump (address_of mapped (Symbols.Runtime Overflow)) at c.failed_at c.gives_up_end
+    → HasWord full (address_of mapped (Symbols.Runtime Overflow)) overflow_word
+      × (address_of mapped (Symbols.Runtime Overflow) % 4 ≡ 0)
+    → c.failed_at < 2 ^ 47 → address_of mapped (Symbols.Runtime Overflow) < 2 ^ 47
+    → {masked : Image} {pieces : Pieces}
+    → AllLaid masked full binds room pieces (claim_list c.start room reserve)
+claim-entry-laid {full} mapped {binds} {room} {at} same {reserve} c laid at_is failed_is reserve_is near word failed_low
+    overflow_low {masked} {pieces} =
+    elim (fails_claim room reserve) as (λ b. fails_claim room reserve ≡ b
+        → AllLaid masked full binds room pieces [ (c.start, Piece.claim room.start (end_of room) 556 (not b)) ]) [
+      | true ↦ λ fails.
+          (shallow-laid mapped same c laid at_is failed_is near word failed_low overflow_low
+            (subst (λ r. fails_claim room r ≡ true) (sym reserve_is) fails), omega tt, tt)
+      | false ↦ λ _. (laid, omega tt, tt)
+    ] refl
+
+-- ## The rows' layout
+
+-- A failed call's read of `errno` is 44 bytes, and so each answer is as long as `answer_length` says.
+pub reads-error-ends : {at : Placement} {from to : ℕ} → ReadsErrorIfFailed at from to → to ≡ from + 44
+reads-error-ends r =
+    let first = r.first.1 in
+    let slot = r.rest.first.first.ends in
+    let slot_words = r.rest.first.rest.1 in
+    let last = r.rest.rest.1 in
+    omega (first, slot, slot_words, last, code-length [ 0xB100_041F, 0x5400_0141 ],
+      code-length [ 0xF940_0170 + 0 * 1024, 0xD63F_0200 ], code-length [ 0xB980_0000, 0xCB00_03E0 ])
+
+pub foreign-answer-ends : (answer : Answer) {at : Placement} {from to : ℕ} → ForeignAnswer answer at from to
+    → to ≡ from + answer_length answer
+foreign-answer-ends Answer.Long r = reads-error-ends r
+foreign-answer-ends Answer.Int r = omega (r.first.1, reads-error-ends r.rest, code-length [ 0x9340_7C00 ])
+foreign-answer-ends Answer.Unsigned r = omega (r.1, code-length [ 0x2A00_03E0 ])
+
+-- The return word after a row's piece: the ninth of LEAVE's.
+pub ninth-word : {image : Image} {a : ℕ} → HasWords image a leave_words → HasWord image (a + 32) 0xF840_849E
+ninth-word {image} {a} (HasWords.then _ (HasWords.then _ (HasWords.then _ (HasWords.then _ (HasWords.then _
+    (HasWords.then _ (HasWords.then _ (HasWords.then _ (HasWords.then w _))))))))) =
+    subst (λ x. HasWord image x 0xF840_849E) (omega tt) w
+
+-- A word of the full image that no piece covers is threads'.
+pub masked-word-of : {full : Image} {list : List (ℕ × Piece)} {a w : ℕ} → HasWord full a w
+    → ((i : ℕ) → i < 4 → in_pieces list (a + i) ≡ false) → HasWord (masked_of full list) a w
+masked-word-of hw outside = record {
+  is_word = hw.is_word;
+  byte = λ i below. rw (outside i below) (hw.byte i below);
+  is_code = hw.is_code;
+}
+
+-- A slot is below the table's length, which is small.
+pub index-below : (l : List (List ℕ)) (w : List ℕ) → index_of l w ≤ length l
+index-below [] _ = omega tt
+index-below (first ∷ rest) w =
+    elim (same first w) as (λ b. same first w ≡ b → index_of (first ∷ rest) w ≤ length (first ∷ rest)) [
+      | true ↦ λ e. rw e (omega tt)
+      | false ↦ λ e. rw e (omega (index-below rest w))
+    ] refl
+
+pub imports-few : ltb (length imports) 4096 ≡ true
+imports-few = refl
+
+pub slot-small : (row : Row) → (routine_for row).1 < 4096
+slot-small row = omega (index-below imports (codes row.symbol), (ltb-eq-true_iff (length imports) 4096).0 imports-few)
+
+-- The variadic stores are whole words.
+pub stores-whole : (fixed : ℕ) → stores_length fixed % 4 ≡ 0
+stores-whole fixed = elim (eqb fixed 2 || eqb fixed 3) as (λ b. (eqb fixed 2 || eqb fixed 3) ≡ b → stores_length fixed % 4 ≡ 0) [
+  | true ↦ λ e. rw e refl
+  | false ↦ λ e. rw e refl
+] refl
+
+-- So a row's `RowLaid`, given its slot's binding and `__error`'s, and that no piece covers the word after it.
+pub row-laid : {full : Image} (mapped : Mapped) {binds : ℕ → Option Callee} {list : List (ℕ × Piece)}
+    → HasCode full (linked_of mapped)
+    → (row : Row) (has : RowRoutine (linked_of mapped) (address_of mapped) row)
+    → table_fits row ≡ true → IsSlotLoad (routine_for row).1
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (routine_for row).1
+        (Callee.system row.symbol)
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
+    → ((i : ℕ) → i < 4 → in_pieces list (address_of mapped (Symbols.Runtime (call_named (routine_for row).0))
+        + piece_length (Piece.row row.symbol (fixed_of row.fixed) (answer_of row.result)) + i) ≡ false)
+    → RowLaid (masked_of full list) full binds row.symbol (fixed_of row.fixed) (answer_of row.result)
+        (address_of mapped (Symbols.Runtime (call_named (routine_for row).0)))
+row-laid {full} mapped {binds} {list} code row has fits load slot error outside =
+    let start = address_of mapped (Symbols.Runtime (call_named (routine_for row).0)) in
+    let lay = foreign-layout {image = full} {at = placement_of has} code (slot-small row) has.meets in
+    let mid : lay.midlen ≡ stores_length (fixed_of row.fixed) = stores-length full (fixed_of row.fixed) (start + 52) lay.midlen
+        lay.after_fixed in
+    let slot_aligned = refers-aligned lay.table in
+    let whole = stores-whole (fixed_of row.fixed) in
+    let leave_end = has.meets.rest.rest.rest.rest in
+    let leave_inside = leave_end.0.is_inside.1 in
+    let leave_ends = leave_end.1 in
+    let leave_length = code-length leave in
+    let (above_page, high) = mapped.is_low in
+    let (above_base, _) = mapped.has_symbol (Symbols.Runtime (call_named (routine_for row).0)) in
+    let answer_ends = foreign-answer-ends (answer_of row.result) lay.answers in
+    let (fixed_fits, answer_fits) = (and-eq-true_iff _ _).0 fits in
+    record {
+      at = placement_of has;
+      slot = (routine_for row).1;
+      to = has.to;
+      code = code;
+      lay = lay;
+      decodes = load;
+      aligned = omega (slot_aligned, mid, whole);
+      low = omega (lay.ends, leave_inside, leave_ends, leave_length, high);
+      four = omega (lay.lands, above_page, above_base);
+      function = slot.function;
+      holds = slot.holds;
+      small = slot.small;
+      bound = slot.bound;
+      slot_low = slot.low;
+      efun = error.function;
+      holds0 = error.holds;
+      small0 = error.small;
+      bound0 = error.bound;
+      slot0_low = error.low;
+      next = omega (lay.lands, mid);
+      word = masked-word-of {list = list}
+          (subst (λ x. HasWord full x 0xF840_849E) (omega (answer_ends, lay.lands, mid)) (ninth-word lay.leave)) outside;
+      fixed_ok = fixed_fits;
+      answer_ok = answer_fits;
+    }
+
+-- A row's routine's address, and its piece.
+abbrev pub row_start : Mapped → Row → ℕ
+row_start mapped row = address_of mapped (Symbols.Runtime (call_named (routine_for row).0))
+
+abbrev pub row_piece : Row → Piece
+row_piece row = Piece.row row.symbol (fixed_of row.fixed) (answer_of row.result)
+
+abbrev pub rows_list : {mapped : Mapped} → List (RowEntry mapped) → List (ℕ × Piece)
+rows_list {mapped} [] = []
+rows_list {mapped} ((row, _, _, _, _, _) ∷ rest) = (row_start mapped row, row_piece row) ∷ rows_list {mapped = mapped} rest
+
+-- Each laid out, given each row's slot's binding, `__error`'s, and that no piece covers the word after its piece or
+-- starts there.
+pub rows-laid : {full : Image} (mapped : Mapped) {binds : ℕ → Option Callee} {room : Range} {list : List (ℕ × Piece)}
+    → HasCode full (linked_of mapped)
+    → ((row : Row) → callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol)
+        → ltb (routine_for row).1 (length imports) ≡ true
+        → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (routine_for row).1
+          (Callee.system row.symbol))
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
+    → ((row : Row) (i : ℕ) → i < 4 → in_pieces list (row_start mapped row + piece_length (row_piece row) + i) ≡ false)
+    → ((row : Row) → find_piece list (row_start mapped row + piece_length (row_piece row)) ≡ none)
+    → (entries : List (RowEntry mapped))
+    → AllLaid (masked_of full list) full binds room (pieces_of list) (rows_list {mapped = mapped} entries)
+rows-laid mapped code slots error outside after [] = tt
+rows-laid {full} mapped {binds} {room} {list} code slots error outside after ((row, has, fits, load, callee, below) ∷ rest) =
+    ((row-laid mapped {binds = binds} {list = list} code row has fits load (slots row callee below) error (outside row), after row),
+      omega tt,
+      rows-laid {full = full} mapped {binds = binds} {room = room} {list = list} code slots error outside after rest)
+
+-- ## The runtime's pieces
+
+-- Every piece of the runtime, where the linker put it: the blocks, the rows' routines, the start's claim and the traps.
+abbrev pub runtime_pieces : (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} → IsRuntime wanted main defaults reserve object
+    → ((i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    → Range → List (ℕ × Piece)
+runtime_pieces mapped {reserve = reserve} {object = object} it placed room =
+    let start = runtime-fragment mapped {runtime = object} placed it.start in
+    let claim = start-claim start.meets in
+    blocks_list (runtime-blocks mapped it placed ++ report-blocks mapped it placed)
+    ++ (rows_list {mapped = mapped} (row-routines mapped it placed)
+      ++ (claim_list claim.start room (pos reserve) ++ traps_list mapped))
+
+-- So `Laid`, for the runtime's pieces, given what the linker, dyld and the layout are to give.
+pub runtime-laid : {full : Image} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+    {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
+    (placed : (i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
+        → IsIn d (items mapped))
+    {binds : ℕ → Option Callee} (room : Range)
+    -- The linker's: the image's code is the linked one's.
+    → HasCode full (linked_of mapped)
+    -- dyld's: the slots' words and what they are bound to.
+    → ((h : Host) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (host_slot h)
+        (Callee.own (own_for h)))
+    → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) 0 (Callee.own Own.error_address)
+    → ((row : Row) → callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol)
+        → ltb (routine_for row).1 (length imports) ≡ true
+        → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (routine_for row).1
+          (Callee.system row.symbol))
+    -- The room's, from `Starts`.
+    → 128 ≤ end_of room
+    -- The start's claim fails to a near jump to the overflow, low in the address space.
+    → (let start = runtime-fragment mapped {runtime = object} placed it.start in
+       let claim = start-claim start.meets in
+       RefersTo RelativeOp.Jump (address_of mapped (Symbols.Runtime Overflow)) (placement_of start) claim.failed_at
+         claim.gives_up_end
+       × (claim.failed_at < 2 ^ 47))
+    → address_of mapped (Symbols.Runtime Overflow) < 2 ^ 47
+    -- The layout's: no piece covers the word after a row's piece, or starts there.
+    → ((row : Row) (i : ℕ) → i < 4 → in_pieces (runtime_pieces mapped it placed room)
+        (row_start mapped row + piece_length (row_piece row) + i) ≡ false)
+    → ((row : Row) → find_piece (runtime_pieces mapped it placed room) (row_start mapped row + piece_length (row_piece row))
+        ≡ none)
+    → Laid (pieces_of (runtime_pieces mapped it placed room)) (masked_of full (runtime_pieces mapped it placed room)) full
+        binds room
+unfolding claim-laid
+runtime-laid {full} mapped {reserve = reserve} {object = object} it placed {binds} room code slots error row_slots high
+    (near, failed_low) overflow_low outside after =
+    let list = runtime_pieces mapped it placed room in
+    let start = runtime-fragment mapped {runtime = object} placed it.start in
+    let claim = start-claim start.meets in
+    let blocks = runtime-blocks mapped it placed ++ report-blocks mapped it placed in
+    let rows = row-routines mapped it placed in
+    let laid = claim-laid mapped {binds = binds} {room = room} refl claim code high (slots ThreadSelf) (slots StackTop)
+        (slots StackSize) in
+    laid-of (each-laid {full = full} {binds = binds} {room = room} list
+      (all-append {masked = masked_of full list} {full = full} {binds = binds} {room = room} {pieces = pieces_of list} (blocks_list blocks) (rows_list {mapped = mapped} rows ++ (claim_list claim.start room (pos reserve) ++ traps_list mapped))
+        (blocks-laid mapped {binds = binds} {room = room} {masked = masked_of full list} {pieces = pieces_of list} code slots error blocks)
+        (all-append {masked = masked_of full list} {full = full} {binds = binds} {room = room} {pieces = pieces_of list} (rows_list {mapped = mapped} rows) (claim_list claim.start room (pos reserve) ++ traps_list mapped)
+          (rows-laid mapped {binds = binds} {room = room} {list = list} code row_slots error outside after rows)
+          (all-append {masked = masked_of full list} {full = full} {binds = binds} {room = room} {pieces = pieces_of list} (claim_list claim.start room (pos reserve)) (traps_list mapped)
+            (claim-entry-laid mapped refl claim laid refl refl refl near (overflow-word mapped it placed code) failed_low
+              overflow_low {masked = masked_of full list} {pieces = pieces_of list})
+            (traps-laid mapped it placed code {binds = binds} {room = room} {masked = masked_of full list} {pieces = pieces_of list})))))
+
+-- ## The full image: the linked one's constants, and dyld's table
+
+-- The image with the table's words as dyld left them in memory, `count` words from `start`.
+abbrev pub with_table : Image → (start count : ℕ) (ram : ℕ → ℕ) → Image
+with_table image start count ram =
+    record image { bytes = λ a. cond (leb start a && ltb a (start + 8 * count)) (some (ram a % 256)) (image.bytes a) }
+
+-- It keeps the code, which is apart from the table.
+pub table-code : {image : Image} {linked : Linked} {start count : ℕ} {ram : ℕ → ℕ} → HasCode image linked
+    → ((a n : ℕ) → linked.text a ≡ some n → (leb start a && ltb a (start + 8 * count)) ≡ false)
+    → HasCode (with_table image start count ram) linked
+table-code code apart a n found = let (has, inside) = code a n found in (rw (apart a n found) has, inside)
+
+-- Byte `i` of a word that memory holds.
+pub load8-byte : (a : ℕ) (bytes : ℕ → ℕ) (i : ℕ) → i < 8 → load 8 a bytes / 256 ^ i % 256 ≡ bytes (a + i) % 256
+unfolding load
+load8-byte a bytes zero _ = simp unary_clauses (omega tt)
+load8-byte a bytes (suc zero) _ = simp unary_clauses (omega tt)
+load8-byte a bytes (suc (suc zero)) _ = simp unary_clauses (omega tt)
+load8-byte a bytes (suc (suc (suc zero))) _ = simp unary_clauses (omega tt)
+load8-byte a bytes (suc (suc (suc (suc zero)))) _ = simp unary_clauses (omega tt)
+load8-byte a bytes (suc (suc (suc (suc (suc zero))))) _ = simp unary_clauses (omega tt)
+load8-byte a bytes (suc (suc (suc (suc (suc (suc zero)))))) _ = simp unary_clauses (omega tt)
+load8-byte a bytes (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = simp unary_clauses (omega tt)
+load8-byte a bytes (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) never = absurd (omega never)
+
+-- So the full image holds, at a slot of the table, the word that memory holds there.
+pub table-holds : {image : Image} {start count : ℕ} {ram : ℕ → ℕ} (addr : ℕ) → start ≤ addr
+    → addr + 8 ≤ start + 8 * count → ImageHolds (with_table image start count ram) addr (load 8 addr ram)
+table-holds {start = start} {count = count} {ram = ram} addr above below i lt =
+    let low : leb start (addr + i) ≡ true = (leb-eq-true_iff _ _).1 (omega (above)) in
+    let high : ltb (addr + i) (start + 8 * count) ≡ true = (ltb-eq-true_iff _ _).1 (omega (below, lt)) in
+    rw (low, high) (ap some (sym (load8-byte addr ram i lt)))
+
+-- And each host's slot to the runtime's own function for it, and the first slot to `__error`.
+pub host-callee : (h : Host) → callee_named (95 ∷ get_or imports (host_slot h) []) ≡ some (Callee.own (own_for h))
+unfolding Arm64Process.Loading.own_in Arm64Process.Loading.same_bytes Arm64Process.Loading.symbol_in
+host-callee Map = refl
+host-callee Unmap = refl
+host-callee Wait = refl
+host-callee WaitAtMost = refl
+host-callee WakeOne = refl
+host-callee WakeAll = refl
+host-callee Yield = refl
+host-callee Exit = refl
+host-callee Spawn = refl
+host-callee Detach = refl
+host-callee EndThread = refl
+host-callee Signal = refl
+host-callee Write = refl
+host-callee Limit = refl
+host-callee ThreadSelf = refl
+host-callee StackTop = refl
+host-callee StackSize = refl
+
+pub error-callee : callee_named (95 ∷ get_or imports 0 []) ≡ some (Callee.own Own.error_address)
+unfolding Arm64Process.Loading.own_in Arm64Process.Loading.same_bytes Arm64Process.Loading.symbol_in
+error-callee = refl
+
+-- ## The slots' bindings, from dyld's
+
+-- The `k`th of the file's binds: dyld's word in memory at its slot, and what it is bound to.
+pub bind-at : {p : Process} {base slide table : ℕ} (names : List (List ℕ)) (j : ℕ)
+    → BindsAll p base slide (binds_from table j names) → (k : ℕ) → k < length names
+    → (function : ℕ) × (callee : Callee) × (callee_named (95 ∷ get_or names k []) ≡ some callee)
+      × (p.bound function ≡ some callee) × (load 8 (base + slide + (table + 8 * (j + k))) p.bytes ≡ function)
+bind-at [] j _ k never = absurd (omega never)
+bind-at {p} {base} {slide} {table} (name ∷ rest) j (BindsAll.one_more function callee named bound _ loaded _) zero _ =
+    (function, callee, named, bound,
+      subst (λ x. load 8 (base + slide + x) p.bytes ≡ function) (omega tt) loaded)
+bind-at {p} {base} {slide} {table} (name ∷ rest) j (BindsAll.one_more _ _ _ _ _ _ more) (suc k) below =
+    let (function, callee, named, bound, loaded) = bind-at {p = p} {base = base} {slide = slide} {table = table} rest (suc j)
+        more k (omega below) in
+    (function, callee, named, bound, subst (λ x. load 8 (base + slide + x) p.bytes ≡ function) (omega tt) loaded)
+
+pub load8-small : (a : ℕ) (b : ℕ → ℕ) → load 8 a b < 2 ^ 64
+unfolding load
+load8-small a b = simp unary_clauses (omega tt)
+
+-- So each slot's `SlotBound`, in the image with dyld's table at `t`, where the file's table is.
+pub slot-bound : {image : Image} {p : Process} {base slide table : ℕ} (names : List (List ℕ))
+    → BindsAll p base slide (binds_from table 0 names)
+    → (t : ℕ) → t ≡ base + slide + table → t + 8 * length names < 2 ^ 47
+    → (k : ℕ) → k < length names
+    → {callee : Callee} → callee_named (95 ∷ get_or names k []) ≡ some callee
+    → SlotBound (with_table image t (length names) p.bytes) p.bound t k callee
+slot-bound {image} {p} {base} {slide} {table} names binds t at low k below {callee} expected =
+    let (function, found, named, bound, loaded) = bind-at {p = p} {base = base} {slide = slide} {table = table} names 0 binds k
+        below in
+    let same : found ≡ callee = some-injective _ _ (sym named ∙ expected) in
+    let address : (t + 8 * k) % 2 ^ 64 ≡ base + slide + (table + 8 * (0 + k)) = omega (at, low, below) in
+    let word : load 8 ((t + 8 * k) % 2 ^ 64) p.bytes ≡ function = ap (λ a. load 8 a p.bytes) address ∙ loaded in
+    record {
+      function = load 8 ((t + 8 * k) % 2 ^ 64) p.bytes;
+      holds = table-holds {image = image} {start = t} {count = length names} {ram = p.bytes} ((t + 8 * k) % 2 ^ 64)
+          (omega (low, below)) (omega (low, below));
+      small = load8-small _ _;
+      bound = subst (λ f. p.bound f ≡ some callee) (sym word) (subst (λ c. p.bound function ≡ some c) same bound);
+      low = omega (low, below);
+    }
+
+-- Each host's slot is one of the table's.
+pub host-below : (h : Host) → ltb (host_slot h) (length imports) ≡ true
+host-below Map = refl
+host-below Unmap = refl
+host-below Wait = refl
+host-below WaitAtMost = refl
+host-below WakeOne = refl
+host-below WakeAll = refl
+host-below Yield = refl
+host-below Exit = refl
+host-below Spawn = refl
+host-below Detach = refl
+host-below EndThread = refl
+host-below Signal = refl
+host-below Write = refl
+host-below Limit = refl
+host-below ThreadSelf = refl
+host-below StackTop = refl
+host-below StackSize = refl
+
+-- So every `SlotBound` that `runtime-laid` asks, from dyld's binds of the file's table, which the image holds.
+pub record DyldSlots (image : Image) (binds : ℕ → Option Callee) (t : ℕ) : Type 0 where
+  pub hosts : (h : Host) → SlotBound image binds t (host_slot h) (Callee.own (own_for h))
+  pub error : SlotBound image binds t 0 (Callee.own Own.error_address)
+  pub rows : (row : Row) → callee_named (95 ∷ get_or imports (routine_for row).1 []) ≡ some (Callee.system row.symbol)
+      → ltb (routine_for row).1 (length imports) ≡ true → SlotBound image binds t (routine_for row).1 (Callee.system row.symbol)
+
+pub dyld-slots : {image : Image} {p : Process} {base slide table : ℕ}
+    → BindsAll p base slide (binds_from table 0 imports)
+    → (t : ℕ) → t ≡ base + slide + table → t + 8 * length imports < 2 ^ 47
+    → DyldSlots (with_table image t (length imports) p.bytes) p.bound t
+dyld-slots {image} binds t at low = record {
+  hosts = λ h. slot-bound {image = image} imports binds t at low (host_slot h) ((ltb-eq-true_iff _ _).0 (host-below h))
+      (host-callee h);
+  error = slot-bound {image = image} imports binds t at low 0 (omega tt) error-callee;
+  rows = λ row named below. slot-bound {image = image} imports binds t at low (routine_for row).1
+      ((ltb-eq-true_iff _ _).0 below) named;
+}
+
+-- The file's binds, where the file is one that `write` gives with no other library: one for each import, at the
+-- table's place.
+pub written-binds : {constants code variables : List ℕ} {constants_size code_size variables_size entry name : ℕ}
+    {imports : List (List ℕ)} {file : List ℕ} {executable : Executable}
+    → Writes constants constants_size code code_size variables variables_size entry imports [] none name file
+    → executable_of file ≡ some executable
+    → executable.binds
+      ≡ binds_from (table_place (sizes_of (length constants) constants_size (length code) code_size (length variables)
+          variables_size)).address 0 imports
+written-binds {constants} {code} {variables} {constants_size} {code_size} {variables_size} {entry} {name} {imports} {file}
+    writes parses =
+    ap (λ (e : Executable). e.binds)
+      (some-injective _ _ (sym parses ∙ writes-loads constants code variables constants_size code_size variables_size entry name
+        imports file writes))

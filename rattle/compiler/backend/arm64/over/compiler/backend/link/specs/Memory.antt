@@ -58,9 +58,9 @@ mod _ (offset : Symbol → ℕ) where
             (offset pointer.target + pointer.addend))
         (pointers_of it.contents)
 
-  pub record HasItem (process : ProcessImage) (base : ℕ) (it : Definition) : Type 0 where
-    pub has_bytes :
-        HasBytes process (base + start_of_item offset it) (rights_of it.contents) (initial_bytes it)
+  -- An item in memory, as `has` says what bytes an address has, with what rights: Linux's `HasBytes`, or macOS's.
+  pub record HasItemIn (has : ℕ → Rights → Bytes → Type 0) (base : ℕ) (it : Definition) : Type 0 where
+    pub has_bytes : has (base + start_of_item offset it) (rights_of it.contents) (initial_bytes it)
     pub has_size : length (initial_bytes it) ≡ size_of it.contents
     pub is_aligned : start_of_item offset it % align_of it.contents ≡ 0
     pub starts_a_slot :
@@ -69,6 +69,9 @@ mod _ (offset : Symbol → ℕ) where
     pub fits_each_copy : FitsEachCopy offset (start_of_item offset it) it.contents
     pub is_in_range : IsInRange offset (start_of_item offset it) (end_of_item offset it) it.contents
     pub reaches : has_near (relocations_of it.contents) ≡ true → offset (Marker LocalsEnd) < 2 ^ 31
+
+  abbrev pub HasItem : ProcessImage → (base : ℕ) → Definition → Type 0
+  HasItem process base it = HasItemIn (HasBytes process) base it
 
 pub record HasProgram (objects : List Object) (process : ProcessImage) : Type 0 where
   pub base : ℕ  -- the load address
@@ -110,3 +113,44 @@ pub record HasProgram (objects : List Object) (process : ProcessImage) : Type 0 
       HasBytes process (base + offset (Marker PointersStart)) read_only entries
       × (offset (Marker PointersEnd) ≡ offset (Marker PointersStart) + length entries)
   pub starts : EntryRegs (base + offset (Runtime Start)) process.regs
+
+-- The program in memory, whichever system loaded it: `has` says what bytes an address has, with what rights.
+pub record HasImage (has : ℕ → Rights → Bytes → Type 0) (objects : List Object) : Type 0 where
+  pub base : ℕ  -- the load address
+  pub offset : Symbol → ℕ
+  pub has_bounds : HasBounds offset base
+  pub has_items : All (HasItemIn offset has base) (definitions_of objects)
+  pub are_disjoint :
+      AllPairs
+        (λ a b.
+          (end_of_item offset a ≤ start_of_item offset b)
+          ⊎ (end_of_item offset b ≤ start_of_item offset a))
+        (definitions_of objects)
+  pub has_labels :
+      let all = definitions_of objects in
+      (k : ℕ) (default : Definition)
+      → k + 1 < length all
+      → Labels offset (get_or all k default) (get_or all (k + 1) default)
+  -- The compiler's theorem treats the code as one range of addresses, and the cache as another.
+  pub has_text : AreTogether is_code offset (definitions_of objects)
+  pub has_cache : AreTogether is_cache offset (definitions_of objects)
+  pub cache_is_zeros :
+      has
+        (base + has_cache.start)
+        writable
+        (replicate (has_cache.end - has_cache.start) 0)
+  -- The main thread uses this copy.
+  pub locals_are_zeros :
+      has
+        (base + offset (Marker LocalsStart))
+        writable
+        (replicate (offset (Marker LocalsEnd) - offset (Marker LocalsStart)) 0)
+  pub locals_are_tight :
+      offset (Marker LocalsEnd)
+      ≡ offset (Marker LocalsStart) + (locals_footprint (definitions_of objects) / 16384 + 1) * 16384
+  pub is_small : offset (Marker LocalsEnd) ≤ MAX_IMAGE_BYTES
+  -- The pointers in statics aren't filled in yet. This is the runtime's list of them.
+  pub has_pointers :
+      let entries = flat_map (pointer_entries offset) (definitions_of objects) in
+      has (base + offset (Marker PointersStart)) read_only entries
+      × (offset (Marker PointersEnd) ≡ offset (Marker PointersStart) + length entries)

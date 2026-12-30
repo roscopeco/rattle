@@ -347,6 +347,9 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {scen
     pub is_found : (find : (ℕ → ℕ) → Option Transfer)
         → given.build.host.kernel.service_at now.cpu.registers ≡ some (finds_transfer find)
         → IsFound find (seen_by scene.real id) transfer
+    -- MIR's call accepts the visible part of what is sent, as `start_call` checks.
+    pub accepts : (found : SystemCall) → given.build.host.system_calls transfer.name ≡ some found
+        → found.accepts (request_for transfer (sent_from now.cpu.bytes transfer)).sent ≡ true
     pub may_lend : MayLend (setting_of given.build region) now.memory transfer.lent
     pub sees_lent : (address : ℕ)
         → in_lent transfer.lent address ≡ true
@@ -459,6 +462,12 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {scen
               λ is_not.
                 block_is_not_lent setting held.memory lent still_lends address
                   (has_read address is_sent is_not).0;
+        accepts = λ found is_host.
+            let same_row : row ≡ found = some-injective row found (sym is_row ∙ sym (given.same_calls name) ∙ is_host) in
+            subst (λ r. r.accepts (drop transfer.unshown (sent_from now.cpu.bytes transfer)) ≡ true) same_row
+              (rw (drops_loads loads (transfer_of name footprint) built now.cpu.bytes)
+                (was_accepted id ghost.world row name operands header listed footprint now.cpu.bytes
+                  first second has_footprint defined _ _ world went));
         is_found = λ other found bytes same.
             let is_same : other ≡ find = cc only (found, is_asked) in
             (λ i. is_same i bytes)

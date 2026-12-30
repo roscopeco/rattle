@@ -69,3 +69,18 @@ inputs-pass_list-returns-clause-appends known =
             ▸ known.jump-2.ensures.appends
             ▸ known.jump-3.ensures.appends
             ▸ (rw (← known.label-to_done.ensures.value) at known.bind.ensures.appends))))
+
+pub launch-claim_stack-returns-clause-appends : goal.launch-claim_stack-returns-clause-appends-goal
+launch-claim_stack-returns-clause-appends known =
+    known.call.ensures.appends
+    ▸ known.emit.ensures.appends
+    ▸ known.call-2.ensures.appends
+    ▸ known.emit-2.ensures.appends
+    ▸ known.call-3.ensures.appends
+    ▸ known.emit-3.ensures.appends
+    ▸ known.raw.ensures.appends
+    ▸ known.emit-4.ensures.appends
+    ▸ (rw known.at.ensures.value at known.emit-5.ensures.appends)
+    ▸ known.emit-6.ensures.appends
+    ▸ known.emit-7.ensures.appends
+    ▸ known.jump.ensures.appends

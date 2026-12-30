@@ -186,7 +186,7 @@ operations (FloatOp.Round TowardNegative) p d m fits = omega only (double-lt p, 
 operations (FloatOp.Round TowardPositive) p d m fits = omega only (double-lt p, fits)
 operations (FloatOp.Round TowardZero) p d m fits = omega only (double-lt p, fits)
 
-are_words : (i : Instruction) → InRange i → AreWords (words_of i)
+pub are_words : (i : Instruction) → InRange i → AreWords (words_of i)
 are_words (Mov r (Reg from)) _ =
     and_word (omega only (number-lt r, number-lt from)) no_words
 are_words (Mov r (Mem a)) _ = accesses 0x38400000 Bits64 (number r) a (omega only (number-lt r))

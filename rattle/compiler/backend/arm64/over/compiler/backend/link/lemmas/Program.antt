@@ -8,7 +8,7 @@ from Rattle.base.specs.Text use Bytes
 from Rattle.limits.specs.TheConstants use MAX_NAME_BYTES, MAX_OFFSET
 from Rattle.link.specs.Internal.Bytes use HasAt
 from Rattle.link.specs.Internal.Contents use IsContentsOf
-from Rattle.link.specs.Internal.Elf use CanWrite, MapsBody, body_of, padded
+from Rattle.link.specs.Internal.Elf use CanWrite, MapsBody, MapsImage, body_of, padded
 from Rattle.link.specs.Internal.Layout use IsLayoutOf, address_in, find
 from Rattle.link.specs.Internal.References use HasReferences, IsKnownBy
 from Rattle.link.specs.Internal.Sections use
@@ -29,7 +29,9 @@ from Rattle.link.specs.Lemmas.Sections use
 from Rattle.link.specs.Link use
     CanLink, Defines, MayUse, all_relocations, declared_symbols, definitions_of, is_cache, is_code,
     is_from_runtime, locals_footprint, name_size, slot_size
-from Rattle.link.specs.Memory use HasProgram, bytes_at, initial_bytes
+from Rattle.link.specs.Memory use HasImage, HasProgram, bytes_at, initial_bytes
+from Rattle.link.specs.Loading use HasBytes, Rights
+from X86User.Linux.Execve.Loaded use EntryRegs
 from Rattle.link.specs.Placement use AreTogether, IsInRange
 from Rattle.link.specs.Types.Layout use Layout
 from Rattle.link.types use
@@ -50,7 +52,7 @@ from native.List use get_or, get_or-eq_default, length, length-append, length-re
 from std.Bool use Bool, cond, false, true
 from std.List use List, ◌++◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
-from std.Path use refl, sym, ◌∙◌, ◌≡◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## When the link succeeds
 
@@ -256,16 +258,14 @@ mod _ {layout : Layout} {pointers rodata text variables : Bytes} (objects : List
             (item_is_in_section is_layout k d inside));
   }
 
-  pub has_program : {process : ProcessImage}
+  -- The program in memory, from how a system maps the body.
+  pub has_image : {has : ℕ → Rights → Bytes → Type 0}
       → (has_near (all_relocations (definitions_of objects)) ≡ true
           → padded_total layout.sizes ≤ MAX_OFFSET)
-      → MapsBody layout.sizes
-          (address_in layout (Runtime Start))
-          (body_of layout.sizes pointers rodata text variables)
-          process
-      → HasProgram objects process
+      → (maps : MapsImage has layout.sizes (body_of layout.sizes pointers rodata text variables))
+      → (image : HasImage has objects) × (image.base ≡ maps.base) × (image.offset ≡ address_in layout)
   unfolding address_in
-  has_program reaches maps = record {
+  has_image reaches maps = (record {
     base = maps.base;
     offset = address_in layout;
     has_bounds = record {
@@ -334,5 +334,40 @@ mod _ {layout : Layout} {pointers rodata text variables : Bytes} (objects : List
         let has = rw (in_body.is_contents.bytes, ← is_pointers.bytes) at in_body.has in
         rw (← is_pointers.bytes)
           (maps.has_part Pointers 16384 pointers omega (omega only size) has.byte, omega only size);
-    starts = maps.starts;
-  }
+  }, refl, refl)
+
+  pub has_program : {process : ProcessImage}
+      → (has_near (all_relocations (definitions_of objects)) ≡ true
+          → padded_total layout.sizes ≤ MAX_OFFSET)
+      → MapsBody layout.sizes
+          (address_in layout (Runtime Start))
+          (body_of layout.sizes pointers rodata text variables)
+          process
+      → HasProgram objects process
+  has_program {process} reaches maps =
+      let mapped : MapsImage (HasBytes process) layout.sizes (body_of layout.sizes pointers rodata text variables) = record {
+        base = maps.base;
+        is_aligned = maps.is_aligned;
+        is_above_null = maps.is_above_null;
+        in_user_space = maps.in_user_space;
+        has_part = maps.has_part;
+      } in
+      let made = has_image reaches mapped in
+      let image = made.0 in
+      record {
+        base = image.base;
+        offset = image.offset;
+        has_bounds = image.has_bounds;
+        has_items = image.has_items;
+        are_disjoint = image.are_disjoint;
+        has_labels = image.has_labels;
+        has_text = image.has_text;
+        has_cache = image.has_cache;
+        cache_is_zeros = image.cache_is_zeros;
+        locals_are_zeros = image.locals_are_zeros;
+        locals_are_tight = image.locals_are_tight;
+        is_small = image.is_small;
+        has_pointers = image.has_pointers;
+        starts = subst (λ b. EntryRegs (b + image.offset (Runtime Start)) process.regs) (sym made.1)
+          (subst (λ o. EntryRegs (maps.base + o (Runtime Start)) process.regs) (sym made.2) maps.starts);
+      }

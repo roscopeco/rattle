@@ -64,17 +64,36 @@ pub fn unmap() -> Code
     ensures { Meets result spec.UnmapCode }
 {
     let mut asm = Assembler::new();
-    let done = asm.new_label();
-    let to_done = done.label();
-
-    asm.emit(Alu(AluOp::Cmp, Rsi, Imm(0)));
-    asm.jump(RelativeOp::JumpIf(Condition::Equal), to_done);
-    macos::call(&mut asm, Host::Unmap);
-
-    asm.bind(done);
+    unmap_whole(&mut asm);
     asm.emit(Ret);
 
     asm.finish_short()
+}
+
+/// `munmap` of the whole 16 KiB pages inside `rdi`'s `rsi` bytes, if there are any. macOS removes whole pages, so
+/// the start is rounded up and what is left down: what it keeps the program has unmapped, and may not touch.
+pub fn unmap_whole(asm: &mut Assembler)
+    ensures appends { Appends asm.old asm.new spec.UnmapsWhole }
+    ensures settles { SettlesWithin asm.old asm.new 2048 }
+{
+    let done = asm.new_label();
+    let to_done = done.label();
+    let to_done_again = done.label();
+
+    asm.emit(Mov(Rcx, Imm(0)));
+    asm.emit(Alu(AluOp::Sub, Rcx, Reg(Rdi)));
+    asm.emit(ShiftImm(ShiftOp::Shl, Rcx, 50));
+    asm.emit(ShiftImm(ShiftOp::Shr, Rcx, 50));
+    asm.emit(Alu(AluOp::Cmp, Rsi, Reg(Rcx)));
+    asm.jump(RelativeOp::JumpIf(Condition::BelowOrEqual), to_done);
+    asm.emit(Alu(AluOp::Sub, Rsi, Reg(Rcx)));
+    asm.emit(Alu(AluOp::Add, Rdi, Reg(Rcx)));
+    asm.emit(ShiftImm(ShiftOp::Shr, Rsi, 14));
+    asm.emit(ShiftImm(ShiftOp::Shl, Rsi, 14));
+    asm.emit(Alu(AluOp::Cmp, Rsi, Imm(0)));
+    asm.jump(RelativeOp::JumpIf(Condition::Equal), to_done_again);
+    macos::call(asm, Host::Unmap);
+    asm.bind(done);
 }
 
 /// `fn(start: *mut u8, size: u64, new_size: u64) -> *mut u8`, which is always null: macOS can't move pages, so the

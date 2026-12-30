@@ -15,6 +15,7 @@ ghost { from Rattle.link.specs.Internal.Layout use IsLayoutOf };
 ghost { from Rattle.link.specs.Link use CanLink, definitions_of, image_size };
 ghost { from Rattle.link.specs.Loading use FitsIn, IsStaticPie, WhenLoaded };
 ghost { from Rattle.link.specs.Memory use HasProgram };
+ghost { from Rattle.link.specs.Shape use LaidOut };
 ghost { from Rattle.link.specs.Stubs use as_linked };
 ghost { from RattleLemmas.Results use IfOk, IsOk };
 
@@ -73,6 +74,7 @@ pub fn link(objects: &[Object], pool: &Pool) -> Result<Rope, Error>
     ensures format { IfOk result IsStaticPie }
     ensures size { IfOk result (FitsIn (image_size (as_linked objects.now))) }
     ensures loads { IfOk result (λ file. WhenLoaded file (HasProgram (as_linked objects.now))) }
+    ensures shape { IfOk result (LaidOut (as_linked objects.now)) }
 {
     // On arm64 a build gives code its stubs before it links, with `stubs::added`.
     let layout = Layout::new_in(objects, pool)?;
@@ -86,6 +88,7 @@ fn write(objects: &[Object], layout: &Layout<'_>, pool: &Pool) -> Result<Rope, E
     ensures format { IfOk result IsStaticPie }
     ensures size { IfOk result (FitsIn (image_size objects.now)) }
     ensures loads { IfOk result (λ file. WhenLoaded file (HasProgram objects.now)) }
+    ensures shape { IfOk result (LaidOut objects.now) }
 {
     if !layout.defines(Symbol::Runtime(Runtime::Start)) {
         return Err(Error::NoStart);

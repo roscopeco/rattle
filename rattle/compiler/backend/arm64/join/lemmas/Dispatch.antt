@@ -1,0 +1,681 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The step from a matched process, by the piece at its registers (`Pieces.at`): the ordinary step where there is
+-- none, and each piece's `-from` lemma where there is one, with the facts that the link lays down for it (`Laid`,
+-- the linker's obligation, as `IsLinkedAt` is on Linux).
+
+from Arm64Process.Process use Callee, Own, Process, Step, overflow_word, panic_word
+from Arm64.Execute use Access
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌
+from RattleIntegers.Integer use pos
+from Rattle.assembler.specs.Assembler use Placement
+from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage
+from Rattle.object.types use LocalsEnd, symbol-Symbol as Symbol
+from Rattle.runtime.specs.Macos use CallsHost, host_slot
+from Rattle.runtime.types use macos-Host as Host, Map, Unmap, Wait, WaitAtMost, WakeOne, WakeAll, Yield, Exit, Spawn, Detach, EndThread, Signal, Write, Limit, ThreadSelf, StackTop, StackSize
+from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
+from Rattle.arm64_theory.specs.Chip use wanted
+from RattleFunction.Processor use plain
+from Rattle.arm64_join.specs.Lemmas.MapBlock use map-from
+from Rattle.arm64_join.specs.Lemmas.ClaimBlock use claim-follows, claim-shallow-follows
+from Rattle.assembler.specs.Assembler use RefersTo, label_address
+from Rattle.assembler.specs.Instructions use RelativeOp
+from RattleThreads.Kernel use ends_process
+from Rattle.arm64_join.specs.Lemmas.Stage use Advanced, block-from, block-frame, block-room, piece_readable, piece_writable
+from Rattle.runtime.specs.Launch use ClaimsStack
+from Rattle.assembler.specs.Assembler use Label
+from RattleIntegers.Integer use ℤ
+from RattleLanguage.Bytes use Range, end_of
+from RattleThreads.Kernel use claims_stack
+from Rattle.arm64_join.specs.Lemmas.UnmapBlock use unmap-from
+from Rattle.arm64_join.specs.Lemmas.Entered use entered-sound, entered-unmaps-mapped
+from Rattle.arm64_join.specs.Lemmas.RowCases use report-at-arrival, report-from, RowLaid, int-row-case, long-row-case, reads-image, slot-allowed, unsigned-row-case
+from Rattle.runtime.types use macos-Answer as RuntimeAnswer, Int, Long, Unsigned
+from Prim.Native.String use String
+from Rattle.arm64_join.specs.Kernel use piece_length
+from Rattle.arm64_join.specs.Services use report_transfer, transfer_with
+from Arm64Process.Process use report_row
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use host-layout
+from Rattle.arm64_hosted.specs.Lemmas.Code use host-table
+from Rattle.arm64_hosted.specs.Lemmas.Answer use Misses, stands-self
+from Rattle.arm64_hosted.specs.Lemmas.Host use arrival
+from Rattle.arm64_hosted.specs.Lemmas.Steps use view
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.arm64_join.specs.Lemmas.Found use report-args, report-starts
+from Rattle.arm64_join.specs.Lemmas.Entered use entered-fills-loaded, entered-fills-miss, fills-low
+from Rattle.arm64_join.specs.Lemmas.Stage use matches-agrees, room-at
+from Rattle.arm64_join.specs.Lemmas.Blocks use limit-from, exit-from, signal-from, timed-wait-from, wait-from, wake-from, yield-from
+from Rattle.arm64_hosted.specs.Lemmas.Host use wait-at-most-keeps, wait-at-most-step, wait-at-most-steps, wake-all-keeps, wake-all-step, wake-all-steps, wake-one-keeps, wake-one-step, wake-one-steps
+from Rattle.arm64_hosted.specs.Lemmas.Answer use own-apart
+from Rattle.arm64_join.specs.Lemmas.Entered use entered-fills-place, entered-waits-word, writable-loaded-or-mapped
+from RattleThreads.Kernel use Size
+from RattleLanguage.Bytes use in_range
+from Rattle.arm64_join.specs.Lemmas.Retire use in-range-of
+from native.Bool use leb-eq-true_iff, ltb, ltb-eq-true_iff
+from Arm64Process.Process use Writable, page_bytes
+from Arm64Process.Calls use in_frame
+from Rattle.arm64_hosted.specs.Lemmas.Host use mapped-write
+from Rattle.arm64_join.specs.Lemmas.Begin use errno-apart
+from native.Bool use ltb-eq-false_iff
+from Arm64.Execute use wrap
+from Prim.Native.Nat use ◌≤◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use and-eq-true_iff, ◌&&◌, ◌||◌
+from RattleLanguage.Bytes use range
+from std.Path use ap, subst, ◌∙◌
+from Arm64.Decode use decode
+from Prim.Native.Nat use ℕ, ◌%◌
+from RattleBehavior.Behavior use Status
+from RattleLanguage.Bytes use Range
+from RattleFunction.Processor use Image
+from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip
+from Rattle.assembler.specs.Running use Abi, processor_of
+from Rattle.arm64_join.specs.Kernel use Piece, Pieces, macos_host
+from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, Matches
+from Rattle.arm64_join.specs.Lemmas.Stage use FromBound, Reach, Stage, from-matched-bound, piece_readable, piece_writable, resumes-at, ordinary-from, trap-from
+from Rattle.arm64_join.specs.Lemmas.Entered use Sound
+from Rattle.arm64_join.specs.Lemmas.Return use ordinary-sound
+from Rattle.arm64_join.specs.Lemmas.Ordinary use Runnable, runnable
+from std.Option use none-ne-some
+from std.Path use sym
+from std.Option use some-injective
+from std.Bool use cond, false, false≢true, true
+from native.Nat use zero-div
+from Rattle.arm64_join.specs.Lemmas.Relation use panic-unknown
+from RattleThreads.Machine use Host as Executable, Process as Middle
+from RattleThreads.Kernel use Service
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- ## What the link lays down
+
+-- A trap's word, at its place.
+pub record TrapLaid (image : Image) (pc : ℕ) (status : Status) : Type 0 where
+  pub word : ℕ
+  pub has_word : HasWord image pc word
+  pub aligned : pc % 4 ≡ 0
+  pub unknown : decode word ≡ none
+  pub is_trap : (word ≡ panic_word) ⊎ (word ≡ overflow_word)
+  pub panic_status : word ≡ panic_word → status ≡ Status.panicked
+  pub overflow_status : word ≡ overflow_word → status ≡ Status.overflowed
+
+-- The runtime's own function that a block's slot is bound to.
+abbrev pub own_for : Host → Own
+own_for Map = Own.map
+own_for Unmap = Own.unmap
+own_for Wait = Own.wait
+own_for WaitAtMost = Own.wait_at_most
+own_for WakeOne = Own.wake_one
+own_for WakeAll = Own.wake_all
+own_for Yield = Own.yield
+own_for Exit = Own.exit
+own_for Spawn = Own.spawn
+own_for Detach = Own.detach
+own_for EndThread = Own.end_thread
+own_for Signal = Own.handle
+own_for Write = Own.write
+own_for Limit = Own.stack_limit
+own_for ThreadSelf = Own.self
+own_for StackTop = Own.stack_address
+own_for StackSize = Own.stack_size
+
+-- A block's code at its place, and its slots: the block's function and `__error`, each in the image (which holds
+-- dyld's addresses), bound as the start binds it, and below 2^47.
+pub record BlockLaid (image : Image) (binds : ℕ → Option Callee) (h : Host) (start : ℕ) : Type 0 where
+  pub at : Placement
+  pub to : ℕ
+  pub code : HasCode image at.image
+  pub fragment : CallsHost h at start to
+  pub aligned : start % 4 ≡ 0
+  pub low : start + 224 < 2 ^ 47
+  pub function : ℕ
+  pub holds : ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot h) % 2 ^ 64) function
+  pub small : function < 2 ^ 64
+  pub bound : binds function ≡ some (Callee.own (own_for h))
+  pub slot_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * host_slot h) % 2 ^ 64 + 8 < 2 ^ 47
+  pub efun : ℕ
+  pub holds0 : ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64) efun
+  pub small0 : efun < 2 ^ 64
+  pub bound0 : binds efun ≡ some (Callee.own Own.error_address)
+  pub slot0_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * 0) % 2 ^ 64 + 8 < 2 ^ 47
+
+-- The start's claim at its place: its code, the room's ends as the piece's probe and top, its length, and the slots of
+-- the three questions it asks, each in the image and bound as the start binds it.
+pub record ClaimLaid (image : Image) (binds : ℕ → Option Callee) (room : Range) (start probe top length : ℕ) : Type 0 where
+  pub at : Placement
+  pub reserve : ℤ
+  pub failed : Label
+  pub to : ℕ
+  pub code : HasCode image at.image
+  pub fragment : ClaimsStack reserve failed at start to
+  pub aligned : start % 4 ≡ 0
+  pub low : start + 556 < 2 ^ 47
+  pub length_is : length ≡ 556
+  pub probe_is : probe ≡ room.start
+  pub top_is : top ≡ end_of room
+  pub room_high : 128 ≤ end_of room
+  pub fself : ℕ
+  pub holds1 : ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 15) % 2 ^ 64) fself
+  pub small1 : fself < 2 ^ 64
+  pub bound1 : binds fself ≡ some (Callee.own Own.self)
+  pub slot1_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * 15) % 2 ^ 64 + 8 < 2 ^ 47
+  pub ftop : ℕ
+  pub holds2 : ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 16) % 2 ^ 64) ftop
+  pub small2 : ftop < 2 ^ 64
+  pub bound2 : binds ftop ≡ some (Callee.own Own.stack_address)
+  pub slot2_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * 16) % 2 ^ 64 + 8 < 2 ^ 47
+  pub fsize : ℕ
+  pub holds3 : ImageHolds image ((at.image.address (Symbol.Marker LocalsEnd) + 8 * 17) % 2 ^ 64) fsize
+  pub small3 : fsize < 2 ^ 64
+  pub bound3 : binds fsize ≡ some (Callee.own Own.stack_size)
+  pub slot3_low : (at.image.address (Symbol.Marker LocalsEnd) + 8 * 17) % 2 ^ 64 + 8 < 2 ^ 47
+
+-- A claim on a stack too shallow, at its place: as a claim's, and where its check goes. The check fails: the room's end is
+-- below its start, the reserve and 4112 bytes more; `failed` holds the near jump to `Overflow`, which holds the overflow's
+-- word.
+pub record ShallowLaid (image : Image) (binds : ℕ → Option Callee) (room : Range) (start probe top length : ℕ) : Type 0 where
+  pub claim : ClaimLaid image binds room start probe top length
+  pub failed_at : ℕ
+  pub overflow_at : ℕ
+  pub gives_up_end : ℕ
+  pub failed_is : label_address claim.at claim.failed ≡ failed_at
+  pub gives_up : RefersTo RelativeOp.Jump overflow_at claim.at failed_at gives_up_end
+  pub failed_low : failed_at < 2 ^ 47
+  pub overflow_low : overflow_at < 2 ^ 47
+  pub trap_word : HasWord image overflow_at overflow_word
+  pub trap_aligned : overflow_at % 4 ≡ 0
+  pub fails : ltb (end_of room)
+      (Rattle.assembler.specs.Machine.wrap (Rattle.assembler.specs.Machine.wrap
+        (room.start + Rattle.assembler.specs.Machine.immediate_word claim.reserve) + 4112))
+    ≡ true
+
+-- For each place where `pieces` names a piece, what its lemma takes of the images: of the full image (`full`, the
+-- loaded program), the piece's own words and slots; of threads' image (`masked`, the full one without the pieces'
+-- words), the row's return word after it, and that the piece's first byte is not there.
+pub record Laid (pieces : Pieces) (masked full : Image) (binds : ℕ → Option Callee) (room : Range) : Type 0 where
+  pub claims : (pc probe top length : ℕ) → pieces.at pc ≡ some (Piece.claim probe top length true)
+      → ClaimLaid full binds room pc probe top length
+  pub shallow_claims : (pc probe top length : ℕ) → pieces.at pc ≡ some (Piece.claim probe top length false)
+      → ShallowLaid full binds room pc probe top length
+  pub traps : (pc : ℕ) (status : Status) → pieces.at pc ≡ some (Piece.trap status) → TrapLaid full pc status
+  pub blocks : (pc : ℕ) (h : Host) → pieces.at pc ≡ some (Piece.block h) → BlockLaid full binds h pc
+  pub rows : (pc : ℕ) (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer)
+      → pieces.at pc ≡ some (Piece.row symbol fixed answer)
+      → RowLaid masked full binds symbol fixed answer pc
+        × (pieces.at (pc + piece_length (Piece.row symbol fixed answer)) ≡ none)
+  -- Threads' image has none of the pieces' words.
+  pub absent : (pc : ℕ) (piece : Piece) → pieces.at pc ≡ some piece → masked.bytes pc ≡ none
+
+-- So where a piece is, its service is due: were none, threads' thread would run an instruction there, and the
+-- abstract image has no word to fetch.
+pub quiet-piece : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process}
+    → Sound host A → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ none
+    → host.image.bytes p.registers.pc ≡ none → ⊥
+quiet-piece {abi} {host} {full} {A} {B} {p} sound reach matches quiet gone =
+    let run : Runnable host p B = runnable {host = host} {p = p} {A = B} (ordinary-sound sound reach matches quiet) in
+    let byte = run.next.has_word.byte 0 (omega tt) in
+    let at : p.registers.pc + 0 ≡ p.registers.pc = omega tt in
+    none-ne-some _ (sym gone ∙ subst (λ x. host.image.bytes x ≡ some (run.next.word / 256 ^ 0 % 256)) at byte)
+
+abbrev pub is_trap : Piece → Bool
+is_trap (Piece.trap _) = true
+is_trap _ = false
+
+-- ## A page the process doesn't have
+
+-- It is apart from the room below SP, which the process may write, and so from the save and libSystem's frame; and,
+-- where it isn't the system's, from `errno`, whose page is.
+pub free-apart : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {p : Process} {B : Middle (processor_of arm64_chip abi)} → Matches host full p B
+    → (c : ℕ) → p.pages (c / page_bytes) ≡ none → p.system (c / page_bytes) ≡ false
+    → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
+      × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false)
+      × ((c < p.errno_at) ⊎ (p.errno_at + 4 ≤ c))
+free-apart {abi} {host} {full} {p} {B} matches c gone sys =
+    let sp = p.registers.sp % 2 ^ 64 in
+    let (aligned_e, system_e, _) = matches.errno_word in
+    let outside : (c < sp - 128 - p.frame_room) ⊎ (sp ≤ c) =
+        cond-split (ltb c (sp - 128 - p.frame_room))
+          (λ lt. inl ((ltb-eq-true_iff _ _).0 lt))
+          (λ not_lt. cond-split (ltb c sp)
+            (λ in_sp.
+              let (w, _, _, _) = matches.room c (omega ((ltb-eq-false_iff _ _).0 not_lt)) ((ltb-eq-true_iff _ _).0 in_sp) in
+              absurd (mapped-write p.pages c w gone))
+            (λ over. inr (omega ((ltb-eq-false_iff _ _).0 over)))) in
+    let first : (c < sp - 128) ⊎ (sp ≤ c) = elim outside [ | inl lo ↦ inl (omega lo) | inr hi ↦ inr hi ] in
+    let frame : in_frame (sp - 128) p.frame_room c ≡ false = elim outside [
+        | inl lo ↦
+            let a : ltb c (sp - 128) ≡ true = (ltb-eq-true_iff _ _).1 (omega lo) in
+            let b : ltb c (sp - 128 - p.frame_room) ≡ true = (ltb-eq-true_iff _ _).1 lo in
+            rw (a, b) refl
+        | inr hi ↦ rw ((ltb-eq-false_iff _ _).1 (omega hi)) refl
+      ] in
+    (first, frame, errno-apart p c aligned_e system_e sys)
+
+-- ## The step
+
+-- From a matched process of the macOS host, by the piece at its registers: the ordinary step where there is none, from
+-- threads' soundness there; each trap, block and row from its `-from` lemma with what the link lays down (`Laid`), and
+-- a block that names no service never reached (`quiet-piece`); the claim from `claim-follows` with threads' soundness
+-- at the entered state (`claims_once`: no stack yet), or, on a stack too shallow, from `claim-shallow-follows`, which
+-- runs to the overflow's trap. No case is a hypothesis.
+pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (A : Middle (processor_of arm64_chip abi)) (binds : ℕ → Option Callee)
+    (limits : ℕ × ℕ)
+    → Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A
+    → KeepsSp image
+    → limit ≡ limits.0 % 2 ^ 64
+    → Laid pieces image full binds room
+    → FromBound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A binds limits
+matched-from {abi} pieces image full loaded loaded_writable limit room A binds limits sound keeps limit_is laid =
+    from-matched-bound (λ p q B bound lim reach matches step.
+      elim (pieces.at p.registers.pc) as (λ o. pieces.at p.registers.pc ≡ o
+          → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
+        | none ↦ λ at.
+            let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none =
+                rw at refl in
+            ordinary-from reach matches quiet (ordinary-sound sound reach matches quiet) keeps step
+        | some piece ↦ λ at. elim piece as (λ x. pieces.at p.registers.pc ≡ some x
+              → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
+            | Piece.trap status ↦ λ at_trap.
+                let l = laid.traps p.registers.pc status at_trap in
+                let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers
+                    ≡ some (Service.ends_process status) = rw at_trap refl in
+                trap-from l.word status reach matches l.has_word l.aligned l.unknown l.is_trap service
+                  l.panic_status l.overflow_status step
+            | Piece.block h ↦ λ at_x.
+                let l = laid.blocks p.registers.pc h at_x in
+                elim h as (λ x. pieces.at p.registers.pc ≡ some (Piece.block x) → BlockLaid full binds x p.registers.pc
+                    → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
+                  | Yield ↦ λ at_y l.
+                      let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some Service.yields = rw at_y refl in
+                      let bound_f : p.bound l.function ≡ some (Callee.own Own.yield) = ap (λ f. f l.function) bound ∙ l.bound in
+                      let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+                      yield-from l.at p.registers.pc l.to l.function l.efun reach matches service refl
+                        (λ after r. resumes-at {abi = abi} pieces p.registers (Piece.block Yield) (pos 0) after at_y r)
+                        l.code l.fragment (reads-image matches) l.aligned l.low l.holds l.small bound_f l.holds0 l.small0
+                        bound_e (slot-allowed matches l.holds l.slot_low) (slot-allowed matches l.holds0 l.slot0_low) step
+                  | Exit ↦ λ at_e l.
+                      let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers
+                          ≡ some (Service.ends_process (Status.exited (p.registers.x 7 % 2 ^ 64 % 256))) = rw at_e refl in
+                      let bound_f : p.bound l.function ≡ some (Callee.own Own.exit) = ap (λ f. f l.function) bound ∙ l.bound in
+                      exit-from l.at p.registers.pc l.to l.function p reach matches refl l.code l.fragment (reads-image matches)
+                        l.aligned (omega l.low) l.holds l.small bound_f (slot-allowed matches l.holds l.slot_low) service step
+                  | Signal ↦ λ at_s l.
+                      let guard = eqb (p.registers.x 7 % 2 ^ 64 % 2 ^ 32) 13 && eqb (p.registers.x 6 % 2 ^ 64) 1 in
+                      cond-split guard
+                        (λ yes.
+                          let (pipe_b, ignore_b) = (and-eq-true_iff _ _).0 yes in
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some (Service.sets_up (range 0 0)) =
+                              rw (at_s, yes) refl in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.handle) = ap (λ f. f l.function) bound ∙ l.bound in
+                          signal-from l.at p.registers.pc l.to l.function p reach matches refl
+                            (λ after r. resumes-at {abi = abi} pieces p.registers (Piece.block Signal) (pos 0) after at_s r)
+                            l.code l.fragment (reads-image matches) l.aligned (omega l.low) l.holds l.small bound_f
+                            (slot-allowed matches l.holds l.slot_low) ((eqb-eq-true_iff _ _).0 pipe_b)
+                            ((eqb-eq-true_iff _ _).0 ignore_b) service step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_s, no) refl in
+                          absurd (quiet-piece sound reach matches quiet
+                            (laid.absent p.registers.pc (Piece.block Signal) at_s)))
+                  | Wait ↦ λ at_w l.
+                      let guard = eqb (p.registers.x 2 % 2 ^ 64) 4 && eqb (p.registers.x 10 % 2 ^ 64) 0 in
+                      cond-split guard
+                        (λ yes.
+                          let (four_b, _) = (and-eq-true_iff _ _).0 yes in
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers
+                              ≡ some (Service.waits (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64 % 2 ^ 32) none) =
+                              rw (at_w, yes) refl in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.wait) = ap (λ f. f l.function) bound ∙ l.bound in
+                          let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+                          wait-from l.at p.registers.pc l.to l.function l.efun p reach matches refl
+                            (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.block Wait) result after at_w r)
+                            (entered-waits-word (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64 % 2 ^ 32) none sound reach
+                              matches service)
+                            l.code l.fragment (reads-image matches) l.aligned l.low l.holds l.small bound_f l.holds0 l.small0
+                            bound_e (slot-allowed matches l.holds l.slot_low) (slot-allowed matches l.holds0 l.slot0_low)
+                            ((eqb-eq-true_iff _ _).0 four_b) service step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_w, no) refl in
+                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Wait) at_w)))
+                  | WakeOne ↦ λ at_k l.
+                      let guard = eqb (p.registers.x 6 % 2 ^ 64) 4 && eqb (p.registers.x 2 % 2 ^ 64) 0 in
+                      cond-split guard
+                        (λ yes.
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers
+                              ≡ some (Service.wakes (p.registers.x 7 % 2 ^ 64) (some 1)) = rw (at_k, yes) refl in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.wake_one) = ap (λ f. f l.function) bound ∙ l.bound in
+                          let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+                          wake-from Own.wake_one WakeOne (p.registers.x 7 % 2 ^ 64) (some 1) l.at p.registers.pc l.to l.function l.efun p reach
+                            matches refl
+                            (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.block WakeOne) result after at_k r)
+                            refl (omega tt) (λ is. omega (own-apart is)) (λ q' bytes. wake-one-step q' bytes)
+                            (λ K q' a s. wake-one-steps s) (λ q' a s. wake-one-keeps s)
+                            l.code l.fragment (reads-image matches) l.aligned l.low l.holds l.small bound_f l.holds0 l.small0
+                            bound_e (slot-allowed matches l.holds l.slot_low) (slot-allowed matches l.holds0 l.slot0_low)
+                            service step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
+                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block WakeOne) at_k)))
+                  | WakeAll ↦ λ at_k l.
+                      let guard = eqb (p.registers.x 6 % 2 ^ 64) 4 && eqb (p.registers.x 2 % 2 ^ 64) 0 in
+                      cond-split guard
+                        (λ yes.
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers
+                              ≡ some (Service.wakes (p.registers.x 7 % 2 ^ 64) none) = rw (at_k, yes) refl in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.wake_all) = ap (λ f. f l.function) bound ∙ l.bound in
+                          let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+                          wake-from Own.wake_all WakeAll (p.registers.x 7 % 2 ^ 64) none l.at p.registers.pc l.to l.function l.efun p reach
+                            matches refl
+                            (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.block WakeAll) result after at_k r)
+                            refl (omega tt) (λ is. omega (own-apart is)) (λ q' bytes. wake-all-step q' bytes)
+                            (λ K q' a s. wake-all-steps s) (λ q' a s. wake-all-keeps s)
+                            l.code l.fragment (reads-image matches) l.aligned l.low l.holds l.small bound_f l.holds0 l.small0
+                            bound_e (slot-allowed matches l.holds l.slot_low) (slot-allowed matches l.holds0 l.slot0_low)
+                            service step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
+                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block WakeAll) at_k)))
+                  | WaitAtMost ↦ λ at_k l.
+                      let guard = eqb (p.registers.x 2 % 2 ^ 64) 4 && eqb (p.registers.x 10 % 2 ^ 64) 0 && eqb (p.registers.x 8 % 2 ^ 64) 32 in
+                      cond-split guard
+                        (λ yes.
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some Service.yields = rw (at_k, yes) refl in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.wait_at_most) = ap (λ f. f l.function) bound ∙ l.bound in
+                          let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+                          timed-wait-from Own.wait_at_most WaitAtMost l.at p.registers.pc l.to l.function l.efun p reach matches refl
+                            (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.block WaitAtMost) result after at_k r)
+                            refl (omega tt) (λ is. omega (own-apart is)) (λ q' bytes. wait-at-most-step q' bytes)
+                            (λ K q' a s. wait-at-most-steps s) (λ q' a s. wait-at-most-keeps s)
+                            l.code l.fragment (reads-image matches) l.aligned l.low l.holds l.small bound_f l.holds0 l.small0
+                            bound_e (slot-allowed matches l.holds l.slot_low) (slot-allowed matches l.holds0 l.slot0_low)
+                            service step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
+                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block WaitAtMost) at_k)))
+                  | Limit ↦ λ at_k l.
+                      let place = p.registers.x 6 % 2 ^ 64 in
+                      let sp = p.registers.sp % 2 ^ 64 in
+                      let guard = eqb (p.registers.x 7 % 2 ^ 64 % 2 ^ 32) 3 && ltb 0 place in
+                      cond-split guard
+                        (λ yes.
+                          let (stack_b, _) = (and-eq-true_iff _ _).0 yes in
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some (Service.reads_size Size.stack_limit place) =
+                              rw (at_k, yes) refl in
+                          let place_writable : (c : ℕ) → in_range (range place 16) c ≡ true
+                              → (loaded_writable c || B.mapped c) ≡ true =
+                              entered-fills-place Size.stack_limit place sound reach matches service in
+                          let in16 : (c : ℕ) → place ≤ c → c < place + 16 → in_range (range place 16) c ≡ true = λ c lo hi.
+                              rw (in-range-of place 16 c, (leb-eq-true_iff _ _).1 lo, (ltb-eq-true_iff _ _).1 hi) refl in
+                          let mem : (c : ℕ) → place ≤ c → c < place + 16 → (loaded c || B.mapped c) ≡ true = λ c lo hi.
+                              writable-loaded-or-mapped matches c (place_writable c (in16 c lo hi)) in
+                          let limits16 : Writable p.pages (record { start = place; size = 16 }) = λ i small.
+                              let c = place + i in
+                              let w = matches.writable c (place_writable c (in16 c (omega tt) (omega small))) in
+                              let at : wrap c ≡ c = omega (matches.low c (mem c (omega tt) (omega small))) in
+                              rw at w in
+                          let first = matches.stack place (mem place (omega tt) (omega tt)) in
+                          let last = matches.stack (place + 15) (mem (place + 15) (omega tt) (omega tt)) in
+                          let top : place + 15 < 2 ^ 47 = matches.low (place + 15) (mem (place + 15) (omega tt) (omega tt)) in
+                          let below : (place + 16 ≤ sp - 128) ⊎ ((sp ≤ place) × (place + 16 ≤ 2 ^ 47)) =
+                              elim first [
+                                | inr over ↦ inr (over, omega top)
+                                | inl under ↦ elim last [
+                                    | inl under_last ↦ inl (omega under_last)
+                                    | inr over_last ↦
+                                        let edge = matches.stack (sp - 1) (mem (sp - 1) (omega (under, matches.deep.0)) (omega over_last)) in
+                                        absurd (elim edge [ | inl e ↦ omega (e, matches.deep.0) | inr e ↦ omega (e, matches.deep.0) ])
+                                  ]
+                              ] in
+                          let host_limit : limit ≡ p.stack_limit.0 % 2 ^ 64 = limit_is ∙ ap (λ x. x.0 % 2 ^ 64) (sym lim) in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.stack_limit) = ap (λ f. f l.function) bound ∙ l.bound in
+                          let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+                          limit-from l.at p.registers.pc l.to l.function l.efun p reach matches refl
+                            (λ after r. resumes-at {abi = abi} pieces p.registers (Piece.block Limit) (pos 0) after at_k r)
+                            host_limit place_writable
+                            l.code l.fragment (reads-image matches) l.aligned l.low l.holds l.small bound_f l.holds0 l.small0
+                            bound_e (slot-allowed matches l.holds l.slot_low) (slot-allowed matches l.holds0 l.slot0_low)
+                            ((eqb-eq-true_iff _ _).0 stack_b) limits16 below service step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
+                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Limit) at_k)))
+                  | Spawn ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Spawn) at_k))
+                  | Detach ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Detach) at_k))
+                  | EndThread ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block EndThread) at_k))
+                  | ThreadSelf ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block ThreadSelf) at_k))
+                  | StackTop ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block StackTop) at_k))
+                  | StackSize ↦ λ at_k _.
+                      let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
+                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block StackSize) at_k))
+                  | Map ↦ λ at_k l.
+                      let guard = ltb 0 (p.registers.x 6 % 2 ^ 64) && eqb (p.registers.x 2 % 2 ^ 64) 3
+                          && eqb (p.registers.x 10 % 2 ^ 64) 0x1002 && eqb (p.registers.x 8 % 2 ^ 64 % 2 ^ 32) (2 ^ 32 - 1)
+                          && eqb (p.registers.x 9 % 2 ^ 64) 0 in
+                      cond-split guard
+                        (λ yes.
+                          let (g4, offset_b) = (and-eq-true_iff _ _).0 yes in
+                          let (g3, descriptor_b) = (and-eq-true_iff _ _).0 g4 in
+                          let (g2, flags_b) = (and-eq-true_iff _ _).0 g3 in
+                          let (_, prot_b) = (and-eq-true_iff _ _).0 g2 in
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some (Service.maps (p.registers.x 6 % 2 ^ 64)) =
+                              rw (at_k, yes) refl in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.map) = ap (λ f. f l.function) bound ∙ l.bound in
+                          let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+                          map-from l.at p.registers.pc l.to l.function l.efun p reach matches
+                            ((entered-sound _ sound reach matches service).has_stack refl) refl
+                            (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.block Map) result after at_k r)
+                            (free-apart matches)
+                            l.code l.fragment (reads-image matches) l.aligned (omega l.low) l.holds l.small bound_f l.holds0 l.small0
+                            bound_e (slot-allowed matches l.holds l.slot_low) (slot-allowed matches l.holds0 l.slot0_low)
+                            ((eqb-eq-true_iff _ _).0 prot_b) ((eqb-eq-true_iff _ _).0 flags_b)
+                            ((eqb-eq-true_iff _ _).0 descriptor_b) ((eqb-eq-true_iff _ _).0 offset_b) service step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
+                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Map) at_k)))
+                  | Write ↦ λ at_k l.
+                      let guard = eqb (p.registers.x 7 % 2 ^ 64 % 2 ^ 32) 2 in
+                      cond-split guard
+                        (λ yes.
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers
+                              ≡ some (Service.finds_transfer (report_transfer p.registers)) = rw (at_k, yes) refl in
+                          let readable = piece_readable (macos_host {abi = abi} pieces image loaded loaded_writable limit room) B p in
+                          let writable = piece_writable (macos_host {abi = abi} pieces image loaded loaded_writable limit room) B p in
+                          let (room, _) = room-at 128 (omega tt) matches in
+                          let lay = host-layout {host = Write} l.code (omega tt) l.fragment in
+                          let (loading, loads) = host-table {readable = readable} {writable = writable}
+                              {core = core_of arm64_chip (view p)} p l.code lay (matches-agrees matches)
+                              (stands-self (view p) p.registers.pc refl) (omega l.low) (omega matches.deep.0) matches.deep.1 room
+                              (reads-image matches) in
+                          let (it, reading, found_t) = report-at-arrival loading p.registers.pc sound reach matches service loads in
+                          let q0 = arrival loading 13 p in
+                          let two : Arm64.State.reg q0.registers 0 % 2 ^ 32 ≡ 2 =
+                              ap (λ v. v % 2 ^ 32) (report-args loading (view p) q0.bytes q0.bytes loads 0 (omega tt))
+                              ∙ omega ((eqb-eq-true_iff _ _).0 yes) in
+                          let fills_low = fills-low it.fills
+                              (λ a inside. matches.low a (entered-fills-loaded (report_transfer p.registers) (transfer_with report_row it)
+                                sound reach matches service found_t a inside))
+                              (report-starts q0.registers q0.bytes it reading) in
+                          let misses : (c : ℕ) → p.registers.sp % 2 ^ 64 - 128 ≤ c → c < p.registers.sp % 2 ^ 64 → Misses c it.fills =
+                              λ c lo hi. entered-fills-miss (report_transfer p.registers) report_row it sound reach matches service
+                                found_t fills_low c (omega lo) hi in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.write) = ap (λ f. f l.function) bound ∙ l.bound in
+                          let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+                          report-from it loading l.at p.registers.pc l.to l.function l.efun reach matches service
+                            (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.block Write) result after at_k r)
+                            l.code l.fragment (reads-image matches) refl l.aligned (omega l.low) l.holds l.small bound_f
+                            l.holds0 l.small0 bound_e (slot-allowed matches l.holds l.slot_low) (slot-allowed matches l.holds0 l.slot0_low)
+                            loads two reading misses refl sound step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
+                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Write) at_k)))
+                  | Unmap ↦ λ at_k l.
+                      let guard = eqb (p.registers.x 7 % 2 ^ 64 % page_bytes) 0 && ltb 0 (p.registers.x 6 % 2 ^ 64)
+                          && eqb (p.registers.x 6 % 2 ^ 64 % page_bytes) 0 in
+                      cond-split guard
+                        (λ yes.
+                          let (g2, whole_b) = (and-eq-true_iff _ _).0 yes in
+                          let (aligned_b, positive_b) = (and-eq-true_iff _ _).0 g2 in
+                          let part = range (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64) in
+                          let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some (Service.unmaps part) = rw (at_k, yes) refl in
+                          let bound_f : p.bound l.function ≡ some (Callee.own Own.unmap) = ap (λ f. f l.function) bound ∙ l.bound in
+                          let bound_e : p.bound l.efun ≡ some (Callee.own Own.error_address) = ap (λ f. f l.efun) bound ∙ l.bound0 in
+                          unmap-from l.at p.registers.pc l.to l.function l.efun p reach matches
+                            ((entered-sound _ sound reach matches service).has_stack refl) refl
+                            (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.block Unmap) result after at_k r)
+                            ((eqb-eq-true_iff _ _).0 aligned_b) ((ltb-eq-true_iff _ _).0 positive_b) ((eqb-eq-true_iff _ _).0 whole_b)
+                            (entered-unmaps-mapped part sound reach matches service)
+                            l.code l.fragment l.aligned (omega l.low) l.holds l.small bound_f l.holds0 l.small0 bound_e
+                            l.slot_low l.slot0_low service step)
+                        (λ no.
+                          let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
+                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Unmap) at_k)))
+                ] at_x l
+            | Piece.row symbol fixed answer ↦ λ at_x.
+                elim answer as (λ a. pieces.at p.registers.pc ≡ some (Piece.row symbol fixed a)
+                    → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
+                  | Long ↦ λ at_r.
+                      let (l, after_none) = laid.rows p.registers.pc symbol fixed Long at_r in
+                      long-row-case symbol fixed l sound reach matches bound (rw at_r refl)
+                        (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.row symbol fixed Long) result after at_r r)
+                        (λ s pc_s. rw (pc_s, after_none) refl) refl step
+                  | Int ↦ λ at_r.
+                      let (l, after_none) = laid.rows p.registers.pc symbol fixed Int at_r in
+                      int-row-case symbol fixed l sound reach matches bound (rw at_r refl)
+                        (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.row symbol fixed Int) result after at_r r)
+                        (λ s pc_s. rw (pc_s, after_none) refl) refl step
+                  | Unsigned ↦ λ at_r.
+                      let (l, after_none) = laid.rows p.registers.pc symbol fixed Unsigned at_r in
+                      unsigned-row-case symbol fixed l sound reach matches bound (rw at_r refl)
+                        (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.row symbol fixed Unsigned) result after at_r r)
+                        (λ s pc_s. rw (pc_s, after_none) refl) refl step
+                ] at_x
+            | Piece.claim probe top length deep ↦ λ at_x.
+                elim deep as (λ d. pieces.at p.registers.pc ≡ some (Piece.claim probe top length d)
+                    → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
+                  | true ↦ λ at_c.
+                      let l = laid.claims p.registers.pc probe top length at_c in
+                      let at_556 : pieces.at p.registers.pc ≡ some (Piece.claim probe top 556 true) =
+                          subst (λ n. pieces.at p.registers.pc ≡ some (Piece.claim probe top n true)) l.length_is at_c in
+                      let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some (claims_stack probe) = rw at_556 refl in
+                      let (no_stack, _) = (entered-sound _ sound reach matches service).claims_once p.registers probe refl in
+                      let bound_of = λ (fn : ℕ) (c : Callee) (b : binds fn ≡ some c). ap (λ f. f fn) bound ∙ b in
+                      block-from (claims_stack probe) reach matches service
+                        (claim-follows {readable = piece_readable (macos_host {abi = abi} pieces image loaded loaded_writable limit room) B p} {writable = piece_writable (macos_host {abi = abi} pieces image loaded loaded_writable limit room) B p}
+                          l.reserve l.failed l.at p.registers.pc l.to l.fself l.ftop l.fsize probe top p matches no_stack refl
+                          (λ result after r. resumes-at {abi = abi} pieces p.registers (Piece.claim probe top 556 true) result after at_556 r)
+                          l.probe_is l.top_is l.room_high l.code l.fragment (matches-agrees matches) (reads-image matches)
+                          l.aligned l.low (block-room matches).0 (block-room matches).1
+                          l.holds1 l.small1 (bound_of l.fself _ l.bound1) (slot-allowed matches l.holds1 l.slot1_low)
+                          l.holds2 l.small2 (bound_of l.ftop _ l.bound2) (slot-allowed matches l.holds2 l.slot2_low)
+                          l.holds3 l.small3 (bound_of l.fsize _ l.bound3) (slot-allowed matches l.holds3 l.slot3_low)
+                          (block-frame matches))
+                        step
+                  | false ↦ λ at_c.
+                      let sl = laid.shallow_claims p.registers.pc probe top length at_c in
+                      let l = sl.claim in
+                      let service : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ some (ends_process Status.overflowed) = rw at_c refl in
+                      let bound_of = λ (fn : ℕ) (c : Callee) (b : binds fn ≡ some c). ap (λ f. f fn) bound ∙ b in
+                      let below_sp : p.registers.sp % 2 ^ 64 - 32768 ≡ end_of room = omega matches.sp_room in
+                      let fails_p : ltb (p.registers.sp % 2 ^ 64 - 32768)
+                          (Rattle.assembler.specs.Machine.wrap (Rattle.assembler.specs.Machine.wrap
+                            ((p.stack_top + 2 ^ 64 - p.stack_bytes) % 2 ^ 64
+                              + Rattle.assembler.specs.Machine.immediate_word l.reserve) + 4112)) ≡ true =
+                          rw (below_sp, matches.room_start) sl.fails in
+                      block-from (ends_process Status.overflowed) reach matches service
+                        (claim-shallow-follows {readable = piece_readable (macos_host {abi = abi} pieces image loaded loaded_writable limit room) B p} {writable = piece_writable (macos_host {abi = abi} pieces image loaded loaded_writable limit room) B p}
+                          l.reserve l.failed l.at p.registers.pc l.to l.fself l.ftop l.fsize p matches refl l.room_high l.code
+                          l.fragment (matches-agrees matches) (reads-image matches) l.aligned l.low
+                          (block-room matches).0 (block-room matches).1
+                          l.holds1 l.small1 (bound_of l.fself _ l.bound1) (slot-allowed matches l.holds1 l.slot1_low)
+                          l.holds2 l.small2 (bound_of l.ftop _ l.bound2) (slot-allowed matches l.holds2 l.slot2_low)
+                          l.holds3 l.small3 (bound_of l.fsize _ l.bound3) (slot-allowed matches l.holds3 l.slot3_low)
+                          (block-frame matches) sl.failed_at sl.overflow_at sl.gives_up_end sl.failed_is sl.gives_up sl.failed_low
+                          sl.overflow_low sl.trap_word sl.trap_aligned fails_p)
+                        step
+                ] at_x
+          ] at
+      ] refl)
+
+-- ## `Laid` can hold
+
+-- The review of a6b11cdb1..45e5b672a found `Laid` unsatisfiable while one image served as both threads' and the
+-- pieces': `absent` denied the very byte a piece's own word gave. A check that, with the two images apart, it holds
+-- for a layout with a piece, with `KeepsSp` of threads' image: one trap at 0, whose word is only in the full image.
+abbrev pub one_trap : Pieces
+one_trap = record { at = λ a. cond (eqb a 0) (some (Piece.trap Status.panicked)) none }
+
+abbrev pub trap_full : Image → Image
+trap_full base = record base { bytes = λ a. cond (ltb a 4) (some 0) none }
+
+abbrev pub trap_masked : Image → Image
+trap_masked base = record base { bytes = λ a. none }
+
+abbrev pub status_of : Option Piece → Status
+status_of (some (Piece.trap status)) = status
+status_of _ = Status.panicked
+
+pub one-trap-laid : (base : Image) (binds : ℕ → Option Callee) (room : Range) → ((i : ℕ) → i < 4 → in_range base.code i ≡ true)
+    → Laid one_trap (trap_masked base) (trap_full base) binds room × KeepsSp (trap_masked base)
+unfolding one_trap trap_full trap_masked status_of is_trap
+one-trap-laid base binds room code =
+    let at_zero : (pc : ℕ) (piece : Piece) → one_trap.at pc ≡ some piece → pc ≡ 0 = λ pc piece at.
+        cond-split (eqb pc 0)
+          (λ yes. (eqb-eq-true_iff _ _).0 yes)
+          (λ no. absurd (none-ne-some _ (sym (rw no refl) ∙ at))) in
+    let word : HasWord (trap_full base) 0 0 = record {
+        is_word = omega tt;
+        byte = λ i small.
+            let lt : ltb (0 + i) 4 ≡ true = (ltb-eq-true_iff _ _).1 (omega small) in
+            let zero : 0 / 256 ^ i % 256 ≡ 0 = ap (λ v. v % 256) (zero-div (256 ^ i)) in
+            rw (lt, zero) refl;
+        is_code = λ i small. code (0 + i) (omega small) } in
+    let laid : Laid one_trap (trap_masked base) (trap_full base) binds room = record {
+        claims = λ pc probe top length at.
+            let same : one_trap.at 0 ≡ some (Piece.claim probe top length true) = sym (ap one_trap.at (at_zero pc _ at)) ∙ at in
+            let piece : Piece.trap Status.panicked ≡ Piece.claim probe top length true = some-injective _ _ same in
+            let flag : true ≡ false = ap is_trap piece in
+            absurd (false≢true (sym flag));
+        shallow_claims = λ pc probe top length at.
+            let same : one_trap.at 0 ≡ some (Piece.claim probe top length false) = sym (ap one_trap.at (at_zero pc _ at)) ∙ at in
+            let piece : Piece.trap Status.panicked ≡ Piece.claim probe top length false = some-injective _ _ same in
+            let flag : true ≡ false = ap is_trap piece in
+            absurd (false≢true (sym flag));
+        traps = λ pc status at.
+            let zero : pc ≡ 0 = at_zero pc (Piece.trap status) at in
+            let from_at : Status.panicked ≡ status = ap status_of (sym (ap one_trap.at zero) ∙ at) in
+            let status_is : status ≡ Status.panicked = sym from_at in
+            subst (λ x. TrapLaid (trap_full base) x status) (sym zero) (record {
+              word = 0;
+              has_word = word;
+              aligned = refl;
+              unknown = panic-unknown;
+              is_trap = inl refl;
+              panic_status = λ _. status_is;
+              overflow_status = λ is_overflow. absurd (omega is_overflow) });
+        blocks = λ pc h at.
+            let same : one_trap.at 0 ≡ some (Piece.block h) = sym (ap one_trap.at (at_zero pc (Piece.block h) at)) ∙ at in
+            let piece : Piece.trap Status.panicked ≡ (Piece.block h) = some-injective _ _ same in
+            let flag : true ≡ false = ap is_trap piece in
+            absurd (false≢true (sym flag));
+        rows = λ pc symbol fixed answer at.
+            let same : one_trap.at 0 ≡ some (Piece.row symbol fixed answer) = sym (ap one_trap.at (at_zero pc (Piece.row symbol fixed answer) at)) ∙ at in
+            let piece : Piece.trap Status.panicked ≡ (Piece.row symbol fixed answer) = some-injective _ _ same in
+            let flag : true ≡ false = ap is_trap piece in
+            absurd (false≢true (sym flag));
+        absent = λ pc piece at. refl } in
+    (laid, λ a w i has decodes. absurd (none-ne-some _ (has.byte 0 (omega tt))))

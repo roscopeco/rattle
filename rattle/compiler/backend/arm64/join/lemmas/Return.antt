@@ -1,0 +1,188 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The x86 return word of a row's routine: after the piece, LEAVE's `ldr x30, [x4], #8` loads it from the program's
+-- stack, and the abstract machine runs that load. So threads' machine, which can always get through the row's call
+-- and resume after it, has the rights for those eight bytes there: they are loaded or mapped, and below 2^47.
+
+from Arm64Process.Process use Process
+from Arm64.State use Registers
+from Arm64.Execute use Access, Bytes, access_of
+from Arm64.Decode use Instr, Index, Size, decode
+from Prim.Native.String use String
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌, ◌/◌
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Value use fits, from_bits
+from RattleLanguage.Syntax use i32, i64
+from Rattle.arm64_theory.specs.Chip use HasWord, IsNext, arm64_chip, wanted
+from Rattle.assembler.specs.Follows use Allows
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleFunction.Processor use Image, Rights, atomic, plain
+from Rattle.arm64_join.specs.Lemmas.Relation use Matches, reads-allowed
+from Rattle.arm64_join.specs.Lemmas.Frame use reads_at
+from Rattle.arm64_join.specs.Lemmas.Stage use Reach, steps-append
+from Rattle.arm64_join.specs.Lemmas.Ordinary use Runnable, begun, runnable
+from Rattle.arm64_join.specs.Lemmas.Entered use Sound, entered-fills-bytes
+from Rattle.arm64_join.specs.Lemmas.RowSteps use asking_in
+from Rattle.arm64_join.specs.Lemmas.RowPhases use entered_in, request-phase-steps
+from Rattle.arm64_join.specs.Lemmas.RowReply use replied_in, reply-steps
+from Rattle.arm64_join.specs.Lemmas.Rows use RangesFine, SendsItsReads
+from Rattle.arm64_join.specs.Lemmas.Resume use i64-neg, i64-pos
+from Rattle.arm64_join.specs.Lemmas.Replies use negsuc-fits, pos-fits
+from Rattle.arm64_join.specs.Kernel use Piece, Resumes, keeps, piece_length
+from Rattle.arm64_join.specs.Services use transfer_with
+from Rattle.runtime.types use macos-Answer as RuntimeAnswer
+from RattleMacos.Calls use Row
+from Arm64Process.Calls use Reading
+from RattleDenotation.Platform use Exchange, SystemCall
+from RattleThreads.Machine use Host as Executable, Label, Process as Middle, ProcessStep, Task, UserStep, with_task
+from RattleThreads.Runs use IsSound, ProcessSteps
+from RattleThreads.Kernel use Service, Transfer, request_for, sent_from
+from RattleThreads.Buffers use seen_by
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use and-eq-true_iff, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## A result of 32 bits, in X0
+
+abbrev pub bits_of : ℤ → ℕ
+bits_of (pos n) = n
+bits_of (negsuc e) = 2 ^ 64 - suc e
+
+pub bits-of : (v : ℤ) → fits i32 v ≡ true → from_bits i64 (bits_of v % 2 ^ 64) ≡ v
+bits-of (pos n) small =
+    let parts : (leb 0 (n + 2147483648) ≡ true) × (leb (n + 0) 2147483647 ≡ true) = (and-eq-true_iff _ _).0 small in
+    let low : n < 2 ^ 31 = omega ((leb-eq-true_iff _ _).0 parts.1) in
+    let same : n % 2 ^ 64 ≡ n = omega low in
+    rw same (i64-pos n (omega low))
+bits-of (negsuc e) small =
+    let parts : (leb (0 + suc e) 2147483648 ≡ true) × (leb 0 (2147483647 + suc e) ≡ true) = (and-eq-true_iff _ _).0 small in
+    let bound : suc e ≤ 2 ^ 31 = omega ((leb-eq-true_iff _ _).0 parts.0) in
+    let b = 2 ^ 64 - suc e in
+    let same : b % 2 ^ 64 ≡ b = omega bound in
+    let back : 2 ^ 64 - suc b ≡ e = omega bound in
+    rw (same, i64-neg b (omega bound) (omega bound), back) refl
+
+pub wide-fits : (v : ℤ) → fits i32 v ≡ true → fits i64 v ≡ true
+wide-fits (pos n) small =
+    let parts : (leb 0 (n + 2147483648) ≡ true) × (leb (n + 0) 2147483647 ≡ true) = (and-eq-true_iff _ _).0 small in
+    pos-fits n (omega ((leb-eq-true_iff _ _).0 parts.1))
+wide-fits (negsuc e) small =
+    let parts : (leb (0 + suc e) 2147483648 ≡ true) × (leb 0 (2147483647 + suc e) ≡ true) = (and-eq-true_iff _ _).0 small in
+    negsuc-fits e (omega ((leb-eq-true_iff _ _).0 parts.0))
+
+-- ## The word at a place is one word
+
+pub word-unique : {image : Image} {a w v : ℕ} → HasWord image a w → HasWord image a v → w ≡ v
+word-unique {image} {a} {w} {v} hw hv =
+    let b0 : w / 256 ^ 0 % 256 ≡ v / 256 ^ 0 % 256 = some-injective _ _ (sym (hw.byte 0 (omega tt)) ∙ hv.byte 0 (omega tt)) in
+    let b1 : w / 256 ^ 1 % 256 ≡ v / 256 ^ 1 % 256 = some-injective _ _ (sym (hw.byte 1 (omega tt)) ∙ hv.byte 1 (omega tt)) in
+    let b2 : w / 256 ^ 2 % 256 ≡ v / 256 ^ 2 % 256 = some-injective _ _ (sym (hw.byte 2 (omega tt)) ∙ hv.byte 2 (omega tt)) in
+    let b3 : w / 256 ^ 3 % 256 ≡ v / 256 ^ 3 % 256 = some-injective _ _ (sym (hw.byte 3 (omega tt)) ∙ hv.byte 3 (omega tt)) in
+    omega (b0, b1, b2, b3, hw.is_word, hv.is_word)
+
+-- ## LEAVE's load
+
+pub leave-load : decode 0xF840_849E ≡ some (Instr.ldr Size.bits64 Index.post 30 4 8)
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+leave-load = refl
+
+-- What a load's rights give of its end.
+pub allows-low : (rights : Rights) (start size : ℕ)
+    → Allows rights (wanted (some (Access.reads start size))) → start + size < 2 ^ 47
+allows-low (plain readable writable) start size pass = pass.is_low
+allows-low (atomic only) start size allowed = allowed.2
+
+-- ## The return word
+
+-- At a matched process where a row's piece starts, threads' machine gets through the call by itself, with a reply that
+-- MIR's call allows and that fills nothing (`can_answer`), resumes after the piece, and begins LEAVE's load there,
+-- which no piece is at. Threads' soundness there gives the load's rights: the eight bytes at X4 are loaded or mapped,
+-- and end below 2^47.
+pub return-word : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process} {r : Row} {it : Reading}
+    (find : (ℕ → ℕ) → Option Transfer) (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer) (call : SystemCall)
+    (b : Bytes)
+    → Sound host A → Reach host A B → Matches host full p B
+    → host.kernel.service_at p.registers ≡ some (Service.finds_transfer find)
+    → find (seen_by B.memory 0) ≡ some (transfer_with r it)
+    → SendsItsReads b it → RangesFine (seen_by B.memory 0) b it.reads
+    → host.system_calls r.name ≡ some call
+    → ((result : ℤ) (after : Registers) → Resumes (Piece.row symbol fixed answer) p.registers result after
+        → host.kernel.Resumes p.registers result after)
+    → ((s : Registers) → s.pc ≡ p.registers.pc + piece_length (Piece.row symbol fixed answer) → host.kernel.service_at s ≡ none)
+    → HasWord host.image (p.registers.pc + piece_length (Piece.row symbol fixed answer)) 0xF840_849E
+    → ((a : ℕ) → p.registers.x 4 % 2 ^ 64 ≤ a → a < p.registers.x 4 % 2 ^ 64 + 8 → (host.is_loaded a || B.mapped a) ≡ true)
+      × (p.registers.x 4 % 2 ^ 64 + 8 < 2 ^ 47)
+return-word {abi} {host} {full} {A} {B} {p} {r} {it} find symbol fixed answer call b sound reach matches service found sends fine
+    named resumes_here next_none word =
+    let s = p.registers in
+    let T = transfer_with r it in
+    let piece = Piece.row symbol fixed answer in
+    let (steps1, _) = request-phase-steps {host = host} B s find r it b matches.ready matches.running.0 service found sends fine in
+    let Bask = asking_in (entered_in B s T) s r it in
+    let sent = sent_from (seen_by B.memory 0) T in
+    let request = request_for T sent in
+    let (result, small32, allowed) = call.can_answer Bask.trace request in
+    let reply : Exchange = record { request = request; received = []; result = result } in
+    let steps2 = reply-steps {host = host} Bask s T sent call reply refl matches.running.0 matches.drained named refl allowed
+        (wide-fits result small32) refl (entered-fills-bytes find T sound reach matches service found) in
+    let C = replied_in Bask s T reply in
+    let after : Registers = record s {
+      pc = s.pc + piece_length piece;
+      x = λ n. cond (eqb n 0) (bits_of result) (s.x n);
+    } in
+    let resumed : Resumes piece s result after = record {
+      is_next = refl;
+      gives = bits-of result small32;
+      keeps_others = λ n small kept. cond-split (eqb n 0)
+        (λ zero_n. absurd (false≢true (rw ((eqb-eq-true_iff _ _).0 zero_n) at kept)))
+        (λ other. rw other refl);
+      keeps_sp = refl;
+    } in
+    let C' = with_task C 0 (Task.ready after) in
+    let step3 : ProcessStep host C 0 Label.other_step C' =
+        ProcessStep.by_user refl (UserStep.resumes (resumes_here result after resumed)) in
+    let D = begun C' after in
+    let step4 : ProcessStep host C' 0 Label.other_step D =
+        ProcessStep.by_user refl (UserStep.begins (next_none after refl)) in
+    let (labels0, steps0) = reach in
+    let tail : ProcessSteps host C (Label.other_step ∷ Label.other_step ∷ []) D =
+        ProcessSteps.then_steps 0 matches.running.0 step3
+          (ProcessSteps.then_steps 0 matches.running.0 step4 ProcessSteps.stays) in
+    let all = steps-append steps0 (steps-append steps1 (steps-append steps2 tail)) in
+    let sound_D = sound _ D all matches.running.0 0 in
+    let q : Process = record p { registers = after } in
+    let run : Runnable host q C' = runnable {host = host} {p = q} {A = C'} sound_D in
+    let ldr = Instr.ldr Size.bits64 Index.post 30 4 8 in
+    let w_same : run.next.word ≡ 0xF840_849E = word-unique run.next.has_word word in
+    let i_is : run.instruction ≡ ldr =
+        some-injective _ _ (sym run.next.means ∙ ap decode w_same ∙ leave-load) in
+    let allows : Allows run.rights (wanted (access_of ldr after)) =
+        subst (λ i. Allows run.rights (wanted (access_of i after))) i_is run.allows in
+    let R = s.x 4 % 2 ^ 64 in
+    let pass : Allows run.rights (wanted (some (Access.reads R 8))) = allows in
+    (λ a lo hi.
+      let inside : reads_at (some (Access.reads R 8)) a ≡ true =
+          (and-eq-true_iff _ _).1 ((leb-eq-true_iff _ _).1 lo, (ltb-eq-true_iff _ _).1 hi) in
+      run.reading a (reads-allowed run.rights (some (Access.reads R 8)) a pass inside),
+     allows-low run.rights R 8 pass)
+
+-- ## An ordinary step's soundness
+
+-- Where no service is at the registers, threads' thread begins there, and threads' soundness at that state is what
+-- `ordinary-from` asks.
+pub ordinary-sound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
+    {A B : Middle (processor_of arm64_chip abi)} {p : Process}
+    → Sound host A → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ none
+    → IsSound host (begun B p.registers) 0
+ordinary-sound {abi} {host} {full} {A} {B} {p} sound reach matches quiet =
+    let (labels, steps) = reach in
+    let begins : ProcessStep host B 0 Label.other_step (begun B p.registers) =
+        ProcessStep.by_user matches.ready (UserStep.begins quiet) in
+    sound _ _ (steps-append steps (ProcessSteps.then_steps 0 matches.running.0 begins ProcessSteps.stays))
+      matches.running.0 0

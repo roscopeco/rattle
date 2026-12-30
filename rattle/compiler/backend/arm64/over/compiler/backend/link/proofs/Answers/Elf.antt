@@ -112,6 +112,23 @@ elf-write-returns-clause-loads known =
     headers_map_body (all_sections known.offset.result) known.requires has_headers has_body
       known.append.ensures.in_range
 
+pub elf-write-returns-clause-shape : goal.elf-write-returns-clause-shape-goal
+elf-write-returns-clause-shape known =
+    let page = known.first_page.result in
+    let file = known.borrow-push-2.new in
+    let start : known.borrow-append.new ≡ page ++ known.args.body =
+      rw (known.append.ensures.bytes, known.push.ensures.value, known.new-file.ensures.value) in
+    let has_start : HasAt file 0 (page ++ known.args.body) =
+      rw (known.push-2.ensures.value, known.append-3.ensures.bytes, known.append-2.ensures.bytes,
+          start)
+        (search only (HasAt-in_left, HasAt-self) depth 6) in
+    let has_headers =
+      HasAt-trans has_start (HasAt-in_left known.first_page.ensures.headers known.args.body) in
+    let has_body : HasAt file 16384 known.args.body =
+      HasAt-move (HasAt-right page known.args.body has_start)
+        (omega only known.first_page.ensures.len) in
+    (known.offset.result, has_headers, has_body)
+
 pub elf-write_header-returns : goal.elf-write_header-returns-goal
 elf-write_header-returns known =
     let first =

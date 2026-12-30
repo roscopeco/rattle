@@ -7,24 +7,28 @@
 -- in X30. Apple's convention has the arguments in X0 to X7, and those that C declares with `...` on the stack, at
 -- SP, 8 bytes each. A function reads its arguments as its row's kinds say, and its buffers from the thread's memory.
 -- It makes a request of the world in MIR's own terms, and the world's reply is MIR's too. The function writes what
--- the reply received at the start of each buffer that it fills, and returns with its result in X0, in C's way: -1 on
--- a failure, with the error's number in the thread's `errno`.
+-- the reply received at the start of each buffer that it fills, and returns in C's way: a value in X0, and `errno`,
+-- which it may set on any call. What the call returned, in MIR's terms, is what the program reads of the two: minus
+-- `errno` where X0 is C's -1, and X0's value otherwise (`result_of`). So a function that succeeds with a negative
+-- value, as `lseek` can on a device, or that sets `errno` and succeeds, is described as it runs.
 --
 -- This covers the rows of `logic/macos/calls`. The calls that `macos_calls` gives apart from its rows, those of a
 -- list of buffers and of a message, aren't covered yet: `request_for` has nothing for them.
 
 from Arm64.Execute use Bytes, load, stored, wrap
 from Arm64.State use Registers, reg
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 from RattleCallTable.Linux.External.Signature use Extent, Result
 from RattleDenotation.Platform use Exchange, SystemRequest
-from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleIntegers.Integer use neg_ℤ, negsuc, pos, ℤ
 from RattleLinux.Translation use Kind, may_be_null
 from RattleMacos.Calls use Row
-from native.Bool use eqb, ltb
+from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], all, ◌++◌, ◌∷◌
+from RattleLanguage.Syntax use i32, i64
+from RattleLanguage.Value use from_bits
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -148,35 +152,39 @@ answer_of Result.wide = long
 answer_of Result.unsigned = unsigned
 answer_of _ = int
 
--- What X0 holds of a result. An `int`'s upper half is the function's to choose.
-abbrev pub Returns : Answer → ℤ → (x0 : ℕ) → Type 0
-Returns long (pos n) x0 = x0 ≡ n % 2 ^ 64
-Returns long (negsuc _) x0 = x0 ≡ 2 ^ 64 - 1
-Returns int (pos n) x0 = x0 % 2 ^ 32 ≡ n % 2 ^ 32
-Returns int (negsuc _) x0 = x0 % 2 ^ 32 ≡ 2 ^ 32 - 1
-Returns unsigned (pos n) x0 = x0 % 2 ^ 32 ≡ n % 2 ^ 32
-Returns unsigned (negsuc _) _ = ⊥
-
--- The error's number, in `errno`, if the call failed.
-abbrev pub error_of : ℤ → Option ℕ
-error_of (negsuc error) = some (suc error)
-error_of (pos _) = none
+-- What the call returned, in MIR's terms, from X0 and `errno` after it: on C's -1 (an `int`'s in X0's low half),
+-- minus `errno`, an `int`; otherwise X0's value, as the function's C type has it. An `int`'s upper half is the
+-- function's to choose.
+abbrev pub result_of : Answer → (x0 errno : ℕ) → ℤ
+result_of long x0 errno =
+    cond (eqb (x0 % 2 ^ 64) (2 ^ 64 - 1)) (neg_ℤ (from_bits i32 (errno % 2 ^ 32))) (from_bits i64 (x0 % 2 ^ 64))
+result_of int x0 errno =
+    cond (eqb (x0 % 2 ^ 32) (2 ^ 32 - 1)) (neg_ℤ (from_bits i32 (errno % 2 ^ 32))) (from_bits i32 (x0 % 2 ^ 32))
+result_of unsigned x0 _ = pos (x0 % 2 ^ 32)
 
 unfoldable pub written : List ℕ → (address : ℕ) → Bytes → Bytes
 written [] _ bytes = bytes
 written (byte ∷ more) address bytes = written more (wrap (address + 1)) (stored 1 address byte bytes)
 
 -- The memory after the reply: each buffer that the call may fill starts with what it received, and nothing else
--- changed but `errno`, on a failure. Nothing is written past a buffer's end.
+-- changed but `errno`. Nothing is written past a buffer's end.
 unfoldable pub filled_in : List Range → List (List ℕ) → Bytes → Option Bytes
 filled_in [] _ bytes = some bytes
 filled_in (range ∷ ranges) [] bytes = filled_in ranges [] bytes
 filled_in (range ∷ ranges) (got ∷ rest) bytes =
     cond (ltb range.size (length got)) none (filled_in ranges rest (written got range.start bytes))
 
-abbrev pub with_error : (errno_at : ℕ) → Option ℕ → Bytes → Bytes
-with_error errno_at (some error) bytes = stored 4 errno_at error bytes
-with_error _ none bytes = bytes
+-- The world's lists fit the buffers that the call fills: no more lists than buffers, none longer than its buffer, and
+-- each of bytes.
+abbrev pub received_fit : List Range → List (List ℕ) → Bool
+received_fit _ [] = true
+received_fit [] (_ ∷ _) = false
+received_fit (range ∷ ranges) (got ∷ rest) =
+    leb (length got) range.size && all got (λ n. ltb n 256) && received_fit ranges rest
+
+-- `errno`'s four bytes, as the function leaves them.
+abbrev pub with_errno : (errno_at errno : ℕ) → Bytes → Bytes
+with_errno errno_at errno bytes = stored 4 errno_at errno bytes
 
 -- The bytes just below SP, which a function may use for its own frame, `room` of them.
 abbrev pub in_frame : (sp room address : ℕ) → Bool
@@ -199,7 +207,13 @@ pub record Answers (row : Row) (it : Reading) (reply : Exchange) (errno_at room 
     (before : Registers) (bytes : Bytes) (after : Registers) (now : Bytes) : Type 0 where
   pub is_its_reply : reply.request ≡ request_of row it
   pub keeps : Keeps before after
-  pub result : Returns (answer_of row.result) reply.result (after.x 0)
+  -- `errno` after the call, whatever the function left there, and the result that the program reads.
+  pub errno : ℕ
+  pub result : reply.result ≡ result_of (answer_of row.result) (after.x 0) errno
   pub filled : Bytes
   pub fills : filled_in it.fills reply.received bytes ≡ some filled
-  pub memory : AgreesOutside (before.sp % 2 ^ 64) room now (with_error errno_at (error_of reply.result) filled)
+  -- The world's bytes fit the buffers. **Assumed**, of the world, as `fills` assumes each list fits its buffer.
+  pub received_fit : received_fit it.fills reply.received ≡ true
+  pub memory : AgreesOutside (before.sp % 2 ^ 64) room now (with_errno errno_at errno filled)
+  -- Memory holds bytes, whatever the function wrote and the world sent. **Assumed**, as of any machine.
+  pub are_bytes : (address : ℕ) → now address < 256

@@ -263,6 +263,10 @@ mod _ {processor : Processor} (host : Host processor) {now : Process processor}
         is_found = λ registers it find is_at found bytes same.
             sound.is_found registers it find (tidy_at _ is_at) found bytes λ address inside.
               same address inside ∙ pin_is_alike _ is_at address refl (grind_qf only inside);
+        accepted = λ registers it row is_at is_host.
+            rw (same_sent (seen_by now.memory id) (seen_by clean id) it.sent
+                  (λ address inside. pin_is_alike _ is_at address refl (grind_qf only inside)))
+              (sound.accepted registers it row (tidy_at _ is_at) is_host);
         lends = λ registers it is_at.
             let (has_return, is_apart) = sound.lends registers it (tidy_at _ is_at) in
             (still_returns it.lent (seen_by clean id) (seen_by now.memory id)

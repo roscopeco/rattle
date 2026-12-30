@@ -221,6 +221,11 @@ assembler-impl-Assembler-refer-returns-clause-appends known =
       appends_reference known.args.op known.args.symbol known.invariant_of-self.invariant.0 in
     grind_qf
 
+pub assembler-impl-Assembler-refer-returns-clause-exact :
+    goal.assembler-impl-Assembler-refer-returns-clause-exact-goal
+assembler-impl-Assembler-refer-returns-clause-exact known =
+    grind (length-append, length-little_endian 4 0)
+
 pub assembler-impl-Assembler-refer-returns-clause-size :
     goal.assembler-impl-Assembler-refer-returns-clause-size-goal
 assembler-impl-Assembler-refer-returns-clause-size known =

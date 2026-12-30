@@ -517,6 +517,8 @@ mod _ {processor : Processor} (host : Host processor) (cache : Cache processor.T
               writes_outside address (sound.fills address ((λ i. alike.filling i address) ∙ does));
           is_found =
               λ registers it find is_task. sound.is_found registers it find (has_task is_task);
+          accepted =
+              λ registers it row is_task. sound.accepted registers it row (has_task is_task);
           lends = λ registers it is_task. sound.lends registers it (has_task is_task);
           gathered =
               λ registers it sent is_task. sound.gathered registers it sent (has_task is_task);

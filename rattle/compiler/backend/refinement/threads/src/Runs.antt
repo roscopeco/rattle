@@ -16,12 +16,13 @@ from RattleThreads.Buffers use
     Buffered, CanAct, Holds, Log, Patch, Store, lets_read, lets_write, locks, replayed, seen_by
 from RattleThreads.Kernel use
     IsFound, Service, Transfer, changes_pages, claims_stack, discards, ends_thread, finds_transfer,
-    in_lent, in_ranges, kernel_reads, kernel_writes, remaps, sent_from, transfers, unmaps, waits,
+    in_lent, in_ranges, kernel_reads, kernel_writes, remaps, request_for, sent_from, transfers, unmaps, waits,
     whole_pages
 from RattleThreads.Machine use
     HasReturn, Host, Label, MayBeAlone, MayRetire, Process, ProcessStep, Task, absent, advancing,
     answered, asking, asleep, entered, executing, holding, in_kernel, is_new, landing, working
 from RattleThreads.Needs use IsNeeded
+from RattleDenotation.Platform use SystemCall
 from native.Bool use eqb
 from native.List use length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
@@ -178,6 +179,11 @@ mod _ {processor : Processor} (host : Host processor) where
         → now.tasks id ≡ in_kernel registers (transfers it) entered
         → host.kernel.service_at registers ≡ some (finds_transfer find)
         → IsFound find (seen_by now.memory id) it
+    -- MIR's call accepts what is sent of it, the visible part: a call is undefined unless it does.
+    pub accepted : (registers : processor.Registers) (it : Transfer) (row : SystemCall)
+        → now.tasks id ≡ in_kernel registers (transfers it) entered
+        → host.system_calls it.name ≡ some row
+        → row.accepts (request_for it (sent_from (seen_by now.memory id) it)).sent ≡ true
     pub lends : (registers : processor.Registers) (it : Transfer)
         → now.tasks id ≡ in_kernel registers (transfers it) entered
         → HasReturn it.lent (seen_by now.memory id)

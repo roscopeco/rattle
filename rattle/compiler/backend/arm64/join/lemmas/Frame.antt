@@ -1,0 +1,163 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What an instruction's registers depend on of memory: only the bytes that it reads (`access_of`). threads'
+-- `MayRetire` asks that an instruction, run alone on any bytes that hold what it read, leave the same registers.
+
+from Arm64.Decode use Instr, Logic, Sum, unscaled
+from Arm64.Execute use Access, access_address, access_of, byte_count, load, set_bytes, set_registers
+from Arm64.Richer use Richer, Transfer
+from Arm64.State use base, reg
+from Arm64.RicherRuns use address_of, bytes_after, load_bytes, set_richer
+from Arm64.State use Registers
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from native.Bool use eqb, eqb-eq-false_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Bool use and-eq-true_iff, cond, false≢true
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
+
+-- The bytes that an access reads: a read's, and an update's.
+abbrev pub reads_at : Option Access → (address : ℕ) → Bool
+reads_at (some (Access.reads start size)) a = leb start a && ltb a (start + size)
+reads_at (some (Access.updates start size)) a = leb start a && ltb a (start + size)
+reads_at _ _ = false
+
+pub load-same : (count address : ℕ) (b b' : ℕ → ℕ)
+    → ((c : ℕ) → address ≤ c → c < address + count → b c ≡ b' c)
+    → load count address b ≡ load count address b'
+unfolding load
+load-same zero address b b' _ = refl
+load-same (suc count) address b b' agree =
+    let here : b address ≡ b' address = agree address omega omega in
+    let rest = load-same count (address + 1) b b' (λ c above below. agree c omega omega) in
+    rw (here, rest) refl
+
+pub load_bytes-same : (count address : ℕ) (b b' : ℕ → ℕ)
+    → ((c : ℕ) → address ≤ c → c < address + count → b c ≡ b' c)
+    → load_bytes count address b ≡ load_bytes count address b'
+unfolding load_bytes
+load_bytes-same zero address b b' _ = refl
+load_bytes-same (suc count) address b b' agree =
+    let here : b address ≡ b' address = agree address omega omega in
+    let rest = load_bytes-same count (address + 1) b b' (λ c above below. agree c omega omega) in
+    rw (here, rest) refl
+
+-- From the access's range, as `reads_at` gives it, the bounds.
+pub in-reads : (start size c : ℕ) → (leb start c && ltb c (start + size)) ≡ true → start ≤ c × c < start + size
+in-reads start size c inside =
+    let (low, high) = (and-eq-true_iff _ _).0 inside in
+    ((leb-eq-true_iff _ _).0 low, (ltb-eq-true_iff _ _).0 high)
+
+pub of-reads : (start size c : ℕ) → start ≤ c → c < start + size → (leb start c && ltb c (start + size)) ≡ true
+of-reads start size c low high = (and-eq-true_iff _ _).1 ((leb-eq-true_iff _ _).1 low, (ltb-eq-true_iff _ _).1 high)
+
+pub richer-same-reads : (r : Richer) (s : Registers) (b b' : ℕ → ℕ)
+    → ((c : ℕ) → reads_at (access_of (Instr.richer r) s) c ≡ true → b c ≡ b' c)
+    → set_richer r b s ≡ set_richer r b' s
+richer-same-reads (Richer.moves Transfer.store log place t) s b b' _ = refl
+richer-same-reads (Richer.moves op log place t) s b b' agree =
+    let same = load_bytes-same (2 ^ log) (address_of place s) b b'
+        (λ c low high. agree c (of-reads _ _ c low high)) in
+    rw same refl
+richer-same-reads (Richer.moves_vector true log place t) s b b' agree =
+    let same = load_bytes-same (2 ^ log) (address_of place s) b b'
+        (λ c low high. agree c (of-reads _ _ c low high)) in
+    rw same refl
+richer-same-reads (Richer.load_acquire log t n) s b b' agree =
+    let same = load_bytes-same (2 ^ log) (base s n) b b' (λ c low high. agree c (of-reads _ _ c low high)) in
+    rw same refl
+richer-same-reads (Richer.moves_vector false log place t) s b b' _ = refl
+richer-same-reads _ s b b' _ = refl
+
+pub same-reads : (i : Instr) (s : Registers) (b b' : ℕ → ℕ)
+    → ((c : ℕ) → reads_at (access_of i s) c ≡ true → b c ≡ b' c)
+    → set_registers i b s ≡ set_registers i b' s
+same-reads (Instr.ldr size index t n imm9) s b b' agree =
+    rw (load-same _ (access_address index n imm9 s) b b' (λ c low high. agree c (of-reads _ _ c low high))) refl
+same-reads (Instr.ldur_q t n imm9) s b b' agree =
+    rw (load-same 16 (access_address unscaled n imm9 s) b b' (λ c low high. agree c (of-reads _ _ c low high))) refl
+same-reads (Instr.swpal size own t n) s b b' agree =
+    rw (load-same _ (base s n) b b' (λ c low high. agree c (of-reads _ _ c low high))) refl
+same-reads (Instr.ldaddal size own t n) s b b' agree =
+    rw (load-same _ (base s n) b b' (λ c low high. agree c (of-reads _ _ c low high))) refl
+same-reads (Instr.casal size own t n) s b b' agree =
+    rw (load-same _ (base s n) b b' (λ c low high. agree c (of-reads _ _ c low high))) refl
+same-reads (Instr.ldrsw_literal t imm19) s b b' agree =
+    rw (load-same 4 _ b b' (λ c low high. agree c (of-reads _ _ c low high))) refl
+same-reads (Instr.richer r) s b b' agree = richer-same-reads r s b b' agree
+same-reads (Instr.logic Logic.and d n m) s b b' _ = refl
+same-reads (Instr.logic Logic.orr d n m) s b b' _ = refl
+same-reads (Instr.logic Logic.eor d n m) s b b' _ = refl
+same-reads (Instr.logic Logic.ands d n m) s b b' _ = refl
+same-reads (Instr.sum Sum.add d n m) s b b' _ = refl
+same-reads (Instr.sum Sum.adds d n m) s b b' _ = refl
+same-reads (Instr.sum Sum.sub d n m) s b b' _ = refl
+same-reads (Instr.sum Sum.subs d n m) s b b' _ = refl
+same-reads (Instr.sum Sum.adcs d n m) s b b' _ = refl
+same-reads (Instr.sum Sum.sbcs d n m) s b b' _ = refl
+same-reads _ s b b' _ = refl
+
+-- ## What it writes
+
+-- The bytes that an access writes: a write's, and an update's.
+abbrev pub writes_at : Option Access → (address : ℕ) → Bool
+writes_at (some (Access.writes start size)) a = leb start a && ltb a (start + size)
+writes_at (some (Access.updates start size)) a = leb start a && ltb a (start + size)
+writes_at _ _ = false
+
+-- Inside what a store writes, the byte is the word's, whatever was there.
+pub stored-inside : (count address word : ℕ) (b b' : ℕ → ℕ) (a : ℕ) → address ≤ a → a < address + count
+    → Arm64.Execute.stored count address word b a ≡ Arm64.Execute.stored count address word b' a
+unfolding Arm64.Execute.stored
+stored-inside zero address word b b' a low high = absurd (omega (low, high))
+stored-inside (suc count) address word b b' a low high = cond-split (eqb a address)
+    (λ here. rw here refl)
+    (λ other. rw other (stored-inside count (address + 1) (word / 256) b b' a
+      (omega (low, (eqb-eq-false_iff _ _).0 other)) (omega high)))
+
+pub richer-stored-inside : (count address word : ℕ) (b b' : ℕ → ℕ) (a : ℕ) → address ≤ a → a < address + count
+    → Arm64.RicherRuns.stored count address word b a ≡ Arm64.RicherRuns.stored count address word b' a
+unfolding Arm64.RicherRuns.stored
+richer-stored-inside zero address word b b' a low high = absurd (omega (low, high))
+richer-stored-inside (suc count) address word b b' a low high = cond-split (eqb a address)
+    (λ here. rw here refl)
+    (λ other. rw other (richer-stored-inside count (address + 1) (word / 256) b b' a
+      (omega (low, (eqb-eq-false_iff _ _).0 other)) (omega high)))
+
+pub richer-same-writes : (r : Richer) (s : Registers) (b b' : ℕ → ℕ) (a : ℕ)
+    → writes_at (access_of (Instr.richer r) s) a ≡ true
+    → bytes_after r s b a ≡ bytes_after r s b' a
+richer-same-writes (Richer.moves Transfer.store log place t) s b b' a inside =
+    let (low, high) = in-reads _ _ a inside in richer-stored-inside _ _ _ b b' a low high
+richer-same-writes (Richer.moves_vector false log place t) s b b' a inside =
+    let (low, high) = in-reads _ _ a inside in richer-stored-inside _ _ _ b b' a low high
+richer-same-writes (Richer.store_release log t n) s b b' a inside =
+    let (low, high) = in-reads _ _ a inside in richer-stored-inside _ _ _ b b' a low high
+richer-same-writes _ s b b' a inside = absurd (false≢true inside)
+
+-- Inside what an instruction writes, what it writes depends only on the registers and on what it reads.
+pub same-writes : (i : Instr) (s : Registers) (b b' : ℕ → ℕ)
+    → ((c : ℕ) → reads_at (access_of i s) c ≡ true → b c ≡ b' c)
+    → (a : ℕ) → writes_at (access_of i s) a ≡ true
+    → set_bytes i s b a ≡ set_bytes i s b' a
+same-writes (Instr.str size index t n imm9) s b b' _ a inside =
+    let (low, high) = in-reads _ _ a inside in stored-inside _ _ _ b b' a low high
+same-writes (Instr.stur_q t n imm9) s b b' _ a inside =
+    let (low, high) = in-reads _ _ a inside in stored-inside _ _ _ b b' a low high
+same-writes (Instr.swpal size own t n) s b b' _ a inside =
+    let (low, high) = in-reads _ _ a inside in stored-inside _ _ _ b b' a low high
+same-writes (Instr.ldaddal size own t n) s b b' agree a inside =
+    let (low, high) = in-reads _ _ a inside in
+    let old = load-same _ (base s n) b b' (λ c lo hi. agree c (of-reads _ _ c lo hi)) in
+    rw old (stored-inside _ _ _ b b' a low high)
+same-writes (Instr.casal size own t n) s b b' agree a inside =
+    let (low, high) = in-reads _ _ a inside in
+    let here : b a ≡ b' a = agree a inside in
+    let old = load-same _ (base s n) b b' (λ c lo hi. agree c (of-reads _ _ c lo hi)) in
+    rw old (cond-split (eqb (load (byte_count size) (base s n) b') (reg s own % 256 ^ byte_count size))
+      (λ same. rw same (stored-inside _ _ _ b b' a low high))
+      (λ other. rw other here))
+same-writes (Instr.richer r) s b b' _ a inside = richer-same-writes r s b b' a inside
+same-writes _ s b b' _ a inside = absurd (false≢true inside)

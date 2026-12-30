@@ -1,0 +1,107 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a call's reply writes: the model's `filled_in` is threads' `filled_with`, where the world sent bytes and no
+-- buffer wraps.
+
+from Arm64.Execute use Bytes, stored, wrap
+from Arm64Process.Calls use Range as ModelRange, filled_in, received_fit, written
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_join.specs.Services use ranged
+from RattleLanguage.Bytes use in_range, range
+from RattleThreads.Kernel use filled_with
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use get_or, length
+from std.Bool use Bool, and-eq-true_iff, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], all, map, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, fun_ext, refl, sym, ◌≡◌, ◌∙◌
+from std.Logic use ◌≢◌
+
+-- Outside the list's bytes, `written` leaves memory as it was.
+pub written-before : (got : List ℕ) (start : ℕ) (b : Bytes) (a : ℕ) → a < start → start + length got ≤ 2 ^ 64
+    → written got start b a ≡ b a
+unfolding written stored
+written-before [] start b a below fits = refl
+written-before (x ∷ []) start b a below fits =
+    let ne : eqb a start ≡ false = (eqb-eq-false_iff _ _).1 omega in
+    rw ne refl
+written-before (x ∷ y ∷ ys) start b a below fits =
+    let ne : eqb a start ≡ false = (eqb-eq-false_iff _ _).1 omega in
+    let next : wrap (start + 1) ≡ start + 1 = omega fits in
+    rw (next, written-before (y ∷ ys) (start + 1) (stored 1 start x b) a omega (omega fits), ne) refl
+
+pub written-after : (got : List ℕ) (start : ℕ) (b : Bytes) (a : ℕ) → start + length got ≤ a → start + length got ≤ 2 ^ 64
+    → written got start b a ≡ b a
+unfolding written stored
+written-after [] start b a above fits = refl
+written-after (x ∷ []) start b a above fits =
+    let ne : eqb a start ≡ false = (eqb-eq-false_iff _ _).1 omega in
+    rw ne refl
+written-after (x ∷ y ∷ ys) start b a above fits =
+    let ne : eqb a start ≡ false = (eqb-eq-false_iff _ _).1 omega in
+    let next : wrap (start + 1) ≡ start + 1 = omega fits in
+    rw (next, written-after (y ∷ ys) (start + 1) (stored 1 start x b) a omega (omega fits), ne) refl
+
+-- Inside, the list's byte.
+pub written-in : (got : List ℕ) (start : ℕ) (b : Bytes) (a : ℕ) → start ≤ a → a < start + length got
+    → start + length got ≤ 2 ^ 64 → all got (λ n. ltb n 256) ≡ true
+    → written got start b a ≡ get_or got (a - start) 0
+unfolding written stored all
+written-in [] start b a low high fits bytes = absurd omega
+written-in (x ∷ []) start b a low high fits bytes =
+    let (small_b, _) = (and-eq-true_iff _ _).0 bytes in
+    let small : x < 256 = (ltb-eq-true_iff _ _).0 small_b in
+    let is : a ≡ start = omega in
+    let here : eqb a start ≡ true = (eqb-eq-true_iff _ _).1 is in
+    let first : a - start ≡ 0 = omega is in
+    let byte : x % 256 ≡ x = omega small in
+    rw (here, first, byte) refl
+written-in (x ∷ y ∷ ys) start b a low high fits bytes =
+    let (small_b, others) = (and-eq-true_iff _ _).0 bytes in
+    let small : x < 256 = (ltb-eq-true_iff _ _).0 small_b in
+    let next : wrap (start + 1) ≡ start + 1 = omega fits in
+    cond-split (eqb a start)
+      (λ here.
+        let is : a ≡ start = (eqb-eq-true_iff _ _).0 here in
+        let first : a - start ≡ 0 = omega is in
+        let kept = written-before (y ∷ ys) (start + 1) (stored 1 start x b) a omega (omega fits) in
+        let byte : x % 256 ≡ x = omega small in
+        rw (next, kept, here, first, byte) refl)
+      (λ elsewhere.
+        let ne : a ≢ start = (eqb-eq-false_iff _ _).0 elsewhere in
+        let step : a - start ≡ suc (a - (start + 1)) = omega in
+        rw (next, step, written-in (y ∷ ys) (start + 1) (stored 1 start x b) a omega omega (omega fits) others) refl)
+
+-- So it is the list over its own extent, as threads' `filled_with` writes a buffer.
+pub written-is : (got : List ℕ) (start : ℕ) (b : Bytes) → start + length got ≤ 2 ^ 64 → all got (λ n. ltb n 256) ≡ true
+    → written got start b ≡ (λ a. cond (in_range (range start (length got)) a) (get_or got (a - start) 0) (b a))
+written-is got start b fits bytes = fun_ext λ a.
+    cond-split (leb start a)
+      (λ low. cond-split (ltb a (start + length got))
+        (λ high. rw (low, high) (written-in got start b a ((leb-eq-true_iff _ _).0 low) ((ltb-eq-true_iff _ _).0 high) fits bytes))
+        (λ above. rw (low, above) (written-after got start b a ((ltb-eq-false_iff _ _).0 above) fits)))
+      (λ below. rw below (written-before got start b a ((leb-eq-false_iff _ _).0 below) fits))
+
+pub filled-none : (ranges : List ModelRange) (b : Bytes) → filled_in ranges [] b ≡ some b
+unfolding filled_in
+filled-none [] b = refl
+filled-none (r ∷ rs) b = filled-none rs b
+
+-- The model's memory after a reply is threads' `filled_with` of it.
+pub filled-is : (ranges : List ModelRange) (received : List (List ℕ)) (b f : Bytes)
+    → received_fit ranges received ≡ true → all ranges (λ r. leb (r.start + r.size) (2 ^ 64)) ≡ true
+    → filled_in ranges received b ≡ some f → f ≡ filled_with (map ranged ranges) received b
+unfolding filled_in received_fit all
+filled-is [] received b f fit low is = sym (some-injective _ _ is)
+filled-is (r ∷ rs) [] b f fit low is = sym (some-injective _ _ (sym (filled-none rs b) ∙ is))
+filled-is (r ∷ rs) (got ∷ rest) b f fit low is =
+    let (front, rest_fit) = (and-eq-true_iff _ _).0 fit in
+    let (size_ok, bytes_ok) = (and-eq-true_iff _ _).0 front in
+    let (r_low, rs_low) = (and-eq-true_iff _ _).0 low in
+    let within : length got ≤ r.size = (leb-eq-true_iff _ _).0 size_ok in
+    let r_fits : r.start + r.size ≤ 2 ^ 64 = (leb-eq-true_iff _ _).0 r_low in
+    let not_long : ltb r.size (length got) ≡ false = (ltb-eq-false_iff _ _).1 omega in
+    let shape = written-is got r.start b (omega (within, r_fits)) bytes_ok in
+    rw shape at (filled-is rs rest (written got r.start b) f rest_fit rs_low (rw not_long at is))

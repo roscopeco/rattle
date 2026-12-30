@@ -1,0 +1,8 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The join (step 3e of `../PROCESS.md`): a macOS process follows the abstract machine of `../../refinement/threads`,
+//! whose services are the pieces of the runtime that run on dyld's stack. It has no Rattle code, and only arm64 macOS
+//! needs it.
+
+#![targets("aarch64-macos")]
