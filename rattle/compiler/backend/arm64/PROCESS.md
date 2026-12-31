@@ -1110,6 +1110,13 @@ Next, in this order:
      piece. Their contents should settle it: a block's first word is the save, a row's ENTER, a trap's no instruction,
      and the claim starts with a ThreadSelf block, while two blocks at one address have the same slot word, so the same
      host. That needs each entry's layout, not only each found one's (`EachLaid` has the found ones).
+     **Done:** `find-past` (an entry is found if every entry before it at its address is the same piece, `SameAt`),
+     `same-at`, `same-at-claim`; `slot-host`/`slot-injective` (a slot names its host), `calls-save-word` and
+     `calls-slot-word` (a block's first word and its slot's word, 104 bytes in), and the agreements: `agree-block`
+     (at a block of a host the claim doesn't call first), `agree-trap` (at the overflow's trap), `agree-claim` (at the
+     claim, for entries that aren't claims or ThreadSelf blocks, `NotLikeClaim`). Next: `runtime-laid`'s `AllLaid`
+     exposed and split over the list's parts, that no listed block is ThreadSelf (by computing the generated lists),
+     and then the four pieces found at `pin-start`'s addresses.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
