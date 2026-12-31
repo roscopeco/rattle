@@ -4,22 +4,25 @@
 -- The start's walk of the arguments and the environment (`PassesList`) on the small machine: counting them, then
 -- copying them.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.assembler.specs.Assembler use Binds, Fragment, Is, Label, RefersToLabel, When, WithLabel, label_address, ◌▹◌
 from Rattle.assembler.specs.Follows use AllPass
-from Rattle.assembler.specs.Machine use Core, load, stored
+from Rattle.assembler.specs.Machine use Core, load, negate, stored, wrap
 from Rattle.assembler.specs.Lemmas.Bytes use Writes, load_cong, load_unchanged, stored_writes
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
-from native.Bool use leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Bool use eqb, eqb-eq-false_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from Rattle.assembler.types use
     Add, Alu, Bits64, Bits8, Cmp, Equal, Imm, Jump, JumpIf, Load, Mem, Mov, NotEqual, R10, R11, R12, R13, R14, R8, R9, Rax, Rbx, Rcx,
     Rdi, Rdx, Rsi, Rsp, Store
 from Rattle.arm64_join.specs.Lemmas.AbstractRuns use
-    Has, Performs, RunsFrom, Task, adds, branches, branches_to, does_nothing, jumps, labeled_first, loads, loads_part, marks, plainly, regroups, stores, stores_part, ◌◁◌
+    Has, Performs, RunsFrom, Task, adds, ands, finds, selects, subtracts, branches, branches_to, does_nothing, jumps, labeled_first, loads, loads_part, marks, plainly, regroups, stores, stores_part, ◌◁◌
 from Rattle.runtime.specs.Routines use offset_from
+from Rattle.runtime.specs.Inputs use CopiesInputs, PassesList
 from RattleIntegers.Integer use negsuc, pos
 from RattleLanguage.Bytes use range
 from native.List use get_or, length
+from native.Bits use bit_and_comm
+from RattleLemmas.Proofs.Bits.Numerals use high_numeral-bit_and
 from std.Bool use Bool, false, false≢true, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -464,3 +467,283 @@ mod _ (task : Task) (Rest : Fragment) (next_string done : Label)
                               afterwards u (same_u ∙ ap (copy_list (r + 8) (n + length str + 1) rest) same)
                                 (rdi_u ∙ omega only) (r11_u ∙ omega only) (rsi_u ∙ omega only)
                                 (kept_u ∙ ap (λ l. tail_of (tail_of l)) kept))
+
+-- ## A whole list
+
+pub counts : {task : Task} {Rest : Fragment} (items : List (ℕ × List ℕ)) (d r n : ℕ) (s : Core)
+    → ListAt task.readable s.bytes (d + 8) items
+    → s.register Rdi ≡ d
+    → s.register R11 ≡ r
+    → s.register Rsi ≡ n
+    → (d + 8 * (length items + 1) < 2 ^ 64) × (r + 8 * (length items + 1) < 2 ^ 64)
+      × (n + strings_size items < 2 ^ 64)
+    → ((t : Core)
+        → t.bytes ≡ s.bytes
+        → t.register Rdi ≡ d + 8 * (length items + 1)
+        → t.register R11 ≡ r + 8 * (length items + 1)
+        → t.register Rsi ≡ n + strings_size items
+        → kept_by_lists t ≡ kept_by_lists s
+        → Performs task Rest t)
+    → Performs task (PassesList false ▹ Rest) s
+counts {task} {Rest} items d r n s listed rdi r11 rsi small afterwards =
+    labeled_first λ done. labeled_first λ next_string.
+      regroups
+      ◁ marks next_string λ again.
+        counts_list task Rest next_string done again items d r n s listed rdi r11 rsi small afterwards
+
+pub copies : {task : Task} {Rest : Fragment} (items : List (ℕ × List ℕ)) (d r n : ℕ) (s : Core)
+    → ListAt task.readable s.bytes (d + 8) items
+    → ((a : ℕ) → task.writable a ≡ true → task.readable a ≡ false)
+    → AllPass task.writable (range r (8 * (length items + 1)))
+    → AllPass task.writable (range n (strings_size items))
+    → s.register Rdi ≡ d
+    → s.register R11 ≡ r
+    → s.register Rsi ≡ n
+    → (d + 8 * (length items + 1) < 2 ^ 64) × (r + 8 * (length items + 1) < 2 ^ 64)
+      × (n + strings_size items < 2 ^ 64)
+    → ((t : Core)
+        → t.bytes ≡ copy_list r n items s.bytes
+        → t.register Rdi ≡ d + 8 * (length items + 1)
+        → t.register R11 ≡ r + 8 * (length items + 1)
+        → t.register Rsi ≡ n + strings_size items
+        → kept_by_lists t ≡ kept_by_lists s
+        → Performs task Rest t)
+    → Performs task (PassesList true ▹ Rest) s
+copies {task} {Rest} items d r n s listed apart words strings rdi r11 rsi small afterwards =
+    labeled_first λ done. labeled_first λ next_string.
+      regroups
+      ◁ marks next_string λ again.
+        copies_list task Rest next_string done again items d r n s listed apart words strings rdi r11 rsi small
+          afterwards
+
+-- ## Rounding down to 16 bytes
+
+pub rounds-down : (x : ℕ) → x < 2 ^ 64 → bit_and x 18446744073709551600 + x % 16 ≡ x
+rounds-down x small =
+    ap (◌+ x % 16) (bit_and_comm x 18446744073709551600)
+    ∙ high_numeral-bit_and 18446744073709551599 x refl small
+
+pub copy-list-agrees : {readable writable : ℕ → Bool} (r n : ℕ) (items : List (ℕ × List ℕ)) (bytes : ℕ → ℕ)
+    → AllPass writable (range r (8 * (length items + 1)))
+    → AllPass writable (range n (strings_size items))
+    → ((a : ℕ) → writable a ≡ true → readable a ≡ false)
+    → Agrees readable bytes (copy_list r n items bytes)
+copy-list-agrees r n [] bytes words _ apart = store-agrees 8 r 0 bytes (words-pass {k = 0} words) apart
+copy-list-agrees r n ((q, str) ∷ rest) bytes words strings apart =
+    let word_pass = words-pass {k = suc (length rest)} words in
+    let first = agrees-then (store-agrees 8 r q bytes word_pass apart)
+        (store-agrees 8 r n (stored 8 r q bytes) word_pass apart) in
+    let copied = copy-agrees n str (stored 8 r n (stored 8 r q bytes)) (record {
+        each = λ a above below. strings.each a above (omega only below);
+        is_low = omega only strings.is_low;
+      }) apart in
+    agrees-then (agrees-then first copied)
+      (copy-list-agrees (r + 8) (n + length str + 1) rest _
+        (record {
+          each = λ a above below. words.each a (omega only above) (omega only below);
+          is_low = omega only words.is_low;
+        })
+        (record {
+          each = λ a above below. strings.each a (omega only above) (omega only below);
+          is_low = omega only strings.is_low;
+        })
+        apart)
+
+-- ## The copy of the inputs
+
+-- The words of the two lists, each with its 0, and all of their bytes.
+abbrev pub inputs_words : (args env : List (ℕ × List ℕ)) → ℕ
+inputs_words args env = 8 * (length args + 1) + 8 * (length env + 1)
+
+abbrev pub inputs_size : (args env : List (ℕ × List ℕ)) → ℕ
+inputs_size args env = inputs_words args env + strings_size args + strings_size env
+
+-- MIR's layout from `base` up: the arguments' words, the environment's, the arguments' strings, the environment's.
+abbrev pub copied_inputs : (args env : List (ℕ × List ℕ)) (base : ℕ) (bytes : ℕ → ℕ) → ℕ → ℕ
+copied_inputs args env base bytes =
+    copy_list (base + 8 * (length args + 1)) (base + inputs_words args env + strings_size args) env
+      (copy_list base (base + inputs_words args env) args bytes)
+
+-- What the copy leaves: the six bounds in RDX, RCX, R8, R9, R10 and RDI, and the stack below them.
+pub record HasCopied (args env : List (ℕ × List ℕ)) (s : Core) (base : ℕ) (t : Core) : Type 0 where
+  pub bytes : t.bytes ≡ copied_inputs args env base s.bytes
+  pub rsp : t.register Rsp ≡ base
+  pub rdx : t.register Rdx ≡ base + inputs_words args env
+  pub rcx : t.register Rcx ≡ base + inputs_words args env + strings_size args
+  pub r8 : t.register R8 ≡ base + inputs_size args env
+  pub r9 : t.register R9 ≡ base
+  pub r10 : t.register R10 ≡ base + 8 * (length args + 1)
+  pub rdi : t.register Rdi ≡ base + inputs_words args env
+  pub rbx : t.register Rbx ≡ s.register Rbx
+  pub r12 : t.register R12 ≡ s.register R12
+  pub r13 : t.register R13 ≡ s.register R13
+
+-- The base below the top: if it is not above the top, nothing wrapped, and it is the top less the inputs, rounded down.
+pub fitting : (top w n : ℕ) → top < 2 ^ 47 → w + n < 2 ^ 47
+    → ltb top (bit_and (wrap (wrap (top + negate (w + 0)) + negate (n + 0))) 18446744073709551600) ≡ false
+    → (w + n ≤ top)
+      × (bit_and (wrap (wrap (top + negate (w + 0)) + negate (n + 0))) 18446744073709551600 + (top - w - n) % 16
+          ≡ top - w - n)
+fitting top w n top_low small not_above =
+    let x = wrap (wrap (top + negate (w + 0)) + negate (n + 0)) in
+    let x_is : x ≡ (top + 2 ^ 64 - (w + n)) % 2 ^ 64 = omega only small in
+    let parts = rounds-down x (omega only tt) in
+    let below : bit_and x 18446744073709551600 ≤ top = (ltb-eq-false_iff _ _).0 not_above in
+    let fits : w + n ≤ top = omega only (x_is, parts, below, top_low, small) in
+    let same : x ≡ top - w - n = omega only (x_is, fits, top_low, small) in
+    (fits, omega only (parts, same))
+
+-- After the stack's claim: RBX a word before the arguments' list, R14 the environment's, R13 the stack's low end and
+-- RSP its top. If the inputs fit above the probe's page and the reserve, they are copied in MIR's layout to just
+-- below the top, rounded down to 16 bytes, and RSP goes there; if not, the code jumps to `failed`.
+pub copies_inputs : {task : Task} {Rest : Fragment} (failed : Label) (reserve : ℕ)
+    (args env : List (ℕ × List ℕ)) (b e low top : ℕ) (s : Core)
+    → ListAt task.readable s.bytes (b + 8) args
+    → ListAt task.readable s.bytes e env
+    → (0 < e) × (8 ≤ e)
+    → ((a : ℕ) → task.writable a ≡ true → task.readable a ≡ false)
+    → ((a : ℕ) → low + 4096 ≤ a → a < top → task.writable a ≡ true)
+    → (s.register Rbx ≡ b) × (s.register R14 ≡ e) × (s.register R13 ≡ low) × (s.register Rsp ≡ top)
+    → (b + 8 * (length args + 1) < 2 ^ 47) × (e + 8 * (length env + 1) < 2 ^ 47) × (inputs_size args env < 2 ^ 47)
+      × (top < 2 ^ 47) × (low + reserve + 4112 < 2 ^ 47)
+    → ((t : Core) → RunsFrom task (label_address task.site.at failed) t)
+    → ((base : ℕ) (t : Core)
+        → (low + reserve + 4112 ≤ base) × (base + inputs_size args env ≤ top) × (top < base + inputs_size args env + 16)
+          × (base % 16 ≡ 0)
+        → HasCopied args env s base t
+        → Performs task Rest t)
+    → Performs task (CopiesInputs (pos reserve) failed ▹ Rest) s
+copies_inputs {task} {Rest} failed reserve args env b e low top s listed_a listed_e (e_pos, e_big) apart stack
+    (rbx, r14, r13, rsp) small fails afterwards =
+    let wa = 8 * (length args + 1) in
+    let we = 8 * (length env + 1) in
+    let sa = strings_size args in
+    let se = strings_size env in
+    regroups
+    ◁ plainly
+    ◁ regroups
+    ◁ plainly
+    ◁ regroups
+    ◁ plainly
+    ◁ regroups
+    ◁ counts args b 0 0 _ listed_a rbx refl refl (omega only small, omega only small, omega only small)
+        λ t1 same1 rdi1 r11_1 rsi1 kept1.
+          let r14_1 : t1.register R14 ≡ e = ap (λ l. get_or l 1 0) kept1 ∙ r14 in
+          let env_at : e - 8 + 8 ≡ e = omega only e_big in
+          regroups
+          ◁ plainly
+          ◁ regroups
+          ◁ selects e refl (rw (r14_1, (eqb-eq-false_iff e 0).1 (omega only e_pos)) refl)
+          ◁ regroups
+          ◁ finds (e - 8) (omega only (r14_1, e_big, small))
+          ◁ regroups
+          ◁ counts env (e - 8) wa sa _ (rw (same1, env_at) listed_e) refl
+              (r11_1 ∙ omega only) (rsi1 ∙ omega only) (omega only small, omega only small, omega only small)
+              λ t3 same3 rdi3 r11_3 rsi3 kept3.
+                let rsp3 : t3.register Rsp ≡ top = ap (λ l. get_or l 4 0) kept3 ∙ ap (λ l. get_or l 4 0) kept1 ∙ rsp in
+                let r13_3 : t3.register R13 ≡ low = ap (λ l. get_or l 2 0) kept3 ∙ ap (λ l. get_or l 2 0) kept1 ∙ r13 in
+                regroups
+                ◁ plainly
+                ◁ regroups
+                ◁ subtracts _ refl refl λ _.
+                  regroups
+                  ◁ subtracts _ refl refl λ _.
+                    regroups
+                    ◁ ands refl
+                    ◁ regroups
+                    ◁ plainly
+                    ◁ regroups
+                    ◁ branches_to failed refl (λ _. fails _) λ fits_below.
+                      regroups
+                      ◁ finds (low + reserve) (omega only (r13_3, small))
+                      ◁ regroups
+                      ◁ adds (low + reserve + 4112) refl (omega only small) λ _.
+                        regroups
+                        ◁ plainly
+                        ◁ regroups
+                        ◁ branches_to failed refl (λ _. fails _) λ fits_above.
+                          let w = wa + we in
+                          let base = bit_and (wrap (wrap (t3.register Rsp + negate (t3.register R11 + 0))
+                              + negate (t3.register Rsi + 0))) 18446744073709551600 in
+                          let fit = fitting top w (sa + se) small.3 (omega only small)
+                              (rw (rsp3, r11_3, rsi3) at fits_below) in
+                          let base_is : base + (top - w - (sa + se)) % 16 ≡ top - w - (sa + se) =
+                              rw (rsp3, r11_3, rsi3) fit.1 in
+                          let above : low + reserve + 4112 ≤ base = (ltb-eq-false_iff _ _).0 fits_above in
+                          let rbx3 : t3.register Rbx ≡ b =
+                              ap (λ l. get_or l 0 0) kept3 ∙ ap (λ l. get_or l 0 0) kept1 ∙ rbx in
+                          let words_a : AllPass task.writable (range base wa) = record {
+                            each = λ a lo hi. stack a (omega only (lo, above)) (omega only (hi, base_is, fit.0));
+                            is_low = omega only (base_is, fit.0, small);
+                          } in
+                          let strings_a : AllPass task.writable (range (base + w) sa) = record {
+                            each = λ a lo hi. stack a (omega only (lo, above)) (omega only (hi, base_is, fit.0));
+                            is_low = omega only (base_is, fit.0, small);
+                          } in
+                          let words_e : AllPass task.writable (range (base + wa) we) = record {
+                            each = λ a lo hi. stack a (omega only (lo, above)) (omega only (hi, base_is, fit.0));
+                            is_low = omega only (base_is, fit.0, small);
+                          } in
+                          let strings_e : AllPass task.writable (range (base + w + sa) se) = record {
+                            each = λ a lo hi. stack a (omega only (lo, above)) (omega only (hi, base_is, fit.0));
+                            is_low = omega only (base_is, fit.0, small);
+                          } in
+                          regroups
+                          ◁ plainly
+                          ◁ regroups
+                          ◁ plainly
+                          ◁ regroups
+                          ◁ adds (base + w) refl (omega only (r11_3, base_is, fit.0, small)) λ _.
+                            regroups
+                            ◁ plainly
+                            ◁ regroups
+                            ◁ plainly
+                            ◁ regroups
+                            ◁ plainly
+                            ◁ regroups
+                            ◁ plainly
+                            ◁ regroups
+                            ◁ copies args b base (base + w) _ (rw (same3, same1) listed_a) apart words_a strings_a rbx3
+                                refl refl (omega only small, omega only (base_is, fit.0, small),
+                                  omega only (base_is, fit.0, small))
+                                λ t5 same5 rdi5 r11_5 rsi5 kept5.
+                                  let r14_5 : t5.register R14 ≡ e =
+                                      ap (λ l. get_or l 1 0) kept5 ∙ ap (λ l. get_or l 1 0) kept3 in
+                                  regroups
+                                  ◁ plainly
+                                  ◁ regroups
+                                  ◁ plainly
+                                  ◁ regroups
+                                  ◁ finds (e - 8) (omega only (r14_5, e_big, small))
+                                  ◁ regroups
+                                  ◁ copies env (e - 8) (base + wa) (base + w + sa) _
+                                      (rw (same5, env_at)
+                                        (list-same e env (rw (same3, same1) listed_e)
+                                          (copy-list-agrees base (base + w) args _ words_a strings_a apart)))
+                                      apart words_e strings_e refl (r11_5 ∙ omega only) (rsi5 ∙ omega only)
+                                      (omega only small, omega only (base_is, fit.0, small),
+                                        omega only (base_is, fit.0, small))
+                                      λ t7 same7 rdi7 r11_7 rsi7 kept7.
+                                        regroups
+                                        ◁ plainly
+                                        ◁ plainly
+                                        ◁ afterwards base _
+                                            (above, omega only (base_is, fit.0), omega only (base_is, fit.0),
+                                              omega only base_is)
+                                            (record {
+                                              bytes = same7 ∙ ap (copy_list (base + wa) (base + w + sa) env)
+                                                (same5 ∙ ap (copy_list base (base + w) args) (same3 ∙ same1));
+                                              rsp = ap (λ l. get_or l 4 0) kept7 ∙ ap (λ l. get_or l 4 0) kept5;
+                                              rdx = ap (λ l. get_or l 5 0) kept7 ∙ ap (λ l. get_or l 5 0) kept5;
+                                              rcx = ap (λ l. get_or l 6 0) kept7 ∙ rsi5;
+                                              r8 = rsi7 ∙ omega only;
+                                              r9 = ap (λ l. get_or l 8 0) kept7 ∙ ap (λ l. get_or l 8 0) kept5;
+                                              r10 = ap (λ l. get_or l 7 0) kept7 ∙ r11_5;
+                                              rdi = r11_7 ∙ omega only;
+                                              rbx = ap (λ l. get_or l 0 0) kept7 ∙ ap (λ l. get_or l 0 0) kept5
+                                                ∙ ap (λ l. get_or l 0 0) kept3 ∙ ap (λ l. get_or l 0 0) kept1;
+                                              r12 = ap (λ l. get_or l 3 0) kept7 ∙ ap (λ l. get_or l 3 0) kept5
+                                                ∙ ap (λ l. get_or l 3 0) kept3 ∙ ap (λ l. get_or l 3 0) kept1;
+                                              r13 = ap (λ l. get_or l 2 0) kept7 ∙ ap (λ l. get_or l 2 0) kept5
+                                                ∙ ap (λ l. get_or l 2 0) kept3 ∙ ap (λ l. get_or l 2 0) kept1;
+                                            })
