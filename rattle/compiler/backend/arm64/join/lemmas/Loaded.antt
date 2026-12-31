@@ -443,3 +443,15 @@ start-fixed {host = host} {full = full} loaded a some_code =
           let is_code : is_some (code_bytes full a) ≡ true = rw full_code refl in
           (loaded.code_loaded a is_code, loaded.code_fixed a is_code)
     ] refl
+
+-- The loaded segments lie apart from dyld's stack.
+pub segments-apart : (slide size after : ℕ) (first : Segment) (rest : List Segment) (low high : ℕ)
+    → are_laid_out after size (first ∷ rest) ≡ true
+    → (end_of (first ∷ rest) + slide ≤ low) ⊎ (high ≤ first.address + slide)
+    → (a : ℕ) → loaded_by slide (first ∷ rest) a ≡ true → (a < low) ⊎ (high ≤ a)
+segments-apart slide size after first rest low high laid apart a seg =
+    let (lo, hi) = loaded-span slide size after first rest a laid seg in
+    elim apart [
+      | inl below ↦ inl (omega only (hi, below))
+      | inr above ↦ inr (omega only (lo, above))
+    ]
