@@ -1036,6 +1036,24 @@ Next, in this order:
      counts the inputs, claims its stack, then copies them, in MIR's layout, to the top of the claimed stack, just
      below `SP - 32 KiB`, moves X4 below them, and gives up if they don't fit (an ordinary jump to `GivesUp`, which
      `Prepares.gives_up` allows). The claim's piece is unchanged; `CallsMmap` goes from the start.
+     **Done:** the runtime does so (78b052713: `copy_inputs` after the claim, the environment's list kept in x14, the
+     lists' nulls stored), tested on programs; and threads' host counts dyld's area above SP as loaded
+     (`loaded_with`, `inputs-facts`, `loader-agrees`; ac2e42289).
+     **`Prepares`, step by step (planned):**
+     1. The two raw words (`sub x3, x1, #8`; `mov x14, x2`): `prepares_more` twice on the strict chip, their words in
+        threads' image.
+     2. `AsksForLimit`'s moves by the small machine (`AbstractBridge.before_run`, with `before_step` =
+        `prepares_more`), then its block: `asks_for_size` (`reads_size stack_limit rsi`), resuming as the block's
+        `ResumesAt` gives, with the answer's bytes in the settings.
+     3. `PicksSize` by the small machine.
+     4. The claim: `asks_for_stack` where its check passes (the refusal is never resumed: `Resumes` holds only of the
+        grant), `gives_up` where it fails; then the check after it, by the small machine.
+     5. `CopiesInputs`: the small machine, with each `PassesList` by induction on its list and each string's bytes,
+        reading the area that threads now counts loaded, and writing the claimed stack's top; or the jump to `failed`.
+     6. `RecordsBounds`, `RecordsSettings`, `FillsInPointers` (its list, empty where dyld fixes the pointers), the
+        moves, and `Fills`: the table runtime's calls, by `prepares_within` and `HasTableRuntime`, as on Linux.
+     7. `IgnoresBrokenPipes`' block: `has_prepared` (`sets_up (range 0 0)`), then `WithStack` and `IsPreparedIn`: a place
+        whose pages are the claimed stack, the statics (the inputs where step 5 put them), and `IsPrepared`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
