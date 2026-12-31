@@ -1,0 +1,179 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The start's run, as threads' `Prepares`: macOS's counterpart of `runtime_theory`'s `Prepare.antt`.
+
+from Arm64.State use Registers
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_join.specs.Kernel use Pieces, Resumes, macos_host
+from Rattle.arm64_join.specs.Lemmas.AbstractBridge use AreBytes, At, Changes, Goal, Implies, before_run
+from Rattle.arm64_join.specs.Lemmas.AbstractRuns use Runs
+from Rattle.arm64_theory.specs.Chip use arm64_strict
+from Rattle.arm64_theory.specs.Lemmas.Follows use arm64_follows
+from Rattle.assembler.specs.Follows use HasImage, Shows
+from Rattle.assembler.types use Rdi, Rsi
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Bytes use is_inside, range
+from RattleThreads.Kernel use reads_size, sets_up, stack_limit
+from native.Bool use ltb, ltb-eq-true_iff
+from Prim.Native.Nat use ◌%◌, ◌^◌
+from Rattle.assembler.specs.Machine use Core
+from Rattle.assembler.specs.Running use Abi, processor_of
+from RattleFunction.Processor use Cpu, Image
+from RattleLanguage.Bytes use Range, in_range
+from RattleThreads.Buffers use lets_read, lets_write
+from RattleThreads.Machine use Host as Executable, stack_above, with_bytes
+from RattleThreads.Start use HasAnswer, Prepares, AreFree, asks_for_size, asks_for_stack, gives_up, has_prepared, WithStack, no_pages, prepares_more, rights_with
+from std.Bool use and-eq-true_iff, Bool, false, false≢true, true, ◌||◌
+from std.Logic use inl
+from std.Option use Option, get_or, none, some
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use code-length
+from Rattle.arm64_join.specs.Kernel use Piece, kind_length, piece_length
+from Rattle.assembler.specs.Assembler use Placement
+from Rattle.runtime.specs.Macos use Answers, CallsHost, arguments, host_kind, host_slot, restore, save
+from Rattle.runtime.types use Ignored, Limit, Narrow, Signal, Status, Wide, macos-Host as Host, macos-Kind as Kind
+from std.List use [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Where a block ends
+
+pub answers-ends : (kind : Kind) {at : Placement} {from to : ℕ} → Answers kind at from to → to ≡ from + kind_length kind
+answers-ends Wide c = omega (c.first.1, c.rest.first.first.ends, c.rest.first.rest.1, c.rest.rest.1,
+    code-length [ 0xB100_041F, 0x5400_0141 ], code-length [ 0xF940_0170 + 0 * 1024, 0xD63F_0200 ],
+    code-length [ 0xB980_0000, 0xCB00_03E0 ])
+answers-ends Narrow c = omega (c.first.1, c.rest.first.1, c.rest.rest.first.first.ends, c.rest.rest.first.rest.1,
+    c.rest.rest.rest.1, code-length [ 0x9340_7C00 ], code-length [ 0xB100_041F, 0x5400_0141 ],
+    code-length [ 0xF940_0170 + 0 * 1024, 0xD63F_0200 ], code-length [ 0xB980_0000, 0xCB00_03E0 ])
+answers-ends Status c = omega (c.1, code-length [ 0x9340_7C00, 0xCB00_03E0 ])
+answers-ends Ignored c = omega c
+
+pub calls-host-ends : (h : Host) {at : Placement} {from to : ℕ} → CallsHost h at from to
+    → to ≡ from + piece_length (Piece.block h)
+calls-host-ends h c =
+    let answers = answers-ends (host_kind h) c.rest.rest.rest.first in
+    omega (c.first.1, c.rest.first.1, c.rest.rest.first.first.ends, c.rest.rest.first.rest.1, answers, c.rest.rest.rest.rest.1,
+      code-length save, code-length arguments, code-length restore,
+      code-length [ 0xF940_0170 + host_slot h * 1024, 0xD63F_0200 ])
+
+-- ## From the small machine to `Prepares`
+
+mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_writable : ℕ → Bool) (limit : ℕ)
+    (room : Range) (Then : Range → Cpu Registers → Type 0)
+    (has_bytes : (address n : ℕ) → image.bytes address ≡ some n → n < 256)
+    -- The image is loaded and fixed, and apart from the stack that the start claims.
+    (image_loaded : (address n : ℕ) → image.bytes address ≡ some n → loaded address ≡ true)
+    (image_fixed : (address n : ℕ) → image.bytes address ≡ some n → loaded_writable address ≡ false) where
+  abbrev host : Executable (processor_of arm64_strict abi)
+  host = macos_host {abi = abi} pieces image loaded loaded_writable limit room
+
+  abbrev Safe : (given : Option Range) → Cpu Registers → Type 0
+  Safe = Prepares host Then
+
+  -- A run of the small machine, which reads and writes no more than threads lets the start, carries `Prepares`
+  -- back from where it ends.
+  pub runs_safely :
+      {readable writable : ℕ → Bool} {Next : Goal} {pc : ℕ} {s : Core} (given : Option Range)
+      → Implies readable (λ address. loaded address || in_range (get_or given no_pages) address)
+      → Implies writable (λ address. loaded_writable address || in_range (get_or given no_pages) address)
+      → ((address n : ℕ) → image.bytes address ≡ some n → in_range (get_or given no_pages) address ≡ false)
+      → Runs image readable writable Next pc s
+      → AreBytes s.bytes
+      → HasImage image s.bytes
+      → ((end : ℕ) (last : Core)
+          → Next end last
+          → Changes writable s.bytes last.bytes
+          → At arm64_strict (Safe given) end last)
+      → At arm64_strict (Safe given) pc s
+  runs_safely {readable} {writable} given may_read may_write off_given =
+      before_run arm64_follows image has_bytes readable writable
+        (lets_read (rights_with host given)) (lets_write (rights_with host given))
+        may_read may_write
+        (λ address n is. rw (image_loaded address n is) refl)
+        (λ address n is. cond-split (writable address)
+          (λ yes. absurd (false≢true (sym (rw (image_fixed address n is, off_given address n is) refl) ∙ may_write address yes)))
+          (λ no. no))
+        (Safe given)
+        λ _ may_run next. prepares_more may_run next
+
+  -- ## The host's blocks
+
+  -- `getrlimit`'s block: threads' `asks_for_size` of the stack's limit, into the 16 bytes that RSI names.
+  pub asks_limit : {given : Option Range} {pc : ℕ} {s : Core} (registers : Registers) (place : ℕ)
+      → pieces.at pc ≡ some (Piece.block Limit)
+      → Shows arm64_strict registers pc s
+      → s.register Rdi ≡ 3
+      → s.register Rsi ≡ place
+      → 0 < place
+      → ((address : ℕ) → in_range (range place 16) address ≡ true → loaded_writable address ≡ true)
+      → ((after : Cpu Registers)
+          → Resumes (Piece.block Limit) registers (pos 0) after.registers
+          → HasAnswer host stack_limit place s.bytes after.bytes
+          → Safe given after)
+      → Safe given (record { registers = registers; bytes = s.bytes })
+  asks_limit {given} {pc} {s} registers place found shows rdi_is rsi_is positive writable next =
+      let pc_is : registers.pc ≡ pc = shows.is_at in
+      let rdi : registers.x 7 % 2 ^ 64 ≡ 3 = ap (λ f. f Rdi) shows.register ∙ rdi_is in
+      let rsi : registers.x 6 % 2 ^ 64 ≡ place = ap (λ f. f Rsi) shows.register ∙ rsi_is in
+      let above : ltb 0 place ≡ true = (ltb-eq-true_iff _ _).1 positive in
+      let service : host.kernel.service_at registers ≡ some (reads_size stack_limit place) =
+          rw (pc_is, found, rdi, rsi, above) refl in
+      asks_for_size stack_limit place writable service λ after resumes answer.
+        next after (rw (ap pieces.at pc_is ∙ found) at resumes) answer
+
+  -- `signal(SIGPIPE, SIG_IGN)`'s block: threads' `has_prepared`, with no settings to read.
+  pub ignores_pipes : {given : Option Range} {pc : ℕ} {s : Core} (registers : Registers)
+      → pieces.at pc ≡ some (Piece.block Signal)
+      → Shows arm64_strict registers pc s
+      → s.register Rdi ≡ 13
+      → s.register Rsi ≡ 1
+      → ((after : Registers)
+          → Resumes (Piece.block Signal) registers (pos 0) after
+          → WithStack host Then given (record { registers = after; bytes = s.bytes }))
+      → Safe given (record { registers = registers; bytes = s.bytes })
+  ignores_pipes {given} {pc} {s} registers found shows rdi_is rsi_is next =
+      let pc_is : registers.pc ≡ pc = shows.is_at in
+      let rdi : registers.x 7 % 2 ^ 64 ≡ 13 = ap (λ f. f Rdi) shows.register ∙ rdi_is in
+      let rsi : registers.x 6 % 2 ^ 64 ≡ 1 = ap (λ f. f Rsi) shows.register ∙ rsi_is in
+      let service : host.kernel.service_at registers ≡ some (sets_up (range 0 0)) =
+          rw (pc_is, found, rdi, rsi) refl in
+      has_prepared (range 0 0) (λ address inside.
+        let (_, below_b) = (and-eq-true_iff _ _).0 inside in
+        absurd (omega ((ltb-eq-true_iff address 0).0 below_b))) service λ after resumes.
+        inl (next after (rw (ap pieces.at pc_is ∙ found) at resumes))
+
+  -- ## The claim
+
+  pub not-refused : {probe top length : ℕ} {before after : Registers}
+      → Resumes (Piece.claim probe top length true) before (negsuc 13) after → ⊥
+  not-refused resumes =
+      let same : 13 ≡ 21 = ap (λ (z : ℤ). elim z as (λ _. ℕ) [ | pos _ ↦ 0 | negsuc n ↦ n ]) resumes.gives.0 in
+      absurd (omega same)
+
+  -- On a stack deep enough, the claim is threads' `asks_for_stack`, which macOS grants: the region above the probe,
+  -- with the probe in RSI and R13 and the stack's end in X4 (`rsp`).
+  pub claims_deep : {pc : ℕ} {s : Core} (registers : Registers) (probe top length : ℕ)
+      → pieces.at pc ≡ some (Piece.claim probe top length true)
+      → Shows arm64_strict registers pc s
+      → is_inside (range probe 8) room ≡ true
+      → ((bytes : ℕ → ℕ) (after : Registers)
+          → AreFree host (stack_above host probe) bytes
+          → Resumes (Piece.claim probe top length true) registers (negsuc 21) after
+          → Safe (some (stack_above host probe)) (record {
+              registers = after;
+              bytes = with_bytes (stack_above host probe) bytes s.bytes;
+            }))
+      → Safe none (record { registers = registers; bytes = s.bytes })
+  claims_deep {pc} registers probe top length found shows inside next =
+      let found_here : pieces.at registers.pc ≡ some (Piece.claim probe top length true) = ap pieces.at shows.is_at ∙ found in
+      asks_for_stack probe (rw found_here refl) inside
+        (λ after resumes. absurd (not-refused (rw found_here at resumes)))
+        λ bytes after free resumes. next bytes after free (rw found_here at resumes)
+
+  -- On one too shallow, it gives up.
+  pub claims_shallow : {given : Option Range} {pc : ℕ} {s : Core} (registers : Registers) (probe top length : ℕ)
+      → pieces.at pc ≡ some (Piece.claim probe top length false)
+      → Shows arm64_strict registers pc s
+      → Safe given (record { registers = registers; bytes = s.bytes })
+  claims_shallow registers probe top length found shows =
+      gives_up (rw (ap pieces.at shows.is_at ∙ found) refl)
