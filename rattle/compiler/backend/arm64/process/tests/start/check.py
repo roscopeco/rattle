@@ -210,6 +210,8 @@ check(all(sp <= lo and hi <= top for lo, hi in touched), "the lists and their st
 # `inputs_fit`: and they take no more room than there is from SP to the stack's end.
 room = sum(8 * (len(l) + 1) + sum(len(x.encode()) + 1 for x in l) for l in (arguments, listed))
 check(room <= top - sp, f"they take {room} bytes, no more than the {top - sp} from SP to the stack's end")
+# `stack_low`: dyld's stack ends below 2^47.
+check(top < 2**47, f"dyld's stack ends below 2^47, at {top:#x}")
 check(top - size + 65536 <= sp, f"it reaches the first stack's room, 65536 bytes, below SP (`stack_deep`): {sp - (top - size)} bytes")
 check(after + slide <= top - size or top <= base + slide, "it is apart from the image")
 limit = __import__("resource").getrlimit(__import__("resource").RLIMIT_STACK)[0]

@@ -19,6 +19,8 @@ from Rattle.arm64_join.specs.Lemmas.AbstractRuns use
 from Rattle.runtime.specs.Routines use offset_from
 from Rattle.runtime.specs.Inputs use CopiesInputs, PassesList
 from Rattle.arm64_join.specs.Lemmas.StartRuns use Entry, IsListed, Settings, with_bounds, with_settings
+from Arm64Process.Loading use AreCStrings, HoldsStrings, ListIn, strings_room
+from Arm64Process.Process use Pages
 from RattleIntegers.Integer use negsuc, pos
 from RattleLanguage.Bytes use range
 from native.List use get_or, length
@@ -830,3 +832,69 @@ copied-agree args env base bytes may apart =
         (pass-at (base + inputs_words args env) sa may (omega, omega)) apart)
       (copy-list-agrees (base + wa) (base + inputs_words args env + strings_size args) env _ (pass-at (base + wa) we may (omega, omega))
         (pass-at (base + inputs_words args env + strings_size args) se may (omega, omega)) apart)
+
+-- ## dyld's lists, as the walk reads them
+
+abbrev pub items_of : (bytes : ℕ → ℕ) → (at : ℕ) → List (List ℕ) → List (ℕ × List ℕ)
+items_of bytes at [] = []
+items_of bytes at (string ∷ rest) = (load 8 at bytes, string) ∷ items_of bytes (at + 8) rest
+
+pub items-length : (bytes : ℕ → ℕ) (at : ℕ) (strings : List (List ℕ)) → length (items_of bytes at strings) ≡ length strings
+items-length bytes at [] = refl
+items-length bytes at (string ∷ rest) = ap suc (items-length bytes (at + 8) rest)
+
+pub items-size : (bytes : ℕ → ℕ) (at : ℕ) (strings : List (List ℕ))
+    → strings_size (items_of bytes at strings) ≡ strings_room strings
+items-size bytes at [] = refl
+items-size bytes at (string ∷ rest) = omega only (items-size bytes (at + 8) rest)
+
+-- A string that dyld put down, with none of its bytes zero, is one the walk reads to its zero.
+pub string-of : {readable : ℕ → Bool} (bytes : ℕ → ℕ) (q : ℕ) (str : List ℕ)
+    → ((i : ℕ) → i < length str → bytes (q + i) % 256 ≡ get_or str i 0)
+    → bytes (q + length str) % 256 ≡ 0
+    → ((i : ℕ) → i < length str → 0 < get_or str i 0)
+    → ((a : ℕ) → q ≤ a → a ≤ q + length str → readable a ≡ true)
+    → q + length str + 1 < 2 ^ 47
+    → StringAt readable bytes q str
+unfolding load
+string-of bytes q [] _ ends_zero _ may low =
+    let at : q + 0 ≡ q = omega only tt in
+    (record { each = λ a lo hi. may a lo (omega only (hi, at)); is_low = omega only low },
+      omega only (subst (λ x. bytes x % 256 ≡ 0) at ends_zero))
+string-of bytes q (c ∷ rest) has ends_zero nonzero may low =
+    let at0 : q + 0 ≡ q = omega only tt in
+    (record { each = λ a lo hi. may a lo (omega only hi); is_low = omega only low },
+      omega only (subst (λ x. bytes x % 256 ≡ c) at0 (has 0 (omega only tt))),
+      nonzero 0 (omega only tt),
+      string-of bytes (q + 1) rest
+        (λ i below.
+          let shift : q + suc i ≡ q + 1 + i = omega only tt in
+          subst (λ x. bytes x % 256 ≡ get_or rest i 0) shift (has (suc i) (omega only below)))
+        (let shift : q + suc (length rest) ≡ q + 1 + length rest = omega only tt in
+          subst (λ x. bytes x % 256 ≡ 0) shift ends_zero)
+        (λ i below. nonzero (suc i) (omega only below))
+        (λ a lo hi. may a (omega only lo) (omega only hi))
+        (omega only low))
+
+-- dyld's list, its strings C's and lying in [low, high), is one the walk reads.
+pub list-of : {readable : ℕ → Bool} (bytes : ℕ → ℕ) (pages : Pages) (low high : ℕ) {at : ℕ} {strings : List (List ℕ)}
+    → HoldsStrings bytes pages at strings
+    → AreCStrings strings
+    → ListIn bytes at strings low high
+    → ((a : ℕ) → low ≤ a → a < high → readable a ≡ true)
+    → high < 2 ^ 47
+    → 0 < low
+    → ListAt readable bytes at (items_of bytes at strings)
+unfolding load Arm64.Execute.load
+list-of bytes pages low high (HoldsStrings.ends ends_zero _) _ (lo, hi) may top _ =
+    (record { each = λ a above below. may a (omega only (lo, above)) (omega only (hi, below)); is_low = omega only (hi, top) },
+      ends_zero)
+list-of bytes pages low high {at} (HoldsStrings.next {string = string} (has, ends_zero, _) _ later) (nonzero, rest_c)
+    (lo, hi, q_lo, q_hi, rest_in) may top positive =
+    let q = load 8 at bytes in
+    (record { each = λ a above below. may a (omega only (lo, above)) (omega only (hi, below)); is_low = omega only (hi, top) },
+      refl,
+      omega only (q_lo, positive),
+      string-of bytes q string has ends_zero nonzero (λ a above below. may a (omega only (q_lo, above)) (omega only (q_hi, below)))
+        (omega only (q_hi, top)),
+      list-of bytes pages low high later rest_c rest_in may top positive)
