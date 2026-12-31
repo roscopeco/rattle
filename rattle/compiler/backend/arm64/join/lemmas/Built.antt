@@ -1442,3 +1442,41 @@ agree-trap {full = full} a laid pc (Piece.trap s) other same =
         | inr is_overflow ↦ is_overflow
       ] in
     ap Piece.trap (other.overflow_status (word_is ∙ mine))
+
+-- What may come before the claim: no claim, and no block of a host that the claim itself calls first.
+abbrev pub NotLikeClaim : Piece → Type 0
+NotLikeClaim (Piece.block g) = host_slot g ≡ 15 → ⊥
+NotLikeClaim (Piece.claim _ _ _ _) = ⊥
+NotLikeClaim _ = Unit
+
+abbrev pub AllNotLikeClaim : List (ℕ × Piece) → Type 0
+AllNotLikeClaim [] = Unit
+AllNotLikeClaim ((_, q) ∷ rest) = NotLikeClaim q × AllNotLikeClaim rest
+
+pub agree-claim : {masked full : Image} {binds : ℕ → Option Callee} {room : Range} {pieces : Pieces}
+    (probe top length : ℕ) (deep : Bool) (a : ℕ) → ClaimLaid full binds room a probe top length
+    → (pc : ℕ) (q : Piece) → PieceLaid masked full binds room pieces pc q → NotLikeClaim q → pc ≡ a
+    → q ≡ Piece.claim probe top length deep
+agree-claim {full = full} probe top length deep a laid pc (Piece.block g) other not_like same =
+    let mine = calls-slot-word {h = ThreadSelf} laid.code laid.fragment.first in
+    let theirs = subst (λ x. HasWord full (x + 104) (0xF940_0170 + host_slot g * 1024)) same
+        (calls-slot-word other.code other.fragment) in
+    absurd (not_like (omega only (same_word theirs mine)))
+agree-claim {full = full} probe top length deep a laid pc (Piece.row _ _ _) other _ same =
+    let mine = calls-save-word {h = ThreadSelf} laid.code laid.fragment.first in
+    let theirs = subst (λ x. HasWord full x 0xF81A_0FF0) same (elim other.0.lay.saves [ | HasWords.then first _ ↦ first ]) in
+    absurd (omega only (same_word theirs mine))
+agree-claim probe top length deep a laid pc (Piece.claim _ _ _ _) _ never _ = absurd never
+agree-claim {full = full} probe top length deep a laid pc (Piece.trap _) other _ same =
+    let mine = calls-save-word {h = ThreadSelf} laid.code laid.fragment.first in
+    let theirs = subst (λ x. HasWord full x other.word) same other.has_word in
+    absurd (none-ne-some _ (sym other.unknown ∙ ap decode (same_word theirs mine) ∙ save-decodes))
+
+pub same-at-claim : {masked full : Image} {binds : ℕ → Option Callee} {room : Range} {pieces : Pieces}
+    (pre : List (ℕ × Piece)) (a : ℕ) (p : Piece)
+    → AllLaid masked full binds room pieces pre → AllNotLikeClaim pre
+    → ((pc : ℕ) (q : Piece) → PieceLaid masked full binds room pieces pc q → NotLikeClaim q → pc ≡ a → q ≡ p)
+    → SameAt pre a p
+same-at-claim [] a p _ _ _ = tt
+same-at-claim {pieces = pieces} ((at, q) ∷ pre) a p (laid, _, later) (not_like, others) agree =
+    (agree at q laid not_like, same-at-claim {pieces = pieces} pre a p later others agree)
