@@ -5,23 +5,25 @@
 -- copying them.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.assembler.specs.Assembler use Binds, Fragment, Is, Label, RefersToLabel, When, label_address, ◌▹◌
+from Rattle.assembler.specs.Assembler use Binds, Fragment, Is, Label, RefersToLabel, When, WithLabel, label_address, ◌▹◌
 from Rattle.assembler.specs.Follows use AllPass
 from Rattle.assembler.specs.Machine use Core, load, stored
-from Rattle.assembler.specs.Lemmas.Bytes use Writes, load_unchanged, stored_writes
+from Rattle.assembler.specs.Lemmas.Bytes use Writes, load_cong, load_unchanged, stored_writes
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from native.Bool use leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from Rattle.assembler.types use
-    Add, Alu, Bits8, Cmp, Imm, Jump, JumpIf, Load, Mem, Mov, NotEqual, R10, R11, R12, R13, R14, R8, R9, Rax, Rbx, Rcx,
+    Add, Alu, Bits64, Bits8, Cmp, Equal, Imm, Jump, JumpIf, Load, Mem, Mov, NotEqual, R10, R11, R12, R13, R14, R8, R9, Rax, Rbx, Rcx,
     Rdi, Rdx, Rsi, Rsp, Store
 from Rattle.arm64_join.specs.Lemmas.AbstractRuns use
-    Performs, RunsFrom, Task, adds, branches_to, does_nothing, loads_part, plainly, regroups, stores_part, ◌◁◌
+    Has, Performs, RunsFrom, Task, adds, branches, branches_to, does_nothing, jumps, labeled_first, loads, loads_part, marks, plainly, regroups, stores, stores_part, ◌◁◌
 from Rattle.runtime.specs.Routines use offset_from
-from RattleIntegers.Integer use pos
+from RattleIntegers.Integer use negsuc, pos
 from RattleLanguage.Bytes use range
-from native.List use length
-from std.Bool use Bool, false, true
+from native.List use get_or, length
+from std.Bool use Bool, false, false≢true, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## A string
 
@@ -111,6 +113,32 @@ string-kept (c ∷ rest) q (may, is_c, nonzero, later) w apart =
       string-kept rest (q + 1) later w
         (elim apart [ | inl below ↦ inl (omega only below) | inr above ↦ inr (omega only above) ]))
 
+-- The new memory has the old one's bytes where the walk reads.
+abbrev pub Agrees : (readable : ℕ → Bool) (old new : ℕ → ℕ) → Type 0
+Agrees readable old new = (a : ℕ) → readable a ≡ true → new a ≡ old a
+
+pub string-same : {readable : ℕ → Bool} {old new : ℕ → ℕ} (str : List ℕ) (q : ℕ)
+    → StringAt readable old q str → Agrees readable old new → StringAt readable new q str
+string-same {old = old} {new = new} [] q (may, is_zero) same =
+    (may, load_cong 1 q q old new (λ i below. ap (◌% 256) (same (q + i) (may.each (q + i) omega omega))) ∙ is_zero)
+string-same {old = old} {new = new} (c ∷ rest) q (may, is_c, nonzero, later) same =
+    (may, load_cong 1 q q old new (λ i below. ap (◌% 256) (same (q + i) (may.each (q + i) omega omega))) ∙ is_c,
+      nonzero, string-same rest (q + 1) later same)
+
+-- A store where the walk may write keeps what it reads, if the two are apart.
+pub store-agrees : {readable writable : ℕ → Bool} (count address word : ℕ) (bytes : ℕ → ℕ)
+    → AllPass writable (range address count)
+    → ((a : ℕ) → writable a ≡ true → readable a ≡ false)
+    → Agrees readable bytes (stored count address word bytes)
+store-agrees {readable} {writable} count address word bytes may_write apart a reads =
+    (stored_writes count address word bytes).keeps a
+      (cond-split (leb address a)
+        (λ above. cond-split (ltb a (address + count))
+          (λ below. absurd (false≢true (sym (apart a (may_write.each a ((leb-eq-true_iff _ _).0 above)
+            ((ltb-eq-true_iff _ _).0 below))) ∙ reads)))
+          (λ past. inr (omega only ((ltb-eq-false_iff _ _).0 past))))
+        (λ before. inl (omega only ((leb-eq-false_iff _ _).0 before))))
+
 -- The copy of a string and its 0, from `n` up.
 abbrev pub copy_string : (n : ℕ) → List ℕ → (bytes : ℕ → ℕ) → ℕ → ℕ
 copy_string n [] bytes = stored 1 n 0 bytes
@@ -123,7 +151,7 @@ mod _ (task : Task) (Rest : Fragment) (next_byte next_string done : Label)
       → RunsFrom task (label_address task.site.at next_byte) s) where
   pub copies_bytes : (str : List ℕ) (q n : ℕ) (s : Core)
       → StringAt task.readable s.bytes q str
-      → (q + length str + 1 ≤ n) ⊎ (n + length str + 1 ≤ q)
+      → ((a : ℕ) → task.writable a ≡ true → task.readable a ≡ false)
       → AllPass task.writable (range n (length str + 1))
       → s.register R8 ≡ q
       → s.register Rsi ≡ n
@@ -166,9 +194,12 @@ mod _ (task : Task) (Rest : Fragment) (next_byte next_string done : Label)
           ◁ regroups
           ◁ branches_to next_byte refl
               (λ _. again _ (copies_bytes rest (q + 1) (n + 1) _
-                (string-kept rest (q + 1) later (stored_writes 1 n c s.bytes)
-                  (elim apart [ | inl below ↦ inl (omega only below) | inr above ↦ inr (omega only above) ]))
-                (elim apart [ | inl below ↦ inl (omega only below) | inr above ↦ inr (omega only above) ])
+                (string-same rest (q + 1) later
+                  (store-agrees 1 n c s.bytes (record {
+                    each = λ a above below. may_write.each a above (omega only below);
+                    is_low = omega only may_write.is_low;
+                  }) apart))
+                apart
                 (record {
                   each = λ a above below. may_write.each a (omega only above) (omega only below);
                   is_low = omega only may_write.is_low;
@@ -176,3 +207,260 @@ mod _ (task : Task) (Rest : Fragment) (next_byte next_string done : Label)
                 refl refl (omega only small)
                 λ t same r8_t rsi_t kept. afterwards t same (r8_t ∙ omega only) (rsi_t ∙ omega only) kept))
               λ equal. absurd (grind_qf only (equal, nonzero))
+
+-- ## A list of strings
+
+-- Its words, each a string's address, and then a 0, all readable.
+abbrev pub ListAt : (readable : ℕ → Bool) (bytes : ℕ → ℕ) (l : ℕ) → List (ℕ × List ℕ) → Type 0
+ListAt readable bytes l [] = AllPass readable (range l 8) × (load 8 l bytes ≡ 0)
+ListAt readable bytes l ((q, str) ∷ rest) =
+    AllPass readable (range l 8) × (load 8 l bytes ≡ q) × (0 < q) × StringAt readable bytes q str
+    × ListAt readable bytes (l + 8) rest
+
+-- The bytes of the strings, each with its 0.
+abbrev pub strings_size : List (ℕ × List ℕ) → ℕ
+strings_size [] = 0
+strings_size ((_, str) ∷ rest) = length str + 1 + strings_size rest
+
+pub string-low : {readable : ℕ → Bool} {bytes : ℕ → ℕ} (str : List ℕ) (q : ℕ)
+    → StringAt readable bytes q str → q + length str + 1 < 2 ^ 64
+string-low [] q (may, _) = omega only may.is_low
+string-low (c ∷ rest) q (_, _, _, later) = omega only (string-low rest (q + 1) later)
+
+-- What the list loop leaves alone.
+abbrev pub kept_by_lists : Core → List ℕ
+kept_by_lists s = [ s.register Rbx, s.register R14, s.register R13, s.register R12, s.register Rsp, s.register Rdx,
+    s.register Rcx, s.register R10, s.register R9 ]
+
+abbrev pub tail_of : List ℕ → List ℕ
+tail_of [] = []
+tail_of (_ ∷ rest) = rest
+
+-- The loop over a list, from its label on.
+abbrev pub Strings : (copies : Bool) (next_string done : Label) → Fragment
+Strings copies next_string done =
+    Is (Alu Add Rdi (Imm (pos 8)))
+    ▹ Is (Alu Add R11 (Imm (pos 8)))
+    ▹ Is (Mov R8 (Mem (offset_from Rdi (pos 0))))
+    ▹ When copies (Is (Store Bits64 (offset_from R11 (negsuc 7)) R8))
+    ▹ Is (Alu Cmp R8 (Imm (pos 0)))
+    ▹ RefersToLabel (JumpIf Equal) done
+    ▹ When copies (Is (Store Bits64 (offset_from R11 (negsuc 7)) Rsi))
+    ▹ WithLabel λ next_byte. Binds next_byte ▹ Bytes copies next_byte next_string done
+
+-- Past the test of the list's end, the label `done` ends the loop.
+pub done-has : {copies : Bool} {next_string done : Label} {Rest : Fragment}
+    → Has
+        ((When copies (Is (Store Bits64 (offset_from R11 (negsuc 7)) Rsi))
+          ▹ WithLabel λ next_byte. Binds next_byte ▹ Bytes copies next_byte next_string done)
+          ▹ Rest)
+        done Rest
+done-has {Rest} = record {
+  find = λ {at} {from} {to} code.
+      let b = code.first.rest.code.rest.rest.rest.rest.rest.rest.rest.rest in
+      subst (λ start. Rest at start to) (b.0 ∙ sym b.1) code.rest;
+}
+
+-- Counting: R11 grows by a word for each string and the 0, RSI by the strings' bytes.
+mod _ (task : Task) (Rest : Fragment) (next_string done : Label)
+    (again : (s : Core)
+      → Performs task (Strings false next_string done ▹ Rest) s
+      → RunsFrom task (label_address task.site.at next_string) s) where
+  pub counts_list : (items : List (ℕ × List ℕ)) (d r n : ℕ) (s : Core)
+      → ListAt task.readable s.bytes (d + 8) items
+      → s.register Rdi ≡ d
+      → s.register R11 ≡ r
+      → s.register Rsi ≡ n
+      → (d + 8 * (length items + 1) < 2 ^ 64) × (r + 8 * (length items + 1) < 2 ^ 64)
+        × (n + strings_size items < 2 ^ 64)
+      → ((t : Core)
+          → t.bytes ≡ s.bytes
+          → t.register Rdi ≡ d + 8 * (length items + 1)
+          → t.register R11 ≡ r + 8 * (length items + 1)
+          → t.register Rsi ≡ n + strings_size items
+          → kept_by_lists t ≡ kept_by_lists s
+          → Performs task Rest t)
+      → Performs task (Strings false next_string done ▹ Rest) s
+  counts_list [] d r n s (may, is_zero) rdi r11 rsi small afterwards =
+      regroups
+      ◁ adds (d + 8) refl (omega only (rdi, small)) λ _.
+        regroups
+        ◁ adds (r + 8) refl (omega only (r11, small)) λ _.
+          regroups
+          ◁ loads (d + 8) (omega only (rdi, small)) may is_zero
+          ◁ regroups
+          ◁ does_nothing
+          ◁ regroups
+          ◁ plainly
+          ◁ regroups
+          ◁ branches (done-has {copies = false} {next_string = next_string} {done = done} {Rest = Rest}) refl
+              (λ _. afterwards _ refl (omega only) (omega only) (rsi ∙ omega only) refl)
+              λ differs. absurd (grind_qf only differs)
+  counts_list ((q, str) ∷ rest) d r n s (may, is_q, positive, string, later) rdi r11 rsi small afterwards =
+      let str_low = string-low str q string in
+      regroups
+      ◁ adds (d + 8) refl (omega only (rdi, small)) λ _.
+        regroups
+        ◁ adds (r + 8) refl (omega only (r11, small)) λ _.
+          regroups
+          ◁ loads (d + 8) (omega only (rdi, small)) may is_q
+          ◁ regroups
+          ◁ does_nothing
+          ◁ regroups
+          ◁ plainly
+          ◁ regroups
+          ◁ branches (done-has {copies = false} {next_string = next_string} {done = done} {Rest = Rest}) refl
+              (λ equal. absurd (grind_qf only (equal, positive)))
+              λ _.
+                regroups
+                ◁ does_nothing
+                ◁ labeled_first λ next_byte.
+                  regroups
+                  ◁ marks next_byte λ again_byte.
+                    counts_bytes task Rest next_byte next_string done again_byte str q n _ string refl rsi
+                      (str_low, omega only small)
+                      λ t same r8_t rsi_t kept.
+                        let rdi_t : t.register Rdi ≡ d + 8 = ap (λ l. get_or l 0 0) kept in
+                        let r11_t : t.register R11 ≡ r + 8 = ap (λ l. get_or l 1 0) kept in
+                        regroups
+                        ◁ jumps next_string
+                        ◁ again t
+                        ◁ counts_list rest (d + 8) (r + 8) (n + length str + 1) t (rw same later) rdi_t r11_t rsi_t
+                            (omega only small, omega only small, omega only small)
+                            λ u same_u rdi_u r11_u rsi_u kept_u.
+                              afterwards u (same_u ∙ same) (rdi_u ∙ omega only) (r11_u ∙ omega only)
+                                (rsi_u ∙ omega only) (kept_u ∙ ap (λ l. tail_of (tail_of l)) kept)
+
+pub agrees-then : {readable : ℕ → Bool} {a b c : ℕ → ℕ} → Agrees readable a b → Agrees readable b c → Agrees readable a c
+agrees-then first second x reads = second x reads ∙ first x reads
+
+pub list-same : {readable : ℕ → Bool} {old new : ℕ → ℕ} (l : ℕ) (items : List (ℕ × List ℕ))
+    → ListAt readable old l items → Agrees readable old new → ListAt readable new l items
+list-same {old = old} {new = new} l [] (may, is_zero) same =
+    (may, load_cong 8 l l old new (λ i below. ap (◌% 256) (same (l + i) (may.each (l + i) omega omega))) ∙ is_zero)
+list-same {old = old} {new = new} l ((q, str) ∷ rest) (may, is_q, positive, string, later) same =
+    (may, load_cong 8 l l old new (λ i below. ap (◌% 256) (same (l + i) (may.each (l + i) omega omega))) ∙ is_q,
+      positive, string-same str q string same, list-same (l + 8) rest later same)
+
+pub copy-agrees : {readable writable : ℕ → Bool} (n : ℕ) (str : List ℕ) (bytes : ℕ → ℕ)
+    → AllPass writable (range n (length str + 1))
+    → ((a : ℕ) → writable a ≡ true → readable a ≡ false)
+    → Agrees readable bytes (copy_string n str bytes)
+copy-agrees n [] bytes may_write apart = store-agrees 1 n 0 bytes may_write apart
+copy-agrees n (c ∷ rest) bytes may_write apart =
+    agrees-then
+      (store-agrees 1 n c bytes (record {
+        each = λ a above below. may_write.each a above (omega only below);
+        is_low = omega only may_write.is_low;
+      }) apart)
+      (copy-agrees (n + 1) rest (stored 1 n c bytes) (record {
+        each = λ a above below. may_write.each a (omega only above) (omega only below);
+        is_low = omega only may_write.is_low;
+      }) apart)
+
+-- The copy of a list: each word the string's new address, and then a 0, and the strings, each with its 0. The
+-- loop first stores each word as it finds it, and then the new address over it.
+abbrev pub copy_list : (r n : ℕ) → List (ℕ × List ℕ) → (bytes : ℕ → ℕ) → ℕ → ℕ
+copy_list r n [] bytes = stored 8 r 0 bytes
+copy_list r n ((q, str) ∷ rest) bytes =
+    copy_list (r + 8) (n + length str + 1) rest (copy_string n str (stored 8 r n (stored 8 r q bytes)))
+
+pub words-pass : {writable : ℕ → Bool} {r k : ℕ} → AllPass writable (range r (8 * (k + 1))) → AllPass writable (range r 8)
+words-pass may_write = record {
+  each = λ a above below. may_write.each a above (omega only below);
+  is_low = omega only may_write.is_low;
+}
+
+-- Copying: the words go from R11 up, and the strings from RSI up.
+mod _ (task : Task) (Rest : Fragment) (next_string done : Label)
+    (again : (s : Core)
+      → Performs task (Strings true next_string done ▹ Rest) s
+      → RunsFrom task (label_address task.site.at next_string) s) where
+  pub copies_list : (items : List (ℕ × List ℕ)) (d r n : ℕ) (s : Core)
+      → ListAt task.readable s.bytes (d + 8) items
+      → ((a : ℕ) → task.writable a ≡ true → task.readable a ≡ false)
+      → AllPass task.writable (range r (8 * (length items + 1)))
+      → AllPass task.writable (range n (strings_size items))
+      → s.register Rdi ≡ d
+      → s.register R11 ≡ r
+      → s.register Rsi ≡ n
+      → (d + 8 * (length items + 1) < 2 ^ 64) × (r + 8 * (length items + 1) < 2 ^ 64)
+        × (n + strings_size items < 2 ^ 64)
+      → ((t : Core)
+          → t.bytes ≡ copy_list r n items s.bytes
+          → t.register Rdi ≡ d + 8 * (length items + 1)
+          → t.register R11 ≡ r + 8 * (length items + 1)
+          → t.register Rsi ≡ n + strings_size items
+          → kept_by_lists t ≡ kept_by_lists s
+          → Performs task Rest t)
+      → Performs task (Strings true next_string done ▹ Rest) s
+  copies_list [] d r n s (may, is_zero) apart words strings rdi r11 rsi small afterwards =
+      regroups
+      ◁ adds (d + 8) refl (omega only (rdi, small)) λ _.
+        regroups
+        ◁ adds (r + 8) refl (omega only (r11, small)) λ _.
+          regroups
+          ◁ loads (d + 8) (omega only (rdi, small)) may is_zero
+          ◁ regroups
+          ◁ stores r (omega only (r11, small)) (words-pass {k = 0} words)
+          ◁ regroups
+          ◁ plainly
+          ◁ regroups
+          ◁ branches (done-has {copies = true} {next_string = next_string} {done = done} {Rest = Rest}) refl
+              (λ _. afterwards _ refl (omega only) (omega only) (rsi ∙ omega only) refl)
+              λ differs. absurd (grind_qf only differs)
+  copies_list ((q, str) ∷ rest) d r n s (may, is_q, positive, string, later) apart words strings rdi r11 rsi small
+      afterwards =
+      let str_low = string-low str q string in
+      let word_pass = words-pass {k = suc (length rest)} words in
+      let first = store-agrees 8 r q s.bytes word_pass apart in
+      let second = store-agrees 8 r n (stored 8 r q s.bytes) word_pass apart in
+      let both = agrees-then first second in
+      let string_pass : AllPass task.writable (range n (length str + 1)) = record {
+        each = λ a above below. strings.each a above (omega only below);
+        is_low = omega only strings.is_low;
+      } in
+      regroups
+      ◁ adds (d + 8) refl (omega only (rdi, small)) λ _.
+        regroups
+        ◁ adds (r + 8) refl (omega only (r11, small)) λ _.
+          regroups
+          ◁ loads (d + 8) (omega only (rdi, small)) may is_q
+          ◁ regroups
+          ◁ stores r (omega only (r11, small)) word_pass
+          ◁ regroups
+          ◁ plainly
+          ◁ regroups
+          ◁ branches (done-has {copies = true} {next_string = next_string} {done = done} {Rest = Rest}) refl
+              (λ equal. absurd (grind_qf only (equal, positive)))
+              λ _.
+                regroups
+                ◁ stores r (omega only (r11, small)) word_pass
+                ◁ rw rsi (labeled_first λ next_byte.
+                  regroups
+                  ◁ marks next_byte λ again_byte.
+                    copies_bytes task Rest next_byte next_string done again_byte str q n _
+                      (string-same str q string both) apart string_pass refl rsi
+                      (str_low, omega only small)
+                      λ t same r8_t rsi_t kept.
+                        let rdi_t : t.register Rdi ≡ d + 8 = ap (λ l. get_or l 0 0) kept in
+                        let r11_t : t.register R11 ≡ r + 8 = ap (λ l. get_or l 1 0) kept in
+                        let copied = copy-agrees n str (stored 8 r n (stored 8 r q s.bytes)) string_pass apart in
+                        regroups
+                        ◁ jumps next_string
+                        ◁ again t
+                        ◁ copies_list rest (d + 8) (r + 8) (n + length str + 1) t
+                            (rw same (list-same (d + 8 + 8) rest later (agrees-then both copied))) apart
+                            (record {
+                              each = λ a above below. words.each a (omega only above) (omega only below);
+                              is_low = omega only words.is_low;
+                            })
+                            (record {
+                              each = λ a above below. strings.each a (omega only above) (omega only below);
+                              is_low = omega only strings.is_low;
+                            })
+                            rdi_t r11_t rsi_t (omega only small, omega only small, omega only small)
+                            λ u same_u rdi_u r11_u rsi_u kept_u.
+                              afterwards u (same_u ∙ ap (copy_list (r + 8) (n + length str + 1) rest) same)
+                                (rdi_u ∙ omega only) (r11_u ∙ omega only) (rsi_u ∙ omega only)
+                                (kept_u ∙ ap (λ l. tail_of (tail_of l)) kept))
