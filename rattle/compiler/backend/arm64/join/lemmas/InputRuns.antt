@@ -785,16 +785,19 @@ head-pass k whole fits = record {
   is_low = omega only (whole.is_low, fits);
 }
 
-pub bounds-agree : {readable writable : ℕ → Bool} (b : ℕ) (t : Core) (bytes : ℕ → ℕ)
+-- Six words stored from `b` up, as the bounds are.
+pub bounds-agree : {readable writable : ℕ → Bool} (b v0 v1 v2 v3 v4 v5 : ℕ) (bytes : ℕ → ℕ)
     → AllPass writable (range b 48)
     → ((a : ℕ) → writable a ≡ true → readable a ≡ false)
-    → Agrees readable bytes (with_bounds b t bytes)
-bounds-agree b t bytes may apart =
-    let w0 = stored 8 b (t.register Rdx) bytes in
-    let w1 = stored 8 (b + 8) (t.register Rcx) w0 in
-    let w2 = stored 8 (b + 16) (t.register R8) w1 in
-    let w3 = stored 8 (b + 24) (t.register R9) w2 in
-    let w4 = stored 8 (b + 32) (t.register R10) w3 in
+    → Agrees readable bytes
+        (stored 8 (b + 40) v5 (stored 8 (b + 32) v4 (stored 8 (b + 24) v3 (stored 8 (b + 16) v2
+          (stored 8 (b + 8) v1 (stored 8 b v0 bytes))))))
+bounds-agree b v0 v1 v2 v3 v4 v5 bytes may apart =
+    let w0 = stored 8 b v0 bytes in
+    let w1 = stored 8 (b + 8) v1 w0 in
+    let w2 = stored 8 (b + 16) v2 w1 in
+    let w3 = stored 8 (b + 24) v3 w2 in
+    let w4 = stored 8 (b + 32) v4 w3 in
     agrees-then (store-agrees 8 b _ bytes (head-pass 8 may omega) apart)
       (agrees-then (store-agrees 8 (b + 8) _ w0 (part-pass 8 8 may omega) apart)
         (agrees-then (store-agrees 8 (b + 16) _ w1 (part-pass 16 8 may omega) apart)

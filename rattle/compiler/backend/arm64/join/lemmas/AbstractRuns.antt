@@ -134,6 +134,10 @@ widened {r1 = r1} {w1 = w1} {r2 = r2} {w2 = w2} reads writes implies runs = reco
   from = λ code. widens r1 w1 r2 w2 reads writes implies (runs.from code);
 }
 
+-- A run that stops within the first part of the code is a run of the whole.
+pub prefix : {task : Task} {First Rest : Fragment} {s : Core} → Performs task First s → Performs task (First ▹ Rest) s
+prefix runs = record { from = λ code. runs.from code.first }
+
 -- `Code` binds the label, and goes on from there as `Rest`.
 pub record Has (Code : Fragment) (label : Label) (Rest : Fragment) : Type 0 where
   pub find : {at : Placement} {from to : ℕ} → Code at from to → Rest at (label_address at label) to

@@ -6,21 +6,30 @@
 -- what MIR begins with (`final`) are hypotheses.
 
 from Arm64.State use Registers
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from native.List use length
 from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
 from Rattle.arm64_join.specs.Kernel use Piece, Pieces, Resumes
 from Rattle.arm64_join.specs.Lemmas.AbstractBridge use AreBytes, At, Changes
-from Rattle.arm64_join.specs.Lemmas.AbstractRuns use Performs, RunsFrom, Site, Task
+from Rattle.arm64_join.specs.Lemmas.AbstractRuns use Performs, RunsFrom, Site, Task, prefix, widened, ◌◁◌
 from Rattle.arm64_join.specs.Lemmas.Prepare use Safe, host, ignores_pipes, runs_safely
-from Rattle.arm64_join.specs.Lemmas.StartRuns use HasEntered, IgnoresPipesAt, IsOnStack, IsReady, Stack, gets_ready, jumps_near
+from Rattle.arm64_join.specs.Lemmas.StartRuns use
+    ClaimCheck, Entry, HasEntered, HasEntries, IgnoresPipesAt, IsOnStack, IsReady, RunsMainThen, Settings, Stack, claim_check,
+    filled_in, gets_ready, jumps_near, load_address, records_bounds, records_settings_then, runs_start, settings_address,
+    with_bounds, with_settings
 from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Assembler use Fragment, Label, Placement, RefersTo, label_address, ◌▹◌
 from Rattle.assembler.types use instruction-RelativeOp as RelativeOp
 from Rattle.assembler.specs.Loaded use IsUserAddress
-from Rattle.arm64_join.specs.Lemmas.InputRuns use inputs_size, inputs_words, strings_size
-from Rattle.assembler.specs.Follows use HasCode, HasImage, Shows
+from Rattle.arm64_join.specs.Lemmas.InputRuns use
+    Agrees, ListAt, agrees-then, bounds-agree, copied-agree, copied_inputs, copies_inputs, inputs_size, inputs_words,
+    listed-same, settings-agree, strings_size
+from Rattle.assembler.specs.Follows use AllPass, HasCode, HasImage, Shows
+from Rattle.assembler.types use R12, R13, R14, Rbx, Rsp
+from Rattle.runtime.specs.Inputs use CopiesInputs, RecordsBounds, bounds_symbol
+from Rattle.runtime.specs.Launch use RecordsSettings
+from RattleLanguage.Bytes use range
 from Rattle.assembler.specs.Machine use Core, stored
 from Rattle.assembler.specs.Running use Abi
 from Rattle.object.types use symbol-Symbol as Symbol
@@ -31,7 +40,7 @@ from RattleIntegers.Integer use pos
 from RattleLanguage.Bytes use Range, in_range
 from std.Bool use Bool, false, false≢true, true
 from std.Option use Option, get_or, none, some
-from std.Path use refl, subst, sym, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub site_of : (image : Image) (at : Placement) → HasCode image at.image → Site
 site_of image at code = record { image = image; at = at; has_code = code }
@@ -134,3 +143,78 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
 
     pub fails : (t : Core) → RunsFrom T1 (label_address at failed) t
     fails t = jumps_near {task = T1} near overflow_low (inr refl)
+
+    abbrev pub settings_then : (tables size : ℕ) → Settings
+    settings_then tables size = record {
+      start = settings_address at.image + 128;
+      table_size = tables;
+      stack_size = size;
+    }
+
+    -- From the claim's check: the copy of the inputs, their bounds, the settings, the pointers and the moves, to the
+    -- table runtime; or, if the inputs or the reserve don't fit, the overflow.
+    pub stage_c : (reserve tables : ℕ) (More : Fragment) (args env : List (ℕ × List ℕ)) (b e probe top : ℕ)
+        (entries : List Entry) (s : Core)
+        → (s.register R13 ≡ probe) × (s.register Rsp ≡ top) × (s.register Rbx ≡ b) × (s.register R14 ≡ e)
+        → ListAt R s.bytes (b + 8) args
+        → ListAt R s.bytes e env
+        → (0 < e) × (8 ≤ e)
+        → ((a : ℕ) → probe + 4096 ≤ a → a < top → W a ≡ true)
+        → AllPass W (range (at.image.address bounds_symbol) 48)
+        → AllPass W (range (settings_address at.image) 24)
+        → HasEntries at.image R W s.bytes entries
+        → (b + 8 * (length args + 1) < 2 ^ 47) × (e + 8 * (length env + 1) < 2 ^ 47) × (inputs_size args env < 2 ^ 47)
+          × (top < 2 ^ 47) × (probe + reserve + 4112 < 2 ^ 47)
+        → ((base : ℕ)
+            → (probe + reserve + 4112 ≤ base) × (base + inputs_size args env ≤ top)
+              × (top < base + inputs_size args env + 16) × (base % 16 ≡ 0)
+            → Entered (stack_of probe reserve base)
+                (filled_in (load_address at.image) entries
+                  (with_settings (settings_address at.image) (settings_then tables (s.register R12))
+                    (bounds_of (at.image.address bounds_symbol) base args env (copied_inputs args env base s.bytes)))))
+        → Performs T1
+            (ClaimCheck (pos reserve) failed ▹ CopiesInputs (pos reserve) failed ▹ RecordsBounds
+              ▹ RecordsSettings tables ▹ RunsMainThen (pos reserve) Tail ▹ More)
+            s
+    stage_c reserve tables More args env b e probe top entries s (r13, rsp, rbx, r14) listed_a listed_e envs stack_w
+        bounds_w settings_w listed small entered =
+        claim_check {task = T1} reserve failed probe top s (r13, rsp) (omega only small) fails
+          λ t1 fits same1 (r13_1, rsp_1, rbx_1, r14_1, r12_1).
+            copies_inputs {task = T1} failed reserve args env b e probe top t1 (rw same1 listed_a) (rw same1 listed_e) envs
+              apart stack_w (rbx_1 ∙ rbx, r14_1 ∙ r14, r13_1, rsp_1) small fails
+              λ base t2 base_facts copied.
+                let (above, below, near_top, aligned) = base_facts in
+                let room : AllPass W (range base (inputs_size args env)) = record {
+                  each = λ a lo hi. stack_w a (omega only (lo, above)) (omega only (hi, below));
+                  is_low = omega only (below, small);
+                } in
+                records_bounds {task = T1} bounds_w
+                ◁ records_settings_then {task = T1} (settings_then tables (s.register R12)) settings_w
+                    (refl, copied.r12 ∙ r12_1)
+                    λ t3 same3 kept3 _.
+                      let bounds_is : with_bounds (at.image.address bounds_symbol) t2 t2.bytes
+                          ≡ bounds_of (at.image.address bounds_symbol) base args env t2.bytes =
+                        rw (copied.rdi, copied.r10, copied.r9, copied.r8, copied.rcx, copied.rdx) refl in
+                      let bytes3 : t3.bytes ≡ with_settings (settings_address at.image) (settings_then tables (s.register R12))
+                          (bounds_of (at.image.address bounds_symbol) base args env (copied_inputs args env base s.bytes)) =
+                        same3 ∙ ap (with_settings (settings_address at.image) (settings_then tables (s.register R12)))
+                          (bounds_is ∙ ap (bounds_of (at.image.address bounds_symbol) base args env)
+                            (copied.bytes ∙ ap (copied_inputs args env base) same1)) in
+                      let b_at = at.image.address bounds_symbol in
+                      let copies = copied_inputs args env base s.bytes in
+                      let bounded = bounds_of b_at base args env copies in
+                      let agrees : Agrees R s.bytes t3.bytes =
+                        rw bytes3 (agrees-then (copied-agree args env base s.bytes room apart)
+                          (agrees-then
+                            (bounds-agree b_at (base + inputs_words args env)
+                              (base + inputs_words args env + strings_size args) (base + inputs_size args env) base
+                              (base + 8 * (length args + 1)) (base + inputs_words args env) copies bounds_w apart)
+                            (settings-agree (settings_address at.image) (settings_then tables (s.register R12)) bounded
+                              settings_w apart))) in
+                      let stack = stack_of probe reserve base in
+                      widened {site = site} (λ _ it. it) (λ _ it. it)
+                        (λ end last done. inl (stack, _, rw bytes3 (entered base base_facts), done))
+                        (prefix (runs_start site Tail R W t3 entries stack
+                          (listed-same _ _ entries _ listed agrees)
+                          (kept3 ∙ rw (copied.r13, r13_1, copied.rsp) refl)
+                          (omega only (above, small), omega only (below, small))))
