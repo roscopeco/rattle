@@ -8,27 +8,33 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.assembler.specs.Assembler use
-    Binds, Fragment, Is, Label, RefersToLabel, from_far, from_near, label_address, ◌▹◌
+    Binds, Fragment, Is, Label, Placement, RefersTo, RefersToLabel, from_far, from_near, label_address, ◌▹◌
 from Rattle.assembler.specs.Follows use AllPass
 from Rattle.assembler.specs.Lemmas.Bytes use load_unchanged, stored_writes
 from Rattle.assembler.specs.Loaded use IsUserAddress, Linked
 from Rattle.assembler.specs.Machine use Core, load, set_register, stored
+from Rattle.assembler.types use instruction-RelativeOp as RelativeOp
 from Rattle.assembler.types use
-    Add, Alu, Cmp, Equal, Imm, Jump, JumpIf, Mov, R10, R12, R13, R14, R15, R8, R9, Rax, Rbx, Rcx, Rdi, Rdx, Reg, Rsi, Rsp
+    Above, Add, Alu, Cmp, Equal, Imm, Jump, JumpIf, Lea, Mov, R10, R12, R13, R14, R15, R8, R9, Rax, Rbx, Rcx, Rdi, Rdx, Reg, Rsi, Rsp
 from Rattle.object.types use
     PointersEnd, PointersStart, Settings as SettingsSymbol, symbol-Marker as Markers, symbol-Symbol as Symbol, symbol-Symbol as Symbols
-from Rattle.runtime.specs.Routines use CallsMain, FillsInPointer, FillsInPointers, IgnoresBrokenPipes, RunsMain
+from Rattle.runtime.specs.Routines use offset_from, CallsMain, FillsInPointer, FillsInPointers, IgnoresBrokenPipes, RunsMain
 from Rattle.runtime.specs.Macos use CallsHost
-from Rattle.runtime.specs.Launch use RecordsSettings
+from Rattle.runtime.specs.Launch use AsksForLimit, ClaimsStack, PicksSize, RecordsSettings, max_stack
 from Rattle.runtime.specs.Inputs use RecordsBounds, bounds_symbol
-from Rattle.runtime.types use Signal
+from Rattle.runtime.types use Limit, Signal, StackSize, StackTop, ThreadSelf, macos-Host as Host
 from Rattle.arm64_join.specs.Lemmas.AbstractRuns use
-    Performs, Runs, RunsFrom, Site, Task, adds, branches, finds, goes_on, here, jumps,
-    labeled_first, later, loads, marks, plainly, regroups, stops, stores, takes_address, within, ◌◁◌
-from RattleIntegers.Integer use pos
+    Performs, Runs, RunsFrom, Site, Task, adds, branches, finds, selects, goes_on, here, jumps,
+    branches_to, labeled_first, later, loads, marks, plainly, regroups, stops, stores, takes_address, within, ◌◁◌
+from RattleIntegers.Integer use pos, ℤ
 from RattleLanguage.Bytes use Range, range
 from native.List use get_or
-from std.Bool use Bool, false
+from std.Bool use Bool, cond, false, not
+from native.Bool use eqb, ltb, ltb-eq-false_iff
+from Rattle.arm64_hosted.specs.Lemmas.Code use is-text
+from Rattle.arm64_hosted.specs.Lemmas.Fragments use code-length
+from Rattle.arm64_join.specs.Lemmas.Prepare use calls-host-ends
+from Prim.Native.Nat use min
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
@@ -362,3 +368,144 @@ records_bounds {task} may_write next =
     ◁ stores (b + 32) (omega only is_low) (words_pass may_write _ omega)
     ◁ stores (b + 40) (omega only is_low) (words_pass may_write _ omega)
     ◁ next
+
+-- ## Up to the limit's block, and from it to the claim
+
+-- A block of the host's is next, and then this code.
+pub record AtBlock (site : Site) (h : Host) (Rest : Fragment) (pc : ℕ) (s : Core) : Type 0 where
+  pub next : ℕ
+  pub to : ℕ
+  pub block : CallsHost h site.at pc next
+  pub rest : Rest site.at next to
+
+pub asks_moves : (site : Site) (Rest : Fragment) (readable writable : ℕ → Bool) (s : Core)
+    → Performs
+        (record {
+          site = site;
+          readable = readable;
+          writable = writable;
+          Then = λ pc t. AtBlock site Limit Rest pc t × (t.register Rdi ≡ 3)
+            × (t.register Rsi ≡ settings_address site.at.image) × (t.bytes ≡ s.bytes);
+        })
+        (AsksForLimit ▹ Rest)
+        s
+asks_moves site Rest _ _ s =
+    regroups
+    ◁ plainly
+    ◁ regroups
+    ◁ takes_address
+    ◁ record {
+      from = λ code. stops (record { next = _; to = _; block = code.first; rest = code.rest }, refl, refl, refl);
+    }
+
+-- The size that the start asks for: the default if macOS gave no limit (RAX not 0) or one above the most, else the
+-- limit.
+abbrev pub picked : (answer limit default : ℕ) → ℕ
+picked answer limit default =
+    let first = cond (not (eqb answer 0)) (min default max_stack) limit in
+    cond (ltb max_stack first) (min default max_stack) first
+
+-- The claim is next, and then this code.
+pub record AtClaim (site : Site) (reserve : ℤ) (failed : Label) (Rest : Fragment) (pc : ℕ) (s : Core) : Type 0 where
+  pub next : ℕ
+  pub to : ℕ
+  pub claim : ClaimsStack reserve failed site.at pc next
+  pub rest : Rest site.at next to
+
+pub picks_size : (site : Site) (default : ℕ) (reserve : ℤ) (failed : Label) (Rest : Fragment)
+    (readable writable : ℕ → Bool) (s : Core) (limit : ℕ)
+    → AllPass readable (range (s.register Rsi) 8)
+    → load 8 (s.register Rsi) s.bytes ≡ limit
+    → (s.register Rsi < 2 ^ 64)
+    → Performs
+        (record {
+          site = site;
+          readable = readable;
+          writable = writable;
+          Then = λ pc t. AtClaim site reserve failed Rest pc t
+            × (t.register R12 ≡ picked (s.register Rax) limit default) × (t.bytes ≡ s.bytes);
+        })
+        (PicksSize default ▹ ClaimsStack reserve failed ▹ Rest)
+        s
+picks_size site default reserve failed Rest _ _ s limit may is_limit low =
+    regroups
+    ◁ loads (s.register Rsi) (omega only low) may is_limit
+    ◁ regroups
+    ◁ plainly
+    ◁ regroups
+    ◁ plainly
+    ◁ regroups
+    ◁ selects _ refl refl
+    ◁ regroups
+    ◁ plainly
+    ◁ regroups
+    ◁ plainly
+    ◁ selects _ refl refl
+    ◁ record {
+      from = λ code. stops (record { next = _; to = _; claim = code.first; rest = code.rest }, refl, refl);
+    }
+
+-- ## The claim's check, after its piece
+
+abbrev pub ClaimCheck : (reserve : ℤ) (failed : Label) → Fragment
+ClaimCheck reserve failed =
+    Is (Lea Rcx (offset_from R13 reserve))
+    ▹ Is (Alu Add Rcx (Imm (pos 4112)))
+    ▹ Is (Alu Cmp Rcx (Reg Rsp))
+    ▹ RefersToLabel (JumpIf Above) failed
+
+-- The piece ends 556 bytes in, where the check starts.
+pub claim-tail : {reserve : ℤ} {failed : Label} {at : Placement} {start to : ℕ}
+    → ClaimsStack reserve failed at start to → ClaimCheck reserve failed at (start + 556) to
+claim-tail {reserve} {failed} {at} {start} {to} c =
+    let r1 = c.rest in
+    let r2 = r1.rest in
+    let r3 = r2.rest in
+    let r4 = r3.rest in
+    let r5 = r4.rest in
+    let r6 = r5.rest in
+    let r7 = r6.rest in
+    let e1 = calls-host-ends ThreadSelf c.first in
+    let e2 = is-text r1.first in
+    let e3 = calls-host-ends StackTop r2.first in
+    let e4 = is-text r3.first in
+    let e5 = calls-host-ends StackSize r4.first in
+    let e6 = is-text r5.first in
+    let e7 = r6.first.1 in
+    let e8 = is-text r7.first in
+    let sp_words = code-length [ 0x9100_03E4, 0xD140_2084 ] in
+    let ends : r7.middle ≡ start + 556 = omega (e1, e2, e3, e4, e5, e6, e7, e8, sp_words) in
+    subst (λ m. ClaimCheck reserve failed at m to) ends r7.rest
+
+-- The check: the probe's page and the reserve fit below RSP, or the code jumps to `failed`.
+pub claim_check : {task : Task} {Rest : Fragment} (reserve : ℕ) (failed : Label) (probe top : ℕ) (s : Core)
+    → (s.register R13 ≡ probe) × (s.register Rsp ≡ top)
+    → probe + reserve + 4112 < 2 ^ 64
+    → ((t : Core) → RunsFrom task (label_address task.site.at failed) t)
+    → ((t : Core)
+        → probe + reserve + 4112 ≤ top
+        → t.bytes ≡ s.bytes
+        → (t.register R13 ≡ probe) × (t.register Rsp ≡ top) × (t.register Rbx ≡ s.register Rbx)
+          × (t.register R14 ≡ s.register R14) × (t.register R12 ≡ s.register R12)
+        → Performs task Rest t)
+    → Performs task (ClaimCheck (pos reserve) failed ▹ Rest) s
+claim_check reserve failed probe top s (r13, rsp) small fails afterwards =
+    regroups
+    ◁ finds (probe + reserve) (omega only (r13, small))
+    ◁ regroups
+    ◁ adds (probe + reserve + 4112) refl (omega only small) λ _.
+      regroups
+      ◁ plainly
+      ◁ branches_to failed refl (λ _. fails _) λ fits.
+        let below : probe + reserve + 4112 ≤ s.register Rsp = (ltb-eq-false_iff (s.register Rsp) (probe + reserve + 4112)).0 fits in
+        afterwards _ (rw rsp at below) refl (r13, rsp, refl, refl, refl)
+
+-- ## Giving up
+
+-- A near jump, to an address low in the address space, where the run stops.
+pub jumps_near : {task : Task} {address from to : ℕ} {s : Core}
+    → RefersTo RelativeOp.Jump address task.site.at from to
+    → IsUserAddress address
+    → task.Then address s
+    → RunsFrom task from s
+jumps_near {task} (_, is, target) low done = goes_on task.site.has_code is (rw target low) tt λ _. rw target (stops done)
