@@ -26,7 +26,12 @@ from RattleThreads.Machine use Host as Executable, Process as Middle, Task
 from RattleThreads.Proofs.Theorem use threads_are_correct
 from RattleThreads.Start use IsPreparedIn, IsStart, Layouts, Prepares
 from RattleThreads.Buffers use Holds
-from RattleThreads.Machine use code_bytes
+from RattleThreads.Machine use code_bytes, stack_above
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from native.Bool use leb-eq-true_iff, ltb-eq-true_iff
+from std.Bool use and-eq-true_iff
+from std.Logic use inl, inr, ◌⊎◌
+from Prim.Native.Nat use ◌/◌, ◌*◌
 from RattleFunction.Processor use Cpu, Rights
 from RattleMachine.Statics use Placement
 from RattleMemory.Memory use Memory
@@ -336,3 +341,22 @@ start-image p starts loaded =
     ((λ a n found. let (same, _, _, _, _) = loaded.image a n found in rw (← same) (starts.holds_bytes a)),
       (λ a n found. (loaded.image a n found).2),
       (λ a n found. (loaded.image a n found).3))
+
+-- The pages that the claim grants lie within the room, so whatever lies below the room or above its end is apart from
+-- them.
+pub off-granted : {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (a : ℕ)
+    → (a < room.start) ⊎ (end_of room ≤ a)
+    → in_range (stack_above (macos_host {abi = abi} pieces image loaded loaded_writable limit room) room.start) a ≡ false
+off-granted {abi} pieces image loaded loaded_writable limit room a apart =
+    let start = (room.start / 4096 + 1) * 4096 in
+    cond-split (in_range (stack_above (macos_host {abi = abi} pieces image loaded loaded_writable limit room) room.start) a)
+      (λ inside.
+        let (lo_b, hi_b) = (and-eq-true_iff _ _).0 inside in
+        let lo : start ≤ a = (leb-eq-true_iff start a).0 lo_b in
+        let hi : a < start + (end_of room - start) = (ltb-eq-true_iff a (start + (end_of room - start))).0 hi_b in
+        absurd (elim apart [
+          | inl below ↦ omega only (lo, below)
+          | inr above ↦ omega only (hi, above, lo)
+        ]))
+      (λ outside. outside)
