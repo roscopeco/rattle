@@ -1286,22 +1286,26 @@ requests-not-run {full = full} list refused rights cpu (i, next, _, keeps) =
 
 -- ## Finding a piece past those listed before it
 
--- No entry of the list starts at the address.
-abbrev pub NoneAt : List (ℕ × Piece) → ℕ → Type 0
-NoneAt [] _ = Unit
-NoneAt ((at, _) ∷ rest) a = ((at ≡ a) → ⊥) × NoneAt rest a
+-- Every entry of the list that starts at the address is this piece.
+abbrev pub SameAt : List (ℕ × Piece) → ℕ → Piece → Type 0
+SameAt [] _ _ = Unit
+SameAt ((at, q) ∷ rest) a p = ((at ≡ a) → q ≡ p) × SameAt rest a p
 
 pub find-past : (pre : List (ℕ × Piece)) (a : ℕ) (p : Piece) (rest : List (ℕ × Piece))
-    → NoneAt pre a → find_piece (pre ++ ((a, p) ∷ rest)) a ≡ some p
+    → SameAt pre a p → find_piece (pre ++ ((a, p) ∷ rest)) a ≡ some p
 find-past [] a p rest _ = rw ((eqb-eq-true_iff a a).1 refl) refl
-find-past ((at, q) ∷ pre) a p rest (not_here, later) =
-    rw ((eqb-eq-false_iff at a).1 not_here) (find-past pre a p rest later)
+find-past ((at, q) ∷ pre) a p rest (here, later) =
+    elim (eqb at a) as (λ b. eqb at a ≡ b → cond b (some q) (find_piece (pre ++ ((a, p) ∷ rest)) a) ≡ some p) [
+      | true ↦ λ same. ap some (here ((eqb-eq-true_iff at a).0 same))
+      | false ↦ λ _. find-past pre a p rest later
+    ] refl
 
--- Where every entry before clashes with what is at the address, none starts there.
-pub none-at : {masked full : Image} {binds : ℕ → Option Callee} {room : Range} {pieces : Pieces}
-    (pre : List (ℕ × Piece)) (a : ℕ)
+-- Where every entry before that starts at the address is the piece there, so is the list's.
+pub same-at : {masked full : Image} {binds : ℕ → Option Callee} {room : Range} {pieces : Pieces}
+    (pre : List (ℕ × Piece)) (a : ℕ) (p : Piece)
     → AllLaid masked full binds room pieces pre
-    → ((pc : ℕ) (q : Piece) → PieceLaid masked full binds room pieces pc q → pc ≡ a → ⊥)
-    → NoneAt pre a
-none-at [] a _ _ = tt
-none-at {pieces = pieces} ((at, q) ∷ pre) a (laid, _, later) clash = (clash at q laid, none-at {pieces = pieces} pre a later clash)
+    → ((pc : ℕ) (q : Piece) → PieceLaid masked full binds room pieces pc q → pc ≡ a → q ≡ p)
+    → SameAt pre a p
+same-at [] a p _ _ = tt
+same-at {pieces = pieces} ((at, q) ∷ pre) a p (laid, _, later) agree =
+    (agree at q laid, same-at {pieces = pieces} pre a p later agree)
