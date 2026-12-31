@@ -11,8 +11,8 @@ from native.List use length
 from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
 from Rattle.arm64_join.specs.Kernel use Piece, Pieces, Resumes
-from Rattle.arm64_join.specs.Lemmas.AbstractBridge use AreBytes, At, Changes
-from Rattle.arm64_join.specs.Lemmas.AbstractRuns use Performs, RunsFrom, Site, Task, prefix, widened, ◌◁◌
+from Rattle.arm64_join.specs.Lemmas.AbstractBridge use AreBytes, At, Changes, still_bytes
+from Rattle.arm64_join.specs.Lemmas.AbstractRuns use Runs, Performs, RunsFrom, Site, Task, prefix, widened, ◌◁◌
 from Rattle.arm64_join.specs.Lemmas.Prepare use Safe, host, ignores_pipes, runs_safely
 from Rattle.arm64_join.specs.Lemmas.StartRuns use
     ClaimCheck, Entry, HasEntered, HasEntries, IgnoresPipesAt, IsOnStack, IsReady, RunsMainThen, Settings, Stack, claim_check,
@@ -37,8 +37,10 @@ from Rattle.runtime.specs.Routines use CallsMain
 from Rattle.runtime.types use Signal
 from RattleFunction.Processor use Cpu, Image
 from RattleIntegers.Integer use pos
+from RattleBehavior.Behavior use overflowed
+from RattleThreads.Start use gives_up
 from RattleLanguage.Bytes use Range, in_range
-from std.Bool use Bool, false, false≢true, true
+from std.Bool use Bool, false, false≢true, true, ◌||◌
 from std.Option use Option, get_or, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -218,3 +220,28 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
                           (listed-same _ _ entries _ listed agrees)
                           (kept3 ∙ rw (copied.r13, r13_1, copied.rsp) refl)
                           (omega only (above, small), omega only (below, small))))
+
+    -- What the run may touch is what threads lets the start touch, apart from the image.
+    mod _ (reads_ok : (a : ℕ) → R a ≡ true → (loaded a || in_range pages a) ≡ true)
+        (writes_ok : (a : ℕ) → W a ≡ true → (loaded_writable a || in_range pages a) ≡ true)
+        (writes_off : (a n : ℕ) → image.bytes a ≡ some n → W a ≡ false)
+        (overflow_found : pieces.at overflow_at ≡ some (Piece.trap overflowed)) where
+      image-kept : (old new : ℕ → ℕ) → HasImage image old → Changes W old new → HasImage image new
+      image-kept old new has changes address n found = elim (changes address) [
+        | inl same ↦ same ∙ has address n found
+        | inr written ↦ absurd (false≢true (sym (writes_off address n found) ∙ written.0))
+      ]
+
+      -- Stage C's run, as threads' `Prepares`: on to the table runtime, or giving up at the overflow.
+      pub after_check : {pc : ℕ} {s : Core} → Runs image R W Stop pc s → AreBytes s.bytes → HasImage image s.bytes
+          → At arm64_strict Ready pc s
+      after_check {pc} {s} runs are has =
+          runs_safely {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed
+            (some pages) reads_ok writes_ok (λ address n is. off_pages address n is) runs are has
+            λ end last stop changes. elim stop [
+              | inl (stack, wanted, is_entered, entered) ↦
+                  after_entered stack wanted is_entered end last entered (still_bytes W s.bytes last.bytes changes are)
+                    (image-kept s.bytes last.bytes has changes)
+              | inr is_overflow ↦ λ registers shows.
+                  gives_up (rw (ap pieces.at (shows.is_at ∙ is_overflow) ∙ overflow_found) refl)
+            ]
