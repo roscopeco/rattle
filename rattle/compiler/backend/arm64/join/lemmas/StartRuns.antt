@@ -450,7 +450,8 @@ pub picks_size : (site : Site) (default : ℕ) (reserve : ℤ) (failed : Label) 
           readable = readable;
           writable = writable;
           Then = λ pc t. AtClaim site reserve failed a Rest pc t
-            × (t.register R12 ≡ picked (s.register Rax) limit default) × (t.bytes ≡ s.bytes);
+            × (t.register R12 ≡ picked (s.register Rax) limit default) × (t.bytes ≡ s.bytes)
+            × (t.register Rbx ≡ s.register Rbx) × (t.register R14 ≡ s.register R14);
         })
         (PicksSize default ▹ Pinned a (ClaimsStack reserve failed) ▹ Rest)
         s
@@ -470,7 +471,7 @@ picks_size site default reserve failed _ Rest _ _ s limit may is_limit low =
     ◁ selects _ refl refl
     ◁ record {
       from = λ code. stops (record { next = _; to = _; pinned = code.first.0; claim = code.first.1; rest = code.rest },
-        refl, refl);
+        refl, refl, refl, refl);
     }
 
 -- ## The claim's check, after its piece

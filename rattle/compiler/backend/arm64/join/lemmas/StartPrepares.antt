@@ -10,14 +10,15 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌�
 from native.List use length
 from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
-from Rattle.arm64_join.specs.Kernel use Piece, Pieces, Resumes, macos_host
+from Rattle.arm64_join.specs.Kernel use Piece, Pieces, Resumes, macos_host, piece_length
 from Rattle.arm64_join.specs.Lemmas.AbstractBridge use AreBytes, At, Changes, shows_itself, still_bytes
 from Rattle.arm64_theory.specs.Lemmas.Follows use arm64_follows
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from Rattle.arm64_join.specs.Lemmas.AbstractRuns use Runs, Performs, RunsFrom, Site, Task, prefix, widened, ◌◁◌
-from Rattle.arm64_join.specs.Lemmas.Prepare use Safe, claims_deep, host, ignores_pipes, runs_safely
+from Rattle.arm64_join.specs.Lemmas.Prepare use Safe, asks_limit, calls-host-ends, claims_deep, claims_shallow, host, ignores_pipes,
+    runs_safely
 from Rattle.arm64_join.specs.Lemmas.StartRuns use
-    AtClaim, ClaimCheck, Entry, HasEntered, claim-tail, HasEntries, IgnoresPipesAt, IsOnStack, IsReady, RunsMainThen, Settings, Stack, claim_check,
+    AtBlock, AtClaim, ClaimCheck, Entry, HasEntered, Pinned, claim-tail, picks_size, HasEntries, IgnoresPipesAt, IsOnStack, IsReady, RunsMainThen, Settings, Stack, claim_check,
     filled_in, gets_ready, jumps_near, load_address, records_bounds, records_settings_then, runs_start, settings_address,
     with_bounds, with_settings
 from Rattle.arm64_theory.specs.Chip use arm64_strict
@@ -28,24 +29,32 @@ from Rattle.arm64_join.specs.Lemmas.InputRuns use
     Agrees, ListAt, agrees-then, list-same, bounds-agree, copied-agree, copied_inputs, copies_inputs, inputs_size, inputs_words,
     listed-same, settings-agree, strings_size
 from Rattle.assembler.specs.Follows use AllPass, HasCode, HasImage, Shows, core_of
-from Rattle.assembler.types use R12, R13, R14, Rbx, Rsp
+from Rattle.assembler.types use R12, R13, R14, Rbx, Rdi, Rsi, Rsp
 from Rattle.runtime.specs.Inputs use CopiesInputs, RecordsBounds, bounds_symbol
-from Rattle.runtime.specs.Launch use RecordsSettings
+from Rattle.runtime.specs.Launch use ClaimsStack, PicksSize, RecordsSettings
 from RattleLanguage.Bytes use is_inside, range
-from Rattle.assembler.specs.Machine use Core, stored
+from Rattle.assembler.specs.Machine use Core, load, stored
 from Rattle.assembler.specs.Running use Abi
 from Rattle.object.types use symbol-Symbol as Symbol
 from Rattle.runtime.specs.Routines use CallsMain
-from Rattle.runtime.types use Signal
+from Rattle.runtime.types use Limit, Signal
 from RattleFunction.Processor use Cpu, Image
 from RattleIntegers.Integer use pos
 from RattleBehavior.Behavior use overflowed
-from RattleThreads.Start use gives_up
+from RattleThreads.Start use HasAnswer, gives_up, no_pages
+from RattleThreads.Kernel use stack_limit
+from native.Bool use leb-eq-true_iff, ltb-eq-true_iff
 from RattleThreads.Machine use stack_above, with_bytes
 from RattleLanguage.Bytes use Range, in_range
-from std.Bool use Bool, false, false≢true, true, ◌||◌
+from std.Bool use Bool, and-eq-true_iff, false, false≢true, true, ◌||◌
 from std.Option use Option, get_or, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- No address is in the empty range.
+pub empty-range : (a : ℕ) → in_range (range 0 0) a ≡ false
+empty-range a = cond-split (in_range (range 0 0) a)
+    (λ yes. let (_, below_b) = (and-eq-true_iff _ _).0 yes in absurd (omega ((ltb-eq-true_iff a 0).0 below_b)))
+    (λ no. no)
 
 abbrev pub site_of : (image : Image) (at : Placement) → HasCode image at.image → Site
 site_of image at code = record { image = image; at = at; has_code = code }
@@ -318,3 +327,103 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
                           (bounds_of (at.image.address bounds_symbol) base args env
                             (copied_inputs args env base cpu.bytes))))) (sym r12') (entered granted base facts)).from witness in
               after_check runs are' has' after (subst (λ x. Shows arm64_strict after x core) pc_after (shows_itself arm64_follows cpu))
+
+      -- ## The stack's limit, and the size
+
+      abbrev pub AfterLimit : (default reserve tables claim_at : ℕ) (More : Fragment) → Fragment
+      AfterLimit default reserve tables claim_at More =
+          PicksSize default ▹ Pinned claim_at (ClaimsStack (pos reserve) failed) ▹ AfterClaim reserve tables More
+
+      -- getrlimit's block answers into the settings; the size is picked; then the claim, deep enough or not.
+      pub at_limit : (reserve tables default : ℕ) (More : Fragment) (args env : List (ℕ × List ℕ)) (b e top : ℕ)
+          (entries : List Entry) (limit_at claim_at : ℕ) (deep : Bool) (pc : ℕ) (t : Core) (registers : Registers)
+          → pieces.at limit_at ≡ some (Piece.block Limit)
+          → pieces.at claim_at ≡ some (Piece.claim probe top 556 deep)
+          → (deep ≡ true → is_inside (range probe 8) room ≡ true)
+          → AtBlock site Limit limit_at (AfterLimit default reserve tables claim_at More) pc t
+          → (t.register Rdi ≡ 3) × (t.register Rsi ≡ settings_address at.image)
+          → Shows arm64_strict registers pc t
+          → (t.register Rbx ≡ b) × (t.register R14 ≡ e)
+          → ListAt R t.bytes (b + 8) args
+          → ListAt R t.bytes e env
+          → (0 < e) × (8 ≤ e)
+          → ((a : ℕ) → probe + 4096 ≤ a → a < top → W a ≡ true)
+          → AllPass W (range (at.image.address bounds_symbol) 48)
+          → AllPass W (range (settings_address at.image) 24)
+          → HasEntries at.image R W t.bytes entries
+          → (b + 8 * (length args + 1) < 2 ^ 47) × (e + 8 * (length env + 1) < 2 ^ 47) × (inputs_size args env < 2 ^ 47)
+            × (top < 2 ^ 47) × (probe + reserve + 4112 < 2 ^ 47)
+          → ((a : ℕ) → R a ≡ true → in_range pages a ≡ false)
+          → ((a : ℕ) → in_range (range (settings_address at.image) 16) a ≡ true
+              → (loaded a ≡ true) × (loaded_writable a ≡ true))
+          → 0 < settings_address at.image
+          → AreBytes t.bytes
+          → HasImage image t.bytes
+          → ((answered : ℕ → ℕ) → HasAnswer (host {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes
+                image_loaded image_fixed) stack_limit (settings_address at.image) t.bytes answered
+              → (size : ℕ) (granted : ℕ → ℕ) (base : ℕ)
+              → (probe + reserve + 4112 ≤ base) × (base + inputs_size args env ≤ top)
+                × (top < base + inputs_size args env + 16) × (base % 16 ≡ 0)
+              → Entered (stack_of probe reserve base)
+                  (filled_in (load_address at.image) entries
+                    (with_settings (settings_address at.image) (settings_then tables size)
+                      (bounds_of (at.image.address bounds_symbol) base args env
+                        (copied_inputs args env base (with_bytes pages granted answered))))))
+          → Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed none
+              (record { registers = registers; bytes = t.bytes })
+      at_limit reserve tables default More args env b e top entries limit_at claim_at deep pc t registers limit_found
+          claim_found inside block (rdi, rsi) shows (rbx, r14) listed_a listed_e envs stack_w bounds_w settings_w listed
+          small off settings_ok positive are has entered =
+          let place = settings_address at.image in
+          asks_limit {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed
+            {pc = limit_at} registers place limit_found (subst (λ x. Shows arm64_strict registers x t) block.pinned shows)
+            rdi rsi positive (λ a inside_a. (settings_ok a inside_a).1)
+            λ after resumes answer.
+              let core = core_of arm64_strict after in
+              let next_is : after.registers.pc ≡ block.next =
+                  resumes.is_next ∙ ap (◌+ piece_length (Piece.block Limit)) shows.is_at
+                  ∙ sym (calls-host-ends Limit block.block) in
+              let kept = λ (n : ℕ) (below : n < 16) (keeps : _). resumes.keeps_others n below keeps in
+              let rsi' : core.register Rsi ≡ place = kept 6 (omega tt) refl ∙ ap (λ f. f Rsi) shows.register ∙ rsi in
+              let rbx' : core.register Rbx ≡ b = kept 3 (omega tt) refl ∙ ap (λ f. f Rbx) shows.register ∙ rbx in
+              let r14' : core.register R14 ≡ e = kept 14 (omega tt) refl ∙ ap (λ f. f R14) shows.register ∙ r14 in
+              let outside_of = λ (a : ℕ) (not_there : (in_range (range place 16) a ≡ true) → ⊥).
+                  cond-split (in_range (range place 16) a) (λ there. absurd (not_there there)) (λ no. no) in
+              let agrees : Agrees R t.bytes after.bytes = λ a reads.
+                  answer.keeps_rest a (outside_of a λ there.
+                    let (lo_b, hi_b) = (and-eq-true_iff _ _).0 there in
+                    false≢true (sym (apart a (settings_w.each a ((leb-eq-true_iff _ _).0 lo_b)
+                      (omega only ((ltb-eq-true_iff _ _).0 hi_b)))) ∙ reads)) in
+              let has' : HasImage image after.bytes = λ a n found_n.
+                  answer.keeps_rest a (outside_of a λ there.
+                    false≢true (sym (image_fixed a n found_n) ∙ (settings_ok a there).1)) ∙ has a n found_n in
+              let may : AllPass (λ a. in_range (range place 16) a) (range (core.register Rsi) 8) = record {
+                each = λ a lo hi. rw ((leb-eq-true_iff _ _).1 (omega only (lo, rsi')), (ltb-eq-true_iff _ _).1 (omega only (hi, rsi')))
+                  refl;
+                is_low = omega only (settings_w.is_low, rsi');
+              } in
+              let runs = (picks_size site default (pos reserve) failed claim_at (AfterClaim reserve tables More)
+                  (λ a. in_range (range place 16) a) (λ _. false) core (load 8 (core.register Rsi) after.bytes) may refl
+                  (omega only (settings_w.is_low, rsi'))).from block.rest in
+              let reads_ok' : (a : ℕ) → in_range (range place 16) a ≡ true → (loaded a || in_range (get_or none no_pages) a) ≡ true =
+                  λ a reads. rw ((settings_ok a reads).0) refl in
+              runs_safely {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed
+                {readable = λ a. in_range (range place 16) a} {writable = λ _. false}
+                none reads_ok' (λ _ never. absurd (false≢true never)) (λ a _ _. empty-range a) runs answer.has_bytes has'
+                (λ end last (claimed, _, same, rbx_l, r14_l) _ regs_l shows_l.
+                  let same_r : Agrees R t.bytes last.bytes = λ a reads. ap (λ (f : ℕ → ℕ). f a) same ∙ agrees a reads in
+                  elim deep as (λ d. pieces.at claim_at ≡ some (Piece.claim probe top 556 d) → (d ≡ true → is_inside (range probe 8) room ≡ true)
+                      → Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed none
+                          (record { registers = regs_l; bytes = last.bytes })) [
+                    | true ↦ λ found_c in_c.
+                        at_claim reserve tables More args env b e top entries claim_at end last regs_l found_c (in_c refl)
+                          claimed shows_l (rbx_l ∙ rbx', r14_l ∙ r14') (list-same (b + 8) args listed_a same_r)
+                          (list-same e env listed_e same_r) envs stack_w bounds_w settings_w
+                          (listed-same _ _ entries _ listed same_r) small off
+                          (λ a. rw same (answer.has_bytes a)) (rw (← same) at has')
+                          λ granted base facts. rw same (entered after.bytes answer (last.register R12) granted base facts)
+                    | false ↦ λ found_c _. claims_shallow {abi = abi} pieces image loaded loaded_writable limit room Then
+                        has_bytes image_loaded image_fixed regs_l probe top 556 found_c
+                        (subst (λ x. Shows arm64_strict regs_l x last) claimed.pinned shows_l)
+                  ] claim_found inside)
+                after.registers (subst (λ x. Shows arm64_strict after.registers x core) next_is (shows_itself arm64_follows after))
