@@ -17,7 +17,7 @@ from Rattle.assembler.specs.Machine use
     is_known, load, negate, set_bytes, set_flags, set_register, source_access, source_word, test,
     wrap
 from Rattle.assembler.types use
-    Add, Alu, Bits64, Cmov, Cmp, Div, Imm, Jump, JumpIf, Lea, Load, LoadAddress, Mem, Mov, MovAbs,
+    Add, Alu, And, Bits64, Cmov, Cmp, Div, Imm, Jump, JumpIf, Lea, Load, LoadAddress, Mem, Mov, MovAbs,
     Rax, Rdx, Reg, ShiftImm, Shl, Shr, SignExtend, Store, Sub, ZeroExtend,
     instruction-Address as Address, instruction-Condition as Condition,
     instruction-Instruction as Instruction, instruction-Register as Register,
@@ -246,6 +246,19 @@ mod _ {task : Task} {Rest : Fragment} {s : Core} where
       → Performs task Rest (set_bytes 8 address (s.register r) s)
       → Performs task (Is (Store Bits64 a r) ▹ Rest) s
   stores _ is_at allowed next = straight (λ _. (tt, refl)) (rw is_at allowed) λ _ _. rw is_at next
+
+  pub stores_part : {r : Register} {w : Width} {a : Address} (address : ℕ)
+      → effective a s ≡ address
+      → AllPass task.writable (range address (byte_count w))
+      → Performs task Rest (set_bytes (byte_count w) address (s.register r) s)
+      → Performs task (Is (Store w a r) ▹ Rest) s
+  stores_part _ is_at allowed next = straight (λ _. (tt, refl)) (rw is_at allowed) λ _ _. rw is_at next
+
+  pub ands : {r : Register} {from : Source}
+      → source_access from s ≡ none
+      → Performs task Rest (execute (Alu And r from) 0 0 s)
+      → Performs task (Is (Alu And r from) ▹ Rest) s
+  ands no_access next = straight (λ _. (tt, refl)) (rw no_access tt) λ _ _. next
 
   pub adds : {r : Register} {from : Source} (total : ℕ)
       → source_access from s ≡ none

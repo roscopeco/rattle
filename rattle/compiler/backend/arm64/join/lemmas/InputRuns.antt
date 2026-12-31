@@ -1,0 +1,178 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The start's walk of the arguments and the environment (`PassesList`) on the small machine: counting them, then
+-- copying them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Assembler use Binds, Fragment, Is, Label, RefersToLabel, When, label_address, ◌▹◌
+from Rattle.assembler.specs.Follows use AllPass
+from Rattle.assembler.specs.Machine use Core, load, stored
+from Rattle.assembler.specs.Lemmas.Bytes use Writes, load_unchanged, stored_writes
+from Rattle.assembler.types use
+    Add, Alu, Bits8, Cmp, Imm, Jump, JumpIf, Load, Mem, Mov, NotEqual, R10, R11, R12, R13, R14, R8, R9, Rax, Rbx, Rcx,
+    Rdi, Rdx, Rsi, Rsp, Store
+from Rattle.arm64_join.specs.Lemmas.AbstractRuns use
+    Performs, RunsFrom, Task, adds, branches_to, does_nothing, loads_part, plainly, regroups, stores_part, ◌◁◌
+from Rattle.runtime.specs.Routines use offset_from
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use range
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- ## A string
+
+-- Its bytes, none of them 0, and then a 0, all readable.
+abbrev pub StringAt : (readable : ℕ → Bool) (bytes : ℕ → ℕ) (q : ℕ) → List ℕ → Type 0
+StringAt readable bytes q [] = AllPass readable (range q 1) × (load 1 q bytes ≡ 0)
+StringAt readable bytes q (c ∷ rest) =
+    AllPass readable (range q 1) × (load 1 q bytes ≡ c) × (0 < c) × StringAt readable bytes (q + 1) rest
+
+-- What the byte loop leaves alone.
+abbrev pub others : Core → List ℕ
+others s = [ s.register Rdi, s.register R11, s.register Rbx, s.register R14, s.register R13, s.register R12,
+    s.register Rsp, s.register Rdx, s.register Rcx, s.register R10, s.register R9 ]
+
+-- The loop over a string's bytes, from its label on.
+abbrev pub Bytes : (copies : Bool) (next_byte next_string done : Label) → Fragment
+Bytes copies next_byte next_string done =
+    Is (Load Rax Bits8 (offset_from R8 (pos 0)))
+    ▹ When copies (Is (Store Bits8 (offset_from Rsi (pos 0)) Rax))
+    ▹ Is (Alu Add R8 (Imm (pos 1)))
+    ▹ Is (Alu Add Rsi (Imm (pos 1)))
+    ▹ Is (Alu Cmp Rax (Imm (pos 0)))
+    ▹ RefersToLabel (JumpIf NotEqual) next_byte
+    ▹ RefersToLabel Jump next_string
+    ▹ Binds done
+
+-- Counting: the string's length and its 0 are added to RSI.
+mod _ (task : Task) (Rest : Fragment) (next_byte next_string done : Label)
+    (again : (s : Core)
+      → Performs task (Bytes false next_byte next_string done ▹ Rest) s
+      → RunsFrom task (label_address task.site.at next_byte) s) where
+  pub counts_bytes : (str : List ℕ) (q n : ℕ) (s : Core)
+      → StringAt task.readable s.bytes q str
+      → s.register R8 ≡ q
+      → s.register Rsi ≡ n
+      → (q + length str + 1 < 2 ^ 64) × (n + length str + 1 < 2 ^ 64)
+      → ((t : Core)
+          → t.bytes ≡ s.bytes
+          → t.register R8 ≡ q + length str + 1
+          → t.register Rsi ≡ n + length str + 1
+          → others t ≡ others s
+          → Performs task ((RefersToLabel Jump next_string ▹ Binds done) ▹ Rest) t)
+      → Performs task (Bytes false next_byte next_string done ▹ Rest) s
+  counts_bytes [] q n s (may, is_zero) r8 rsi small afterwards =
+      regroups
+      ◁ loads_part q (omega only (r8, small)) may is_zero
+      ◁ regroups
+      ◁ does_nothing
+      ◁ regroups
+      ◁ adds (q + 1) refl (omega only (r8, small)) λ _.
+        regroups
+        ◁ adds (n + 1) refl (omega only (rsi, small)) λ _.
+          regroups
+          ◁ plainly
+          ◁ regroups
+          ◁ branches_to next_byte refl (λ differs. absurd (grind_qf only differs))
+              λ _. afterwards _ refl (omega only) (omega only) refl
+  counts_bytes (c ∷ rest) q n s (may, is_c, nonzero, later) r8 rsi small afterwards =
+      regroups
+      ◁ loads_part q (omega only (r8, small)) may is_c
+      ◁ regroups
+      ◁ does_nothing
+      ◁ regroups
+      ◁ adds (q + 1) refl (omega only (r8, small)) λ _.
+        regroups
+        ◁ adds (n + 1) refl (omega only (rsi, small)) λ _.
+          regroups
+          ◁ plainly
+          ◁ regroups
+          ◁ branches_to next_byte refl
+              (λ _. again _ (counts_bytes rest (q + 1) (n + 1) _ later refl refl (omega only small)
+                λ t same r8_t rsi_t kept. afterwards t same (r8_t ∙ omega only) (rsi_t ∙ omega only) kept))
+              λ equal. absurd (grind_qf only (equal, nonzero))
+
+-- A string stays where nothing writes.
+pub string-kept : {readable : ℕ → Bool} {old new : ℕ → ℕ} {d k : ℕ} (str : List ℕ) (q : ℕ)
+    → StringAt readable old q str
+    → Writes d k old new
+    → (q + length str + 1 ≤ d) ⊎ (d + k ≤ q)
+    → StringAt readable new q str
+string-kept [] q (may, is_zero) w apart =
+    (may, load_unchanged 1 q w (elim apart [ | inl below ↦ inl (omega only below) | inr above ↦ inr above ]) ∙ is_zero)
+string-kept (c ∷ rest) q (may, is_c, nonzero, later) w apart =
+    (may,
+      load_unchanged 1 q w (elim apart [ | inl below ↦ inl (omega only below) | inr above ↦ inr above ]) ∙ is_c,
+      nonzero,
+      string-kept rest (q + 1) later w
+        (elim apart [ | inl below ↦ inl (omega only below) | inr above ↦ inr (omega only above) ]))
+
+-- The copy of a string and its 0, from `n` up.
+abbrev pub copy_string : (n : ℕ) → List ℕ → (bytes : ℕ → ℕ) → ℕ → ℕ
+copy_string n [] bytes = stored 1 n 0 bytes
+copy_string n (c ∷ rest) bytes = copy_string (n + 1) rest (stored 1 n c bytes)
+
+-- Copying: the string and its 0 go where RSI points, apart from it.
+mod _ (task : Task) (Rest : Fragment) (next_byte next_string done : Label)
+    (again : (s : Core)
+      → Performs task (Bytes true next_byte next_string done ▹ Rest) s
+      → RunsFrom task (label_address task.site.at next_byte) s) where
+  pub copies_bytes : (str : List ℕ) (q n : ℕ) (s : Core)
+      → StringAt task.readable s.bytes q str
+      → (q + length str + 1 ≤ n) ⊎ (n + length str + 1 ≤ q)
+      → AllPass task.writable (range n (length str + 1))
+      → s.register R8 ≡ q
+      → s.register Rsi ≡ n
+      → (q + length str + 1 < 2 ^ 64) × (n + length str + 1 < 2 ^ 64)
+      → ((t : Core)
+          → t.bytes ≡ copy_string n str s.bytes
+          → t.register R8 ≡ q + length str + 1
+          → t.register Rsi ≡ n + length str + 1
+          → others t ≡ others s
+          → Performs task ((RefersToLabel Jump next_string ▹ Binds done) ▹ Rest) t)
+      → Performs task (Bytes true next_byte next_string done ▹ Rest) s
+  copies_bytes [] q n s (may, is_zero) apart may_write r8 rsi small afterwards =
+      regroups
+      ◁ loads_part q (omega only (r8, small)) may is_zero
+      ◁ regroups
+      ◁ stores_part n (omega only (rsi, small)) may_write
+      ◁ regroups
+      ◁ adds (q + 1) refl (omega only (r8, small)) λ _.
+        regroups
+        ◁ adds (n + 1) refl (omega only (rsi, small)) λ _.
+          regroups
+          ◁ plainly
+          ◁ regroups
+          ◁ branches_to next_byte refl (λ differs. absurd (grind_qf only differs))
+              λ _. afterwards _ refl (omega only) (omega only) refl
+  copies_bytes (c ∷ rest) q n s (may, is_c, nonzero, later) apart may_write r8 rsi small afterwards =
+      regroups
+      ◁ loads_part q (omega only (r8, small)) may is_c
+      ◁ regroups
+      ◁ stores_part n (omega only (rsi, small)) (record {
+          each = λ a above below. may_write.each a above (omega only below);
+          is_low = omega only may_write.is_low;
+        })
+      ◁ regroups
+      ◁ adds (q + 1) refl (omega only (r8, small)) λ _.
+        regroups
+        ◁ adds (n + 1) refl (omega only (rsi, small)) λ _.
+          regroups
+          ◁ plainly
+          ◁ regroups
+          ◁ branches_to next_byte refl
+              (λ _. again _ (copies_bytes rest (q + 1) (n + 1) _
+                (string-kept rest (q + 1) later (stored_writes 1 n c s.bytes)
+                  (elim apart [ | inl below ↦ inl (omega only below) | inr above ↦ inr (omega only above) ]))
+                (elim apart [ | inl below ↦ inl (omega only below) | inr above ↦ inr (omega only above) ])
+                (record {
+                  each = λ a above below. may_write.each a (omega only above) (omega only below);
+                  is_low = omega only may_write.is_low;
+                })
+                refl refl (omega only small)
+                λ t same r8_t rsi_t kept. afterwards t same (r8_t ∙ omega only) (rsi_t ∙ omega only) kept))
+              λ equal. absurd (grind_qf only (equal, nonzero))
