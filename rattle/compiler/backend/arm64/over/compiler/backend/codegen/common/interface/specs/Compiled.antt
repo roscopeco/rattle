@@ -4,7 +4,7 @@
 -- What O3 ensures of one function, and what each half of it ensures.
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Assembler use HasFragment
 from Rattle.assembler.specs.Follows use Follows
 from Rattle.assembler.specs.Loaded use IsLoaded, Linked
@@ -55,7 +55,7 @@ from std.Path use ◌≡◌
 -- A `Host` whose chip is the compiler's target. Here that is arm64, whatever the name says: upstream's
 -- is x86-64-v3, and every backend's specs have this name.
 pub record X86 (linked : Linked) : Type 1 where
-  pub follows : Follows arm64_chip
+  pub follows : Follows arm64_strict
   pub linking : Linking
   pub setting : Setting
   pub is_linked : IsLinked linking linked setting
@@ -68,11 +68,11 @@ pub record X86 (linked : Linked) : Type 1 where
   pub has_remainder_routine :
       HasFragment linked (linked.address (Symbol.Runtime Runtime.Remainder)) RemainderRoutine
   pub has_table_runtime :
-      HasTableRuntime linked arm64_chip follows linking setting is_linked.has_code
+      HasTableRuntime linked arm64_strict follows linking setting is_linked.has_code
 
 abbrev pub host_of : {linked : Linked} → X86 linked → Host linked
 host_of it = record {
-  chip = arm64_chip;
+  chip = arm64_strict;
   follows = it.follows;
   linking = it.linking;
   setting = it.setting;

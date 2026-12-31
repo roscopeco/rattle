@@ -3,11 +3,13 @@
 -- One word, and the state that it leaves.
 
 from Arm64.Decode use Instr, decode
+from Rattle.arm64_theory.specs.Chip use keeps_sp
+from std.Bool use ◌&&◌
 from Arm64.Execute use access_of, execute, is_predictable, next_pc, set_bytes, set_registers, wrap
 from Arm64.State use Registers, reg, with_reg
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_performs.specs.Shown use Goes, HasFlags, Stands
-from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip, cpu_of, machine_of, wanted
+from Rattle.arm64_theory.specs.Chip use HasWord, arm64_strict, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Steps use first_step, word_at
 from Rattle.assembler.specs.Follows use Allows, Runs, advances, arrives
 from Rattle.x64.specs.Flags use undefined
@@ -26,7 +28,7 @@ pub record Lies (image : Image) (pc : ℕ) (i : Instr) : Type 0 where
   pub has_word : HasWord image pc word
   pub is_aligned : pc % 4 ≡ 0
   pub means : decode word ≡ some i
-  pub is_predictable : is_predictable i ≡ true
+  pub is_predictable : (is_predictable i && keeps_sp i) ≡ true
   -- The next address is one too.
   pub is_low : pc + 4 < 2 ^ 47
 
@@ -40,7 +42,7 @@ mod _ {image : Image} {readable writable : ℕ → Bool} {pc : ℕ} {i : Instr} 
       → Lies image pc i
       → now.registers.pc ≡ pc
       → access_of i now.registers ≡ none
-      → Runs arm64_chip image (plain readable writable) Then (left i now)
+      → Runs arm64_strict image (plain readable writable) Then (left i now)
       → Goes image (plain readable writable) Then now
   goes it is_at touches_none rest =
       first_step (word_at is_at it.has_word) (ap (λ (n : ℕ). n % 4) is_at ∙ it.is_aligned) it.means
@@ -48,7 +50,7 @@ mod _ {image : Image} {readable writable : ℕ → Bool} {pc : ℕ} {i : Instr} 
 
 pub runs : {image : Image} {rights : Rights} {Then : Cpu Registers → Type 0} {now : Cpu Registers}
     → Goes image rights Then now
-    → Runs arm64_chip image rights Then now
+    → Runs arm64_strict image rights Then now
 runs (may, does) = advances may does
 
 pub moves_on : {image : Image} {core : Core} {pc : ℕ} {i : Instr} {now : Cpu Registers}

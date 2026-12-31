@@ -7,7 +7,7 @@ use Arm64.Execute
 from Arm64.Execute use access_of, byte_count, execute, is_predictable, wrap
 from Arm64.State use Registers, reg, with_pc, with_reg
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip, cpu_of, machine_of, wanted
+from Rattle.arm64_theory.specs.Chip use keeps_sp, HasWord, arm64_strict, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Decoding use
     is_load, is_load_there, is_store, is_store_there, number-lt, size_for
 from Rattle.arm64_theory.specs.Lemmas.Operands use near_address, run_address, same_load, same_store, there
@@ -27,7 +27,7 @@ from Rattle.assembler.specs.Machine use Core, effective, set_register
 from RattleFunction.Processor use Access, Cpu, Image, Rights, plain, reads, writes
 from RattleLanguage.Bytes use range
 from native.List use length
-from std.Bool use Bool, cond, false, true
+from std.Bool use ◌&&◌, Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
@@ -36,23 +36,23 @@ from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 -- The processor does the whole instruction in one step, under any rights.
 abbrev pub DoesAtOnce : Image → Rights → (i : Instruction) (to : ℕ) (s : Core) → Cpu Registers → Type 0
 DoesAtOnce image rights i to s now =
-    arm64_chip.MayRun image rights now
+    arm64_strict.MayRun image rights now
     × ((after : Cpu Registers)
-        → arm64_chip.Step image rights now after
-        → HasExecuted arm64_chip i to s after)
+        → arm64_strict.Step image rights now after
+        → HasExecuted arm64_strict i to s after)
 
 at_once : {image : Image} {rights : Rights} {i : Instruction} {to : ℕ} {s : Core}
     {now : Cpu Registers} {j : Instr} {word : ℕ}
     → HasWord image now.registers.pc word
     → now.registers.pc % 4 ≡ 0
     → decode word ≡ some j
-    → is_predictable j ≡ true
+    → (is_predictable j && keeps_sp j) ≡ true
     → Allows rights (wanted (access_of j now.registers))
-    → HasExecuted arm64_chip i to s (cpu_of (execute j (machine_of now)))
+    → HasExecuted arm64_strict i to s (cpu_of (execute j (machine_of now)))
     → DoesAtOnce image rights i to s now
 at_once {rights = rights} {i = i} {to} {s} {now} has_word is_aligned means can_predict allowed done =
     (may_run {now = now} has_word is_aligned means can_predict allowed, λ after went.
-      subst⁻¹ (HasExecuted arm64_chip i to s)
+      subst⁻¹ (HasExecuted arm64_strict i to s)
         (goes_one_way {rights = rights} {now = now} has_word is_aligned means can_predict after went) done)
 
 -- Whatever the processor has come to stand for, if that is what the instruction gives.
@@ -60,7 +60,7 @@ pub finished : (i : Instruction) (to : ℕ) (s core : Core) {after : Cpu Registe
     → Small.MayGive i s 0
     → Small.execute i to 0 s ≡ core
     → Stands no_hole core (Small.destination i to s) after
-    → HasExecuted arm64_chip i to s after
+    → HasExecuted arm64_strict i to s after
 finished i to s core {after} gives same stands =
     let there =
       subst⁻¹ (λ it. Stands no_hole it (Small.destination i to s) after) same stands in
@@ -267,6 +267,6 @@ does_access {image} {readable} {writable} i a pc to s now access fits site =
         → Stands no_hole s last after
         → after.registers.x 16 % 2 ^ 64 ≡ effective a s
         → HasWords image last [ far_code i ]
-        → Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip i to s) after
+        → Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict i to s) after
     lands is_end after last is_last stands address (then word _) =
         on (in_one (does_there {rights = plain readable writable} last to s after access word (omega only (is_end, is_last, site.sizes)) site.allowed stands address))

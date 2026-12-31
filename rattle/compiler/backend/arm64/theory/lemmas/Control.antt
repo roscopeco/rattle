@@ -7,7 +7,7 @@ use Arm64.Execute
 from Arm64.Execute use execute, holds, signed, wrap
 from Arm64.State use Registers, reg, with_pc, with_reg
 from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip, cpu_of, machine_of, wanted
+from Rattle.arm64_theory.specs.Chip use HasWord, arm64_strict, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Decoding use
     is_add, is_br, is_branch_if, is_call_load, is_distance_load, is_next_word, is_orr, is_pop, is_push,
     is_skip, number-lt
@@ -48,7 +48,7 @@ pub arrives_at : {image : Image} {readable writable : (address : ℕ) → Bool} 
     → Small.MayGive i s 0
     → Small.execute i to 0 s ≡ core
     → Stands no_hole core (Small.destination i to s) after
-    → Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip i to s) after
+    → Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict i to s) after
 arrives_at i to s {core} gives same stands = Runs.arrives (finished i to s core gives same stands)
 
 -- ## Distances
@@ -127,7 +127,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
           → after.registers.x 16 ≡ to
           → after.registers.x 17 ≡ signed 32 distance
           → HasWords image (pc + 4 + 4) more
-          → Runs arm64_chip image (plain readable writable) Then after)
+          → Runs arm64_strict image (plain readable writable) Then after)
       → Goes image (plain readable writable) Then now
   with_distance {s = s} {now} pc to gap distance is_adr is_load sizes (has_image, reads_image)
         (then first (then second more)) last old rest =
@@ -214,8 +214,8 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       by_test : (b : Bool)
           → test c s.flags ≡ b
           → HasWords image (pc + 4) (relative_words Jump ++ [ distance ])
-          → Runs arm64_chip image (plain readable writable)
-              (HasExecuted arm64_chip (Relative (JumpIf c) distance) to s)
+          → Runs arm64_strict image (plain readable writable)
+              (HasExecuted arm64_strict (Relative (JumpIf c) distance) to s)
               (record { registers = with_pc next now.registers; bytes = now.bytes })
       by_test true holds words =
           on (jumps (Relative (JumpIf c) distance) (pc + 4) to distance tt refl (rw holds refl) (omega only sizes) images words

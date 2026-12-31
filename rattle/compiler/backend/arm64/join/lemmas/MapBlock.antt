@@ -28,7 +28,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Host use map-keeps
 from Arm64Process.Process use snapshot
 from RattleBehavior.Budget use Resource
 from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, LedgerWithin, Matches
-from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Chip use arm64_strict, wanted
 from Rattle.assembler.specs.Assembler use Placement
 from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage, core_of
 from Rattle.assembler.specs.Running use Abi, processor_of
@@ -63,8 +63,8 @@ stack-of S room c apart out = elim apart [
   | inr above ↦ inr above
 ]
 
-pub map-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
+pub map-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} {image : Image} {readable writable : ℕ → Bool}
     (at : Placement) (start to function efun : ℕ) (p : Process)
     → Matches host full p A → A.has_stack ≡ true → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block Map) p.registers result after
@@ -107,7 +107,7 @@ map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to fu
           refused_maps = λ has_size. A1.ledger.refused_maps has_size + counted0 has_size;
         };
       }) 0 (Task.in_kernel p.registers (maps (p.registers.x 6 % 2 ^ 64)) (Phase.answered (negsuc 11))) in
-    aimed-explains (map-call {E = Aimed (λ a x. ((a.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 1 → ⊥) × (x ≡ Dg)) ⊎ ((a.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 1) × (x ≡ Dr))) host} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
+    aimed-explains (map-call {E = Aimed (λ a x. ((a.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 1 → ⊥) × (x ≡ Dg)) ⊎ ((a.registers.x 0 % 2 ^ 64 ≡ 2 ^ 64 - 1) × (x ≡ Dr))) host} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_strict (view p)} at start to function efun p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
       allowed0 frame errno_small errno_out prot flags descriptor offset
       (λ sv' a m not_neg f first agrees_f st_f sp_f not_zero free fresh fits_hi x0_f kin_f mem_f.
@@ -425,8 +425,8 @@ map-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to fu
 
 -- ## The other blocks as cases of the simulation's step
 
-pub map-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
+pub map-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
     → Reach host A B
     → Matches host full p B
     → B.has_stack ≡ true

@@ -15,7 +15,7 @@ from std.Bool use false, true, ◌||◌
 from std.Path use subst
 from Rattle.arm64_join.specs.Lemmas.Relation use
     Matches, fetches-at, killed_at, overflow-unknown, panic-unknown, running≢calling
-from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip
+from Rattle.arm64_theory.specs.Chip use HasWord, arm64_strict
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleBehavior.Behavior use Status
 from RattleThreads.Kernel use ends_process, found_in
@@ -78,8 +78,8 @@ trap-steps-of {p} {q} w fetched running unknown trap step =
     by_step (Step.is_killed _) = inr (inr refl)
 
 
-pub trap-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p q : Process}
-    {A : Middle (processor_of arm64_chip abi)} (w : ℕ)
+pub trap-steps : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image} {p q : Process}
+    {A : Middle (processor_of arm64_strict abi)} (w : ℕ)
     → Matches host full p A → HasWord full p.registers.pc w → p.registers.pc % 4 ≡ 0 → decode w ≡ none
     → (w ≡ panic_word) ⊎ (w ≡ overflow_word)
     → Step p q
@@ -115,14 +115,14 @@ agrees-fetches-at {image} {rights} {p} w agrees hw aligned =
     (fetch, word, bound, rw (s0, s3) refl)
 
 -- threads' machine enters the service, and ends the process.
-abbrev pub ended_at : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Registers → Status
-    → Middle (processor_of arm64_chip abi)
+abbrev pub ended_at : {abi : Abi arm64_strict} → Middle (processor_of arm64_strict abi) → Registers → Status
+    → Middle (processor_of arm64_strict abi)
 ended_at A s status =
     let entered = with_task A 0 (Task.in_kernel s (ends_process status) Phase.entered) in
     with_task (record entered { ended = some status }) 0 (Task.in_kernel s (ends_process status) Phase.entered)
 
-pub traps-follow : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
-    {A : Middle (processor_of arm64_chip abi)} (status : Status)
+pub traps-follow : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image} {p : Process}
+    {A : Middle (processor_of arm64_strict abi)} (status : Status)
     → Matches host full p A → host.kernel.service_at p.registers ≡ some (ends_process status)
     → ProcessSteps host A (Label.advancing 0 ∷ Label.other_step ∷ []) (ended_at A p.registers status)
 traps-follow status matches asks =

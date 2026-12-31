@@ -10,7 +10,7 @@ from std.Bool use Bool, false, false≢true
 from std.Option use some
 from Rattle.arm64_hosted.specs.Lemmas.Steps use ProcRuns
 from Rattle.arm64_join.specs.Lemmas.Relation use LedgerWithin, Matches
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleThreads.Machine use Host as Executable, Label, Phase, Process as Middle, Task, with_task
 from RattleThreads.Kernel use transfers
@@ -36,13 +36,13 @@ has_ended (Activity.signalled _) = true
 has_ended _ = false
 
 -- threads' machine with one thread: its buffer is empty, and every other task is absent, with nothing stored.
-pub record Solo {abi : Abi arm64_chip} (Z : Middle (processor_of arm64_chip abi)) : Type 0 where
+pub record Solo {abi : Abi arm64_strict} (Z : Middle (processor_of arm64_strict abi)) : Type 0 where
   pub drained : Z.memory.buffers 0 ≡ []
   pub alone : (n : ℕ) → Z.tasks (suc n) ≡ Task.absent
   pub stored : (n : ℕ) → Z.memory.buffers (suc n) ≡ []
 
 -- A new task for the first thread keeps it so.
-pub solo-with : {abi : Abi arm64_chip} {Z : Middle (processor_of arm64_chip abi)} (t : Task (processor_of arm64_chip abi))
+pub solo-with : {abi : Abi arm64_strict} {Z : Middle (processor_of arm64_strict abi)} (t : Task (processor_of arm64_strict abi))
     → Solo Z → Solo (with_task Z 0 t)
 solo-with t solo = record {
     drained = solo.drained;
@@ -51,12 +51,12 @@ solo-with t solo = record {
   }
 
 -- Where the process waits on a call, threads' first thread is asking for it.
-pub record WaitShape {abi : Abi arm64_chip} (B : Middle (processor_of arm64_chip abi)) (q : Process) : Type 0 where
+pub record WaitShape {abi : Abi arm64_strict} (B : Middle (processor_of arm64_strict abi)) (q : Process) : Type 0 where
   pub asking : (r : Row) (it : Reading) → q.activity ≡ Activity.calling r it
       → (s : Registers) × (sent : List (List ℕ)) × (B.tasks 0 ≡ Task.in_kernel s (transfers (transfer_with r it)) (Phase.asking sent))
 
 -- Which a process that isn't calling has at once.
-pub calls-none : {abi : Abi arm64_chip} {B : Middle (processor_of arm64_chip abi)} {q : Process}
+pub calls-none : {abi : Abi arm64_strict} {B : Middle (processor_of arm64_strict abi)} {q : Process}
     → ((r : Row) (it : Reading) → q.activity ≡ Activity.calling r it → ⊥) → WaitShape B q
 calls-none never = record { asking = λ r it calling. absurd (never r it calling) }
 
@@ -71,35 +71,35 @@ not-calling other r it calling = false≢true (sym other ∙ ap is_calling calli
 -- threads' machine has ended as the process has, by a defined ending that isn't the world's kill (a killed process
 -- shows as running, which threads' machine is while it hasn't ended): with the status that its snapshot shows, and the
 -- same trace.
-abbrev pub EndsAs : {abi : Abi arm64_chip} → Process → Middle (processor_of arm64_chip abi) → Type 0
+abbrev pub EndsAs : {abi : Abi arm64_strict} → Process → Middle (processor_of arm64_strict abi) → Type 0
 EndsAs f B =
     (has_ended f.activity ≡ true) × (f.killed ≡ false) × (B.ended ≡ some (status_of f)) × (B.trace ≡ f.trace)
     × LedgerWithin f B × Solo B
 
 -- threads' machine is stuck as the process is, which shows as deadlocked: its every task asleep for good (or absent),
 -- not ended, with the same trace and the ledger within.
-abbrev pub StuckAs : {abi : Abi arm64_chip} → Process → Middle (processor_of arm64_chip abi) → Type 0
+abbrev pub StuckAs : {abi : Abi arm64_strict} → Process → Middle (processor_of arm64_strict abi) → Type 0
 StuckAs f B =
     (f.activity ≡ Activity.stuck) × (B.ended ≡ none) × ((id : ℕ) → is_stuck (B.tasks id) ≡ true) × (B.trace ≡ f.trace)
     × LedgerWithin f B × Solo B
 
 -- threads' machine can go from `A` to a process that matches `f`, that has ended as `f` has, or that is stuck as `f`.
-abbrev pub Catches : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Image
-    → Middle (processor_of arm64_chip abi) → Process → Type 0
+abbrev pub Catches : {abi : Abi arm64_strict} → Executable (processor_of arm64_strict abi) → Image
+    → Middle (processor_of arm64_strict abi) → Process → Type 0
 Catches {abi} host full A f =
-    (labels : List Label) × (B : Middle (processor_of arm64_chip abi)) × ProcessSteps host A labels B
+    (labels : List Label) × (B : Middle (processor_of arm64_strict abi)) × ProcessSteps host A labels B
     × (Matches host full f B ⊎ EndsAs f B ⊎ StuckAs f B)
 
 -- A leaf past its root: at another address, or no longer running. A piece's tree has none at its root.
 abbrev pub Past : Process → Process → Type 0
 Past p f = (f.registers.pc ≡ p.registers.pc → ⊥) ⊎ (f.activity ≡ Activity.running → ⊥)
 
-abbrev pub CatchesFrom : {abi : Abi arm64_chip} → Executable (processor_of arm64_chip abi) → Image
-    → Middle (processor_of arm64_chip abi) → Process → Process → Type 0
+abbrev pub CatchesFrom : {abi : Abi arm64_strict} → Executable (processor_of arm64_strict abi) → Image
+    → Middle (processor_of arm64_strict abi) → Process → Process → Type 0
 CatchesFrom {abi} host full A p f = Catches host full A f × Past p f
 
-pub not-at-root : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} (p : Process) → p.activity ≡ Activity.running → CatchesFrom host full A p p → ⊥
+pub not-at-root : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} (p : Process) → p.activity ≡ Activity.running → CatchesFrom host full A p p → ⊥
 not-at-root p running (_, inl other) = other refl
 not-at-root p running (_, inr stopped) = stopped running
 
@@ -114,6 +114,6 @@ pub stuck-stopped : (a : Activity) → a ≡ Activity.stuck → a ≡ Activity.r
 stuck-stopped a stuck run = absurd-activity (sym stuck ∙ run)
 
 -- So a process whose activity isn't a call has the waiting shape at once.
-pub calls-not : {abi : Abi arm64_chip} {B : Middle (processor_of arm64_chip abi)} {q : Process}
+pub calls-not : {abi : Abi arm64_strict} {B : Middle (processor_of arm64_strict abi)} {q : Process}
     → is_calling q.activity ≡ false → WaitShape B q
 calls-not {q = q} other = calls-none (not-calling {q = q} other)

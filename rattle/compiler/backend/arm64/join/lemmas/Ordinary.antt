@@ -10,7 +10,7 @@ from Arm64.Execute use Access, access_of, execute, next_pc, set_bytes, set_regis
 from Arm64.State use Registers, with_pc
 from Arm64Process.Process use Process, Step, machine_of, running_with
 from Prim.Native.Nat use ℕ
-from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, Matches, killed_at, only-runs
+from Rattle.arm64_join.specs.Lemmas.Relation use Matches, killed_at, only-runs
 from Rattle.arm64_join.specs.Lemmas.Retire use action_of, may-retire, read-of, read_patch, write_patch, written-of
 from Rattle.arm64_join.specs.Lemmas.Relation use reads-allowed, writes-allowed
 from Rattle.arm64_join.specs.Lemmas.Frame use reads_at, writes_at
@@ -27,7 +27,8 @@ from std.List use ◌∷◌
 from std.Option use some, some-injective, none-ne-some
 from std.Path use subst, sym, ◌∙◌
 from Prim.Native.Nat use ◌<◌
-from Rattle.arm64_theory.specs.Chip use IsNext, arm64_chip, wanted
+from Rattle.arm64_theory.specs.Lemmas.Strict use keeps-sp
+from Rattle.arm64_theory.specs.Chip use keeps_sp, IsNext, arm64_strict, wanted
 from Rattle.assembler.specs.Follows use Allows
 from RattleFunction.Processor use Rights
 from RattleThreads.Buffers use lets_read, lets_write
@@ -43,29 +44,31 @@ from std.Option use none
 from std.Path use refl, ◌≡◌
 
 -- threads' process once its task has begun the instruction at the process's registers.
-abbrev pub begun : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Registers
-    → Middle (processor_of arm64_chip abi)
+abbrev pub begun : {abi : Abi arm64_strict} → Middle (processor_of arm64_strict abi) → Registers
+    → Middle (processor_of arm64_strict abi)
 begun A s = record (with_task A 0 (Task.executing s [])) { stable = assigned A.stable 0 A.mapped }
 
-pub begins : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
-    {A : Middle (processor_of arm64_chip abi)}
+pub begins : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image} {p : Process}
+    {A : Middle (processor_of arm64_strict abi)}
     → Matches host full p A → host.kernel.service_at p.registers ≡ none
     → ProcessStep host A 0 Label.other_step (begun A p.registers)
 begins matches quiet = ProcessStep.by_user matches.ready (UserStep.begins quiet)
 
 -- What threads' soundness gives where the task has begun: the instruction, and rights under which it runs alone,
 -- within what is loaded or mapped.
-pub record Runnable {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (p : Process)
-    (A : Middle (processor_of arm64_chip abi)) : Type 0 where
+pub record Runnable {abi : Abi arm64_strict} (host : Executable (processor_of arm64_strict abi)) (p : Process)
+    (A : Middle (processor_of arm64_strict abi)) : Type 0 where
   pub instruction : Instr
   pub next : IsNext host.image p.registers instruction
   pub rights : Rights
   pub allows : Allows rights (wanted (access_of instruction p.registers))
+  -- It keeps SP: threads' machine runs on the strict chip.
+  pub keeps : keeps_sp instruction ≡ true
   pub reading : (a : ℕ) → lets_read rights a ≡ true → host.is_loaded a || A.mapped a ≡ true
   pub writing : (a : ℕ) → lets_write rights a ≡ true → host.is_loaded_writable a || A.mapped a ≡ true
 
-pub runnable : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {p : Process}
-    {A : Middle (processor_of arm64_chip abi)}
+pub runnable : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {p : Process}
+    {A : Middle (processor_of arm64_strict abi)}
     → IsSound host (begun A p.registers) 0 → Runnable host p A
 runnable {abi} {host} {p} {A} sound =
     let (rights, bytes, alone, _, _, _, _) = sound.instruction p.registers [] refl in
@@ -74,6 +77,7 @@ runnable {abi} {host} {p} {A} sound =
       next = alone.may_run.1;
       rights = rights;
       allows = alone.may_run.2;
+      keeps = alone.may_run.3;
       reading = alone.can_read;
       writing = alone.can_write;
     }
@@ -83,13 +87,13 @@ runnable {abi} {host} {p} {A} sound =
 abbrev pub after_of : Instr → Process → Registers
 after_of i p = with_pc (next_pc i p.registers) (set_registers i p.bytes p.registers)
 
-abbrev pub retired : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Process → Instr
-    → Middle (processor_of arm64_chip abi)
+abbrev pub retired : {abi : Abi arm64_strict} → Middle (processor_of arm64_strict abi) → Process → Instr
+    → Middle (processor_of arm64_strict abi)
 retired A p i =
     with_task (with_action (begun A p.registers) 0 (action_of i p.registers p.bytes)) 0 (Task.ready (after_of i p))
 
-pub can-act : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
-    {A : Middle (processor_of arm64_chip abi)}
+pub can-act : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image} {p : Process}
+    {A : Middle (processor_of arm64_strict abi)}
     → Matches host full p A → (run : Runnable host p A)
     → CanAct A.memory 0 (action_of run.instruction p.registers p.bytes)
 can-act {abi} {host} {full} {p} {A} matches run =
@@ -114,8 +118,8 @@ can-act {abi} {host} {full} {p} {A} matches run =
       is_drained = λ _. matches.drained;
     }
 
-pub retires : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p : Process}
-    {A : Middle (processor_of arm64_chip abi)}
+pub retires : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image} {p : Process}
+    {A : Middle (processor_of arm64_strict abi)}
     → Matches host full p A → (run : Runnable host p A)
     → ProcessStep host (begun A p.registers) 0 (Label.advancing 0) (retired A p run.instruction)
 retires {abi} {host} {full} {p} {A} matches run =
@@ -127,8 +131,8 @@ retires {abi} {host} {full} {p} {A} matches run =
 
 -- threads' process `Y` is `X` with the task given and memory patched by what the action writes: a load's at once,
 -- a lock's at once, a store's once the buffer flushes.
-pub record Settled {abi : Abi arm64_chip} (X Y : Middle (processor_of arm64_chip abi))
-    (task : Task (processor_of arm64_chip abi)) (act : Action) : Type 0 where
+pub record Settled {abi : Abi arm64_strict} (X Y : Middle (processor_of arm64_strict abi))
+    (task : Task (processor_of arm64_strict abi)) (act : Action) : Type 0 where
   pub tasks : Y.tasks ≡ assigned X.tasks 0 task
   pub buffers : Y.memory.buffers ≡ X.memory.buffers
   pub ram : (c : ℕ) → Y.memory.ram c ≡ patched (written_by act) X.memory.ram c
@@ -141,10 +145,10 @@ pub record Settled {abi : Abi arm64_chip} (X Y : Middle (processor_of arm64_chip
   pub set_up : Y.is_set_up ≡ X.is_set_up
   pub has_stack : Y.has_stack ≡ X.has_stack
 
-pub settles : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    (X : Middle (processor_of arm64_chip abi)) (act : Action) (task : Task (processor_of arm64_chip abi))
+pub settles : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)}
+    (X : Middle (processor_of arm64_strict abi)) (act : Action) (task : Task (processor_of arm64_strict abi))
     → X.memory.buffers 0 ≡ [] → X.ended ≡ none
-    → (labels : List Label) × (Y : Middle (processor_of arm64_chip abi))
+    → (labels : List Label) × (Y : Middle (processor_of arm64_strict abi))
       × ProcessSteps host (with_task (with_action X 0 act) 0 task) labels Y × Settled X Y task act
 settles {abi} {host} X (Action.loads old) task drained _ =
     ([], with_task X 0 task, ProcessSteps.stays,
@@ -164,16 +168,15 @@ settles {abi} {host} X (Action.stores it) task drained running =
 
 -- ## The whole step
 
-pub ordinary-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image} {p q : Process}
-    {A : Middle (processor_of arm64_chip abi)}
+pub ordinary-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image} {p q : Process}
+    {A : Middle (processor_of arm64_strict abi)}
     → Matches host full p A → host.kernel.service_at p.registers ≡ none
     → IsSound host (begun A p.registers) 0
-    → KeepsSp host.image
     → Step p q
     → (q ≡ killed_at p)
-      ⊎ ((labels : List Label) × (B : Middle (processor_of arm64_chip abi)) × ProcessSteps host A labels B
+      ⊎ ((labels : List Label) × (B : Middle (processor_of arm64_strict abi)) × ProcessSteps host A labels B
           × Matches host full q B × (any (is_advance_of 0) labels ≡ true))
-ordinary-follows {abi} {host} {full} {p} {q} {A} matches quiet sound keeps_sp step =
+ordinary-follows {abi} {host} {full} {p} {q} {A} matches quiet sound step =
     let run = runnable sound in
     let i = run.instruction in
     let made = access_of i p.registers in
@@ -198,7 +201,7 @@ ordinary-follows {abi} {host} {full} {p} {q} {A} matches quiet sound keeps_sp st
                   ∙ run.writing c (writes-allowed run.rights made c run.allows inside))))
                 (λ outside. outside) in
           let sp_kept : (execute i (machine_of p)).registers.sp ≡ p.registers.sp =
-              keeps_sp p.registers.pc run.next.word i run.next.is_aligned run.next.has_word run.next.means p.bytes p.registers in
+              keeps-sp i run.keeps p.bytes p.registers in
           let matched : Matches host full (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes) Y =
             record {
               alone = λ n.

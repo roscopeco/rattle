@@ -11,7 +11,7 @@ from Arm64.State use Registers, with_pc
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split, set_bytes-outside
 from Rattle.arm64_join.specs.Lemmas.Frame use in-reads, reads_at, same-reads, same-writes, writes_at
-from Rattle.arm64_theory.specs.Chip use HasWord, IsNext, arm64_chip, cpu_of, machine_of, wanted
+from Rattle.arm64_theory.specs.Chip use HasWord, IsNext, arm64_strict, cpu_of, machine_of, wanted
 from Rattle.assembler.specs.Follows use AllPass, Allows
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleFunction.Processor use Cpu, Rights, atomic, plain
@@ -126,7 +126,7 @@ pub unwritten : (i : Instr) (s : Registers) (bytes : ℕ → ℕ) (a : ℕ) → 
     → set_bytes i s bytes a ≡ bytes a
 unwritten i s bytes a outside = set_bytes-outside i s bytes a outside
 
-pub may-retire : {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (stable : ℕ → Bool)
+pub may-retire : {abi : Abi arm64_strict} (host : Executable (processor_of arm64_strict abi)) (stable : ℕ → Bool)
     (i : Instr) (start : Registers) (b : ℕ → ℕ)
     → IsNext host.image start i
     → MayRetire host stable start [] (action_of i start b) (with_pc (next_pc i start) (set_registers i b start))

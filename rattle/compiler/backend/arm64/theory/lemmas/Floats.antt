@@ -7,7 +7,7 @@ from Arm64.Execute use access_of, execute, holds, is_predictable, wrap
 from Arm64.Floats use chosen_nan, converted, fused_result, given, lane, of_word, to_word
 from Arm64.State use Registers, reg, with_pc, with_reg, with_vector
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use arm64_chip, cpu_of, machine_of, wanted
+from Rattle.arm64_theory.specs.Chip use keeps_sp, arm64_strict, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Decoding use
     float_word, is_choice, is_compare, is_convert, is_flag_choice, is_flag_read, is_flag_write, is_float, is_fused,
     is_limit, is_limit_move, is_limit_word, is_of_int, is_to_int, is_unordered_flags, limit_digits, number-lt, on_two,
@@ -41,7 +41,7 @@ from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use from_bits
 from native.Bool use eqb
 from native.List use length
-from std.Bool use Bool, cond, false, not, true, ◌||◌
+from std.Bool use ◌&&◌, Bool, cond, false, not, true, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use none, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, transport, ◌∙◌, ◌≡◌
@@ -70,7 +70,7 @@ left_by op p x y s =
 does_operation : (op : FloatOp) (p : Precision) (x y : Xmm) (now : Cpu Registers)
     → let j = on_two op p (xmm_number x) (xmm_number x) (xmm_number y) in
       (cpu_of (execute j (machine_of now)) ≡ vector_aside (xmm_number x) (left_by op p x y now.registers) now)
-      × (is_predictable j ≡ true) × (access_of j now.registers ≡ none)
+      × ((is_predictable j && keeps_sp j) ≡ true) × (access_of j now.registers ≡ none)
 does_operation FloatOp.Add p x y now = (refl, refl, refl)
 does_operation FloatOp.Sub p x y now = (refl, refl, refl)
 does_operation FloatOp.Mul p x y now = (refl, refl, refl)
@@ -105,7 +105,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
   one_result : (i : Instruction) {pc to : ℕ} {s : Core} {now : Cpu Registers} {j : Instr} (x : Xmm) (value code : ℕ)
       → words_of i ≡ [ code ]
       → decode code ≡ some j
-      → (is_predictable j ≡ true) × (access_of j now.registers ≡ none)
+      → ((is_predictable j && keeps_sp j) ≡ true) × (access_of j now.registers ≡ none)
       → cpu_of (execute j (machine_of now)) ≡ vector_aside (xmm_number x) value now
       → Small.MayGive i s (value % 2 ^ 64)
       → (Small.destination i to s ≡ to) × (Small.execute i to (value % 2 ^ 64) s ≡ set_xmm x (value % 2 ^ 64) s)
@@ -121,7 +121,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       by_words (Steps.then first _) =
           first_step (word_at site.stands.is_at first) (omega only (site.stands.is_at, site.sizes)) means plainly.0
             (subst⁻¹ (λ it. Allows (plain readable writable) (wanted it)) plainly.1 tt)
-            (subst⁻¹ (Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip i to s)) does
+            (subst⁻¹ (Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict i to s)) does
               (done i to s (value % 2 ^ 64) gives goes refl (record {
                 is_at = omega only (site.stands.is_at, is_end, site.sizes);
                 register = site.stands.register;
@@ -211,19 +211,19 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
   goes_flags : {Then : Cpu Registers → Type 0} {core : Core} {now : Cpu Registers} {pc code : ℕ} {j : Instr}
       {rest : List ℕ} (n z c v : Bool)
       → decode code ≡ some j
-      → (is_predictable j ≡ true) × (access_of j now.registers ≡ none)
+      → ((is_predictable j && keeps_sp j) ≡ true) × (access_of j now.registers ≡ none)
       → cpu_of (execute j (machine_of now)) ≡ flagged n z c v now
       → (pc % 4 ≡ 0) × (pc + 4 < 2 ^ 47)
       → HasWords image pc (code ∷ rest)
       → Stands no_hole core pc now
       → (HasWords image (pc + 4) rest
           → Stands no_hole (set_flags Flags.unknown_flags core) (pc + 4) (flagged n z c v now)
-          → Runs arm64_chip image (plain readable writable) Then (flagged n z c v now))
+          → Runs arm64_strict image (plain readable writable) Then (flagged n z c v now))
       → Goes image (plain readable writable) Then now
   goes_flags {Then} n z c v means plainly does sizes (Steps.then first more) stands goes =
       first_step (word_at stands.is_at first) (omega only (stands.is_at, sizes)) means plainly.0
         (subst⁻¹ (λ it. Allows (plain readable writable) (wanted it)) plainly.1 tt)
-        (subst⁻¹ (Runs arm64_chip image (plain readable writable) Then) does
+        (subst⁻¹ (Runs arm64_strict image (plain readable writable) Then) does
           (goes more (record {
             is_at = omega only (stands.is_at, sizes);
             register = stands.register;

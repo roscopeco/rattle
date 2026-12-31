@@ -9,7 +9,7 @@
 
 from Arm64.State use Registers
 from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌, ◌^◌
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Follows use Runs
 from Rattle.x64.specs.Flags use Flags, Is
 from Rattle.x64.specs.State use Core, State
@@ -64,10 +64,10 @@ mod _ (image : Image) where
   -- At least one word runs under these rights, and this holds after the last.
   abbrev pub Goes : Rights → (Then : Cpu Registers → Type 0) → Cpu Registers → Type 0
   Goes rights Then cpu =
-      arm64_chip.MayRun image rights cpu
+      arm64_strict.MayRun image rights cpu
       × ((later : Cpu Registers)
-          → arm64_chip.Step image rights cpu later
-          → Runs arm64_chip image rights Then later)
+          → arm64_strict.Step image rights cpu later
+          → Runs arm64_strict image rights Then later)
 
   -- The code at this address has this effect.
   abbrev pub From : (address : ℕ) (effect : Core → Option State) → Type 0

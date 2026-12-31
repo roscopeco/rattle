@@ -9,7 +9,9 @@ from Arm64.Richer use Bitwise, Place, Richer, Transfer
 from Arm64.RicherRuns use holds, moves_base, set_richer
 from Arm64.State use Registers
 from Rattle.arm64_theory.specs.Chip use arm64_chip, arm64_strict, keeps_sp, moves_sp
-from Rattle.assembler.specs.Follows use Runs
+from Rattle.assembler.specs.Follows use HasExecuted, Runs, Shows
+from Rattle.assembler.specs.Instructions use Instruction
+from Rattle.assembler.specs.Machine use Core
 from RattleFunction.Processor use Cpu, Image, Rights
 from native.Bool use eqb
 from Prim.Native.Nat use ℕ
@@ -68,3 +70,25 @@ pub loosen : {image : Image} {rights : Rights} {Then : Cpu Registers → Type 0}
     → Runs arm64_strict image rights Then now → Runs arm64_chip image rights Then now
 loosen (Runs.arrives here) = Runs.arrives here
 loosen (Runs.advances (i, next, allowed, _) after) = Runs.advances (i, next, allowed) (λ later step. loosen (after later step))
+
+-- What the strict chip shows, the lax one shows: the two have the same registers.
+pub shows-loosen : {registers : Registers} {pc : ℕ} {s : Core}
+    → Shows arm64_strict registers pc s → Shows arm64_chip registers pc s
+shows-loosen x = record { is_at = x.is_at; register = x.register; xmm = x.xmm; wide = x.wide; flags = x.flags }
+
+pub shows-tighten : {registers : Registers} {pc : ℕ} {s : Core}
+    → Shows arm64_chip registers pc s → Shows arm64_strict registers pc s
+shows-tighten x = record { is_at = x.is_at; register = x.register; xmm = x.xmm; wide = x.wide; flags = x.flags }
+
+-- An instruction's end, on either chip.
+pub executed-loosen : {i : Instruction} {to : ℕ} {s : Core} {after : Cpu Registers}
+    → HasExecuted arm64_strict i to s after → HasExecuted arm64_chip i to s after
+executed-loosen (result, gives, shows, same) = (result, gives, shows-loosen shows, same)
+
+-- A run of the strict chip is a run of the lax one, to what follows from where it gets.
+pub loosen-then : {image : Image} {rights : Rights} {Then Then' : Cpu Registers → Type 0} {now : Cpu Registers}
+    → ((c : Cpu Registers) → Then c → Then' c)
+    → Runs arm64_strict image rights Then now → Runs arm64_chip image rights Then' now
+loosen-then less (Runs.arrives here) = Runs.arrives (less _ here)
+loosen-then less (Runs.advances (i, next, allowed, _) after) =
+    Runs.advances (i, next, allowed) (λ later step. loosen-then less (after later step))

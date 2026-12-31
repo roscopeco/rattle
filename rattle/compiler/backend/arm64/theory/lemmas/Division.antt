@@ -7,7 +7,7 @@ from Arm64.Decode use
 from Arm64.Execute use access_of, differ, execute, invert, is_predictable, quotient, signed, total, with_flags, wrap
 from Arm64.State use Registers, reg, with_pc, with_reg
 from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip, cpu_of, machine_of, wanted
+from Rattle.arm64_theory.specs.Chip use HasWord, arm64_strict, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Decoding use is_division, is_msub, is_orr, is_udiv, number-lt
 from Rattle.arm64_theory.specs.Lemmas.Vectors use done
 from Rattle.arm64_theory.specs.Lemmas.More use aside, goes_aside, goes_setting
@@ -166,7 +166,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} {Then : Cpu
     stands : Stands no_hole (within x left) at now
 
   abbrev Goal : Cpu Registers → Type 0
-  Goal = Runs arm64_chip image (plain readable writable) Then
+  Goal = Runs arm64_strict image (plain readable writable) Then
 
   low_fits : {count x left at : ℕ} {carry : Bool} {now : Cpu Registers}
       → Loop count x left carry at now → (x < 2 ^ 64) × (left < 2 ^ 64)
@@ -514,7 +514,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
         × (rest ≡ (s.register Rdx * 2 ^ 64 + s.register Rax) % s.register r)
       → pc ≡ to
       → Stands no_hole (set_flags Flags.unknown_flags (set_register Rax q (set_register Rdx rest s))) pc now
-      → Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip (Div r) to s) now
+      → Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict (Div r) to s) now
   finishes r {q = q} {rest = rest} {s = s} {now = now} same is_end stands =
       done (Div r) _ s 0 tt (refl, refl) (sym is_end)
         (subst₂ (λ q rest. Stands no_hole (set_flags Flags.unknown_flags (set_register Rax q (set_register Rdx rest s))) _ now)
@@ -551,7 +551,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
               (three_registers 0x9AC00800 16 0 (number r) ∷ three_registers 0x9B008000 2 16 (number r) ∷ 0xAA1003E0
                 ∷ 0x1400000B ∷ slow_words)
           → Stands no_hole s (pc + 4) now
-          → Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip (Div r) to s) now
+          → Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict (Div r) to s) now
       quickly {now} is_zero words stands =
           let parts = short_parts a b (register-lt Rax stands) is_some in
           let whole : high * 2 ^ 64 + a ≡ a = omega only is_zero in
@@ -576,7 +576,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
           leaves : {now : Cpu Registers}
               → HasWords image (pc + 4 + 4 + 4 + 4) (0x1400000B ∷ slow_words)
               → Stands no_hole (set_register Rax (a / b) (set_register Rdx (a % b) s)) (pc + 4 + 4 + 4 + 4) now
-              → Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip (Div r) to s) now
+              → Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict (Div r) to s) now
           leaves {now} (Steps.then word _) stands =
               let whole : high * 2 ^ 64 + a ≡ a = omega only is_zero in
               on (first_step (word_at stands.is_at word) (omega only (stands.is_at, sizes)) is_division.1 refl tt
@@ -592,7 +592,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       slowly : {now : Cpu Registers}
           → HasWords image (pc + 20) slow_words
           → Stands no_hole s (pc + 20) now
-          → Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip (Div r) to s) now
+          → Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict (Div r) to s) now
       slowly {now} words stands =
           on (goes_aside 17 (bit_or 0 (reg now.registers (number r))) (omega only)
             (is_orr 17 31 (number r) (omega only (number-lt r))) (refl, refl) refl (omega only sizes) words stands
@@ -622,9 +622,9 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
           rounds : {now : Cpu Registers} {c : Bool}
               → HasWords image (pc + 20 + 4 + 4)
                   [ 0xBA000000, 0xBA020042, 0xFA513042, 0x54000043, 0xCB110042, 0xD1000610, 0xB5FFFF50, 0xBA000000 ]
-              → Loop {image = image} {readable = readable} {writable = writable} {Then = HasExecuted arm64_chip (Div r) to s} s b b_fits 64 a high c
+              → Loop {image = image} {readable = readable} {writable = writable} {Then = HasExecuted arm64_strict (Div r) to s} s b b_fits 64 a high c
                   (pc + 20 + 4 + 4) now
-              → Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip (Div r) to s) now
+              → Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict (Div r) to s) now
           rounds {c = c} (Steps.then c0 (Steps.then c1 (Steps.then c2 (Steps.then c3 (Steps.then c4 (
               Steps.then c5 (Steps.then c6 (Steps.then last _)))))))) it =
               let start = pc + 20 + 4 + 4 in
@@ -679,7 +679,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
               → HasWords image (pc + 4)
                   (three_registers 0x9AC00800 16 0 (number r) ∷ three_registers 0x9B008000 2 16 (number r) ∷ 0xAA1003E0
                     ∷ 0x1400000B ∷ slow_words)
-              → Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip (Div r) to s) (branched is_zero)
+              → Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict (Div r) to s) (branched is_zero)
           by_high true is_so words = quickly (grind_qf only is_so) words (arrives (pc + 4) (omega only here))
           by_high false is_so (Steps.then _ (Steps.then _ (Steps.then _ (Steps.then _ words)))) =
               slowly (subst (λ at. HasWords image at slow_words) {x = pc + 4 + 4 + 4 + 4 + 4} {y = pc + 20} (omega only) words)

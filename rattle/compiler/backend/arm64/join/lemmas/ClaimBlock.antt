@@ -20,7 +20,7 @@ from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, Matches, number-o
 from Rattle.arm64_join.specs.Lemmas.Stage use Aimed, Explains, ended-solo, matches-solo, aimed-explains, at-still, or-false-right', still-explains, trail-aimed
 from Rattle.arm64_hosted.specs.Lemmas.Steps use Still, advances-by, explained-move, killed-move
 from RattleThreads.Runs use HasStatus
-from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Chip use arm64_strict, wanted
 from Rattle.arm64_theory.specs.Lemmas.Steps use Stands, no_hole
 from Rattle.assembler.specs.Assembler use Label, Placement
 from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage, core_of
@@ -75,7 +75,7 @@ claim-keeps-others probe top core s pc0 pc1 p f st_p st_f kept n small keep =
       ∙ sym (st_p.register r hole) ∙ ap (λ k. p.registers.x k % 2 ^ 64) num
 
 -- Threads' claimed region lies in the host's room.
-pub above-in-room : {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (probe a : ℕ)
+pub above-in-room : {abi : Abi arm64_strict} (host : Executable (processor_of arm64_strict abi)) (probe a : ℕ)
     → probe ≡ host.stack_room.start → in_range (stack_above host probe) a ≡ true → in_range host.stack_room a ≡ true
 unfolding in_range end_of stack_above range
 above-in-room host probe a is_start inside =
@@ -89,7 +89,7 @@ above-in-room host probe a is_start inside =
     rw (lo_r, hi_r) refl
 
 -- And it ends below the room under SP, 32 KiB below it.
-pub above-below : {abi : Abi arm64_chip} (host : Executable (processor_of arm64_chip abi)) (probe a : ℕ)
+pub above-below : {abi : Abi arm64_strict} (host : Executable (processor_of arm64_strict abi)) (probe a : ℕ)
     → in_range (stack_above host probe) a ≡ true → a < end_of host.stack_room
 unfolding in_range end_of stack_above range
 above-below host probe a inside =
@@ -119,8 +119,8 @@ pub or-false-left' : (a b : Bool) → (a || b) ≡ false → a ≡ false
 or-false-left' true b never = absurd (true≢false never)
 or-false-left' false b _ = refl
 
-pub claim-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} {readable writable : ℕ → Bool}
+pub claim-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} {readable writable : ℕ → Bool}
     (reserve : ℤ) (failed : Label) (at : Placement) (start to fself ftop fsize probe top : ℕ) (p : Process)
     → Matches host full p A → A.has_stack ≡ false → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.claim probe top 556 true) p.registers result after
@@ -153,7 +153,7 @@ claim-follows {abi} {host} {full} {A} {readable} {writable} reserve failed at st
     let (unmapped, room_pages) = matches.unclaimed unclaimed_a in
     let (self_small, top_small, size_small) = matches.claim_words in
     let deep : 32768 + 128 ≤ S = omega (matches.sp_room, room_high) in
-    still-explains (claim-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} reserve failed at start to fself ftop fsize p
+    still-explains (claim-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_strict (view p)} reserve failed at start to fself ftop fsize p
       code frag agrees reads (stands-self (view p) start at_pc) aligned low deep matches.deep.1 room back h1 sm1 b1 al1 h2 sm2 b2
       al2 h3 sm3 b3 al3 frame self_small top_small size_small
       (λ sv' t f s agrees_f st_f rsi r13 rsp kept sp_f kin_f mem_f.
@@ -189,7 +189,7 @@ claim-follows {abi} {host} {full} {A} {readable} {writable} reserve failed at st
           gives = (refl, st_f.register Rattle.assembler.types.Rsi refl ∙ rsi ∙ probe_v,
                    st_f.register Rattle.assembler.types.R13 refl ∙ r13 ∙ probe_v,
                    st_f.register Rattle.assembler.types.Rsp refl ∙ rsp ∙ omega (matches.sp_room, top_is));
-          keeps_others = claim-keeps-others probe top (core_of arm64_chip (view p)) s start (start + 556) (view p) (view f)
+          keeps_others = claim-keeps-others probe top (core_of arm64_strict (view p)) s start (start + 556) (view p) (view f)
             (stands-self (view p) start at_pc) st_f kept;
           keeps_sp = sp_f;
         } in
@@ -297,8 +297,8 @@ claim-follows {abi} {host} {full} {A} {readable} {writable} reserve failed at st
 
 -- ## The claim on a stack too shallow: threads' machine ends the process, and the model runs to the overflow's trap
 
-pub claim-shallow-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} {readable writable : ℕ → Bool}
+pub claim-shallow-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} {readable writable : ℕ → Bool}
     (reserve : ℤ) (failed : Label) (at : Placement) (start to fself ftop fsize : ℕ) (p : Process)
     → Matches host full p A → p.registers.pc ≡ start → 128 ≤ end_of host.stack_room
     → HasCode full at.image → ClaimsStack reserve failed at start to
@@ -335,7 +335,7 @@ claim-shallow-follows {abi} {host} {full} {A} {readable} {writable} reserve fail
     let deep : 32768 + 128 ≤ S = omega (matches.sp_room, room_high) in
     let ends : ProcessSteps host A1 (Step_Label.other_step ∷ []) C =
         ProcessSteps.then_steps 0 matches.running.0 (ProcessStep.by_kernel refl KernelStep.ends) ProcessSteps.stays in
-    aimed-explains (claim-shallow-call {E = Aimed (λ _ x. x ≡ C) host} {sv = A1} {P = (λ sv g. CatchesFrom host full sv p g)} {core = core_of arm64_chip (view p)} reserve failed at start to fself ftop
+    aimed-explains (claim-shallow-call {E = Aimed (λ _ x. x ≡ C) host} {sv = A1} {P = (λ sv g. CatchesFrom host full sv p g)} {core = core_of arm64_strict (view p)} reserve failed at start to fself ftop
       fsize p code frag agrees reads (stands-self (view p) start at_pc) aligned low deep matches.deep.1 room back h1 sm1 b1 al1
       h2 sm2 b2 al2 h3 sm3 b3 al3 frame self_small top_small size_small failed_at overflow_at g_to failed_is gives_up failed_low
       overflow_low shallow
@@ -360,7 +360,7 @@ claim-shallow-follows {abi} {host} {full} {A} {readable} {writable} reserve fail
                 matches.ledger.refused_threads;
             } in
             (killed_q, ended_q, status_q, trace_q, within) in
-        let node : (X : Middle (processor_of arm64_chip abi)) (lbl : List Step_Label) → ProcessSteps host X lbl C
+        let node : (X : Middle (processor_of arm64_strict abi)) (lbl : List Step_Label) → ProcessSteps host X lbl C
             → ProcRuns (Aimed (λ _ x. x ≡ C) host) (λ sv g. CatchesFrom host full sv p g) X f = λ X lbl toC.
           advances-by (with_activity f (Activity.signalled SIGTRAP), Step.overflows agrees_f.is_running bound_f fetch word)
             (λ q step. elim (trap-steps-of overflow_word fetched agrees_f.is_running overflow-unknown (inr refl) step) [
@@ -370,7 +370,7 @@ claim-shallow-follows {abi} {host} {full} {A} {readable} {writable} reserve fail
                   let stopped : q.activity ≡ Activity.running → ⊥ = λ run. false≢true (sym (ap has_ended run) ∙ ended_q) in
                   explained-move {E = Aimed (λ _ x. x ≡ C) host} {Then = (λ sv g. CatchesFrom host full sv p g)} {sv = X} {sv' = C} {p = f} {q = q}
                     ((lbl, toC, record {
-                      status = subst (λ st. HasStatus {processor = processor_of arm64_chip abi} C st) (sym status_q) refl;
+                      status = subst (λ st. HasStatus {processor = processor_of arm64_strict abi} C st) (sym status_q) refl;
                       trace = trace_q;
                       asked = within.asked;
                       refused_maps = within.refused_maps;

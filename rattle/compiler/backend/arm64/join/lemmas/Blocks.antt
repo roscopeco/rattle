@@ -10,7 +10,7 @@ from Arm64Process.Process use Callee, Own, Process, can_execute, can_read, can_w
 from Arm64.State use base
 from Prim.Native.Nat use ◌*◌, ◌/◌
 from Arm64Process.Process use Writable
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Arm64.Execute use Access
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Answer use stands-self
@@ -26,7 +26,7 @@ from Rattle.arm64_join.specs.Lemmas.Pieces use EndsAs, Past, Solo, calls-not, is
 from Arm64Process.Process use Step
 from Rattle.arm64_join.specs.Lemmas.Stage use Reach, Stage, block-errno, block-frame, block-from, block-room, matches-agrees, piece_readable, piece_writable
 from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, LedgerWithin, Matches, number-of, register_of
-from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Chip use arm64_strict, wanted
 from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage, core_of
 from Rattle.assembler.specs.Running use Abi, processor_of
 from Rattle.assembler.specs.Assembler use Placement
@@ -97,7 +97,7 @@ or3-false false false true never = absurd (true≢false never)
 
 -- A block keeps x86's registers but `rax`, `rcx` and `r11`, as `returned` says.
 pub block-keeps : (h : Host) (x : ℕ) (f p : Cpu Registers) (pc : ℕ)
-    → Stands no_hole (returned x (core_of arm64_chip f) (core_of arm64_chip p)) pc f
+    → Stands no_hole (returned x (core_of arm64_strict f) (core_of arm64_strict p)) pc f
     → (n : ℕ) → n < 16 → keeps (Piece.block h) n ≡ true → f.registers.x n % 2 ^ 64 ≡ p.registers.x n % 2 ^ 64
 block-keeps h x f p pc st n small keep =
     let r = register_of n in
@@ -108,14 +108,14 @@ block-keeps h x f p pc st n small keep =
         (λ no. no) in
     let (e0, e1, e11) = or3-false (eqb n 0) (eqb n 1) (eqb n 11) tested in
     let at_f = st.register r hole in
-    let kept : (returned x (core_of arm64_chip f) (core_of arm64_chip p)).register r ≡ p.registers.x n % 2 ^ 64 =
+    let kept : (returned x (core_of arm64_strict f) (core_of arm64_strict p)).register r ≡ p.registers.x n % 2 ^ 64 =
         rw (num, e0, e1, e11) refl in
     ap (λ k. f.registers.x k % 2 ^ 64) (sym num) ∙ at_f ∙ kept
 
 -- ## `Yield`'s block
 
-pub yield-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
+pub yield-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} {image : Image} {readable writable : ℕ → Bool}
     (at : Placement) (start to function efun : ℕ) (p : Process)
     → Matches host full p A → p.registers.pc ≡ start
     → ((after : Registers) → Resumes (Piece.block Yield) p.registers (pos 0) after
@@ -144,7 +144,7 @@ yield-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to 
     let apart : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)) × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false) =
         λ c mem. let (s1, f1, _) = pieces-apart 128 omega matches c mem in (s1, f1) in
     let A1 = (with_task A 0 (Task.in_kernel p.registers yields Phase.entered)) in
-    still-explains (yield-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
+    still-explains (yield-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_strict (view p)} at start to function efun p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
       allowed0 frame errno_small errno_out
       (λ sv' t f agrees_f st_f sp_f x0_f kin_f mem_f.
@@ -233,8 +233,8 @@ yield-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to 
 
 -- ## `Exit`'s block
 
-pub exit-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
+pub exit-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} {image : Image} {readable writable : ℕ → Bool}
     (at : Placement) (start to function : ℕ) (p : Process)
     → Matches host full p A → p.registers.pc ≡ start
     → HasCode image at.image → CallsHost Exit at start to
@@ -265,7 +265,7 @@ exit-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to f
           refused_threads = matches.ledger.refused_threads;
         } in
     aimed-explains (exit-call {E = Aimed (λ _ x. x ≡ B) host} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f}
-      {core = core_of arm64_chip (view p)} at start to function p code fragment agrees reads
+      {core = core_of arm64_strict (view p)} at start to function p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds small bound allowed frame
       (λ sv' f m is_exited trace killed counts.
         let shown : status_of f ≡ status = rw is_exited refl in
@@ -291,8 +291,8 @@ exit-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to f
 
 -- ## `Signal`'s block
 
-pub signal-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
+pub signal-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} {image : Image} {readable writable : ℕ → Bool}
     (at : Placement) (start to function : ℕ) (p : Process)
     → Matches host full p A → p.registers.pc ≡ start
     → ((after : Registers) → Resumes (Piece.block Signal) p.registers (pos 0) after
@@ -315,7 +315,7 @@ signal-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to
     let apart : (c : ℕ) → (host.is_loaded c || A.mapped c) ≡ true → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c)) × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false) =
         λ c mem. let (s1, f1, _) = pieces-apart 128 omega matches c mem in (s1, f1) in
     let A1 = (with_task A 0 (Task.in_kernel p.registers (sets_up (range 0 0)) Phase.entered)) in
-    still-explains (signal-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} at start to function p code fragment agrees reads
+    still-explains (signal-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_strict (view p)} at start to function p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds small bound allowed frame pipe ignore
       (λ sv' t f agrees_f st_f sp_f kin_f mem_f.
         let pages : f.pages ≡ p.pages = ap (λ x. x.pages) kin_f in
@@ -405,8 +405,8 @@ signal-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to
 
 -- ## The wakes' blocks: with one thread, they wake no one
 
-pub wake-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
+pub wake-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} {image : Image} {readable writable : ℕ → Bool}
     (which : Own) (h : Host) (address : ℕ) (count : Option ℕ) (at : Placement) (start to function efun : ℕ) (p : Process)
     → Matches host full p A → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block h) p.registers result after
@@ -443,7 +443,7 @@ wake-follows {abi} {host} {full} {A} {image} {readable} {writable} which h addre
  back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out =
     let apart = pieces-apart 128 omega matches in
     let A1 = (with_task A 0 (Task.in_kernel p.registers (wakes address count) Phase.entered)) in
-    still-explains (plain-narrow-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} which h at start to function efun p kind
+    still-explains (plain-narrow-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_strict (view p)} which h at start to function efun p kind
       slot_small not_write step classify keeping code fragment agrees reads (stands-self (view p) start at_pc) aligned low
       deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out
       (λ sv' t f agrees_f st_f sp_f kin_f mem_f.
@@ -536,8 +536,8 @@ wake-follows {abi} {host} {full} {A} {image} {readable} {writable} which h addre
 
 -- ## The timed wait's block: threads' `yields`, as `DoesWait` lets a wait with a time limit be
 
-pub timed-wait-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
+pub timed-wait-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} {image : Image} {readable writable : ℕ → Bool}
     (which : Own) (h : Host) (at : Placement) (start to function efun : ℕ) (p : Process)
     → Matches host full p A → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block h) p.registers result after
@@ -574,7 +574,7 @@ timed-wait-follows {abi} {host} {full} {A} {image} {readable} {writable} which h
  back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out =
     let apart = pieces-apart 128 omega matches in
     let A1 = (with_task A 0 (Task.in_kernel p.registers yields Phase.entered)) in
-    still-explains (plain-narrow-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} which h at start to function efun p kind
+    still-explains (plain-narrow-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_strict (view p)} which h at start to function efun p kind
       slot_small not_write step classify keeping code fragment agrees reads (stands-self (view p) start at_pc) aligned low
       deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out
       (λ sv' t f agrees_f st_f sp_f kin_f mem_f.
@@ -665,8 +665,8 @@ timed-wait-follows {abi} {host} {full} {A} {image} {readable} {writable} which h
 
 -- ## `Limit`'s block
 
-pub limit-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
+pub limit-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} {image : Image} {readable writable : ℕ → Bool}
     (at : Placement) (start to function efun : ℕ) (p : Process)
     → Matches host full p A → p.registers.pc ≡ start
     → ((after : Registers) → Resumes (Piece.block Limit) p.registers (pos 0) after
@@ -710,7 +710,7 @@ limit-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to 
         stored-bytes 8 (wrap (place + 8)) _ _ c (λ d. stored-bytes 8 place _ p.bytes d matches.holds_bytes) in
     let answer : IsAnswer host stack_limit place W = soft-limit place p.stack_limit.0 p.stack_limit.1 p.bytes fits matches.holds_bytes ∙ sym host_limit in
     let piece : Store = record { patch = λ c. cond (in_range (range place 16) c) (some (W c)) none; is_unordered = false } in
-    still-explains (limit-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
+    still-explains (limit-call {E = Still} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_strict (view p)} at start to function efun p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
       allowed0 frame is_stack limits below errno_small errno_out
       (λ sv' t f agrees_f st_f sp_f x0_f kin_f mem_f.
@@ -846,8 +846,8 @@ limit-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to 
 
 -- ## `Wait`'s block: a wait returns, or nothing wakes it
 
-pub wait-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} {image : Image} {readable writable : ℕ → Bool}
+pub wait-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} {image : Image} {readable writable : ℕ → Bool}
     (at : Placement) (start to function efun : ℕ) (p : Process)
     → Matches host full p A → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block Wait) p.registers result after
@@ -881,7 +881,7 @@ wait-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to f
     let Bs = with_task (with_task A1 0 (Task.in_kernel p.registers (waits (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64 % 2 ^ 32) none) (Phase.asleep true))) 0
         (Task.in_kernel p.registers (waits (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64 % 2 ^ 32) none) (Phase.asleep false)) in
     let solo_bs : Solo Bs = solo-with _ (solo-with _ (solo-with _ (matches-solo matches))) in
-    aimed-explains (wait-call {E = Aimed (λ a x. (a.activity ≡ Activity.stuck) × (x ≡ Bs)) host} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} at start to function efun p code fragment agrees reads
+    aimed-explains (wait-call {E = Aimed (λ a x. (a.activity ≡ Activity.stuck) × (x ≡ Bs)) host} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_strict (view p)} at start to function efun p code fragment agrees reads
       (stands-self (view p) start at_pc) aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7
       allowed0 frame four errno_small errno_out
       (λ sv' a m ran f agrees_f st_f sp_f kin_f mem_f.
@@ -1041,8 +1041,8 @@ wait-follows {abi} {host} {full} {A} {image} {readable} {writable} at start to f
 
 -- At a matched process where `Yield`'s block starts, the process's step keeps the relation, but for the kill: what is
 -- left to give are the block's code and slots in the image.
-pub yield-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p q : Process} (at : Placement) (start to function efun : ℕ)
+pub yield-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p q : Process} (at : Placement) (start to function efun : ℕ)
     → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some yields → p.registers.pc ≡ start
     → ((after : Registers) → Resumes (Piece.block Yield) p.registers (pos 0) after
@@ -1072,8 +1072,8 @@ yield-from {abi} {host} {full} {A} {B} {p} {q} at start to function efun reach m
 
 -- ## The other blocks as cases of the simulation's step
 
-pub exit-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function : ℕ) (p : Process)
+pub exit-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {q : Process} (at : Placement) (start to function : ℕ) (p : Process)
     → Reach host A B
     → Matches host full p B
     → p.registers.pc ≡ start
@@ -1094,8 +1094,8 @@ exit-from {abi} {host} {full} {A} {B} {q} at start to function p reach matches a
         at start to function p matches at_pc code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds small bound allowed (block-frame matches))
       the_step
 
-pub signal-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function : ℕ) (p : Process)
+pub signal-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {q : Process} (at : Placement) (start to function : ℕ) (p : Process)
     → Reach host A B
     → Matches host full p B
     → p.registers.pc ≡ start
@@ -1119,8 +1119,8 @@ signal-from {abi} {host} {full} {A} {B} {q} at start to function p reach matches
         at start to function p matches at_pc resumes_here code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds small bound allowed (block-frame matches) pipe ignore)
       the_step
 
-pub wake-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (which : Own) (h : Host) (address : ℕ) (count : Option ℕ) (at : Placement) (start to function efun : ℕ) (p : Process)
+pub wake-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {q : Process} (which : Own) (h : Host) (address : ℕ) (count : Option ℕ) (at : Placement) (start to function efun : ℕ) (p : Process)
     → Reach host A B
     → Matches host full p B
     → p.registers.pc ≡ start
@@ -1152,8 +1152,8 @@ wake-from {abi} {host} {full} {A} {B} {q} which h address count at start to func
         which h address count at start to function efun p matches at_pc resumes_here kind slot_small not_write step classify keeping code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) (omega matches.errno_word.2) (block-errno matches))
       the_step
 
-pub timed-wait-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (which : Own) (h : Host) (at : Placement) (start to function efun : ℕ) (p : Process)
+pub timed-wait-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {q : Process} (which : Own) (h : Host) (at : Placement) (start to function efun : ℕ) (p : Process)
     → Reach host A B
     → Matches host full p B
     → p.registers.pc ≡ start
@@ -1185,8 +1185,8 @@ timed-wait-from {abi} {host} {full} {A} {B} {q} which h at start to function efu
         which h at start to function efun p matches at_pc resumes_here kind slot_small not_write step classify keeping code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) (omega matches.errno_word.2) (block-errno matches))
       the_step
 
-pub limit-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
+pub limit-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
     → Reach host A B
     → Matches host full p B
     → p.registers.pc ≡ start
@@ -1218,8 +1218,8 @@ limit-from {abi} {host} {full} {A} {B} {q} at start to function efun p reach mat
         at start to function efun p matches at_pc resumes_here host_limit place_writable code fragment (matches-agrees matches) reads aligned low (omega matches.deep.0) matches.deep.1 (block-room matches).0 (block-room matches).1 holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 (block-frame matches) is_stack limits below (omega matches.errno_word.2) (block-errno matches))
       the_step
 
-pub wait-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
+pub wait-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
     → Reach host A B
     → Matches host full p B
     → p.registers.pc ≡ start

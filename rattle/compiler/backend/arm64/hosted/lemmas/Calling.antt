@@ -43,7 +43,11 @@ from RattleFunction.Processor use Cpu, Image, Rights, plain
 from std.List use List, [], ◌++◌, ◌∷◌
 from native.List use length
 from std.Option use some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from Rattle.arm64_theory.specs.Lemmas.Strict use loosen, shows-loosen
+from Rattle.arm64_theory.specs.Lemmas.Steps use same_word
+from Rattle.arm64_theory.specs.Chip use IsNext
+from Rattle.assembler.specs.Follows use Runs
 
 -- One word of the image, run.
 pub runs-word : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu Registers → Type 0} (now : Cpu Registers) {word : ℕ}
@@ -51,7 +55,15 @@ pub runs-word : {image : Image} {readable writable : ℕ → Bool} {Then : Cpu R
     → is_predictable i ≡ true → Allows (plain readable writable) (wanted (access_of i now.registers))
     → Runs arm64_chip image (plain readable writable) Then (cpu_of (execute i (machine_of now)))
     → Runs arm64_chip image (plain readable writable) Then now
-runs-word now i has aligned means predictable allowed rest = on (first_step has aligned means predictable allowed rest)
+runs-word {image} {readable} {writable} {Then} now {word} i has aligned means predictable allowed rest =
+    let next : IsNext image now.registers i = record {
+      word = word; is_aligned = aligned; has_word = has; means = means; is_predictable = predictable;
+    } in
+    Runs.advances (i, next, allowed) (λ after went.
+      let (other, its, same) = went in
+      let same_instr : other ≡ i = cc only (its.means, means, ap decode (same_word its.has_word has)) in
+      subst⁻¹ (Runs arm64_chip image (plain readable writable) Then)
+        (same ∙ ap (λ it. cpu_of (execute it (machine_of now))) same_instr) rest)
 
 -- The first word and the rest.
 pub split : {image : Image} {address word : ℕ} {rest : List ℕ} → HasWords image address (word ∷ rest)
@@ -499,8 +511,8 @@ load-address-runs {image} {readable} {writable} {Then} {core} distance pc now wo
       allowed = tt;
       stands = stands;
     } in
-    chip-then (on (does_load_address R11 distance pc (pc + 20) core now (has, reads) site))
-      (λ after executed. let (_, _, shows, same) = executed in Runs.arrives (done after (shows-stands shows same)))
+    chip-then (loosen (on (does_load_address R11 distance pc (pc + 20) core now (has, reads) site)))
+      (λ after executed. let (_, _, shows, same) = executed in Runs.arrives (done after (shows-stands (shows-loosen shows) same)))
 
 -- The slot's load and the call.
 abbrev pub slot_load : ℕ → Instr

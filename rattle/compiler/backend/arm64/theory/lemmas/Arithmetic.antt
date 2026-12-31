@@ -8,7 +8,7 @@ from Arm64.Execute use differ, holds, invert, is_negative, total, with_flags, wi
 from Arm64.State use Registers, reg, with_pc, with_reg
 from Prim.Native.Nat use
     bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use arm64_chip, cpu_of, machine_of, wanted
+from Rattle.arm64_theory.specs.Chip use arm64_strict, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Decoding use
     is_adcs, is_add, is_adds, is_ands, is_cfinv, is_eor, is_mul, is_orr, is_sbcs, is_subs, number-lt
 from Rattle.arm64_theory.specs.Lemmas.Operands use
@@ -306,7 +306,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
           → holds (condition_code condition) (record now.registers { n = n; z = z; c = c; v = v })
             ≡ test condition flags)
       → Stands no_hole s pc now
-      → Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip i to s)
+      → Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict i to s)
           (flagged r value n z c v now)
   sets_flags i {pc} {to} {s} {now} r word value n z c v flags gives goes sizes same agree old =
       is_done i to s gives goes.0

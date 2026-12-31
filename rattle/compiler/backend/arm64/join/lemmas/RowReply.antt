@@ -5,7 +5,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleDenotation.Platform use Event, Exchange, SystemCall
 from RattleLanguage.Bytes use Range, in_range, range
@@ -91,12 +91,12 @@ filled_with-bytes (p ∷ ps) (got ∷ rest) old fit small a inside =
 abbrev pub copy_of : List Range → (wanted : ℕ → ℕ) → Store
 copy_of filled wanted = record { patch = λ a. cond (in_ranges filled a) (some (wanted a)) none; is_unordered = false }
 
-abbrev pub wanted_of : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Transfer → Exchange → ℕ → ℕ
+abbrev pub wanted_of : {abi : Abi arm64_strict} → Middle (processor_of arm64_strict abi) → Transfer → Exchange → ℕ → ℕ
 wanted_of A T reply = filled_with T.filled reply.received (seen_by A.memory 0)
 
 -- threads' process after the reply: its trace has the event, memory the copy, and the call is answered.
-abbrev pub replied_in : {abi : Abi arm64_chip} → Middle (processor_of arm64_chip abi) → Registers → Transfer
-    → Exchange → Middle (processor_of arm64_chip abi)
+abbrev pub replied_in : {abi : Abi arm64_strict} → Middle (processor_of arm64_strict abi) → Registers → Transfer
+    → Exchange → Middle (processor_of arm64_strict abi)
 replied_in A s T reply =
     let X1 = with_task (record A { trace = A.trace ++ [ Event.replied 0 reply ] }) 0
         (Task.in_kernel s (transfers T) (Phase.copying (wanted_of A T reply) reply.result)) in
@@ -106,8 +106,8 @@ replied_in A s T reply =
     let X3 = record X2 { memory = record { ram = patched piece.patch X2.memory.ram; buffers = assigned X2.memory.buffers 0 [] } } in
     with_task X3 0 (Task.in_kernel s (transfers T) (Phase.answered reply.result))
 
-pub reply-steps : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)}
-    (A : Middle (processor_of arm64_chip abi)) (s : Registers) (T : Transfer) (sent : List (List ℕ))
+pub reply-steps : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)}
+    (A : Middle (processor_of arm64_strict abi)) (s : Registers) (T : Transfer) (sent : List (List ℕ))
     (call : SystemCall) (reply : Exchange)
     → A.tasks 0 ≡ Task.in_kernel s (transfers T) (Phase.asking sent) → A.ended ≡ none → A.memory.buffers 0 ≡ []
     → host.system_calls T.name ≡ some call → reply.request ≡ request_for T sent
@@ -144,7 +144,7 @@ reply-steps {abi} {host} A s T sent call reply at running drained named asked al
 
 -- ## What the reply leaves
 
-pub replied-ram : {abi : Abi arm64_chip} (A : Middle (processor_of arm64_chip abi)) (s : Registers) (T : Transfer)
+pub replied-ram : {abi : Abi arm64_strict} (A : Middle (processor_of arm64_strict abi)) (s : Registers) (T : Transfer)
     (reply : Exchange) → A.memory.buffers 0 ≡ [] → fits_buffers T.filled reply.received ≡ true
     → (c : ℕ) → (replied_in A s T reply).memory.ram c ≡ filled_with T.filled reply.received A.memory.ram c
 replied-ram A s T reply drained fit c =
@@ -153,17 +153,17 @@ replied-ram A s T reply drained fit c =
       (λ inside. rw (inside, seen) refl)
       (λ outside. rw outside (sym (filled_with-outside T.filled reply.received A.memory.ram c fit outside)))
 
-pub replied-buffers : {abi : Abi arm64_chip} (A : Middle (processor_of arm64_chip abi)) (s : Registers) (T : Transfer)
+pub replied-buffers : {abi : Abi arm64_strict} (A : Middle (processor_of arm64_strict abi)) (s : Registers) (T : Transfer)
     (reply : Exchange) → A.memory.buffers 0 ≡ [] → (replied_in A s T reply).memory.buffers ≡ A.memory.buffers
 replied-buffers A s T reply drained = fun_ext (λ n. cond-split (eqb n 0)
     (λ zero_n. rw (zero_n, (eqb-eq-true_iff _ _).0 zero_n, drained) refl)
     (λ other. rw other refl))
 
-pub replied-trace : {abi : Abi arm64_chip} (A : Middle (processor_of arm64_chip abi)) (s : Registers) (T : Transfer)
+pub replied-trace : {abi : Abi arm64_strict} (A : Middle (processor_of arm64_strict abi)) (s : Registers) (T : Transfer)
     (reply : Exchange) → (replied_in A s T reply).trace ≡ A.trace ++ [ Event.replied 0 reply ]
 replied-trace A s T reply = refl
 
-pub replied-task : {abi : Abi arm64_chip} (A : Middle (processor_of arm64_chip abi)) (s : Registers) (T : Transfer)
+pub replied-task : {abi : Abi arm64_strict} (A : Middle (processor_of arm64_strict abi)) (s : Registers) (T : Transfer)
     (reply : Exchange) (n : ℕ)
     → (replied_in A s T reply).tasks n ≡ assigned A.tasks 0 (Task.in_kernel s (transfers T) (Phase.answered reply.result)) n
 replied-task A s T reply n = cond-split (eqb n 0) (λ yes. rw yes refl) (λ no. rw no refl)

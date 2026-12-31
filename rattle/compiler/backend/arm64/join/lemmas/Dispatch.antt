@@ -70,10 +70,10 @@ from Prim.Native.Nat use ℕ, ◌%◌
 from RattleBehavior.Behavior use Status
 from RattleLanguage.Bytes use Range
 from RattleFunction.Processor use Image
-from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip
+from Rattle.arm64_theory.specs.Chip use HasWord, arm64_strict
 from Rattle.assembler.specs.Running use Abi, processor_of
 from Rattle.arm64_join.specs.Kernel use Piece, Pieces, macos_host
-from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp, Matches
+from Rattle.arm64_join.specs.Lemmas.Relation use Matches
 from Rattle.arm64_join.specs.Lemmas.Stage use FromBound, Reach, Stage, from-matched-bound, piece_readable, piece_writable, resumes-at, ordinary-from, trap-from
 from Rattle.arm64_join.specs.Lemmas.Entered use Sound
 from Rattle.arm64_join.specs.Lemmas.Return use ordinary-sound
@@ -212,8 +212,8 @@ pub record Laid (pieces : Pieces) (masked full : Image) (binds : ℕ → Option 
 
 -- So where a piece is, its service is due: were none, threads' thread would run an instruction there, and the
 -- abstract image has no word to fetch.
-pub quiet-piece : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p : Process}
+pub quiet-piece : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p : Process}
     → Sound host A → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ none
     → host.image.bytes p.registers.pc ≡ none → ⊥
 quiet-piece {abi} {host} {full} {A} {B} {p} sound reach matches quiet gone =
@@ -230,8 +230,8 @@ is_trap _ = false
 
 -- It is apart from the room below SP, which the process may write, and so from the save and libSystem's frame; and,
 -- where it isn't the system's, from `errno`, whose page is.
-pub free-apart : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {p : Process} {B : Middle (processor_of arm64_chip abi)} → Matches host full p B
+pub free-apart : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {p : Process} {B : Middle (processor_of arm64_strict abi)} → Matches host full p B
     → (c : ℕ) → p.pages (c / page_bytes) ≡ none → p.system (c / page_bytes) ≡ false
     → ((c < p.registers.sp % 2 ^ 64 - 128) ⊎ (p.registers.sp % 2 ^ 64 ≤ c))
       × (in_frame (p.registers.sp % 2 ^ 64 - 128) p.frame_room c ≡ false)
@@ -264,22 +264,21 @@ free-apart {abi} {host} {full} {p} {B} matches c gone sys =
 -- a block that names no service never reached (`quiet-piece`); the claim from `claim-follows` with threads' soundness
 -- at the entered state (`claims_once`: no stack yet), or, on a stack too shallow, from `claim-shallow-follows`, which
 -- runs to the overflow's trap. No case is a hypothesis.
-pub matched-from : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
-    (limit : ℕ) (room : Range) (A : Middle (processor_of arm64_chip abi)) (binds : ℕ → Option Callee)
+pub matched-from : {abi : Abi arm64_strict} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
+    (limit : ℕ) (room : Range) (A : Middle (processor_of arm64_strict abi)) (binds : ℕ → Option Callee)
     (limits : ℕ × ℕ)
     → Sound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) A
-    → KeepsSp image
     → limit ≡ limits.0 % 2 ^ 64
     → Laid pieces image full binds room
     → FromBound (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A binds limits
-matched-from {abi} pieces image full loaded loaded_writable limit room A binds limits sound keeps limit_is laid =
+matched-from {abi} pieces image full loaded loaded_writable limit room A binds limits sound limit_is laid =
     from-matched-bound (λ p q B bound lim reach matches step.
       elim (pieces.at p.registers.pc) as (λ o. pieces.at p.registers.pc ≡ o
           → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
         | none ↦ λ at.
             let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none =
                 rw at refl in
-            ordinary-from reach matches quiet (ordinary-sound sound reach matches quiet) keeps step
+            ordinary-from reach matches quiet (ordinary-sound sound reach matches quiet) step
         | some piece ↦ λ at. elim piece as (λ x. pieces.at p.registers.pc ≡ some x
               → (q.killed ≡ true) ⊎ Advanced (macos_host {abi = abi} pieces image loaded loaded_writable limit room) full A q) [
             | Piece.trap status ↦ λ at_trap.
@@ -498,7 +497,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                           let (room, _) = room-at 128 (omega tt) matches in
                           let lay = host-layout {host = Write} l.code (omega tt) l.fragment in
                           let (loading, loads) = host-table {readable = readable} {writable = writable}
-                              {core = core_of arm64_chip (view p)} p l.code lay (matches-agrees matches)
+                              {core = core_of arm64_strict (view p)} p l.code lay (matches-agrees matches)
                               (stands-self (view p) p.registers.pc refl) (omega l.low) (omega matches.deep.0) matches.deep.1 room
                               (reads-image matches) in
                           let (it, reading, found_t) = report-at-arrival loading p.registers.pc sound reach matches service loads in
@@ -615,7 +614,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
 
 -- The review of a6b11cdb1..45e5b672a found `Laid` unsatisfiable while one image served as both threads' and the
 -- pieces': `absent` denied the very byte a piece's own word gave. A check that, with the two images apart, it holds
--- for a layout with a piece, with `KeepsSp` of threads' image: one trap at 0, whose word is only in the full image.
+-- for a layout with a piece: one trap at 0, whose word is only in the full image.
 abbrev pub one_trap : Pieces
 one_trap = record { at = λ a. cond (eqb a 0) (some (Piece.trap Status.panicked)) none }
 
@@ -630,7 +629,7 @@ status_of (some (Piece.trap status)) = status
 status_of _ = Status.panicked
 
 pub one-trap-laid : (base : Image) (binds : ℕ → Option Callee) (room : Range) → ((i : ℕ) → i < 4 → in_range base.code i ≡ true)
-    → Laid one_trap (trap_masked base) (trap_full base) binds room × KeepsSp (trap_masked base)
+    → Laid one_trap (trap_masked base) (trap_full base) binds room
 unfolding one_trap trap_full trap_masked status_of is_trap
 one-trap-laid base binds room code =
     let at_zero : (pc : ℕ) (piece : Piece) → one_trap.at pc ≡ some piece → pc ≡ 0 = λ pc piece at.
@@ -678,4 +677,4 @@ one-trap-laid base binds room code =
             let flag : true ≡ false = ap is_trap piece in
             absurd (false≢true (sym flag));
         absent = λ pc piece at. refl } in
-    (laid, λ a w i _ has decodes. absurd (none-ne-some _ (has.byte 0 (omega tt))))
+    laid

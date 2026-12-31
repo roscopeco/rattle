@@ -7,7 +7,7 @@
 
 from Prim use cc
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Follows use Chip, Follows, HasCode
 from Rattle.assembler.specs.Lemmas.Running use processor_of, symbol_is_low
 from Rattle.assembler.specs.Machine use load
@@ -164,11 +164,11 @@ mod _ (source : Behavior.Source) (choices : Choices) (mapped : Mapped)
           same (record { is_plain = is_plain; is_mapped = it.is_mapped; has_thunk = it.has_thunk });
   }
 
-  mod _ (follows : Follows arm64_chip) (region : Region) where
+  mod _ (follows : Follows arm64_strict) (region : Region) where
     -- What the generator's theorem is about.
     abbrev pub host_at : Host (linked_of mapped)
     host_at = record {
-      chip = arm64_chip;
+      chip = arm64_strict;
       follows = follows;
       linking = linking;
       setting = setting_at source choices mapped region;
@@ -183,7 +183,7 @@ mod _ (source : Behavior.Source) (choices : Choices) (mapped : Mapped)
           holds.remainder_routine.2 (linked_of mapped) _
             (is_loaded mapped holds.remainder_routine.1 refl);
       has_table_runtime =
-          serves.has_runtime arm64_chip follows region (is_linked region).has_code (has_tables region);
+          serves.has_runtime arm64_strict follows region (is_linked region).has_code (has_tables region);
     }
 
     -- The same, as the interface to an optimizer has it.
@@ -288,7 +288,7 @@ mod _ (source : Behavior.Source) (choices : Choices) (mapped : Mapped)
             has_symbols = λ _. has_symbols;
           }
 
-      implements : ImplementsOwn (processor_of arm64_chip (abi_of arm64_chip linking)) host_at.setting id
+      implements : ImplementsOwn (processor_of arm64_strict (abi_of arm64_strict linking)) host_at.setting id
       implements =
           elim it.runs [
             | inl meets ↦ compiled_implements host_at id it.plan (record {
@@ -307,14 +307,14 @@ mod _ (source : Behavior.Source) (choices : Choices) (mapped : Mapped)
         → HoldsForeign uses_avx512 source.program.foreign (items mapped)
         → (id : FunctionId)
         → Implements
-            (processor_of arm64_chip (abi_of arm64_chip linking))
+            (processor_of arm64_strict (abi_of arm64_strict linking))
             (setting_at source choices mapped region)
             id
     all_implement foreign = with_instances host_at λ id. by_cases id (source.program.functions id) refl
       where
         by_cases : (id : FunctionId) (found : Option Function)
             → source.program.functions id ≡ found
-            → ImplementsOwn (processor_of arm64_chip (abi_of arm64_chip linking)) host_at.setting id
+            → ImplementsOwn (processor_of arm64_strict (abi_of arm64_strict linking)) host_at.setting id
         by_cases id none is_absent =
             elim (foreign.each id) [
               | inl faults ↦ absent_implements _ host_at.setting id is_absent faults

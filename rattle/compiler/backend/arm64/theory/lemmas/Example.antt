@@ -7,7 +7,7 @@ from Arm64.Decode use Instr
 from Arm64.Execute use execute
 from Arm64.State use Registers
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip, cpu_of, machine_of
+from Rattle.arm64_theory.specs.Chip use HasWord, arm64_strict, cpu_of, machine_of
 from Rattle.arm64_theory.specs.Lemmas.AddChecked use
     HasReturned, IsCalled, add_checked_returns, add_checked_words
 from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, ends, then
@@ -28,9 +28,9 @@ from std.Path use ap, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
 
 -- A step always has somewhere to go, so `Runs` can't hold for want of one.
 pub can_step : (image : Image) (rights : Rights) (now : Cpu Registers)
-    → arm64_chip.MayRun image rights now
-    → (after : Cpu Registers) × arm64_chip.Step image rights now after
-can_step image rights now (i, next, _) = (cpu_of (execute i (machine_of now)), (i, next, refl))
+    → arm64_strict.MayRun image rights now
+    → (after : Cpu Registers) × arm64_strict.Step image rights now after
+can_step image rights now (i, next, _, _) = (cpu_of (execute i (machine_of now)), (i, next, refl))
 
 abbrev code : List ℕ
 code = add_checked_words 4096
@@ -167,5 +167,5 @@ is_called = record {
 
 -- So the code runs, and leaves 42.
 pub forty_two :
-    Runs arm64_chip an_image (plain allowed allowed) (HasReturned 42 1048576 131072 a_processor) a_processor
+    Runs arm64_strict an_image (plain allowed allowed) (HasReturned 42 1048576 131072 a_processor) a_processor
 forty_two = add_checked_returns an_image allowed allowed 19 23 1048576 131072 a_processor omega is_called

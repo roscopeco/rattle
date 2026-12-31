@@ -29,7 +29,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Steps use MovedAt, ProcRuns, Quiet, RowExp
 from Rattle.arm64_hosted.specs.Lemmas.Steps use then-runs-still
 from Rattle.arm64_hosted.specs.Lemmas.Host use kept-quiet, kept-quiet-pipes
 from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords
-from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Chip use arm64_strict, arm64_chip, wanted
 from Rattle.assembler.specs.Follows use Allows, Runs, core_of
 from Rattle.runtime.specs.Macos use Answers, CallsHost, ReadsErrorIfFailed, host_kind, host_slot
 from Rattle.runtime.types use Ignored, Narrow, Wide, Write, macos-Answer as Answer
@@ -41,6 +41,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Calling use slot-call-x
 from Rattle.arm64_hosted.specs.Lemmas.Host use MissesPages, unmap-callee, unmap-keeps, frame_of
 from Arm64Process.Process use unmap_pages
 from Rattle.arm64_theory.specs.Lemmas.Follows use arm64_follows
+from Rattle.arm64_theory.specs.Lemmas.Strict use executed-loosen, loosen-then, shows-loosen, shows-tighten
 from Rattle.assembler.specs.Follows use HasExecuted, Shows
 from Rattle.assembler.specs.Assembler use Is
 from Rattle.assembler.specs.Instructions use AluOp, Instruction, Mov, Rdi, Rsi, Source
@@ -2632,11 +2633,13 @@ pub is-runs : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv : Sv} {im
 is-runs {Sv} {E} {sv} {image} {readable} {writable} at i from to s p code is shown same reads can allowed agrees =
     let bytes : (a : ℕ) → s.bytes a < 256 = λ a. subst (λ b. b a < 256) (sym same) (agrees.holds_bytes a) in
     let has_image : HasImage image s.bytes = subst (λ b. HasImage image b) (sym same) (agrees-has-image agrees) in
-    let (may, rest) = arm64_follows.executes image at readable writable i from to p.registers s code is shown bytes
-        has_image reads can allowed in
+    let (may, rest) = arm64_follows.executes image at readable writable i from to p.registers s code is (shows-tighten shown)
+        bytes has_image reads can allowed in
     let cpu : Cpu Registers = record { registers = p.registers; bytes = s.bytes } in
     let viewed : view p ≡ cpu = ap (λ b. record { registers = p.registers; bytes = b }) (sym same) in
-    bridge-keeps cpu (Runs.advances may rest) p viewed agrees
+    bridge-keeps {Then = HasExecuted arm64_chip i to s} cpu
+      (loosen-then {Then = HasExecuted arm64_strict i to s} {Then' = HasExecuted arm64_chip i to s}
+        (λ _ done. executed-loosen {i = i} {to = to} {s = s} done) (Runs.advances may rest)) p viewed agrees
 
 -- ## A block for an own function of kind `Ignored` that returns plainly: the start's three questions
 
@@ -2733,7 +2736,7 @@ pub move-runs : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv : Sv} {
         → ProcRuns E P sv q)
     → ProcRuns E P sv p
 move-runs {Sv} {E} {sv} {image} {readable} {writable} {P} at d r from to s p code is stands reads agrees done =
-    then-runs-still (is-runs at (Mov d (Source.Reg r)) from to s p code is (shows stands) (sym stands.bytes) reads tt tt agrees)
+    then-runs-still (is-runs at (Mov d (Source.Reg r)) from to s p code is (shows-loosen (shows stands)) (sym stands.bytes) reads tt tt agrees)
       (λ q arrived.
         let (agrees_q, executed, kin_q) = arrived in
         let (_, _, shown, bytes_q) = executed in
@@ -2751,7 +2754,7 @@ pub sub-runs : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv : Sv} {i
         → ProcRuns E P sv q)
     → ProcRuns E P sv p
 sub-runs {Sv} {E} {sv} {image} {readable} {writable} {P} at d r from to s p code is stands reads agrees done =
-    then-runs-still (is-runs at (Instruction.Alu AluOp.Sub d (Source.Reg r)) from to s p code is (shows stands) (sym stands.bytes)
+    then-runs-still (is-runs at (Instruction.Alu AluOp.Sub d (Source.Reg r)) from to s p code is (shows-loosen (shows stands)) (sym stands.bytes)
         reads tt tt agrees)
       (λ q arrived.
         let (agrees_q, executed, kin_q) = arrived in
@@ -3028,7 +3031,7 @@ pub inst-runs : {Sv : Type 0} {E : Sv → Process → Sv → Type 0} {sv : Sv} {
         → ProcRuns E P sv q)
     → ProcRuns E P sv p
 inst-runs {Sv} {E} {sv} {image} {readable} {writable} {P} at i from to s p code is stands reads can allowed agrees done =
-    then-runs-still (is-runs at i from to s p code is (shows stands) (sym stands.bytes) reads can allowed agrees)
+    then-runs-still (is-runs at i from to s p code is (shows-loosen (shows stands)) (sym stands.bytes) reads can allowed agrees)
       (λ q arrived.
         let (agrees_q, executed, kin_q) = arrived in
         let (result, _, shown, bytes_q) = executed in

@@ -17,7 +17,7 @@ from Rattle.arm64_loading.specs.Image use Image
 from Rattle.arm64_loading.specs.Lemmas.Linux use ram_of
 from Rattle.arm64_loading.specs.Lemmas.Mapping use mapped
 from Rattle.arm64_loading.specs.Started use CanStart, Started
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Lemmas.Running use processor_of
 from Rattle.base.specs.Text use Bytes
 from Rattle.link.specs.Link use definitions_of
@@ -44,8 +44,8 @@ mod _ (source : Behavior.Source) (choices : Choices) {objects : List Object}
       (ram : ℕ → ℕ) (started : Started can image ram) (id : FunctionId)
       → let at = mapped can image ram started choices.tables.copies in
         Implements
-          (processor_of arm64_chip
-            (abi_of arm64_chip (arm64_host source choices at holds fits refl region).linking))
+          (processor_of arm64_strict
+            (abi_of arm64_strict (arm64_host source choices at holds fits refl region).linking))
           (setting_at source choices at region)
           id
 

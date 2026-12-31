@@ -7,7 +7,7 @@ use Arm64.Execute
 from Arm64.Execute use byte_count, signed, wrap
 from Arm64.State use Registers, reg, with_pc, with_reg
 from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Chip use arm64_strict, wanted
 from Rattle.arm64_theory.specs.Lemmas.Decoding use
     is_add, is_load, is_load_there, is_movk, is_movz, is_orr, number-lt, size_for
 from Rattle.arm64_theory.specs.Lemmas.Steps use
@@ -119,7 +119,7 @@ pub run_constant :
         → Stands hole s last after
         → after.registers.x d ≡ n
         → HasWords image last more
-        → Runs arm64_chip image (plain readable writable) Then after)
+        → Runs arm64_strict image (plain readable writable) Then after)
     → Goes image (plain readable writable) Then now
 run_constant {image} {readable} {writable} {Then} {hole} {s} {now} d n pc is_number is_aside sizes
       (then first (then second (then third (then fourth more)))) old rest =
@@ -169,7 +169,7 @@ pub run_address :
         → Stands no_hole s last after
         → after.registers.x 16 % 2 ^ 64 ≡ effective a s
         → HasWords image last more
-        → Runs arm64_chip image (plain readable writable) Then after)
+        → Runs arm64_strict image (plain readable writable) Then after)
     → Goes image (plain readable writable) Then now
 run_address {image} {readable} {writable} {Then} {s} {now} {more} a pc fits sizes words old rest =
     run_constant {more = three_registers 0x8B000000 16 (number a.base) 16 ∷ more} 16 (sign_extended a.offset) pc
@@ -183,7 +183,7 @@ run_address {image} {readable} {writable} {Then} {s} {now} {more} a pc fits size
         → Stands no_hole s last after
         → after.registers.x 16 ≡ sign_extended a.offset
         → HasWords image last (three_registers 0x8B000000 16 (number a.base) 16 ∷ more)
-        → Runs arm64_chip image (plain readable writable) Then after
+        → Runs arm64_strict image (plain readable writable) Then after
     adds after last is_last stands has (then sum more_words) =
         on (first_step (word_at stands.is_at sum) (omega only (stands.is_at, is_last, sizes))
           (is_add 16 (number a.base) 16 (omega only (number-lt a.base))) refl tt
@@ -206,7 +206,7 @@ pub run_source :
         → Stands no_hole s last after
         → after.registers.x 17 % 2 ^ 64 ≡ source_word from s
         → HasWords image last more
-        → Runs arm64_chip image (plain readable writable) Then after)
+        → Runs arm64_strict image (plain readable writable) Then after)
     → Goes image (plain readable writable) Then now
 run_source {s} {now} (Reg r) pc _ _ sizes (then first more) old rest =
     first_step (word_at old.is_at first) (omega only (old.is_at, sizes))
@@ -238,7 +238,7 @@ run_source {image} {readable} {writable} {Then} {s} {now} {more} (Mem a) pc fits
             → Stands no_hole s (at + 4) after
             → after.registers.x 17 % 2 ^ 64 ≡ source_word (Mem a) s
             → HasWords image (at + 4) more
-            → Runs arm64_chip image (plain readable writable) Then after)
+            → Runs arm64_strict image (plain readable writable) Then after)
         → Goes image (plain readable writable) Then now
     loads {now} n imm9 code at fits means address (then first more) old rest =
         first_step (word_at old.is_at first) (omega only (old.is_at, fits)) means refl
@@ -261,7 +261,7 @@ run_source {image} {readable} {writable} {Then} {s} {now} {more} (Mem a) pc fits
             → Stands no_hole s last after
             → after.registers.x 17 % 2 ^ 64 ≡ source_word (Mem a) s
             → HasWords image last more
-            → Runs arm64_chip image (plain readable writable) Then after)
+            → Runs arm64_strict image (plain readable writable) Then after)
         → Goes image (plain readable writable) Then now
     by_near true is_near words rest =
         loads (number a.base) (low_bits a.offset % 2 ^ 9) (load_word Bits64 17 a) pc (omega only sizes)

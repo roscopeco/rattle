@@ -997,6 +997,13 @@ Next, in this order:
      `MayRun` adds that the next instruction keeps SP (a computable `keeps_sp` on the model's instructions, with a
      lemma that it means `set_registers` keeps SP). Each of theory's ~70 steps in its `Follows` proof gives that of
      its instruction; then `IsSound` hands it to `ordinary-follows`, and `KeepsSp` goes.
+     **Done:** `keeps_sp` and `arm64_strict` (`theory/specs/Chip.antt`), `keeps-sp` (it means `set_registers` keeps SP,
+     over the whole model; refused if `keeps_sp` is wrong), `loosen`, `loosen-then`, `shows-loosen`/`-tighten`
+     (`theory/lemmas/Strict.antt`). Theory's lemmas, `arm64_linking`, `arm64_loading`, `arm64_performs`, the
+     optimizer's interface and the join now use the strict chip, whose step module asks `(is_predictable i &&
+     keeps_sp i) ≡ true`; every one of theory's steps meets it by computation, so `arm64_follows : Follows
+     arm64_strict`. hosted keeps the lax chip for the pieces (its own `runs-word`), loosening theory's runs.
+     `ordinary-follows` takes SP's keeping from `Runnable.keeps`, which is `IsSound`'s, and **`KeepsSp` is gone**.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,

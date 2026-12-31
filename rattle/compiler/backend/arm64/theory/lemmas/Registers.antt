@@ -8,7 +8,7 @@ from Arm64.Execute use access_of, execute, is_predictable, signed, wrap
 from Arm64.State use Registers, reg, with_pc, with_reg
 from Prim.Native.Nat use
     bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use arm64_chip, cpu_of, machine_of, wanted
+from Rattle.arm64_theory.specs.Chip use keeps_sp, arm64_strict, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Decoding use
     is_add, is_adds, is_ands, is_cfinv, is_csel, is_eor, is_mul, is_orr, is_sbfm, is_shift, is_subs,
     is_ubfm, number-lt
@@ -36,7 +36,7 @@ from native.Bits use zero-bit_or
 from native.Bool use eqb
 from native.List use length
 from native.Nat use div-le_self
-from std.Bool use Bool, cond, false, true
+from std.Bool use ◌&&◌, Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
@@ -106,7 +106,7 @@ written_core false r word s = Small.compute r word s
 abbrev pub DoesIn : Image → (readable writable : (address : ℕ) → Bool)
     → (i : Instruction) (to : ℕ) (s : Core) → Cpu Registers → Type 0
 DoesIn image readable writable i to s =
-    Goes image (plain readable writable) (HasExecuted arm64_chip i to s)
+    Goes image (plain readable writable) (HasExecuted arm64_strict i to s)
 
 mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
   abbrev Does : (i : Instruction) (to : ℕ) (s : Core) → Cpu Registers → Type 0
@@ -116,11 +116,11 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       → Small.MayGive i s 0
       → Small.destination i to s ≡ to
       → Stands no_hole (Small.execute i to 0 s) to after
-      → Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip i to s) after
+      → Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict i to s) after
   is_done i to s {after} gives goes_on stands =
       Runs.arrives (0, gives,
         subst⁻¹
-          (λ pc. Follows.Shows arm64_chip after.registers pc (Small.execute i to 0 s))
+          (λ pc. Follows.Shows arm64_strict after.registers pc (Small.execute i to 0 s))
           goes_on (shows stands),
         stands.bytes)
 
@@ -129,7 +129,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       (keeps : Bool) (r : Register) (word value code : ℕ)
       → words_of i ≡ [ code ]
       → decode code ≡ some j
-      → (is_predictable j ≡ true) × (access_of j now.registers ≡ none)
+      → ((is_predictable j && keeps_sp j) ≡ true) × (access_of j now.registers ≡ none)
       → cpu_of (execute j (machine_of now)) ≡ after_write r value now
       → value % 2 ^ 64 ≡ word
       → Small.MayGive i s 0
@@ -152,7 +152,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       by_words (then first _) =
           first_step (word_at site.stands.is_at first) (omega only (site.stands.is_at, site.sizes))
             means plainly.0 (subst⁻¹ (λ it. Allows (plain readable writable) (wanted it)) plainly.1 tt)
-            (subst⁻¹ (Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip i to s)) does
+            (subst⁻¹ (Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict i to s)) does
               (is_done i to s gives goes.0
                 (subst⁻¹ (λ core. Stands no_hole core to (after_write r value now)) goes.1
                   (keeping keeps (sets r word value is_end site.sizes.1 same site.stands)))))

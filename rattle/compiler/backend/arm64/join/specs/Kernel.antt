@@ -9,7 +9,7 @@
 from Arm64.State use Registers
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
 from Rattle.arm64_join.specs.Services use ranged, service_of_host, transfer_with
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Running use Abi, processor_of
 from Rattle.runtime.specs.Macos use host_kind
 from Rattle.runtime.types use
@@ -138,7 +138,7 @@ ResumesAt pieces before result after =
     ]
 
 -- One thread: nothing forks.
-abbrev pub macos_kernel : {abi : Abi arm64_chip} → Pieces → Kernel (processor_of arm64_chip abi)
+abbrev pub macos_kernel : {abi : Abi arm64_strict} → Pieces → Kernel (processor_of arm64_strict abi)
 macos_kernel pieces = record {
   service_at = λ s. bind (pieces.at s.pc) λ piece. service_of piece s;
   Resumes = ResumesAt pieces;
@@ -147,8 +147,8 @@ macos_kernel pieces = record {
 
 -- The host of threads' machine for a loaded process: its kernel, the abstract image (the code without the pieces' words),
 -- MIR's table of macOS's calls, what dyld loaded, the stack's limit, and the room that the start may claim its stack from.
-abbrev pub macos_host : {abi : Abi arm64_chip} → Pieces → (image : Image) → (loaded loaded_writable : ℕ → Bool)
-    → (stack_limit : ℕ) → (stack_room : Range) → Executable (processor_of arm64_chip abi)
+abbrev pub macos_host : {abi : Abi arm64_strict} → Pieces → (image : Image) → (loaded loaded_writable : ℕ → Bool)
+    → (stack_limit : ℕ) → (stack_room : Range) → Executable (processor_of arm64_strict abi)
 macos_host pieces image loaded loaded_writable limit room = record {
   kernel = macos_kernel pieces;
   image = image;

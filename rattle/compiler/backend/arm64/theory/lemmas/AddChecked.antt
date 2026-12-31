@@ -9,7 +9,7 @@
 
 from Arm64.State use Registers
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.arm64_theory.specs.Lemmas.Arithmetic use does_add, does_cmp, does_lea
 from Rattle.arm64_theory.specs.Lemmas.Control use does_jump_if, does_return
 from Rattle.arm64_theory.specs.Lemmas.Memory use by_move, by_store, does_access
@@ -90,9 +90,9 @@ pub record HasReturned (sum stack return : ℕ) (start now : Cpu Registers) : Ty
 -- ## Running it
 
 bind : {image : Image} {rights : Rights} {Middle Last : Cpu Registers → Type 0} {now : Cpu Registers}
-    → Runs arm64_chip image rights Middle now
-    → ((after : Cpu Registers) → Middle after → Runs arm64_chip image rights Last after)
-    → Runs arm64_chip image rights Last now
+    → Runs arm64_strict image rights Middle now
+    → ((after : Cpu Registers) → Middle after → Runs arm64_strict image rights Last after)
+    → Runs arm64_strict image rights Last now
 bind (Runs.arrives there) rest = rest _ there
 bind (advances may goes) rest = advances may λ after went. bind (goes after went) rest
 
@@ -188,10 +188,10 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
   Goal = Cpu Registers → Type 0
 
   abbrev Runs' : Goal → Cpu Registers → Type 0
-  Runs' = Runs arm64_chip image (plain readable writable)
+  Runs' = Runs arm64_strict image (plain readable writable)
 
   stands_with : {s : Core} {pc : ℕ} {next : Cpu Registers}
-      → Shows arm64_chip next.registers pc s
+      → Shows arm64_strict next.registers pc s
       → next.bytes ≡ s.bytes
       → Stands no_hole s pc next
   stands_with shown same_bytes =
@@ -208,7 +208,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
   -- Goes on after an instruction whose result is fixed.
   after : {i : Instruction} {to : ℕ} {s : Core} {now : Cpu Registers} {Last : Goal}
       → ((result : ℕ) → execute i to result s ≡ execute i to 0 s)
-      → Runs' (HasExecuted arm64_chip i to s) now
+      → Runs' (HasExecuted arm64_strict i to s) now
       → ((next : Cpu Registers)
           → Stands no_hole (execute i to 0 s) (destination i to s) next
           → Runs' Last next)
@@ -398,7 +398,7 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
       grants address place called.frame is_place (omega only (inside, room))
 
   abbrev Ends : Cpu Registers → Type 0
-  Ends = Runs arm64_chip image (plain readable writable) Done
+  Ends = Runs arm64_strict image (plain readable writable) Done
 
   abbrev known : (s : Core) (sp bp ax : ℕ) (bytes : ℕ → ℕ) → Type 0
   known s sp bp ax = Holds s sp bp ax (start.registers.x 7 % 2 ^ 64) (start.registers.x 6 % 2 ^ 64) limit
@@ -621,7 +621,7 @@ mod _ (image : Image) (readable writable : (address : ℕ) → Bool) (a b stack 
       ∙ called.image_is_in_memory address n found
 
   -- The frame is made, and the stack is checked.
-  opens : Runs arm64_chip image (plain readable writable) Done start
+  opens : Runs arm64_strict image (plain readable writable) Done start
   opens =
       let s = first_core in
       let place : effective (at Rsp (negsuc 7)) s ≡ stack - 8 = rw called.stack_is (omega only room) in
@@ -686,7 +686,7 @@ pub add_checked_returns :
     (start : Cpu Registers)
     → a + b < 256
     → IsCalled image readable writable a b stack return start
-    → Runs arm64_chip image (plain readable writable) (HasReturned (a + b) stack return start) start
+    → Runs arm64_strict image (plain readable writable) (HasReturned (a + b) stack return start) start
 add_checked_returns image readable writable a b stack return start fits called =
     opens image readable writable a b stack return start fits called
 

@@ -27,7 +27,7 @@ from Rattle.arm64_join.specs.Lemmas.Stage use
     Stage, Reach, block-errno, block-frame, block-from, block-room, in-room, in_room, matches-agrees, not-true, or-false-right', or3-cases,
     piece_readable, piece_writable
 from Rattle.arm64_join.specs.Lemmas.Relation use pieces-apart, Matches
-from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Chip use arm64_strict, wanted
 from Rattle.assembler.specs.Assembler use Placement
 from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage, core_of
 from Rattle.assembler.specs.Running use Abi, processor_of
@@ -53,8 +53,8 @@ from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
 -- The block, from a matched process, with rights that miss what threads unmaps, where that is threads' mapped memory.
-pub unmap-follows : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A : Middle (processor_of arm64_chip abi)} {readable writable : ℕ → Bool}
+pub unmap-follows : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A : Middle (processor_of arm64_strict abi)} {readable writable : ℕ → Bool}
     (at : Placement) (start to function efun : ℕ) (p : Process)
     → Matches host full p A → A.has_stack ≡ true → p.registers.pc ≡ start
     → ((result : ℤ) (after : Registers) → Resumes (Piece.block Unmap) p.registers result after
@@ -118,7 +118,7 @@ unmap-follows {abi} {host} {full} {A} {readable} {writable} at start to function
           (λ out. out) in
     let page_out : (c : ℕ) → in_range W c ≡ false → in_pages first count (c / page_bytes) ≡ false = λ c out.
         unmapped-exact (p.registers.x 7 % 2 ^ 64) (p.registers.x 6 % 2 ^ 64) c aligned_start whole ∙ out in
-    aimed-explains (unmap-block {E = Aimed (λ _ x. x ≡ D) host} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_chip (view p)} at start to function efun p code fragment
+    aimed-explains (unmap-block {E = Aimed (λ _ x. x ≡ D) host} {sv = A1} {P = λ sv f. CatchesFrom host full sv p f} {core = core_of arm64_strict (view p)} at start to function efun p code fragment
       agrees reads (stands-self (view p) start at_pc) aligned low (omega matches.deep.0) matches.deep.1 room back holds7 small7
       bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small errno_out aligned_start positive misses frame_misses
       (λ sv' a m f agrees_f st_f sp_f x0_f kin_f mem_f.
@@ -309,8 +309,8 @@ agrees-fewer agrees r w = record {
 }
 
 -- What the pieces may reach is below 2^47.
-pub piece-low : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {p : Process} {A : Middle (processor_of arm64_chip abi)} → Matches host full p A
+pub piece-low : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {p : Process} {A : Middle (processor_of arm64_strict abi)} → Matches host full p A
     → (a : ℕ) → (piece_readable host A p a ≡ true) ⊎ (piece_writable host A p a ≡ true) → a < 2 ^ 47
 piece-low {abi} {host} {full} {p} {A} matches a either = elim either [
   | inl r ↦ elim (or3-cases (host.is_loaded a) (A.mapped a) (in_room p a) r) [
@@ -327,8 +327,8 @@ piece-low {abi} {host} {full} {p} {A} matches a either = elim either [
     ]
 ]
 
-pub unmap-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
+pub unmap-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {q : Process} (at : Placement) (start to function efun : ℕ) (p : Process)
     → Reach host A B
     → Matches host full p B
     → B.has_stack ≡ true

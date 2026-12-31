@@ -8,7 +8,7 @@ from Rattle.arm64_linking.specs.Lemmas.Serving use growth_for, serves_tables
 from Rattle.arm64_linking.specs.Lemmas.Tables use linking_for, setting_at
 from Rattle.arm64_linking.specs.Mapped use Mapped
 from Rattle.arm64_linking.specs.Objects use Choices, FitsBackend, HoldsCode, HoldsForeign
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.arm64_theory.specs.Lemmas.Follows use arm64_follows
 from Rattle.assembler.specs.Lemmas.Running use processor_of
 from Rattle.x64_refinement.specs.Lemmas.Activation use Host
@@ -29,12 +29,12 @@ mod _ (source : Behavior.Source) (choices : Choices) (mapped : Mapped)
         (serves_tables source choices mapped fits holds has_copies) holds fits
         arm64_follows region
 
-  -- `processor_of arm64_chip` runs A64 by the model in `../../model`.
+  -- `processor_of arm64_strict` runs A64 by the model in `../../model`.
   pub arm64_implements : {uses_avx512 : Bool}
       → HoldsForeign uses_avx512 source.program.foreign (items mapped)
       → (id : FunctionId)
       → Implements
-          (processor_of arm64_chip (abi_of arm64_chip arm64_host.linking))
+          (processor_of arm64_strict (abi_of arm64_strict arm64_host.linking))
           (setting_at source choices mapped region)
           id
   arm64_implements =

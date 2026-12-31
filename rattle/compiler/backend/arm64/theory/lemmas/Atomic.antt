@@ -7,7 +7,7 @@ use Arm64.Execute
 from Arm64.Execute use access_of, byte_count, execute, holds, invert, is_predictable, total, with_flags, wrap
 from Arm64.State use Registers, reg, with_pc, with_reg
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use HasWord, arm64_chip, cpu_of, machine_of, wanted
+from Rattle.arm64_theory.specs.Chip use keeps_sp, HasWord, arm64_strict, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Arithmetic use has_flags
 from Rattle.arm64_theory.specs.Lemmas.Vectors use at_end
 from Rattle.arm64_theory.specs.Lemmas.Decoding use
@@ -27,7 +27,7 @@ from Rattle.assembler.specs.Machine use CanExecute, Core, effective, exchanged, 
 from RattleFunction.Processor use Access, Cpu, Image, Rights, atomic, plain
 from native.Bool use eqb
 from native.List use length
-from std.Bool use Bool, cond, false, true
+from std.Bool use ◌&&◌, Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use none, some
@@ -66,12 +66,12 @@ mod _ {image : Image} where
       → HasWord image now.pc word
       → now.pc % 4 ≡ 0
       → decode word ≡ some j
-      → (is_predictable j ≡ true) × (access_of j now ≡ none)
+      → ((is_predictable j && keeps_sp j) ≡ true) × (access_of j now ≡ none)
       → ((bytes : ℕ → ℕ)
           → cpu_of (execute j (record { registers = now; bytes = bytes }))
             ≡ record { registers = next; bytes = bytes })
-      → Quietly arm64_chip image Then next
-      → Quietly arm64_chip image Then now
+      → Quietly arm64_strict image Then next
+      → Quietly arm64_strict image Then now
   quiet {Then} {now} {next} has_word is_aligned means plainly does rest =
       waits
         (λ readable writable bytes.
@@ -81,11 +81,11 @@ mod _ {image : Image} where
         (λ readable writable bytes after went.
           ap (λ (cpu : Cpu Registers). cpu.bytes) (there readable writable bytes after went))
         λ readable writable bytes after went.
-          subst⁻¹ (λ (cpu : Cpu Registers). Quietly arm64_chip image Then cpu.registers)
+          subst⁻¹ (λ (cpu : Cpu Registers). Quietly arm64_strict image Then cpu.registers)
             (there readable writable bytes after went) rest
     where
       there : (readable writable : (address : ℕ) → Bool) (bytes : ℕ → ℕ) (after : Cpu Registers)
-          → arm64_chip.Step image (plain readable writable) (record { registers = now; bytes = bytes }) after
+          → arm64_strict.Step image (plain readable writable) (record { registers = now; bytes = bytes }) after
           → after ≡ record { registers = next; bytes = bytes }
       there readable writable bytes after went =
           goes_one_way {rights = plain readable writable} {now = record { registers = now; bytes = bytes }}
@@ -100,7 +100,7 @@ mod _ {image : Image} where
       {rest : List ℕ} (d value : ℕ)
       → 16 ≤ d
       → decode word ≡ some j
-      → (is_predictable j ≡ true) × (access_of j now ≡ none)
+      → ((is_predictable j && keeps_sp j) ≡ true) × (access_of j now ≡ none)
       → ((bytes : ℕ → ℕ)
           → cpu_of (execute j (record { registers = now; bytes = bytes }))
             ≡ record { registers = set_aside d value now; bytes = bytes })
@@ -109,8 +109,8 @@ mod _ {image : Image} where
       → Stands no_hole s pc (record { registers = now; bytes = s.bytes })
       → (HasWords image (pc + 4) rest
           → Stands no_hole s (pc + 4) (record { registers = set_aside d value now; bytes = s.bytes })
-          → Quietly arm64_chip image Then (set_aside d value now))
-      → Quietly arm64_chip image Then now
+          → Quietly arm64_strict image Then (set_aside d value now))
+      → Quietly arm64_strict image Then now
   quiet_aside d value is_high means plainly does sizes (Steps.then first more) old rest =
       quiet (word_at old.is_at first) (omega only (old.is_at, sizes)) means plainly does
         (rest more (moves_on d value (scratch_isn't_ours is_high) (omega only sizes) old))
@@ -126,8 +126,8 @@ mod _ {image : Image} where
           → HasWords image last rest
           → Stands no_hole s last (record { registers = next; bytes = s.bytes })
           → next.x 16 % 2 ^ 64 ≡ effective a s
-          → Quietly arm64_chip image Then next)
-      → Quietly arm64_chip image Then now
+          → Quietly arm64_strict image Then next)
+      → Quietly arm64_strict image Then now
   quiet_address {s = s} {now} {pc} a fits sizes words old rest =
       let n = sign_extended a.offset in
       let (same, is_word) = immediate_is a.offset fits in
@@ -148,7 +148,7 @@ mod _ {image : Image} where
 
 shown_with : {core : Core} {pc : ℕ} {now : Cpu Registers} (bytes : ℕ → ℕ)
     → Stands no_hole core pc now
-    → Shows arm64_chip now.registers pc (record core { bytes = bytes })
+    → Shows arm64_strict now.registers pc (record core { bytes = bytes })
 shown_with bytes old =
     let it = shows old in
     record { is_at = it.is_at; register = it.register; xmm = it.xmm; wide = it.wide; flags = it.flags }
@@ -239,7 +239,7 @@ mod _ (image : Image) (access : Access) (w : Width) (a : Address) (r : Register)
       → (pc % 4 ≡ 0) × (to ≡ pc + 4) × (to < 2 ^ 47)
       → HasWords image pc (word ∷ rest)
       → decode word ≡ some j
-      → is_predictable j ≡ true
+      → (is_predictable j && keeps_sp j) ≡ true
       → access_of j next ≡ some (Execute.updates (next.x 16 % 2 ^ 64) (byte_count (size_for w)))
       → Stands no_hole s pc (record { registers = next; bytes = s.bytes })
       → next.x 16 % 2 ^ 64 ≡ effective a s
@@ -255,7 +255,7 @@ mod _ (image : Image) (access : Access) (w : Width) (a : Address) (r : Register)
                   ≡ record (Small.compute r result s) {
                     bytes = (Small.execute (Locked op w a r) to result found).bytes;
                   }))
-      → MakesAccess arm64_chip image access (Locked op w a r) to s next
+      → MakesAccess arm64_strict image access (Locked op w a r) to s next
   updates_one op {next = next} {j} sizes (Steps.then first _) means predicts accesses old address does bytes _ _ _
         allowed =
       let now : Cpu Registers = record { registers = next; bytes = bytes } in
@@ -276,10 +276,10 @@ mod _ (image : Image) (access : Access) (w : Width) (a : Address) (r : Register)
             ap (◌% 256 ^ Small.byte_count w) result_is ∙ facts.0,
             ap (λ (cpu : Cpu Registers). cpu.bytes) there ∙ bytes_are,
             settles (
-              subst⁻¹ (λ registers. Shows arm64_chip registers to (Small.execute (Locked op w a r) to result found))
+              subst⁻¹ (λ registers. Shows arm64_strict registers to (Small.execute (Locked op w a r) to result found))
                 (ap (λ (cpu : Cpu Registers). cpu.registers) there ∙ registers_are)
                 (subst⁻¹
-                  (λ core. Shows arm64_chip (with_pc (wrap (next.pc + 4)) (with_reg (number r) result next)) to core)
+                  (λ core. Shows arm64_strict (with_pc (wrap (next.pc + 4)) (with_reg (number r) result next)) to core)
                   (core_is result)
                   (shown_with (Small.execute (Locked op w a r) to result found).bytes
                     (forgets_flags (
@@ -292,7 +292,7 @@ mod _ (image : Image) (access : Access) (w : Width) (a : Address) (r : Register)
       → Stands no_hole s pc (record { registers = next; bytes = s.bytes })
       → next.x 16 % 2 ^ 64 ≡ effective a s
       → next.x 17 % 2 ^ 64 ≡ s.register Rax % 256 ^ Small.byte_count w
-      → MakesAccess arm64_chip image access (Locked LockedOp.CompareSwap w a r) to s next
+      → MakesAccess arm64_strict image access (Locked LockedOp.CompareSwap w a r) to s next
   exchanges {pc} {next} sizes (Steps.then first (Steps.then second _)) old address expected bytes are_bytes _ _ allowed =
       let now : Cpu Registers = record { registers = next; bytes = bytes } in
       let found = record s { bytes = bytes } in
@@ -318,7 +318,7 @@ mod _ (image : Image) (access : Access) (w : Width) (a : Address) (r : Register)
                   address (reads_register Rax refl old) (reads_register r (is_no_hole r) old),
             subst⁻¹
               (λ registers.
-                Quietly arm64_chip image (λ last. Shows arm64_chip last to (Small.execute i to word found)) registers)
+                Quietly arm64_strict image (λ last. Shows arm64_strict last to (Small.execute i to word found)) registers)
               (ap (λ (cpu : Cpu Registers). cpu.registers) there)
               (quiet {next = with_flags (reg moved 0) (invert (reg moved 17)) 1
                     (with_pc (wrap (moved.pc + 4))
@@ -340,7 +340,7 @@ at_once : {image : Image} {access : Access} (i : Instruction) (to : ℕ) (s : Co
         → Allows (atomic access) (Small.access_of i (record s { bytes = bytes }))
         → DoesAtOnce image (atomic access) i to (record s { bytes = bytes })
             (record { registers = now; bytes = bytes }))
-    → Quietly arm64_chip image (MakesAccess arm64_chip image access i to s) now
+    → Quietly arm64_strict image (MakesAccess arm64_strict image access i to s) now
 at_once i to s does =
     settles λ bytes _ _ _ allowed.
       let (may, goes) = does bytes allowed in
@@ -354,8 +354,8 @@ makes_one : (image : Image) (access : Access) (i : Instruction) (a : Address) {o
     → HasWords image pc (words_of i)
     → to ≡ pc + 4 * length (words_of i)
     → (pc % 4 ≡ 0) × (to < 2 ^ 47)
-    → Shows arm64_chip registers pc s
-    → Quietly arm64_chip image (MakesAccess arm64_chip image access i to s) registers
+    → Shows arm64_strict registers pc s
+    → Quietly arm64_strict image (MakesAccess arm64_strict image access i to s) registers
 makes_one image access i a pc to s registers is_access fits words is_end sizes shown =
     elim (near_or_far is_access words is_end) [
       | inl (is_near, word, is_end) ↦ at_once i to s λ bytes allowed.
@@ -377,9 +377,9 @@ pub makes_access : (image : Image) (access : Access) (i : Instruction) (pc to : 
     → HasWords image pc (words_of i)
     → to ≡ pc + 4 * length (words_of i)
     → (pc % 4 ≡ 0) × (to < 2 ^ 47)
-    → Shows arm64_chip registers pc s
+    → Shows arm64_strict registers pc s
     → Suits (atomic access) i
-    → Quietly arm64_chip image (MakesAccess arm64_chip image access i to s) registers
+    → Quietly arm64_strict image (MakesAccess arm64_strict image access i to s) registers
 makes_access image access (Mov r (Mem a)) pc to s registers fits words is_end sizes shown _ =
     makes_one image access (Mov r (Mem a)) a pc to s registers (by_move r a) fits.0 words is_end sizes shown
 makes_access image access (Load r w a) pc to s registers fits words is_end sizes shown _ =

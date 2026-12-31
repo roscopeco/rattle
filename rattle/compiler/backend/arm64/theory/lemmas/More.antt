@@ -9,7 +9,7 @@ from Arm64.Execute use
     signed_quotient, total, with_flags, wrap, zeros_above
 from Arm64.State use Registers, reg, with_pc, with_reg
 from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use arm64_chip, cpu_of, machine_of, wanted
+from Rattle.arm64_theory.specs.Chip use keeps_sp, arm64_strict, cpu_of, machine_of, wanted
 from Rattle.arm64_theory.specs.Lemmas.Arithmetic use Here
 from Rattle.arm64_theory.specs.Lemmas.Control use inverts
 from Rattle.arm64_theory.specs.Lemmas.Counting use leading, reversed-lt, trailing
@@ -40,7 +40,7 @@ from native.Bits use zero-bit_or
 from native.Bool use eqb, leb, ltb
 from native.List use length
 from native.Nat use div-add-mod, div-le_self, mod-lt, mul-le-mul_right, pow-add
-from std.Bool use Bool, cond, false, not, true
+from std.Bool use ◌&&◌, Bool, cond, false, not, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none, some
 from std.Path use ap, fun_ext, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
@@ -270,7 +270,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
           → Stands no_hole (set_register r word core) to after
           → Stands no_hole final to after)
       → decode code ≡ some j
-      → (is_predictable j ≡ true) × (access_of j now.registers ≡ none)
+      → ((is_predictable j && keeps_sp j) ≡ true) × (access_of j now.registers ≡ none)
       → cpu_of (execute j (machine_of now)) ≡ after_write r value now
       → value % 2 ^ 64 ≡ word
       → (pc % 4 ≡ 0) × (to ≡ pc + 4) × (to < 2 ^ 47)
@@ -282,11 +282,11 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       let there = becomes _ (sets r word value sizes.1 sizes.2 same stands) in
       first_step (word_at stands.is_at first) (omega only (stands.is_at, sizes)) means plainly.0
         (subst⁻¹ (λ it. Allows (plain readable writable) (wanted it)) plainly.1 tt)
-        (subst⁻¹ (Runs arm64_chip image (plain readable writable) (HasExecuted arm64_chip i to s)) does
+        (subst⁻¹ (Runs arm64_strict image (plain readable writable) (HasExecuted arm64_strict i to s)) does
           (Runs.arrives (result, gives,
-            subst⁻¹ (λ at. Follows.Shows arm64_chip (after_write r value now).registers at
+            subst⁻¹ (λ at. Follows.Shows arm64_strict (after_write r value now).registers at
               (Small.execute i to result s)) goes.0
-              (subst⁻¹ (λ core. Follows.Shows arm64_chip (after_write r value now).registers to core)
+              (subst⁻¹ (λ core. Follows.Shows arm64_strict (after_write r value now).registers to core)
                 goes.1 (shows there)),
             there.bytes ∙ sym (ap (λ (core : Core). core.bytes) goes.1))))
 
@@ -295,19 +295,19 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       {rest : List ℕ} (d value : ℕ)
       → 16 ≤ d
       → decode code ≡ some j
-      → (is_predictable j ≡ true) × (access_of j now.registers ≡ none)
+      → ((is_predictable j && keeps_sp j) ≡ true) × (access_of j now.registers ≡ none)
       → cpu_of (execute j (machine_of now)) ≡ aside d value now
       → (pc % 4 ≡ 0) × (pc + 4 < 2 ^ 47)
       → HasWords image pc (code ∷ rest)
       → Stands no_hole core pc now
       → (HasWords image (pc + 4) rest
           → Stands no_hole core (pc + 4) (aside d value now)
-          → Runs arm64_chip image (plain readable writable) Then (aside d value now))
+          → Runs arm64_strict image (plain readable writable) Then (aside d value now))
       → Goes image (plain readable writable) Then now
   goes_aside {Then} {pc = pc} d value is_high means plainly does sizes (Steps.then first more) stands goes =
       first_step (word_at stands.is_at first) (omega only (stands.is_at, sizes)) means plainly.0
         (subst⁻¹ (λ it. Allows (plain readable writable) (wanted it)) plainly.1 tt)
-        (subst⁻¹ (Runs arm64_chip image (plain readable writable) Then) does
+        (subst⁻¹ (Runs arm64_strict image (plain readable writable) Then) does
           (goes more (moves_on d value (scratch_isn't_ours is_high) (omega only sizes) stands)))
 
   -- ## Shifts and rotation
@@ -422,7 +422,7 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
   pub goes_setting : {Then : Cpu Registers → Type 0} {core : Core} {now : Cpu Registers} {pc code : ℕ} {j : Instr}
       {rest : List ℕ} (r : Register) (word value : ℕ)
       → decode code ≡ some j
-      → (is_predictable j ≡ true) × (access_of j now.registers ≡ none)
+      → ((is_predictable j && keeps_sp j) ≡ true) × (access_of j now.registers ≡ none)
       → cpu_of (execute j (machine_of now)) ≡ after_write r value now
       → value % 2 ^ 64 ≡ word
       → (pc % 4 ≡ 0) × (pc + 4 < 2 ^ 47)
@@ -430,12 +430,12 @@ mod _ {image : Image} {readable writable : (address : ℕ) → Bool} where
       → Stands no_hole core pc now
       → (HasWords image (pc + 4) rest
           → Stands no_hole (set_register r word core) (pc + 4) (after_write r value now)
-          → Runs arm64_chip image (plain readable writable) Then (after_write r value now))
+          → Runs arm64_strict image (plain readable writable) Then (after_write r value now))
       → Goes image (plain readable writable) Then now
   goes_setting {Then} {pc = pc} r word value means plainly does same sizes (Steps.then first more) stands goes =
       first_step (word_at stands.is_at first) (omega only (stands.is_at, sizes)) means plainly.0
         (subst⁻¹ (λ it. Allows (plain readable writable) (wanted it)) plainly.1 tt)
-        (subst⁻¹ (Runs arm64_chip image (plain readable writable) Then) does
+        (subst⁻¹ (Runs arm64_strict image (plain readable writable) Then) does
           (goes more (sets r word value refl sizes.1 same stands)))
 
   pub does_multiply : (r : Register) (pc to : ℕ) (s : Core) (now : Cpu Registers)

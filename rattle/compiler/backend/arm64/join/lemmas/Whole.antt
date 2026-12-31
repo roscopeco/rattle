@@ -4,7 +4,7 @@
 -- The join whole: a macOS process that dyld starts runs as the source, given threads' start, the link, the source's
 -- safety, and what the dispatch takes of the image and the start. Each hypothesis is what is left to prove of the
 -- start code (`IsStart`, with its `Prepares`), the linker (`IsLinked`, `Laid`, `ImageLoaded`, the code's range) and the
--- code generator (`KeepsSp`). threads' soundness, which the dispatch takes, is threads' own theorem's.
+-- code generator. threads' soundness, which the dispatch takes, is threads' own theorem's.
 
 from Arm64Process.Loading use File, Launch, Starts, drop_first
 from Arm64Process.Process use Callee, Own, Process
@@ -15,9 +15,8 @@ from Rattle.arm64_join.specs.Kernel use Pieces, macos_host
 from Rattle.arm64_join.specs.Lemmas.Dispatch use Laid
 from Rattle.arm64_join.specs.Lemmas.Loaded use ImageLoaded, loaded_by, loaded_writable_by
 from Rattle.arm64_join.specs.Lemmas.Parse use begin-matches
-from Rattle.arm64_join.specs.Lemmas.Relation use KeepsSp
 from Rattle.arm64_join.specs.Lemmas.Track use runs-as
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleBehavior.Behavior use HangingCalls
 from RattleFunction.Processor use Image
@@ -63,10 +62,10 @@ from Prim.Native.Nat use ◌*◌, ◌+◌, ◌<◌
 from std.Option use none, some
 from std.List use [], ◌∷◌
 
-pub started-runs-as : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
+pub started-runs-as : {abi : Abi arm64_strict} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
     (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ)
     {source : Source} {layouts : Layouts (macos_host {abi = abi} pieces image loaded loaded_writable limit room) source} {file : File} {launch : Launch} {frame : ℕ}
-    (may_hang : HangingCalls) (p : Process) (A : Middle (processor_of arm64_chip abi))
+    (may_hang : HangingCalls) (p : Process) (A : Middle (processor_of arm64_strict abi))
     -- threads' side: the start, the link and the source.
     → (start : IsStart (macos_host {abi = abi} pieces image loaded loaded_writable limit room) layouts A)
     → ((place : layouts.Place) → IsLinked (layouts.build place))
@@ -74,7 +73,7 @@ pub started-runs-as : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Ima
     -- The model's: dyld's start.
     → (starts : Starts file launch frame p)
     -- What the dispatch takes.
-    → KeepsSp image → limit ≡ limits.0 % 2 ^ 64 → Laid pieces image full binds room
+    → limit ≡ limits.0 % 2 ^ 64 → Laid pieces image full binds room
     → p.bound ≡ binds → p.stack_limit ≡ limits
     -- What the start's match takes.
     → loaded ≡ loaded_by starts.slide (drop_first starts.executable.segments)
@@ -90,35 +89,35 @@ pub started-runs-as : {abi : Abi arm64_chip} (pieces : Pieces) (image full : Ima
     → ((a : ℕ) → in_range full.code a ≡ true → loaded a ≡ true)
     → RunsAs source may_hang p
 started-runs-as {abi} pieces image full loaded loaded_writable limit room binds limits {source} {layouts} may_hang p A start
-    linked safe starts keeps limit_is laid bound lim is_loaded is_writable small image_loaded registers unmapped memory
+    linked safe starts limit_is laid bound lim is_loaded is_writable small image_loaded registers unmapped memory
     refused_maps refused_threads set_up room_is code_in =
     let (_, killed, _, _, _, _, _) = starts.is_new in
     let follows = threads_are_correct _ _ source layouts A linked start safe in
-    runs-as pieces image full loaded loaded_writable limit room binds limits may_hang follows.is_sound keeps limit_is laid bound lim
+    runs-as pieces image full loaded loaded_writable limit room binds limits may_hang follows.is_sound limit_is laid bound lim
       killed
       (begin-matches p A start starts is_loaded is_writable small image_loaded registers unmapped memory refused_maps
         refused_threads set_up room_is code_in)
       follows
 
-abbrev pub runtime_host : {abi : Abi arm64_chip} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+abbrev pub runtime_host : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
     {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
     (placed : (i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
         → IsIn d (items mapped))
     (full : Image) (loaded loaded_writable : ℕ → Bool) (limit : ℕ) (room : Range)
-    → Executable (processor_of arm64_chip abi)
+    → Executable (processor_of arm64_strict abi)
 runtime_host {abi} mapped it placed full loaded loaded_writable limit room =
     macos_host {abi = abi} (pieces_of (runtime_pieces mapped it placed room)) (masked_of full (runtime_pieces mapped it placed room))
       loaded loaded_writable limit room
 
 -- The same, for the runtime's own pieces where the linker put them, with `runtime-laid`'s hypotheses for `Laid`.
-pub runtime-runs-as : {abi : Abi arm64_chip} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+pub runtime-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
     {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
     (placed : (i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
         → IsIn d (items mapped))
     (full : Image) (loaded loaded_writable : ℕ → Bool)
     (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ)
     {source : Source} {layouts : Layouts (runtime_host {abi = abi} mapped it placed full loaded loaded_writable limit room) source} {file : File} {launch : Launch} {frame : ℕ}
-    (may_hang : HangingCalls) (p : Process) (A : Middle (processor_of arm64_chip abi))
+    (may_hang : HangingCalls) (p : Process) (A : Middle (processor_of arm64_strict abi))
     -- threads' side: the start, the link and the source.
     → (start : IsStart (runtime_host {abi = abi} mapped it placed full loaded loaded_writable limit room) layouts A)
     → ((place : layouts.Place) → IsLinked (layouts.build place))
@@ -126,7 +125,7 @@ pub runtime-runs-as : {abi : Abi arm64_chip} (mapped : Mapped) {wanted : ℕ →
     -- The model's: dyld's start.
     → (starts : Starts file launch frame p)
     -- What the dispatch takes.
-    → KeepsSp (masked_of full (runtime_pieces mapped it placed room)) → limit ≡ limits.0 % 2 ^ 64
+    → limit ≡ limits.0 % 2 ^ 64
     -- What `runtime-laid` takes: the linker's, dyld's, the room's, the assembler's and the layout's.
     → HasCode full (linked_of mapped)
     → ((h : Host) → SlotBound full binds ((linked_of mapped).address (Symbol.Marker LocalsEnd)) (host_slot h)
@@ -162,9 +161,9 @@ pub runtime-runs-as : {abi : Abi arm64_chip} (mapped : Mapped) {wanted : ℕ →
     → ((a : ℕ) → in_range full.code a ≡ true → loaded a ≡ true)
     → RunsAs source may_hang p
 runtime-runs-as {abi} mapped it placed full loaded loaded_writable limit room binds limits may_hang p A start linked safe
-    starts keeps limit_is code slots error row_slots high claim_near overflow_low outside after =
+    starts limit_is code slots error row_slots high claim_near overflow_low outside after =
     started-runs-as (pieces_of (runtime_pieces mapped it placed room)) (masked_of full (runtime_pieces mapped it placed room))
-      full loaded loaded_writable limit room binds limits may_hang p A start linked safe starts keeps limit_is
+      full loaded loaded_writable limit room binds limits may_hang p A start linked safe starts limit_is
       (runtime-laid mapped it placed room code slots error row_slots high claim_near overflow_low outside after)
 
 -- The table's address in the linked image.
@@ -181,14 +180,14 @@ pub rebind : {image : Image} {binds binds' : ℕ → Option Callee} {t k : ℕ} 
 rebind same slot = subst (λ b. SlotBound _ b _ _ _) same slot
 
 -- And so the process that dyld starts runs as the source, with the full image the linked one's and dyld's table.
-pub dyld-runs-as : {abi : Abi arm64_chip} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
+pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
     {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
     (placed : (i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
         → IsIn d (items mapped))
     (symbol_for : Routine → Option Symbol) (loaded loaded_writable : ℕ → Bool)
     (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ) (table_offset : ℕ) (p : Process)
     {source : Source} {layouts : Layouts (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) source} {file : File} {launch : Launch} {frame : ℕ}
-    (may_hang : HangingCalls) (A : Middle (processor_of arm64_chip abi))
+    (may_hang : HangingCalls) (A : Middle (processor_of arm64_strict abi))
     -- threads' side: the start, the link and the source.
     → (start : IsStart (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) layouts A)
     → ((place : layouts.Place) → IsLinked (layouts.build place))
@@ -196,7 +195,7 @@ pub dyld-runs-as : {abi : Abi arm64_chip} (mapped : Mapped) {wanted : ℕ → Bo
     -- The model's: dyld's start.
     → (starts : Starts file launch frame p)
     -- What the dispatch takes.
-    → KeepsSp (masked_of (dyld_image mapped symbol_for p) (runtime_pieces mapped it placed room)) → limit ≡ limits.0 % 2 ^ 64
+    → limit ≡ limits.0 % 2 ^ 64
     -- What `runtime-laid` takes: the linker's, dyld's, the room's, the assembler's and the layout's.
     -- The link's and dyld's: the table is apart from the code, where the file's is, below 2^47, and bound as the file says.
     → ((a n : ℕ) → (linked_of mapped).text a ≡ some n
@@ -230,11 +229,11 @@ pub dyld-runs-as : {abi : Abi arm64_chip} (mapped : Mapped) {wanted : ℕ → Bo
     → ((a : ℕ) → in_range (dyld_image mapped symbol_for p).code a ≡ true → loaded a ≡ true)
     → RunsAs source may_hang p
 dyld-runs-as {abi} mapped it placed symbol_for loaded loaded_writable limit room binds limits table_offset p may_hang A start linked
-    safe starts keeps limit_is apart at low binds_are high claim_near overflow_low outside after bound lim =
+    safe starts limit_is apart at low binds_are high claim_near overflow_low outside after bound lim =
     let slots = dyld-slots {image = image_of mapped symbol_for} {p = p}
         (subst (λ bs. BindsAll p starts.executable.base starts.slide bs) binds_are starts.binds) (table_at mapped) at low in
     runtime-runs-as mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room binds limits may_hang p A
-      start linked safe starts keeps limit_is
+      start linked safe starts limit_is
       (table-code {image = image_of mapped symbol_for} {linked = linked_of mapped} {start = table_at mapped} {count = length imports} {ram = p.bytes} (image_has_code mapped symbol_for) apart)
       (λ h. rebind bound (slots.hosts h)) (rebind bound slots.error) (λ row named below. rebind bound (slots.rows row named below))
       high claim_near overflow_low outside after bound lim

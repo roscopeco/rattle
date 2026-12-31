@@ -9,7 +9,7 @@ from Rattle.arm64_hosted.specs.Lemmas.Fragments use ForeignLayout, reads-error-l
 from Rattle.assembler.specs.Follows use Allows, HasCode, ReadsImage
 from Rattle.assembler.specs.Assembler use Placement
 from Rattle.arm64_hosted.specs.Lemmas.Calling use IsSlotLoad, LoadsTable
-from Rattle.arm64_theory.specs.Chip use arm64_chip, wanted
+from Rattle.arm64_theory.specs.Chip use arm64_strict, wanted
 from Arm64.Execute use Access, load
 from Rattle.object.types use LocalsEnd, symbol-Symbol as Symbol
 from Rattle.arm64_hosted.specs.Lemmas.Routine use after_enter_moves, after_enter_saves, arrival_at
@@ -101,7 +101,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.arm64_join.specs.Services use transfer_with
 from Rattle.arm64_join.specs.Lemmas.RowSteps use asking_in, request-steps
 from Rattle.arm64_join.specs.Lemmas.Rows use RangesFine, SendsItsReads, request-same
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleDenotation.Platform use Event
 from RattleMacos.Calls use Row, rows
@@ -145,8 +145,8 @@ from Rattle.arm64_join.specs.Lemmas.RowPhases use asked-looks, row-enters, asked
 -- `is_set_up`, the transfer that threads' kernel finds, and the bytes where the call fills, their bounds and their
 -- apartness from the image, come from threads' soundness (`entered-accepted`, `entered-set-up`, `entered-found`,
 -- `entered-fills-*`, `return-word`) and the row and reading at the arrival (`row-transfer`, `reading-starts`).
-pub long-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
+pub long-row-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p q : Process}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
     (slot fixed start to function efun : ℕ)
     → Reach host A B → Matches host full p B
@@ -186,7 +186,7 @@ long-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot 
     let readable = piece_readable host B p in
     let writable = piece_writable host B p in
     let R = plain readable writable in
-    let core = core_of arm64_chip (view p) in
+    let core = core_of arm64_strict (view p) in
     let c0 = after_enter_moves (after_enter_saves (view p)) in
     let q0 = arrival_at slot (loading (mid_of fixed c0)) p in
     let S = p.registers.sp % 2 ^ 64 - 96 in
@@ -203,7 +203,7 @@ long-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot 
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
     let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Long start to function p lay stands aligned land_low deep high room loads holds small in
-    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) (entered_in B p.registers (transfer_with r it)) p =
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_strict abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) (entered_in B p.registers (transfer_with r it)) p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Long start to p
           lay decodes agrees stands aligned land_low deep high room loads allowed in
     let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
@@ -225,14 +225,14 @@ long-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot 
     let named : host.system_calls r.name ≡ some call = ap (λ f. f r.name) system ∙ calls in
     let (ret_loaded, stack_top) = return-word {host = host} {A = A} {B = B} {p = p} {r = r} {it = it} find symbol fixed Long call q0.bytes sound reach matches service found_threads
         sends fine named resumes_here next_none word in
-    let stack : (a : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ a → a < (core_of arm64_chip (view p)).register Rsp + 8
+    let stack : (a : ℕ) → (core_of arm64_strict (view p)).register Rsp ≤ a → a < (core_of arm64_strict (view p)).register Rsp + 8
         → piece_readable host B p a ≡ true = λ a lo hi. rw (ret_loaded a lo hi) refl in
     let fills_low = fills-low it.fills
         (λ a inside. matches.low a (entered-fills-loaded find (transfer_with r it) sound reach matches service found_threads a inside))
         (reading-starts r q0.registers q0.bytes it reading) in
     let unfilled = entered-fills-apart find (transfer_with r it) sound reach matches service found_threads in
-    let returns = λ (C : Middle (processor_of arm64_chip abi)) (t : Process).
-        foreign-long-call-returns {E = (Still {Sv = Middle (processor_of arm64_chip abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
+    let returns = λ (C : Middle (processor_of arm64_strict abi)) (t : Process).
+        foreign-long-call-returns {E = (Still {Sv = Middle (processor_of arm64_strict abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
           {M = λ sv' a. sv' ≡ C}
           {core = core} symbol r it loading K at slot fixed start to function efun p (λ a. a ≡ t) code lay decodes agrees
           stands aligned low four deep high room back loads allowed holds small bound reads_img holds0 small0 bound0
@@ -273,8 +273,8 @@ long-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot 
 -- `is_set_up`, the transfer that threads' kernel finds, and the bytes where the call fills, their bounds and their
 -- apartness from the image, come from threads' soundness (`entered-accepted`, `entered-set-up`, `entered-found`,
 -- `entered-fills-*`, `return-word`) and the row and reading at the arrival (`row-transfer`, `reading-starts`).
-pub int-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
+pub int-row-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p q : Process}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
     (slot fixed start to function efun : ℕ)
     → Reach host A B → Matches host full p B
@@ -314,7 +314,7 @@ int-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot f
     let readable = piece_readable host B p in
     let writable = piece_writable host B p in
     let R = plain readable writable in
-    let core = core_of arm64_chip (view p) in
+    let core = core_of arm64_strict (view p) in
     let c0 = after_enter_moves (after_enter_saves (view p)) in
     let q0 = arrival_at slot (loading (mid_of fixed c0)) p in
     let S = p.registers.sp % 2 ^ 64 - 96 in
@@ -334,7 +334,7 @@ int-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot f
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
     let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Int start to function p lay stands aligned land_low deep high room loads holds small in
-    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) (entered_in B p.registers (transfer_with r it)) p =
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_strict abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) (entered_in B p.registers (transfer_with r it)) p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Int start to p
           lay decodes agrees stands aligned land_low deep high room loads allowed in
     let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
@@ -356,14 +356,14 @@ int-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot f
     let named : host.system_calls r.name ≡ some call = ap (λ f. f r.name) system ∙ calls in
     let (ret_loaded, stack_top) = return-word {host = host} {A = A} {B = B} {p = p} {r = r} {it = it} find symbol fixed Int call q0.bytes sound reach matches service found_threads
         sends fine named resumes_here next_none word in
-    let stack : (a : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ a → a < (core_of arm64_chip (view p)).register Rsp + 8
+    let stack : (a : ℕ) → (core_of arm64_strict (view p)).register Rsp ≤ a → a < (core_of arm64_strict (view p)).register Rsp + 8
         → piece_readable host B p a ≡ true = λ a lo hi. rw (ret_loaded a lo hi) refl in
     let fills_low = fills-low it.fills
         (λ a inside. matches.low a (entered-fills-loaded find (transfer_with r it) sound reach matches service found_threads a inside))
         (reading-starts r q0.registers q0.bytes it reading) in
     let unfilled = entered-fills-apart find (transfer_with r it) sound reach matches service found_threads in
-    let returns = λ (C : Middle (processor_of arm64_chip abi)) (t : Process).
-        foreign-int-call-returns {E = (Still {Sv = Middle (processor_of arm64_chip abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
+    let returns = λ (C : Middle (processor_of arm64_strict abi)) (t : Process).
+        foreign-int-call-returns {E = (Still {Sv = Middle (processor_of arm64_strict abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
           {M = λ sv' a. sv' ≡ C}
           {core = core} symbol r it loading K at slot fixed start to function efun p (λ a. a ≡ t) code lay decodes agrees
           stands aligned low four deep high room back loads allowed holds small bound reads_img holds0 small0 bound0
@@ -404,8 +404,8 @@ int-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at slot f
 -- `is_set_up`, the transfer that threads' kernel finds, and the bytes where the call fills, their bounds and their
 -- apartness from the image, come from threads' soundness (`entered-accepted`, `entered-set-up`, `entered-found`,
 -- `entered-fills-*`, `return-word`) and the row and reading at the arrival (`row-transfer`, `reading-starts`).
-pub unsigned-row-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
+pub unsigned-row-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p q : Process}
     (symbol : String) (r : Row) (it : Reading) (loading : Cpu Registers → Cpu Registers) (K : ℕ → Bool) (at : Placement)
     (slot fixed start to function : ℕ)
     → Reach host A B → Matches host full p B
@@ -441,7 +441,7 @@ unsigned-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at s
     let readable = piece_readable host B p in
     let writable = piece_writable host B p in
     let R = plain readable writable in
-    let core = core_of arm64_chip (view p) in
+    let core = core_of arm64_strict (view p) in
     let c0 = after_enter_moves (after_enter_saves (view p)) in
     let q0 = arrival_at slot (loading (mid_of fixed c0)) p in
     let S = p.registers.sp % 2 ^ 64 - 96 in
@@ -455,7 +455,7 @@ unsigned-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at s
     let land_low : lay.land + 8 < 2 ^ 47 = omega (low, e_ans) in
     let (pc_q0, x30_q0, sp_q0, q0_bytes) = foreign-arrival {readable = readable} {writable = writable} {core = core} loading at slot fixed
         Unsigned start to function p lay stands aligned land_low deep high room loads holds small in
-    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) (entered_in B p.registers (transfer_with r it)) p =
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_strict abi)}) (λ _ u. Agrees full R u × (u ≡ q0)) (entered_in B p.registers (transfer_with r it)) p =
         foreign-arrives {readable = readable} {writable = writable} {core = core} loading at slot fixed Unsigned start to p
           lay decodes agrees stands aligned land_low deep high room loads allowed in
     let bound_q0 : q0.bound q0.registers.pc ≡ some (Callee.system symbol) =
@@ -475,14 +475,14 @@ unsigned-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at s
     let named : host.system_calls r.name ≡ some call = ap (λ f. f r.name) system ∙ calls in
     let (ret_loaded, stack_top) = return-word {host = host} {A = A} {B = B} {p = p} {r = r} {it = it} find symbol fixed Unsigned call q0.bytes sound reach matches service found_threads
         sends fine named resumes_here next_none word in
-    let stack : (a : ℕ) → (core_of arm64_chip (view p)).register Rsp ≤ a → a < (core_of arm64_chip (view p)).register Rsp + 8
+    let stack : (a : ℕ) → (core_of arm64_strict (view p)).register Rsp ≤ a → a < (core_of arm64_strict (view p)).register Rsp + 8
         → piece_readable host B p a ≡ true = λ a lo hi. rw (ret_loaded a lo hi) refl in
     let fills_low = fills-low it.fills
         (λ a inside. matches.low a (entered-fills-loaded find (transfer_with r it) sound reach matches service found_threads a inside))
         (reading-starts r q0.registers q0.bytes it reading) in
     let unfilled = entered-fills-apart find (transfer_with r it) sound reach matches service found_threads in
-    let returns = λ (C : Middle (processor_of arm64_chip abi)) (t : Process).
-        foreign-unsigned-call-returns {E = (Still {Sv = Middle (processor_of arm64_chip abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
+    let returns = λ (C : Middle (processor_of arm64_strict abi)) (t : Process).
+        foreign-unsigned-call-returns {E = (Still {Sv = Middle (processor_of arm64_strict abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
           {M = λ sv' a. sv' ≡ C}
           {core = core} symbol r it loading K at slot fixed start to function p (λ a. a ≡ t) code lay decodes agrees
           stands aligned low deep high room back loads allowed holds small bound in_K stack_top stack row reading in_reads in_fills frame
@@ -520,8 +520,8 @@ unsigned-row-from {abi} {host} {full} {A} {B} {p} {q} symbol r it loading K at s
 -- which agrees with the model's on the program's (`report-args`, `report-transfer-found`, `entered-found-at`);
 -- `is_set_up`, acceptance, and the bytes where the call fills, their bounds and their apartness from the image, come
 -- from threads' soundness (`entered-set-up`, `entered-accepted`, `entered-fills-*`, `report-starts`).
-pub report-from : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p q : Process}
+pub report-from : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p q : Process}
     (it : Reading) (loading : Cpu Registers → Cpu Registers) (at : Placement) (start to function efun : ℕ)
     → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (report_transfer p.registers))
@@ -551,7 +551,7 @@ report-from {abi} {host} {full} {A} {B} {p} {q} it loading at start to function 
     let readable = piece_readable host B p in
     let writable = piece_writable host B p in
     let R = plain readable writable in
-    let core = core_of arm64_chip (view p) in
+    let core = core_of arm64_strict (view p) in
     let q0 = arrival loading 13 p in
     let S = p.registers.sp % 2 ^ 64 - 128 in
     let agrees : Agrees full R p = matches-agrees matches in
@@ -588,7 +588,7 @@ report-from {abi} {host} {full} {A} {B} {p} {q} it loading at start to function 
     let (call, calls) = named-call report_row report-named in
     let named : host.system_calls report_row.name ≡ some call = ap (λ f. f report_row.name) system ∙ calls in
     let Held = Agrees full R q0 × (q0.bound q0.registers.pc ≡ some (Callee.own Own.write)) in
-    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ _ u. Held × (u ≡ q0)) (entered_in B p.registers (transfer_with report_row it)) p =
+    let arrive : ProcRuns (Still {Sv = Middle (processor_of arm64_strict abi)}) (λ _ u. Held × (u ≡ q0)) (entered_in B p.registers (transfer_with report_row it)) p =
         weaken-runs (λ _ u arrived. let (agrees_u, is, bound_u) = arrived in
             ((subst (λ x. Agrees full R x) is agrees_u, subst (λ x. x.bound x.registers.pc ≡ some (Callee.own Own.write)) is bound_u), is))
           (host-arrives {readable = readable} {writable = writable} {core = core} Write loading at start to function
@@ -623,8 +623,8 @@ report-from {abi} {host} {full} {A} {B} {p} {q} it loading at start to function 
             (λ c. replied-ram Bask p.registers T reply matches.drained fit c)
             (trace_t ∙ ap (λ x. x.trace) is_t) refl refl answers refl sp_q0 fills_low unfilled errno_small errno_q0
             (resumes_here reply.result) (sym at_pc) in
-        still-explains (subst (λ x. ProcRuns (Still {Sv = Middle (processor_of arm64_chip abi)}) (λ sv g. Catches host full sv g) C x) (sym is_t)
-            (write-call-returns {E = (Still {Sv = Middle (processor_of arm64_chip abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
+        still-explains (subst (λ x. ProcRuns (Still {Sv = Middle (processor_of arm64_strict abi)}) (λ sv g. Catches host full sv g) C x) (sym is_t)
+            (write-call-returns {E = (Still {Sv = Middle (processor_of arm64_strict abi)})} {sv = C} {image = full} {readable = readable} {writable = writable} {P = (λ sv g. Catches host full sv g)}
               {M = λ sv' a. sv' ≡ C}
               {core = core} it loading at start to function efun p (λ a. a ≡ t') code fragment agrees reads_img stands
               aligned low deep high room back holds7 small7 bound7 holds0 small0 bound0 allowed7 allowed0 frame errno_small
@@ -644,8 +644,8 @@ report-from {abi} {host} {full} {A} {B} {p} {q} it loading at start to function 
 
 -- At a matched process where a row's piece starts, the model finds a row at hosted's arrival, and its reading:
 -- threads' kernel finds a transfer (`entered-finds`), and the model's memory agrees with threads' on what it sends.
-pub row-at-arrival : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p : Process} {image : Image} {rights : RattleFunction.Processor.Rights}
+pub row-at-arrival : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p : Process} {image : Image} {rights : RattleFunction.Processor.Rights}
     {table land : ℕ} (symbol : String) (fixed slot : ℕ) (loading : Cpu Registers → Cpu Registers)
     → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
@@ -672,13 +672,13 @@ row-at-arrival {abi} {host} {full} {A} {B} {p} symbol fixed slot loading sound r
 
 -- ## What a matched process may read of the image
 
-pub reads-image : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {p : Process} {B : Middle (processor_of arm64_chip abi)} → Matches host full p B
+pub reads-image : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {p : Process} {B : Middle (processor_of arm64_strict abi)} → Matches host full p B
     → ReadsImage full (plain (piece_readable host B p) (piece_writable host B p))
 reads-image matches a n has = let (_, _, loaded, _, _) = matches.image a n has in rw loaded refl
 
-pub slot-allowed : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {p : Process} {B : Middle (processor_of arm64_chip abi)} {a w : ℕ} → Matches host full p B
+pub slot-allowed : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {p : Process} {B : Middle (processor_of arm64_strict abi)} {a w : ℕ} → Matches host full p B
     → ImageHolds full a w → a + 8 < 2 ^ 47
     → Allows (plain (piece_readable host B p) (piece_writable host B p)) (wanted (some (Access.reads a 8)))
 slot-allowed {abi} {host} {full} {p} {B} {a} {w} matches holds low = record {
@@ -724,8 +724,8 @@ pub record RowLaid (masked image : Image) (binds : ℕ → Option Callee) (symbo
 -- `long-row-from` with all that its piece's facts, `Matches` and threads' soundness give: the table's load
 -- (`foreign-table`), the row and its reading at the arrival (`row-at-arrival`), the bytes the call keeps (the save's
 -- window, apart from the frame, errno and the fills), and the row's kind of answer.
-pub long-row-case : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p q : Process} {binds : ℕ → Option Callee}
+pub long-row-case : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p q : Process} {binds : ℕ → Option Callee}
     (symbol : String) (fixed : ℕ) (l : RowLaid host.image full binds symbol fixed Long p.registers.pc)
     → Sound host A → Reach host A B → Matches host full p B → p.bound ≡ binds
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
@@ -739,7 +739,7 @@ long-row-case {abi} {host} {full} {A} {B} {p} {q} {binds} symbol fixed l sound r
     let find = transfer_of symbol fixed p.registers in
     let readable = piece_readable host B p in
     let writable = piece_writable host B p in
-    let core = core_of arm64_chip (view p) in
+    let core = core_of arm64_strict (view p) in
     let sp = p.registers.sp % 2 ^ 64 in
     let S = sp - 96 in
     let agrees = matches-agrees matches in
@@ -789,8 +789,8 @@ long-row-case {abi} {host} {full} {A} {B} {p} {q} {binds} symbol fixed l sound r
 -- `long-row-from` with all that its piece's facts, `Matches` and threads' soundness give: the table's load
 -- (`foreign-table`), the row and its reading at the arrival (`row-at-arrival`), the bytes the call keeps (the save's
 -- window, apart from the frame, errno and the fills), and the row's kind of answer.
-pub int-row-case : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p q : Process} {binds : ℕ → Option Callee}
+pub int-row-case : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p q : Process} {binds : ℕ → Option Callee}
     (symbol : String) (fixed : ℕ) (l : RowLaid host.image full binds symbol fixed Int p.registers.pc)
     → Sound host A → Reach host A B → Matches host full p B → p.bound ≡ binds
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
@@ -804,7 +804,7 @@ int-row-case {abi} {host} {full} {A} {B} {p} {q} {binds} symbol fixed l sound re
     let find = transfer_of symbol fixed p.registers in
     let readable = piece_readable host B p in
     let writable = piece_writable host B p in
-    let core = core_of arm64_chip (view p) in
+    let core = core_of arm64_strict (view p) in
     let sp = p.registers.sp % 2 ^ 64 in
     let S = sp - 96 in
     let agrees = matches-agrees matches in
@@ -857,8 +857,8 @@ int-row-case {abi} {host} {full} {A} {B} {p} {q} {binds} symbol fixed l sound re
 -- `long-row-from` with all that its piece's facts, `Matches` and threads' soundness give: the table's load
 -- (`foreign-table`), the row and its reading at the arrival (`row-at-arrival`), the bytes the call keeps (the save's
 -- window, apart from the frame, errno and the fills), and the row's kind of answer.
-pub unsigned-row-case : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p q : Process} {binds : ℕ → Option Callee}
+pub unsigned-row-case : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p q : Process} {binds : ℕ → Option Callee}
     (symbol : String) (fixed : ℕ) (l : RowLaid host.image full binds symbol fixed Unsigned p.registers.pc)
     → Sound host A → Reach host A B → Matches host full p B → p.bound ≡ binds
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (transfer_of symbol fixed p.registers))
@@ -872,7 +872,7 @@ unsigned-row-case {abi} {host} {full} {A} {B} {p} {q} {binds} symbol fixed l sou
     let find = transfer_of symbol fixed p.registers in
     let readable = piece_readable host B p in
     let writable = piece_writable host B p in
-    let core = core_of arm64_chip (view p) in
+    let core = core_of arm64_strict (view p) in
     let sp = p.registers.sp % 2 ^ 64 in
     let S = sp - 96 in
     let agrees = matches-agrees matches in
@@ -920,8 +920,8 @@ unsigned-row-case {abi} {host} {full} {A} {B} {p} {q} {binds} symbol fixed l sou
 -- At a matched process where the report's block starts, the model reads a report at the arrival: threads' kernel finds
 -- a transfer (`entered-finds`), which is the report's reading at `c_registers` over threads' memory, and the arrival
 -- has those registers and agrees with threads' memory on what it reads (the save writes only below SP).
-pub report-at-arrival : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p : Process} {image : Image} {rights : RattleFunction.Processor.Rights}
+pub report-at-arrival : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p : Process} {image : Image} {rights : RattleFunction.Processor.Rights}
     {table : ℕ} (loading : Cpu Registers → Cpu Registers) (start : ℕ)
     → Sound host A → Reach host A B → Matches host full p B
     → host.kernel.service_at p.registers ≡ some (Service.finds_transfer (report_transfer p.registers))

@@ -14,7 +14,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Value use fits, from_bits
 from RattleLanguage.Syntax use i32, i64
-from Rattle.arm64_theory.specs.Chip use HasWord, IsNext, arm64_chip, wanted
+from Rattle.arm64_theory.specs.Chip use HasWord, IsNext, arm64_strict, wanted
 from Rattle.assembler.specs.Follows use Allows
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleFunction.Processor use Image, Rights, atomic, plain
@@ -103,8 +103,8 @@ allows-low (atomic only) start size allowed = allowed.2
 -- MIR's call allows and that fills nothing (`can_answer`), resumes after the piece, and begins LEAVE's load there,
 -- which no piece is at. Threads' soundness there gives the load's rights: the eight bytes at X4 are loaded or mapped,
 -- and end below 2^47.
-pub return-word : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p : Process} {r : Row} {it : Reading}
+pub return-word : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p : Process} {r : Row} {it : Reading}
     (find : (ℕ → ℕ) → Option Transfer) (symbol : String) (fixed : ℕ) (answer : RuntimeAnswer) (call : SystemCall)
     (b : Bytes)
     → Sound host A → Reach host A B → Matches host full p B
@@ -176,8 +176,8 @@ return-word {abi} {host} {full} {A} {B} {p} {r} {it} find symbol fixed answer ca
 
 -- Where no service is at the registers, threads' thread begins there, and threads' soundness at that state is what
 -- `ordinary-from` asks.
-pub ordinary-sound : {abi : Abi arm64_chip} {host : Executable (processor_of arm64_chip abi)} {full : Image}
-    {A B : Middle (processor_of arm64_chip abi)} {p : Process}
+pub ordinary-sound : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {A B : Middle (processor_of arm64_strict abi)} {p : Process}
     → Sound host A → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ none
     → IsSound host (begun B p.registers) 0
 ordinary-sound {abi} {host} {full} {A} {B} {p} sound reach matches quiet =

@@ -4,7 +4,7 @@
 
 from Arm64.State use Registers
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.arm64_theory.specs.Chip use arm64_chip
+from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.arm64_theory.specs.Lemmas.Arithmetic use
     does_add, does_add_carry, does_subtract_borrow, does_and, does_cmp, does_constant, does_immediate, does_imul, does_lea, does_or, does_sub,
     does_xor
@@ -396,7 +396,7 @@ text_of {i} is = (is.has_text, omega only (is.ends, length-words (words_of i)))
 
 -- ## The theorem
 
-pub arm64_follows : Follows arm64_chip
+pub arm64_follows : Follows arm64_strict
 arm64_follows = record {
   are_words = λ registers r. omega only;
   are_halves = λ registers x. omega only;
