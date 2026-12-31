@@ -19,9 +19,9 @@ from Rattle.assembler.types use
 from Rattle.object.types use
     PointersEnd, PointersStart, Settings as SettingsSymbol, symbol-Marker as Markers, symbol-Symbol as Symbol, symbol-Symbol as Symbols
 from Rattle.runtime.specs.Routines use LoadsSettings, offset_from, CallsMain, FillsInPointer, FillsInPointers, IgnoresBrokenPipes, RunsMain
-from Rattle.runtime.specs.Macos use CallsHost
-from Rattle.runtime.specs.Launch use AsksForLimit, ClaimsStack, PicksSize, RecordsSettings, max_stack
-from Rattle.runtime.specs.Inputs use RecordsBounds, bounds_symbol
+from Rattle.runtime.specs.Macos use CallsHost, Words
+from Rattle.runtime.specs.Launch use AsksForLimit, ClaimsStack, GivesUp, PicksSize, RecordsSettings, StartCode, max_stack
+from Rattle.runtime.specs.Inputs use CopiesInputs, RecordsBounds, bounds_symbol
 from Rattle.runtime.types use Limit, Signal, StackSize, StackTop, ThreadSelf, macos-Host as Host
 from Rattle.arm64_join.specs.Lemmas.AbstractRuns use
     Performs, Runs, RunsFrom, Site, Task, adds, branches, finds, selects, goes_on, here, jumps,
@@ -565,3 +565,111 @@ records_settings_then {task} it may_write has next =
     ◁ stores (at + 8) (omega only is_low) (word_passes may_write _ omega)
     ◁ stores (at + 16) (omega only is_low) (word_passes may_write _ omega)
     ◁ next _ (rw has.1 refl) refl (refl, refl)
+
+-- ## The start's witness, with its stops pinned where it puts them
+
+pub pin-pipes : {at : Placement} {from to : ℕ} (w : IgnoresBrokenPipes at from to) → IgnoresPipesAt w.rest.middle at from to
+pin-pipes w = record {
+  middle = w.middle;
+  first = w.first;
+  rest = record { middle = w.rest.middle; first = w.rest.first; rest = (refl, w.rest.rest) };
+}
+
+-- Where `RunsMain`'s signal block is.
+abbrev pub signal_of : {main : Symbol} {reserve : ℤ} {Fills : Fragment} {at : Placement} {from to : ℕ}
+    → RunsMain main reserve Fills at from to → ℕ
+signal_of w = w.rest.rest.rest.rest.rest.rest.first.rest.middle
+
+pub pin-main : {main : Symbol} {reserve : ℤ} {Fills : Fragment} {at : Placement} {from to : ℕ}
+    (w : RunsMain main reserve Fills at from to)
+    → RunsMainThen reserve (Fills ▹ IgnoresPipesAt (signal_of w) ▹ CallsMain main) at from to
+pin-main w =
+    let r1 = w.rest in
+    let r2 = r1.rest in
+    let r3 = r2.rest in
+    let r4 = r3.rest in
+    let r5 = r4.rest in
+    let r6 = r5.rest in
+    record {
+      middle = w.middle; first = w.first;
+      rest = record {
+        middle = r1.middle; first = r1.first;
+        rest = record {
+          middle = r2.middle; first = r2.first;
+          rest = record {
+            middle = r3.middle; first = r3.first;
+            rest = record {
+              middle = r4.middle; first = r4.first;
+              rest = record {
+                middle = r5.middle; first = r5.first;
+                rest = record { middle = r6.middle; first = pin-pipes r6.first; rest = r6.rest };
+              };
+            };
+          };
+        };
+      };
+    }
+
+-- `RunsProgram`, its stops pinned, and its label given.
+abbrev pub PinnedRun : (main : Symbol) (stack tables reserve : ℕ) (Fills : Fragment) (failed : Label)
+    (limit_at claim_at signal_at : ℕ) → Fragment
+PinnedRun main stack tables reserve Fills failed limit_at claim_at signal_at =
+    AsksForLimitAt limit_at
+    ▹ PicksSize stack
+    ▹ Pinned claim_at (ClaimsStack (pos reserve) failed)
+    ▹ CopiesInputs (pos reserve) failed
+    ▹ RecordsBounds
+    ▹ RecordsSettings tables
+    ▹ RunsMainThen (pos reserve) (Fills ▹ IgnoresPipesAt signal_at ▹ CallsMain main)
+    ▹ Binds failed
+    ▹ GivesUp
+
+-- The start's witness: its two words, and the pinned run after them.
+pub record PinnedStart (main : Symbol) (stack tables reserve : ℕ) (Fills : Fragment) (at : Placement) (from to : ℕ) : Type 0 where
+  pub middle : ℕ
+  pub words : Words [ 0xD100_2023, 0xAA02_03EE ] at from middle
+  pub failed : Label
+  pub limit_at : ℕ
+  pub claim_at : ℕ
+  pub signal_at : ℕ
+  pub run : PinnedRun main stack tables reserve Fills failed limit_at claim_at signal_at at middle to
+
+pub pin-start : {main : Symbol} {stack tables reserve : ℕ} {Fills : Fragment} {at : Placement} {from to : ℕ}
+    → StartCode main stack tables (pos reserve) Fills at from to → PinnedStart main stack tables reserve Fills at from to
+pin-start w =
+    let c = w.rest.code in
+    let a = c.first in
+    let c1 = c.rest in
+    let c2 = c1.rest in
+    let c3 = c2.rest in
+    let c4 = c3.rest in
+    let c5 = c4.rest in
+    let c6 = c5.rest in
+    record {
+      middle = w.middle;
+      words = w.first;
+      failed = w.rest.label;
+      limit_at = a.rest.middle;
+      claim_at = c1.middle;
+      signal_at = signal_of c6.first;
+      run = record {
+        middle = c.middle;
+        first = record { middle = a.middle; first = a.first; rest = record { middle = a.rest.middle; first = a.rest.first; rest = (refl, a.rest.rest) } };
+        rest = record {
+          middle = c1.middle; first = c1.first;
+          rest = record {
+            middle = c2.middle; first = (refl, c2.first);
+            rest = record {
+              middle = c3.middle; first = c3.first;
+              rest = record {
+                middle = c4.middle; first = c4.first;
+                rest = record {
+                  middle = c5.middle; first = c5.first;
+                  rest = record { middle = c6.middle; first = pin-main c6.first; rest = c6.rest };
+                };
+              };
+            };
+          };
+        };
+      };
+    }
