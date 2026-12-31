@@ -1070,6 +1070,13 @@ Next, in this order:
      every piece's first word is a store that moves SP (a block's save, a row's ENTER, the claim's first block) or is
      no instruction (the traps' words, `overflow-unknown`). So `Laid.absent` becomes `Laid.refuses`: at a piece, any
      word that decodes doesn't keep SP; `quiet-piece` refutes `Runnable.keeps` with it.
+     **Done** (`Laid.refuses`, then `masked_of full _ = full`; `requests-not-run` refutes `keeps_sp` with it).
+     **Next, how the composition knows a block's piece.** A run of the small machine hands its continuation the address
+     where it stopped as a variable, so the continuation can't tell that it is the start's own Limit block, where
+     `pieces` has the piece. So the fragments the runs are about pin each block's address: `Pinned a F` is `F` from `a`,
+     the address that the start's witness puts the block at; the start's witness gives the pinned one by `refl`, and the
+     hypothesis that the piece is there names that address. The failed label's and the overflow's addresses are the
+     placement's, so need no pin; `Fills` is a hypothesis that takes the witness, as in Linux's `CanFinish.fills`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
