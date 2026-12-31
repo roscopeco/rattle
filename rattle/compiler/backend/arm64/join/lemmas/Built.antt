@@ -52,7 +52,7 @@ from Rattle.assembler.types use Rbx, Rdx, instruction-Register as Register
 from Rattle.arm64_join.specs.Lemmas.Dispatch use Refuses, TrapLaid
 from Rattle.arm64_join.specs.Lemmas.Relation use overflow-unknown, panic-unknown
 from Rattle.arm64_hosted.specs.Lemmas.Fragments use are-words, is-words, words-words
-from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, has_words, same_word
+from Rattle.arm64_theory.specs.Lemmas.Steps use AreWords, HasWords, has_words, same_word
 from Rattle.arm64_theory.specs.Chip use HasWord
 from Rattle.assembler.specs.Follows use HasCode
 from Arm64Process.Process use overflow_word, panic_word
@@ -1360,3 +1360,22 @@ host-slot-small Limit = omega only tt
 host-slot-small ThreadSelf = omega only tt
 host-slot-small StackTop = omega only tt
 host-slot-small StackSize = omega only tt
+
+-- A block's first word, its save's, and the word that loads its slot, 104 bytes in.
+pub calls-save-word : {image : Image} {at : Placement} {h : Host} {pc to : ℕ}
+    → HasCode image at.image → CallsHost h at pc to → HasWord image pc 0xF818_0FE2
+calls-save-word {at = at} code c =
+    elim (words-words {at = at} code (are-words save refl) c.first).0 [ | HasWords.then first _ ↦ first ]
+
+pub calls-slot-word : {image : Image} {at : Placement} {h : Host} {pc to : ℕ}
+    → HasCode image at.image → CallsHost h at pc to → HasWord image (pc + 104) (0xF940_0170 + host_slot h * 1024)
+calls-slot-word {image} {at} {h} {pc} code c =
+    let save_ends = c.first.1 in
+    let args_ends = c.rest.first.1 in
+    let sized = c.rest.rest.first.first.ends in
+    let words = AreWords.and_word (omega only (host-slot-small h)) (AreWords.and_word (omega only tt) AreWords.no_words) in
+    let (has, _) = words-words {at = at} code words c.rest.rest.first.rest in
+    let at_is : c.rest.rest.first.middle ≡ pc + 104 =
+        omega only (save_ends, args_ends, sized, code-length save, code-length arguments) in
+    subst (λ x. HasWord image x (0xF940_0170 + host_slot h * 1024)) at_is
+      (elim has [ | HasWords.then first _ ↦ first ])
