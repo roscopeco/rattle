@@ -42,7 +42,7 @@ from Rattle.arm64_join.specs.Lemmas.Built use SlotBound, find_piece, in_pieces, 
     row_start, runtime-fragment, runtime-laid, runtime_pieces, start-claim
 from Rattle.arm64_linking.specs.Mapped use Mapped
 from Rattle.arm64_linking.specs.Lemmas.Items use address_of, image_has_code, image_of, items, linked_of
-from Rattle.arm64_join.specs.Lemmas.Built use dyld-slots, table-apart, table-code, table_at, with_table
+from Rattle.arm64_join.specs.Lemmas.Built use requests-not-run, runtime-filled, dyld-slots, table-apart, table-code, table_at, with_table
 from Rattle.arm64_macho_reads.specs.Lemmas.Chain use binds_from
 from Arm64Process.Loading use BindsAll
 from RattleFunction.Processor use Routine
@@ -266,7 +266,13 @@ pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → 
     {source : Source} {layouts : Layouts (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) source} {file : File} {launch : Launch} {frame : ℕ}
     (may_hang : HangingCalls)
     -- threads' side: the start, the link and the source.
-    → (start : IsStart (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) layouts (first_of p))
+    -- threads' start, but for what holds by the first process's making.
+    → Holds p.bytes (code_bytes (masked_of (dyld_image mapped symbol_for p) (runtime_pieces mapped it placed room)))
+    → ((a : ℕ) → is_some (code_bytes (masked_of (dyld_image mapped symbol_for p) (runtime_pieces mapped it placed room)) a) ≡ true → (loaded a ≡ true) × (loaded_writable a ≡ false))
+    → ((a : ℕ) → loaded_writable a ≡ true → loaded a ≡ true)
+    → (placement : Placement source.program.declarations.target) (statics : Memory)
+    → initial_memory (as_loaded source.config source.program) placement ≡ done statics
+    → Prepares (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) (IsPreparedIn (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) layouts) none (record { registers = p.registers; bytes = p.bytes })
     → ((place : layouts.Place) → IsLinked (layouts.build place))
     → IsSafe source
     -- The model's: dyld's start.
@@ -300,9 +306,14 @@ pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → 
     → room ≡ record { start = p.stack_top - p.stack_bytes; size = p.registers.sp - 32768 - (p.stack_top - p.stack_bytes) }
     → ((a : ℕ) → in_range (dyld_image mapped symbol_for p).code a ≡ true → loaded a ≡ true)
     → RunsAs source may_hang p
-dyld-runs-as {abi} mapped it placed symbol_for loaded loaded_writable limit room binds limits table_offset p may_hang start linked
+dyld-runs-as {abi} mapped it placed symbol_for loaded loaded_writable limit room binds limits table_offset p {layouts = layouts} may_hang code fixed writable placement statics initial prepares linked
     safe starts limit_is beyond at low binds_are high claim_near overflow_low outside after bound lim is_loaded is_writable small
     image_loaded =
+    let start : IsStart (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) layouts (first_of p) =
+        first-start p starts.holds_bytes code fixed writable
+          (requests-not-run {abi = abi} {full = dyld_image mapped symbol_for p} {loaded = loaded} {loaded_writable = loaded_writable}
+            {limit = limit} {room = room} (runtime_pieces mapped it placed room) (runtime-filled mapped it placed room))
+          placement statics initial prepares in
     let slots = dyld-slots {image = image_of mapped symbol_for} {p = p}
         (subst (λ bs. BindsAll p starts.executable.base starts.slide bs) binds_are starts.binds) (table_at mapped) at low in
     runtime-runs-as mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room binds limits may_hang p (first_of p)
