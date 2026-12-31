@@ -1017,6 +1017,15 @@ Next, in this order:
      4. *The loader:* `ImageLoaded`, and the code's range loaded.
      5. *Definitions in disguise:* `binds`, `limits`, `limit`, `loaded`, `loaded_writable` and `room` are each fixed
         by an equation; they are to be defined from `p` and `Starts` when the signature is reordered.
+     **Since:** `start-code`, `start-fixed` (from `ImageLoaded`) and `writable-loaded` discharge `IsStart`'s code and
+     loading facts, so of the start only the statics' placement and `Prepares` are left.
+     **`Prepares`, planned (3d):** the start's fragments (`StartCode`) run on the strict chip over threads' image, as
+     `runtime_theory`'s `Prepare.antt` runs Linux's: `Words` and `CopiesStrings`, `RecordsBounds` (ordinary steps,
+     `Prepares.runs`, by `arm64_follows.executes` for each `Is` and the chip's runs for raw words, the strings' loops by
+     induction on their lengths), `AsksForLimit`'s block as `asks_for_size` (`reads_size`), `PicksSize`, the claim as
+     `asks_for_stack` (deep) or `gives_up` (shallow, by `fails_claim`), `RecordsSettings` and `FillsInPointers` and
+     the tables' filling, and `IgnoresBrokenPipes`' block as `has_prepared` (`sets_up (range 0 0)`), after which
+     `WithStack` hands over to the program's `IsPreparedIn`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
