@@ -1409,3 +1409,36 @@ agree-block {full = full} h a laid _ pc (Piece.trap _) other same =
     let mine = calls-save-word laid.code laid.fragment in
     let theirs = subst (λ x. HasWord full x other.word) same other.has_word in
     absurd (none-ne-some _ (sym other.unknown ∙ ap decode (same_word theirs mine) ∙ save-decodes))
+
+abbrev pub is_panicked : Status → Bool
+is_panicked Status.panicked = true
+is_panicked _ = false
+
+pub status-differs : Status.overflowed ≡ Status.panicked → ⊥
+status-differs same = false≢true (ap is_panicked same)
+
+-- At the overflow's trap, any piece is that trap: the others' first words mean instructions, and a trap's word names
+-- its ending.
+pub agree-trap : {masked full : Image} {binds : ℕ → Option Callee} {room : Range} {pieces : Pieces}
+    (a : ℕ) → TrapLaid full a Status.overflowed
+    → (pc : ℕ) (q : Piece) → PieceLaid masked full binds room pieces pc q → pc ≡ a → q ≡ Piece.trap Status.overflowed
+agree-trap {full = full} a laid pc (Piece.block _) other same =
+    let theirs = subst (λ x. HasWord full x 0xF818_0FE2) same (calls-save-word other.code other.fragment) in
+    absurd (none-ne-some _ (sym laid.unknown ∙ ap decode (same_word laid.has_word theirs) ∙ save-decodes))
+agree-trap {full = full} a laid pc (Piece.row _ _ _) other same =
+    let theirs = subst (λ x. HasWord full x 0xF81A_0FF0) same (elim other.0.lay.saves [ | HasWords.then first _ ↦ first ]) in
+    absurd (none-ne-some _ (sym laid.unknown ∙ ap decode (same_word laid.has_word theirs) ∙ enter-decodes))
+agree-trap {full = full} a laid pc (Piece.claim _ _ _ true) other same =
+    let theirs = subst (λ x. HasWord full x 0xF818_0FE2) same (calls-save-word {h = ThreadSelf} other.code other.fragment.first) in
+    absurd (none-ne-some _ (sym laid.unknown ∙ ap decode (same_word laid.has_word theirs) ∙ save-decodes))
+agree-trap {full = full} a laid pc (Piece.claim _ _ _ false) other same =
+    let theirs = subst (λ x. HasWord full x 0xF818_0FE2) same (calls-save-word {h = ThreadSelf} other.claim.code other.claim.fragment.first) in
+    absurd (none-ne-some _ (sym laid.unknown ∙ ap decode (same_word laid.has_word theirs) ∙ save-decodes))
+agree-trap {full = full} a laid pc (Piece.trap s) other same =
+    let theirs = subst (λ x. HasWord full x other.word) same other.has_word in
+    let word_is : other.word ≡ laid.word = same_word theirs laid.has_word in
+    let mine : laid.word ≡ overflow_word = elim laid.is_trap [
+        | inl is_panic ↦ absurd (status-differs (laid.panic_status is_panic))
+        | inr is_overflow ↦ is_overflow
+      ] in
+    ap Piece.trap (other.overflow_status (word_is ∙ mine))
