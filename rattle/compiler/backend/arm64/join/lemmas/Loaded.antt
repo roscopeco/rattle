@@ -18,6 +18,7 @@ from Arm64.Execute use wrap
 from Arm64Process.Process use Process, Rights, can_read, can_write, can_execute, page_bytes
 from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
+from Rattle.arm64_hosted.specs.Lemmas.Host use mapped-read
 from std.Option use Option, none, none-ne-some, some
 from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
 from std.Bool use Bool, and-eq-true_iff, false, false≢true, not, true, ◌&&◌, ◌||◌
@@ -230,13 +231,46 @@ start-room p starts small a lo hi =
         (λ no. no) in
     (w, r, off, omega (hi, sp_small, below_top, top))
 
+-- ## dyld's area of the arguments and the environment
+
+-- From SP up: what dyld left above the entry's SP, which nothing writes while the process runs. threads' host counts it
+-- as loaded and not writable, so that the start may read the inputs there.
+abbrev pub inputs_area : Process → ℕ → Bool
+inputs_area p a = leb p.registers.sp a && ltb a p.stack_top
+
+abbrev pub loaded_with : (slide : ℕ) → List Segment → Process → ℕ → Bool
+loaded_with slide segments p a = loaded_by slide segments a || inputs_area p a
+
+pub or-split : (b c : Bool) → (b || c) ≡ true → (b ≡ true) ⊎ (c ≡ true)
+or-split true _ _ = inl refl
+or-split false c h = inr h
+
+-- What the area is: readable, off the system's pages, and in dyld's stack, from SP up.
+pub inputs-facts : {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
+    → Starts file launch room p → (a : ℕ) → inputs_area p a ≡ true
+    → (can_read p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (a < 2 ^ 47)
+      × (p.registers.sp ≤ a) × (p.stack_top - p.stack_bytes ≤ a) × (a < p.stack_top)
+inputs-facts p starts a inside =
+    let (lo_b, hi_b) = (and-eq-true_iff _ _).0 inside in
+    let lo : p.registers.sp ≤ a = (leb-eq-true_iff _ _).0 lo_b in
+    let hi : a < p.stack_top = (ltb-eq-true_iff _ _).0 hi_b in
+    let (_, _, bytes_le, sp_lt, below_sp, top_le) = starts.dyld_stack in
+    let i = a - (p.stack_top - p.stack_bytes) in
+    let at_a : wrap (p.stack_top - p.stack_bytes + i) ≡ a = omega (lo, hi, bytes_le, below_sp, top_le) in
+    let rd : can_read p.pages a ≡ true =
+        subst (λ x. can_read p.pages x ≡ true) at_a (starts.stack_readable_all i (omega (lo, hi, bytes_le, below_sp))) in
+    let sys : p.system (a / page_bytes) ≡ false = cond-split (p.system (a / page_bytes))
+        (λ yes. absurd (mapped-read p.pages a rd (starts.system_apart _ yes)))
+        (λ no. no) in
+    (rd, sys, omega (hi, top_le), lo, omega (lo, below_sp), hi)
+
 -- With threads' host loading what dyld did, the rest of what the start needs of the loader follows from `Starts`.
 pub loader-agrees : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
     {file : Arm64Process.Loading.File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
     (starts : Starts file launch room p) (page_zero first : Segment) (rest : List Segment) (after size : ℕ)
     → starts.executable.segments ≡ page_zero ∷ first ∷ rest
     → are_laid_out after size (first ∷ rest) ≡ true
-    → host.is_loaded ≡ loaded_by starts.slide (first ∷ rest)
+    → host.is_loaded ≡ loaded_with starts.slide (first ∷ rest) p
     → host.is_loaded_writable ≡ loaded_writable_by starts.slide (first ∷ rest)
     → first.address ≡ starts.executable.base
     → room ≤ frame_room_bound
@@ -248,14 +282,21 @@ loader-agrees {abi} {host} {full} p starts page_zero first rest after size segme
         rw segments at starts.places in
     let slid = starts.slides_by_pages in
     let (_, _, _, below_top, _, top) = starts.dyld_stack in
+    let which = λ (a : ℕ) (is : host.is_loaded a ≡ true). or-split _ _ (rw loaded at is) in
     record {
-      readable = λ a is. loaded-readable (first ∷ rest) after size a places laid slid (rw loaded at is);
+      readable = λ a is. elim (which a is) [
+        | inl seg ↦ loaded-readable (first ∷ rest) after size a places laid slid seg
+        | inr inp ↦ (inputs-facts p starts a inp).0
+      ];
       writable = λ a is. loaded-writable (first ∷ rest) after size a places laid slid (rw writable at is);
-      apart = λ a is. loaded-apart (first ∷ rest) after size a places laid slid starts.system_apart (rw loaded at is);
+      apart = λ a is. elim (which a is) [
+        | inl seg ↦ loaded-apart (first ∷ rest) after size a places laid slid starts.system_apart seg
+        | inr inp ↦ (inputs-facts p starts a inp).1
+      ];
       code = image.code;
       unbound = image.unbound;
       code_low = image.code_low;
-      writable_loaded = λ a is. rw loaded (writable-loaded starts.slide (first ∷ rest) a (rw writable at is));
+      writable_loaded = λ a is. rw (loaded, writable-loaded starts.slide (first ∷ rest) a (rw writable at is)) refl;
       code_fixed = image.code_fixed;
       code_loaded = image.code_loaded;
       image = image.image;
@@ -267,16 +308,25 @@ loader-agrees {abi} {host} {full} p starts page_zero first rest after size segme
       masked = image.masked;
       masked_code = image.masked_code;
       fetch = image.fetch;
-      low = λ a is. let (lo, hi) = loaded-span starts.slide size after first rest a laid (rw loaded at is) in
-        omega (hi, starts.fits, ap end_of segments);
-      stack = λ a is. loaded-stack starts.slide size after first rest p a laid (rw loaded at is)
-        (rw (sym base, ap end_of segments) at starts.stack_apart) below_top top (start-deep p starts small);
-      off_stack = λ a is.
-        let (lo, hi) = loaded-span starts.slide size after first rest a laid (rw loaded at is) in
-        elim (rw (sym base, ap end_of segments) at starts.stack_apart) [
-          | inl below ↦ inl (omega (hi, below))
-          | inr above ↦ inr (omega (lo, above))
-        ];
+      low = λ a is. elim (which a is) [
+        | inl seg ↦ let (lo, hi) = loaded-span starts.slide size after first rest a laid seg in
+            omega (hi, starts.fits, ap end_of segments)
+        | inr inp ↦ (inputs-facts p starts a inp).2
+      ];
+      stack = λ a is. elim (which a is) [
+        | inl seg ↦ loaded-stack starts.slide size after first rest p a laid seg
+            (rw (sym base, ap end_of segments) at starts.stack_apart) below_top top (start-deep p starts small)
+        | inr inp ↦ let facts = inputs-facts p starts a inp in inr (omega (facts.3, below_top, top))
+      ];
+      off_stack = λ a is. elim (which a is) [
+        | inl seg ↦
+            let (lo, hi) = loaded-span starts.slide size after first rest a laid seg in
+            elim (rw (sym base, ap end_of segments) at starts.stack_apart) [
+              | inl below ↦ inl (omega (hi, below))
+              | inr above ↦ inr (omega (lo, above, below_top))
+            ]
+        | inr inp ↦ inr (inputs-facts p starts a inp).3
+      ];
     }
 
 -- What code pages have: read and run, not write.

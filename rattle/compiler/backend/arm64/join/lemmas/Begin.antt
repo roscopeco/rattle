@@ -59,8 +59,8 @@ pub record LoaderAgrees {abi : Abi arm64_strict} (host : Executable (processor_o
   -- The loaded memory is apart from dyld's stack below SP, where the pieces work.
   pub stack : (a : ℕ) → host.is_loaded a ≡ true
       → (a < p.registers.sp % 2 ^ 64 - 128 - p.frame_room) ⊎ (p.registers.sp % 2 ^ 64 ≤ a)
-  -- What is loaded is apart from dyld's stack.
-  pub off_stack : (a : ℕ) → host.is_loaded a ≡ true → (a < p.stack_top - p.stack_bytes) ⊎ (p.stack_top ≤ a)
+  -- What is loaded is apart from dyld's stack below SP (above it lie dyld's inputs, which threads' host counts loaded).
+  pub off_stack : (a : ℕ) → host.is_loaded a ≡ true → (a < p.stack_top - p.stack_bytes) ⊎ (p.registers.sp ≤ a)
 
 pub or-false-true : (b : Bool) → (b || false) ≡ true → b ≡ true
 or-false-true true _ = refl

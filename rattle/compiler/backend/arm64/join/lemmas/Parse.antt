@@ -12,7 +12,7 @@ from Arm64Process.Loading use Starts, drop_first
 from Arm64Process.Process use Process
 from Arm64Process.Theorem use frame_room_bound
 from Rattle.arm64_join.specs.Lemmas.Begin use LoaderAgrees
-from Rattle.arm64_join.specs.Lemmas.Loaded use ImageLoaded, loaded_by, loaded_writable_by, loader-agrees
+from Rattle.arm64_join.specs.Lemmas.Loaded use ImageLoaded, loaded_with, loaded_by, loaded_writable_by, loader-agrees
 from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleThreads.Machine use Host as Executable, Process as Middle
@@ -98,7 +98,7 @@ parse-shape file exe parsed =
 pub start-loader : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
     {file : File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
     (starts : Starts file launch room p)
-    → host.is_loaded ≡ loaded_by starts.slide (drop_first starts.executable.segments)
+    → host.is_loaded ≡ loaded_with starts.slide (drop_first starts.executable.segments) p
     → host.is_loaded_writable ≡ loaded_writable_by starts.slide (drop_first starts.executable.segments)
     → room ≤ frame_room_bound
     → ImageLoaded host full p
@@ -114,7 +114,7 @@ pub begin-matches : {abi : Abi arm64_strict} {host : Executable (processor_of ar
     {source : Source} {layouts : Layouts host source}
     {file : File} {launch : Arm64Process.Loading.Launch} {room : ℕ} (p : Process)
     (A : Middle (processor_of arm64_strict abi)) (start : IsStart host layouts A) (starts : Starts file launch room p)
-    → host.is_loaded ≡ loaded_by starts.slide (drop_first starts.executable.segments)
+    → host.is_loaded ≡ loaded_with starts.slide (drop_first starts.executable.segments) p
     → host.is_loaded_writable ≡ loaded_writable_by starts.slide (drop_first starts.executable.segments)
     → room ≤ frame_room_bound
     → ImageLoaded host full p
