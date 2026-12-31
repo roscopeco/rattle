@@ -410,7 +410,8 @@ pub asks_moves : (site : Site) (a : ℕ) (Rest : Fragment) (readable writable : 
           readable = readable;
           writable = writable;
           Then = λ pc t. AtBlock site Limit a Rest pc t × (t.register Rdi ≡ 3)
-            × (t.register Rsi ≡ settings_address site.at.image) × (t.bytes ≡ s.bytes);
+            × (t.register Rsi ≡ settings_address site.at.image) × (t.bytes ≡ s.bytes)
+            × (t.register Rbx ≡ s.register Rbx) × (t.register R14 ≡ s.register R14);
         })
         (AsksForLimitAt a ▹ Rest)
         s
@@ -421,7 +422,7 @@ asks_moves site _ Rest _ _ s =
     ◁ takes_address
     ◁ record {
       from = λ code. stops (record { next = _; to = _; pinned = code.first.0; block = code.first.1; rest = code.rest },
-        refl, refl, refl);
+        refl, refl, refl, refl, refl);
     }
 
 -- The size that the start asks for: the default if macOS gave no limit (RAX not 0) or one above the most, else the

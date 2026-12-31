@@ -6,6 +6,7 @@
 -- what MIR begins with (`final`) are hypotheses.
 
 from Arm64.State use Registers
+from Arm64.Decode use Instr, Logic, decode
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from native.List use length
 from std.List use List
@@ -427,3 +428,14 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
                         (subst (λ x. Shows arm64_strict regs_l x last) claimed.pinned shows_l)
                   ] claim_found inside)
                 after.registers (subst (λ x. Shows arm64_strict after.registers x core) next_is (shows_itself arm64_follows after))
+
+-- ## The start's own words
+
+-- `sub x3, x1, #8` and `mov x14, x2`.
+pub sub-decodes : decode 0xD100_2023 ≡ some (Instr.sub_immediate 3 1 8)
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+sub-decodes = refl
+
+pub mov-decodes : decode 0xAA02_03EE ≡ some (Instr.logic Logic.orr 14 31 2)
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+mov-decodes = refl
