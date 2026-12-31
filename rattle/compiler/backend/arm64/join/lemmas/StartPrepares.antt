@@ -10,12 +10,14 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌�
 from native.List use length
 from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
-from Rattle.arm64_join.specs.Kernel use Piece, Pieces, Resumes
-from Rattle.arm64_join.specs.Lemmas.AbstractBridge use AreBytes, At, Changes, still_bytes
+from Rattle.arm64_join.specs.Kernel use Piece, Pieces, Resumes, macos_host
+from Rattle.arm64_join.specs.Lemmas.AbstractBridge use AreBytes, At, Changes, shows_itself, still_bytes
+from Rattle.arm64_theory.specs.Lemmas.Follows use arm64_follows
+from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from Rattle.arm64_join.specs.Lemmas.AbstractRuns use Runs, Performs, RunsFrom, Site, Task, prefix, widened, ◌◁◌
-from Rattle.arm64_join.specs.Lemmas.Prepare use Safe, host, ignores_pipes, runs_safely
+from Rattle.arm64_join.specs.Lemmas.Prepare use Safe, claims_deep, host, ignores_pipes, runs_safely
 from Rattle.arm64_join.specs.Lemmas.StartRuns use
-    ClaimCheck, Entry, HasEntered, HasEntries, IgnoresPipesAt, IsOnStack, IsReady, RunsMainThen, Settings, Stack, claim_check,
+    AtClaim, ClaimCheck, Entry, HasEntered, claim-tail, HasEntries, IgnoresPipesAt, IsOnStack, IsReady, RunsMainThen, Settings, Stack, claim_check,
     filled_in, gets_ready, jumps_near, load_address, records_bounds, records_settings_then, runs_start, settings_address,
     with_bounds, with_settings
 from Rattle.arm64_theory.specs.Chip use arm64_strict
@@ -23,13 +25,13 @@ from Rattle.assembler.specs.Assembler use Fragment, Label, Placement, RefersTo, 
 from Rattle.assembler.types use instruction-RelativeOp as RelativeOp
 from Rattle.assembler.specs.Loaded use IsUserAddress
 from Rattle.arm64_join.specs.Lemmas.InputRuns use
-    Agrees, ListAt, agrees-then, bounds-agree, copied-agree, copied_inputs, copies_inputs, inputs_size, inputs_words,
+    Agrees, ListAt, agrees-then, list-same, bounds-agree, copied-agree, copied_inputs, copies_inputs, inputs_size, inputs_words,
     listed-same, settings-agree, strings_size
-from Rattle.assembler.specs.Follows use AllPass, HasCode, HasImage, Shows
+from Rattle.assembler.specs.Follows use AllPass, HasCode, HasImage, Shows, core_of
 from Rattle.assembler.types use R12, R13, R14, Rbx, Rsp
 from Rattle.runtime.specs.Inputs use CopiesInputs, RecordsBounds, bounds_symbol
 from Rattle.runtime.specs.Launch use RecordsSettings
-from RattleLanguage.Bytes use range
+from RattleLanguage.Bytes use is_inside, range
 from Rattle.assembler.specs.Machine use Core, stored
 from Rattle.assembler.specs.Running use Abi
 from Rattle.object.types use symbol-Symbol as Symbol
@@ -39,6 +41,7 @@ from RattleFunction.Processor use Cpu, Image
 from RattleIntegers.Integer use pos
 from RattleBehavior.Behavior use overflowed
 from RattleThreads.Start use gives_up
+from RattleThreads.Machine use stack_above, with_bytes
 from RattleLanguage.Bytes use Range, in_range
 from std.Bool use Bool, false, false≢true, true, ◌||◌
 from std.Option use Option, get_or, none, some
@@ -52,9 +55,9 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
     (has_bytes : (address n : ℕ) → image.bytes address ≡ some n → n < 256)
     (image_loaded : (address n : ℕ) → image.bytes address ≡ some n → loaded address ≡ true)
     (image_fixed : (address n : ℕ) → image.bytes address ≡ some n → loaded_writable address ≡ false)
-    (at : Placement) (code : HasCode image at.image) (main : Symbol) (Fills : Fragment) (pages : Range)
+    (at : Placement) (code : HasCode image at.image) (main : Symbol) (Fills : Fragment) (probe : ℕ)
     -- The stack is apart from the image.
-    (off_pages : (address n : ℕ) → image.bytes address ≡ some n → in_range pages address ≡ false)
+    (off_pages : (address n : ℕ) → image.bytes address ≡ some n → in_range (stack_above (macos_host {abi = abi} pieces image loaded loaded_writable limit room) probe) address ≡ false)
     -- What MIR may begin with: the memory once the tables are made.
     (Final : Stack → (ℕ → ℕ) → Type 0)
     -- What the table runtime starts from, and its run, to where MIR may begin.
@@ -71,18 +74,22 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
           → AreBytes t.bytes
           → HasImage image t.bytes
           → At arm64_strict (Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded
-              image_fixed (some pages)) to t)
+              image_fixed (some (stack_above (macos_host {abi = abi} pieces image loaded loaded_writable limit room) probe))) to t)
       → At arm64_strict (Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded
-          image_fixed (some pages)) from s)
+          image_fixed (some (stack_above (macos_host {abi = abi} pieces image loaded loaded_writable limit room) probe))) from s)
     (signal_at : ℕ) (signal_found : pieces.at signal_at ≡ some (Piece.block Signal))
     (final : (stack : Stack) (registers after : Registers) (s : Core) (wanted : ℕ → ℕ)
       → Final stack wanted
       → Shows arm64_strict registers signal_at s
       → IsReady (site_of image at code) main stack signal_at wanted signal_at s
       → Resumes (Piece.block Signal) registers (pos 0) after
-      → Then pages (record { registers = after; bytes = s.bytes })) where
+      → Then (stack_above (macos_host {abi = abi} pieces image loaded loaded_writable limit room) probe) (record { registers = after; bytes = s.bytes })) where
   abbrev site : Site
   site = site_of image at code
+
+  -- The program's stack: what the claim grants, above the probe.
+  abbrev pub pages : Range
+  pages = (stack_above (macos_host {abi = abi} pieces image loaded loaded_writable limit room) probe)
 
   abbrev Ready : Cpu Registers → Type 0
   Ready = Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed (some pages)
@@ -245,3 +252,69 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
               | inr is_overflow ↦ λ registers shows.
                   gives_up (rw (ap pieces.at (shows.is_at ∙ is_overflow) ∙ overflow_found) refl)
             ]
+
+      -- ## The claim
+
+      abbrev pub AfterClaim : (reserve tables : ℕ) (More : Fragment) → Fragment
+      AfterClaim reserve tables More =
+          CopiesInputs (pos reserve) failed ▹ RecordsBounds ▹ RecordsSettings tables ▹ RunsMainThen (pos reserve) Tail
+          ▹ More
+
+      -- On a stack deep enough, the claim's piece grants the region above the probe, and the run goes on from its check.
+      pub at_claim : (reserve tables : ℕ) (More : Fragment) (args env : List (ℕ × List ℕ)) (b e top : ℕ)
+          (entries : List Entry) (claim_at : ℕ) (pc : ℕ) (t : Core) (registers : Registers)
+          → pieces.at claim_at ≡ some (Piece.claim probe top 556 true)
+          → is_inside (range probe 8) room ≡ true
+          → AtClaim site (pos reserve) failed claim_at (AfterClaim reserve tables More) pc t
+          → Shows arm64_strict registers pc t
+          → (t.register Rbx ≡ b) × (t.register R14 ≡ e)
+          → ListAt R t.bytes (b + 8) args
+          → ListAt R t.bytes e env
+          → (0 < e) × (8 ≤ e)
+          → ((a : ℕ) → probe + 4096 ≤ a → a < top → W a ≡ true)
+          → AllPass W (range (at.image.address bounds_symbol) 48)
+          → AllPass W (range (settings_address at.image) 24)
+          → HasEntries at.image R W t.bytes entries
+          → (b + 8 * (length args + 1) < 2 ^ 47) × (e + 8 * (length env + 1) < 2 ^ 47) × (inputs_size args env < 2 ^ 47)
+            × (top < 2 ^ 47) × (probe + reserve + 4112 < 2 ^ 47)
+          → ((a : ℕ) → R a ≡ true → in_range pages a ≡ false)
+          → AreBytes t.bytes
+          → HasImage image t.bytes
+          → ((granted : ℕ → ℕ) (base : ℕ)
+              → (probe + reserve + 4112 ≤ base) × (base + inputs_size args env ≤ top)
+                × (top < base + inputs_size args env + 16) × (base % 16 ≡ 0)
+              → Entered (stack_of probe reserve base)
+                  (filled_in (load_address at.image) entries
+                    (with_settings (settings_address at.image) (settings_then tables (t.register R12))
+                      (bounds_of (at.image.address bounds_symbol) base args env
+                        (copied_inputs args env base (with_bytes pages granted t.bytes))))))
+          → Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed none
+              (record { registers = registers; bytes = t.bytes })
+      at_claim reserve tables More args env b e top entries claim_at pc t registers found inside claim shows (rbx, r14)
+          listed_a listed_e envs stack_w bounds_w settings_w listed small off are has entered =
+          claims_deep {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed
+            {pc = claim_at} registers probe top 556 found (subst (λ x. Shows arm64_strict registers x t) claim.pinned shows)
+            inside λ granted after free resumes.
+              let cpu : Cpu Registers = record { registers = after; bytes = with_bytes pages granted t.bytes } in
+              let core = core_of arm64_strict cpu in
+              let pc_after : after.pc ≡ pc + 556 = resumes.is_next ∙ ap (◌+ 556) shows.is_at in
+              let kept = λ (n : ℕ) (below : n < 16) (keeps : _). resumes.keeps_others n below keeps in
+              let rbx' : core.register Rbx ≡ b = kept 3 (omega tt) refl ∙ ap (λ f. f Rbx) shows.register ∙ rbx in
+              let r14' : core.register R14 ≡ e = kept 14 (omega tt) refl ∙ ap (λ f. f R14) shows.register ∙ r14 in
+              let r12' : core.register R12 ≡ t.register R12 = kept 12 (omega tt) refl ∙ ap (λ f. f R12) shows.register in
+              let agrees : Agrees R t.bytes cpu.bytes = λ a reads. rw (off a reads) refl in
+              let are' : AreBytes cpu.bytes = λ a. cond-split (in_range pages a)
+                  (λ inside. rw inside (free a inside).1) (λ outside. rw outside (are a)) in
+              let has' : HasImage image cpu.bytes = λ a n found_n. rw (off_pages a n found_n) (has a n found_n) in
+              let witness : (ClaimCheck (pos reserve) failed ▹ AfterClaim reserve tables More) site.at (pc + 556) claim.to =
+                record { middle = claim.next; first = claim-tail claim.claim; rest = claim.rest } in
+              let runs = (stage_c reserve tables More args env b e probe top entries core
+                  (resumes.gives.2, resumes.gives.3, rbx', r14')
+                  (list-same (b + 8) args listed_a agrees) (list-same e env listed_e agrees) envs stack_w bounds_w settings_w
+                  (listed-same _ _ entries _ listed agrees) small
+                  λ base facts. subst (λ x. Entered (stack_of probe reserve base)
+                      (filled_in (load_address at.image) entries
+                        (with_settings (settings_address at.image) (settings_then tables x)
+                          (bounds_of (at.image.address bounds_symbol) base args env
+                            (copied_inputs args env base cpu.bytes))))) (sym r12') (entered granted base facts)).from witness in
+              after_check runs are' has' after (subst (λ x. Shows arm64_strict after x core) pc_after (shows_itself arm64_follows cpu))
