@@ -1054,6 +1054,14 @@ Next, in this order:
         moves, and `Fills`: the table runtime's calls, by `prepares_within` and `HasTableRuntime`, as on Linux.
      7. `IgnoresBrokenPipes`' block: `has_prepared` (`sets_up (range 0 0)`), then `WithStack` and `IsPreparedIn`: a place
         whose pages are the claimed stack, the statics (the inputs where step 5 put them), and `IsPrepared`.
+     **So far** (`join/lemmas/Prepare.antt`, `StartRuns.antt`, `InputRuns.antt`): `runs_safely` (the small machine to
+     `Prepares`); the pieces' steps (`asks_limit`, `claims_deep`, `claims_shallow`, `ignores_pipes`); `copies_inputs`
+     (step 5 whole: both lists counted, the fit checked, both copied, `HasCopied`); `records_bounds`,
+     `records_settings`, `runs_start` (pointers, then the moves) and `gets_ready` (to signal's block). Left: the raw
+     words, `AsksForLimit`'s moves, `PicksSize`, the claim's check, `GivesUp` to the overflow's trap, and the
+     composition, with `CanFinish`'s `fills` and `is_prepared` taken as Linux's `Prepare` takes them.
+     Obligations that these lemmas name: each start block is the piece that `find_piece` finds there; the environment's
+     list is nonzero (dyld passes `envp`); the walk's reads (dyld's area) are apart from its writes (the claimed stack).
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
