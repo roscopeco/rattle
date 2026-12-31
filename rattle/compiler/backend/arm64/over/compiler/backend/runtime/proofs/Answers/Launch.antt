@@ -6,7 +6,7 @@ mod Launch {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌-◌
 from Rattle.assembler.specs.Assembler use Appends, Is, When
 from Rattle.assembler.specs.Lemmas.Appends use appends_nothing, with_label, ◌▸◌
-from Rattle.assembler.types use Bits64, Bits8, R11, Rax, Rsi, Store
+from Rattle.assembler.types use Bits64, Bits8, R11, R8, Rax, Rsi, Store
 from Rattle.runtime.specs.Routines use offset_from
 from RattleIntegers.Integer use negsuc, pos
 from std.Logic use inl, inr
@@ -34,21 +34,29 @@ launch-find_top-returns-clause-appends known =
 
 pub inputs-pass_list-returns-clause-appends : goal.inputs-pass_list-returns-clause-appends-goal
 inputs-pass_list-returns-clause-appends known =
-    let first : Appends known.borrow-jump.new known.if-copies.asm
-        (When known.args.copies (Is (Store Bits64 (offset_from R11 (negsuc 7)) Rsi))) =
+    let null : Appends known.borrow-emit-3.new known.if-copies.asm
+        (When known.args.copies (Is (Store Bits64 (offset_from R11 (negsuc 7)) R8))) =
       elim known.if-copies.branch [
         | inl w ↦
             rw (w.asm-is, w.if-copies.is)
               (rw w.at-then-copies.ensures.value at w.emit-then-copies.ensures.appends)
         | inr w ↦ rw (w.asm-is, w.if-copies.is) appends_nothing
       ] in
-    let second : Appends known.borrow-emit-5.new known.if-copies-2.asm
-        (When known.args.copies (Is (Store Bits8 (offset_from Rsi (pos 0)) Rax))) =
+    let first : Appends known.borrow-jump.new known.if-copies-2.asm
+        (When known.args.copies (Is (Store Bits64 (offset_from R11 (negsuc 7)) Rsi))) =
       elim known.if-copies-2.branch [
         | inl w ↦
             rw (w.asm-is, w.if-copies-2.is)
               (rw w.at-then-copies-2.ensures.value at w.emit-then-copies-2.ensures.appends)
         | inr w ↦ rw (w.asm-is, w.if-copies-2.is) appends_nothing
+      ] in
+    let second : Appends known.borrow-emit-5.new known.if-copies-3.asm
+        (When known.args.copies (Is (Store Bits8 (offset_from Rsi (pos 0)) Rax))) =
+      elim known.if-copies-3.branch [
+        | inl w ↦
+            rw (w.asm-is, w.if-copies-3.is)
+              (rw w.at-then-copies-3.ensures.value at w.emit-then-copies-3.ensures.appends)
+        | inr w ↦ rw (w.asm-is, w.if-copies-3.is) appends_nothing
       ] in
     with_label _ known.label-to_done.result known.new_label-done.ensures.appends (
       with_label _ known.label_here-next_string.result appends_nothing (
@@ -56,6 +64,7 @@ inputs-pass_list-returns-clause-appends known =
         ▸ known.emit.ensures.appends
         ▸ known.emit-2.ensures.appends
         ▸ (rw known.at.ensures.value at known.emit-3.ensures.appends)
+        ▸ null
         ▸ known.emit-4.ensures.appends
         ▸ known.jump.ensures.appends
         ▸ first

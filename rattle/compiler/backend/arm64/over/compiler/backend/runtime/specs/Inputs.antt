@@ -4,15 +4,15 @@
 -- The static that points to the program's arguments and environment, and the code that fills it in.
 
 from Rattle.assembler.specs.Assembler use
-    Binds, Fragment, Is, RefersToLabel, RefersToSymbol, When, WithLabel, ◌▹◌
+    Binds, Fragment, Is, Label, RefersToLabel, RefersToSymbol, When, WithLabel, ◌▹◌
 from Rattle.assembler.types use
     Add, Alu, Bits64, Bits8, Cmov, Cmp, Equal, Imm, Jump, JumpIf, Lea, Less, Load, LoadAddress, Mem, Mov,
-    NotEqual, R10, R11, R12, R13, R8, R9, Rax, Rbx, Rcx, Rdi, Rdx, Reg, Rsi, Store
+    NotEqual, R10, R11, R12, R13, R14, R8, R9, Rax, Rbx, Rcx, Rdi, Rdx, Reg, Rsi, Rsp, Store, Sub, And, Above
 from Rattle.object.specs.Object use Definition, symbol_of
 from Rattle.object.types use
     Overflow, contents-Contents as Kinds, symbol-Symbol as Symbol, symbol-Symbol as Symbols
-from Rattle.runtime.specs.Routines use CallsMmap, offset_from
-from RattleIntegers.Integer use negsuc, pos
+from Rattle.runtime.specs.Routines use offset_from
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from std.Bool use Bool, false, true
 from std.Path use ◌≡◌
 
@@ -32,13 +32,15 @@ RecordsBounds =
     ▹ Is (Store Bits64 (offset_from Rax (pos 32)) R10)
     ▹ Is (Store Bits64 (offset_from Rax (pos 40)) Rdi)
 
--- `inputs::pass_list`: it moves `rdi` past a list, and counts in `r11` and `rsi`. If it `copies`, it copies too.
+-- `inputs::pass_list`: it moves `rdi` past a list, and counts in `r11` and `rsi`. If it `copies`, it copies too, and
+-- stores the null that ends the list, where memory needn't be zero.
 abbrev pub PassesList : (copies : Bool) → Fragment
 PassesList copies = WithLabel λ done. WithLabel λ next_string.
     Binds next_string
     ▹ Is (Alu Add Rdi (Imm (pos 8)))
     ▹ Is (Alu Add R11 (Imm (pos 8)))
     ▹ Is (Mov R8 (Mem (offset_from Rdi (pos 0))))
+    ▹ When copies (Is (Store Bits64 (offset_from R11 (negsuc 7)) R8))
     ▹ Is (Alu Cmp R8 (Imm (pos 0)))
     ▹ RefersToLabel (JumpIf Equal) done
     ▹ When copies (Is (Store Bits64 (offset_from R11 (negsuc 7)) Rsi))
@@ -53,32 +55,40 @@ PassesList copies = WithLabel λ done. WithLabel λ next_string.
       ▹ RefersToLabel Jump next_string
       ▹ Binds done
 
--- `inputs::copy_strings`
-abbrev pub CopiesStrings : Fragment
-CopiesStrings =
+-- `inputs::copy_inputs`: after the stack's claim, the arguments and the environment, in MIR's layout, at the top of the
+-- program's stack, just below where `rsp` was, which then goes below them; or the jump to `failed`, if they don't fit
+-- above the probe's page and the reserve. `rbx` has a word before the list of arguments, `r14` the environment's.
+abbrev pub CopiesInputs : (reserve : ℤ) (failed : Label) → Fragment
+CopiesInputs reserve failed =
     Is (Mov Rsi (Imm (pos 0)))
     ▹ Is (Mov R11 (Imm (pos 0)))
     ▹ Is (Mov Rdi (Reg Rbx))
     ▹ PassesList false
-    ▹ Is (Alu Cmp R13 (Imm (pos 0)))
-    ▹ Is (Cmov Equal R13 Rdi)
-    ▹ Is (Lea Rdi (offset_from R13 (negsuc 7)))
+    ▹ Is (Alu Cmp R14 (Imm (pos 0)))
+    ▹ Is (Cmov Equal R14 Rdi)
+    ▹ Is (Lea Rdi (offset_from R14 (negsuc 7)))
     ▹ PassesList false
-    ▹ Is (Mov R12 (Reg R11))
-    ▹ Is (Alu Add Rsi (Reg R12))
-    ▹ CallsMmap (pos 0x1002)
-    ▹ Is (Alu Cmp Rax (Imm (pos 0)))
-    ▹ RefersToSymbol (JumpIf Less) (Symbols.Runtime Overflow)
-    ▹ Is (Mov R9 (Reg Rax))
-    ▹ Is (Mov R11 (Reg Rax))
-    ▹ Is (Alu Add Rax (Reg R12))
+    ▹ Is (Mov R9 (Reg Rsp))
+    ▹ Is (Alu Sub R9 (Reg R11))
+    ▹ Is (Alu Sub R9 (Reg Rsi))
+    ▹ Is (Alu And R9 (Imm (negsuc 15)))
+    ▹ Is (Alu Cmp R9 (Reg Rsp))
+    ▹ RefersToLabel (JumpIf Above) failed
+    ▹ Is (Lea Rcx (offset_from R13 reserve))
+    ▹ Is (Alu Add Rcx (Imm (pos 4112)))
+    ▹ Is (Alu Cmp Rcx (Reg R9))
+    ▹ RefersToLabel (JumpIf Above) failed
+    ▹ Is (Mov Rsp (Reg R9))
+    ▹ Is (Mov Rax (Reg R9))
+    ▹ Is (Alu Add Rax (Reg R11))
+    ▹ Is (Mov R11 (Reg R9))
     ▹ Is (Mov Rdx (Reg Rax))
     ▹ Is (Mov Rsi (Reg Rax))
     ▹ Is (Mov Rdi (Reg Rbx))
     ▹ PassesList true
     ▹ Is (Mov Rcx (Reg Rsi))
     ▹ Is (Mov R10 (Reg R11))
-    ▹ Is (Lea Rdi (offset_from R13 (negsuc 7)))
+    ▹ Is (Lea Rdi (offset_from R14 (negsuc 7)))
     ▹ PassesList true
     ▹ Is (Mov R8 (Reg Rsi))
     ▹ Is (Mov Rdi (Reg R11))

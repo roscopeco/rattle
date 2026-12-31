@@ -239,12 +239,12 @@ pub RunsProgram-blocks : {main : Symbol} {stack : ℕ} {tables : ℕ} {reserve :
   → RunsProgram main stack tables reserve Fills at from to → Blocks at
 RunsProgram-blocks {main} {stack} {tables} {reserve} {Fills} {at} {from} {to} w =
     AsksForLimit-blocks {at = at} {from = from} {to = w.code.middle} w.code.first
-    ++ RunsMain-blocks {main = main} {reserve = reserve} {Fills = Fills} {at = at} {from = w.code.rest.rest.rest.middle} {to = w.code.rest.rest.rest.rest.middle} w.code.rest.rest.rest.rest.first
+    ++ RunsMain-blocks {main = main} {reserve = reserve} {Fills = Fills} {at = at} {from = w.code.rest.rest.rest.rest.rest.middle} {to = w.code.rest.rest.rest.rest.rest.rest.middle} w.code.rest.rest.rest.rest.rest.rest.first
 
 pub StartCode-blocks : {main : Symbol} {stack : ℕ} {tables : ℕ} {reserve : ℤ} {Fills : Fragment} {at : Placement} {from to : ℕ}
   → StartCode main stack tables reserve Fills at from to → Blocks at
 StartCode-blocks {main} {stack} {tables} {reserve} {Fills} {at} {from} {to} w =
-    RunsProgram-blocks {main = main} {stack = stack} {tables = tables} {reserve = reserve} {Fills = Fills} {at = at} {from = w.rest.rest.middle} {to = to} w.rest.rest.rest
+    RunsProgram-blocks {main = main} {stack = stack} {tables = tables} {reserve = reserve} {Fills = Fills} {at = at} {from = w.middle} {to = to} w.rest
 
 -- A block starts at a word: its call of the slot does, as every reference's first instruction does, and the save and
 -- the arguments before it are whole words.
@@ -423,16 +423,17 @@ pub record ClaimAt (at : Placement) (reserve : ℤ) : Type 0 where
 pub start-claim : {main : Symbol} {stack tables : ℕ} {reserve : ℤ} {Fills : Fragment} {at : Placement} {from to : ℕ}
     → StartCode main stack tables reserve Fills at from to → ClaimAt at reserve
 start-claim {to = to} w =
-    let r = w.rest.rest.rest in
+    let r = w.rest in
     record {
       failed = r.label;
       start = r.code.rest.middle;
       to = r.code.rest.rest.middle;
       code = r.code.rest.rest.first;
-      failed_at = r.code.rest.rest.rest.rest.middle;
-      failed_is = r.code.rest.rest.rest.rest.rest.first.1;
+      failed_at = r.code.rest.rest.rest.rest.rest.rest.middle;
+      failed_is = r.code.rest.rest.rest.rest.rest.rest.rest.first.1;
       gives_up_end = to;
-      gives_up = subst (λ x. GivesUp _ x to) r.code.rest.rest.rest.rest.rest.first.0 r.code.rest.rest.rest.rest.rest.rest;
+      gives_up = subst (λ x. GivesUp _ x to) r.code.rest.rest.rest.rest.rest.rest.rest.first.0
+        r.code.rest.rest.rest.rest.rest.rest.rest.rest;
     }
 
 -- ## The traps

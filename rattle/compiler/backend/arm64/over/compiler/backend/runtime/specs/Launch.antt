@@ -12,7 +12,7 @@ from Rattle.assembler.types use
     Mem, Mov, MovAbs, NotEqual, R10, R12, R13, R14, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Reg, Rsi,
     Rsp, ShiftImm, Shr, Store, Sub
 from Rattle.object.types use Overflow, symbol-Symbol as Symbol, symbol-Symbol as Symbols
-from Rattle.runtime.specs.Inputs use CopiesStrings, RecordsBounds
+from Rattle.runtime.specs.Inputs use CopiesInputs, RecordsBounds
 from Rattle.runtime.specs.Macos use CallsHost, Words
 from Rattle.runtime.types use Limit, StackSize, StackTop, ThreadSelf
 from Rattle.runtime.specs.Routines use
@@ -114,6 +114,8 @@ RunsProgram main stack tables reserve Fills = WithLabel λ failed.
     AsksForLimit
     ▹ PicksSize stack
     ▹ ClaimsStack reserve failed
+    ▹ CopiesInputs reserve failed
+    ▹ RecordsBounds
     ▹ RecordsSettings tables
     ▹ RunsMain main reserve Fills
     ▹ Binds failed
@@ -125,7 +127,5 @@ RunsProgram main stack tables reserve Fills = WithLabel λ failed.
 abbrev pub StartCode :
     (main : Symbol) (stack tables : ℕ) (reserve : ℤ) (Fills : Fragment) → Fragment
 StartCode main stack tables reserve Fills =
-    Words [ 0xD100_2023, 0xAA02_03ED ]
-    ▹ CopiesStrings
-    ▹ RecordsBounds
+    Words [ 0xD100_2023, 0xAA02_03EE ]
     ▹ RunsProgram main stack tables reserve Fills

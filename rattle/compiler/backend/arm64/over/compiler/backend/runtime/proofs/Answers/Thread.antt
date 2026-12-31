@@ -85,6 +85,8 @@ thread-run_program-returns-clause-appends known =
       known.ask_for_limit.ensures.appends
       ▸ known.pick_size.ensures.appends
       ▸ known.claim_stack.ensures.appends
+      ▸ known.copy_inputs.ensures.appends
+      ▸ known.record_bounds.ensures.appends
       ▸ known.record_settings.ensures.appends
       ▸ known.run_main.ensures.appends
       ▸ (rw (← known.label-to_failed.ensures.value) at known.bind.ensures.appends)
@@ -96,5 +98,4 @@ thread-start-returns known =
       (StartCode known.args.main known.args.stack known.args.tables known.args.reserve
         (FillsTables known.args.fills.now.ids known.args.fills.now.holes))
       (rw (← known.new-asm.ensures.value) (
-        known.raw.ensures.appends ▸ known.copy_strings.ensures.appends
-        ▸ known.record_bounds.ensures.appends ▸ known.run_program.ensures.appends))
+        known.raw.ensures.appends ▸ known.run_program.ensures.appends))

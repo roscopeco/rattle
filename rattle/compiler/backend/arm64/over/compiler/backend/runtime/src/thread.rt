@@ -71,11 +71,9 @@ pub fn start(
 {
     let mut asm = Assembler::new();
     // `main` has the number of arguments, their list and the environment's in X0, X1 and X2. Then
-    // `rbx` points a word before the list of arguments, as Linux's first stack pointer did, and `r13`
-    // has the environment's.
-    macos::raw(&mut asm, &[0xD100_2023, 0xAA02_03ED]); // sub x3, x1, #8; mov x13, x2
-    inputs::copy_strings(&mut asm);
-    inputs::record_bounds(&mut asm);
+    // `rbx` points a word before the list of arguments, as Linux's first stack pointer did, and `r14`
+    // has the environment's, which the claim of the stack leaves.
+    macos::raw(&mut asm, &[0xD100_2023, 0xAA02_03EE]); // sub x3, x1, #8; mov x14, x2
     run_program(&mut asm, has_clock, main, stack, tables, reserve, fills);
     asm.finish_short()
 }
@@ -94,10 +92,8 @@ pub fn start_hosted(
 {
     let mut asm = Assembler::new();
     asm.emit(Alu(And, Rsp, Imm(-16)));
-    asm.emit(Mov(R13, Reg(Rdx)));
+    asm.emit(Mov(R14, Reg(Rdx)));
     launch::find_top(&mut asm);
-    inputs::copy_strings(&mut asm);
-    inputs::record_bounds(&mut asm);
     run_program(&mut asm, has_clock, main, stack, tables, reserve, fills);
     asm.finish_short()
 }
@@ -124,6 +120,8 @@ fn run_program(
     launch::ask_for_limit(asm);
     launch::pick_size(asm, stack);
     launch::claim_stack(asm, stack, reserve, to_failed);
+    inputs::copy_inputs(asm, reserve, to_failed);
+    inputs::record_bounds(asm);
     record_settings(asm, tables);
     run_main(asm, main, reserve, fills);
 
