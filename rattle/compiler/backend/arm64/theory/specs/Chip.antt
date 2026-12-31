@@ -4,7 +4,10 @@
 --
 -- X0 to X15 are `rax` to `r15`, and V0 to V7 have `xmm0` to `xmm7`. V16 and V17 stand for `ymm15`.
 
-from Arm64.Decode use Instr, decode
+from Arm64.Decode use Index, Instr, decode
+from Arm64.Richer use Place, Richer
+from native.Bool use eqb
+from std.Bool use Bool, false, not
 from Arm64.Execute use Access, Machine, access_of, execute, holds, is_predictable, reads, updates, writes
 from Arm64.State use Registers
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
@@ -58,4 +61,32 @@ arm64_chip = record {
   wide = λ registers. registers.q 16 % 2 ^ 128 + 2 ^ 128 * (registers.q 17 % 2 ^ 128);
   HasFlags = λ registers flags.
       (c : Condition) → is_known c flags ≡ true → holds (condition_code c) registers ≡ test c flags;
+}
+
+-- ## The chip that threads' machine runs on
+
+-- Whether an instruction keeps SP: all but the loads and stores that move their base, where the base is SP.
+abbrev pub moves_sp : Place → Bool
+moves_sp (Place.before_moving n _) = eqb n 31
+moves_sp (Place.after_moving n _) = eqb n 31
+moves_sp _ = false
+
+abbrev pub keeps_sp : Instr → Bool
+keeps_sp (Instr.ldr _ Index.unscaled _ _ _) = true
+keeps_sp (Instr.ldr _ _ _ n _) = not (eqb n 31)
+keeps_sp (Instr.str _ Index.unscaled _ _ _) = true
+keeps_sp (Instr.str _ _ _ n _) = not (eqb n 31)
+keeps_sp (Instr.richer (Richer.moves _ _ place _)) = not (moves_sp place)
+keeps_sp (Instr.richer (Richer.moves_vector _ _ place _)) = not (moves_sp place)
+keeps_sp _ = true
+
+-- The same processor, but one whose next instruction keeps SP. The code that the compiler writes never moves SP
+-- (its stack is X4): only the runtime's pieces do, which threads' machine leaves to its kernel. So this is the chip
+-- that threads' machine runs on, and the one that the code generator's theorem is about; `arm64_chip` is for the
+-- pieces, in `../../hosted`.
+abbrev pub arm64_strict : Chip
+arm64_strict = record arm64_chip {
+  MayRun = λ image rights cpu.
+      (i : Instr) × IsNext image cpu.registers i × Allows rights (wanted (access_of i cpu.registers))
+      × (keeps_sp i ≡ true);
 }

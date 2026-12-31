@@ -18,3 +18,4 @@ pub mod Popcount
 pub mod Follows
 pub mod AddChecked
 pub mod Example
+pub mod Strict

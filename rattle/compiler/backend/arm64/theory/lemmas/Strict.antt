@@ -1,0 +1,70 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The strict chip: its next instruction keeps SP, which is what `keeps_sp` says; and its runs are the lax chip's.
+
+from Arm64.Decode use Index, Instr, Logic, Sum
+from std.Bool use cond
+from Arm64.Execute use set_registers
+from Arm64.Richer use Bitwise, Place, Richer, Transfer
+from Arm64.RicherRuns use holds, moves_base, set_richer
+from Arm64.State use Registers
+from Rattle.arm64_theory.specs.Chip use arm64_chip, arm64_strict, keeps_sp, moves_sp
+from Rattle.assembler.specs.Follows use Runs
+from RattleFunction.Processor use Cpu, Image, Rights
+from native.Bool use eqb
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, false, false≢true, not, true
+from std.Path use refl, ◌≡◌
+
+pub not-true : (b : Bool) → not b ≡ true → b ≡ false
+not-true true never = absurd (false≢true never)
+not-true false _ = refl
+
+pub sp-cond : (c : Bool) (a b : Registers) {x : ℕ} → a.sp ≡ x → b.sp ≡ x → (cond c a b).sp ≡ x
+sp-cond true a b ka _ = ka
+sp-cond false a b _ kb = kb
+
+pub moves-keeps : (place : Place) → moves_sp place ≡ false → (s : Registers) → (moves_base place s).sp ≡ s.sp
+moves-keeps (Place.before_moving n _) other s = rw other refl
+moves-keeps (Place.after_moving n _) other s = rw other refl
+moves-keeps (Place.ahead _ _) _ s = refl
+moves-keeps (Place.indexed _ _ _) _ s = refl
+
+pub richer-keeps : (r : Richer) → keeps_sp (Instr.richer r) ≡ true → (b : ℕ → ℕ) (s : Registers)
+    → (set_richer r b s).sp ≡ s.sp
+richer-keeps (Richer.moves Transfer.store _ place _) h b s = moves-keeps place (not-true _ h) s
+richer-keeps (Richer.moves Transfer.load _ place _) h b s = moves-keeps place (not-true _ h) s
+richer-keeps (Richer.moves Transfer.load_signed _ place _) h b s = moves-keeps place (not-true _ h) s
+richer-keeps (Richer.moves Transfer.load_signed_32 _ place _) h b s = moves-keeps place (not-true _ h) s
+richer-keeps (Richer.moves_vector true _ place _) h b s = moves-keeps place (not-true _ h) s
+richer-keeps (Richer.moves_vector false _ place _) h b s = moves-keeps place (not-true _ h) s
+richer-keeps (Richer.bitwise _ Bitwise.ands _ _ _ _ _ _) _ b s = refl
+richer-keeps (Richer.bitwise_constant _ Bitwise.ands _ _ _) _ b s = refl
+richer-keeps (Richer.sum _ _ true _ _ _ _ _) _ b s = refl
+richer-keeps (Richer.sum_constant _ _ true _ _ _) _ b s = refl
+richer-keeps (Richer.sum_carry _ _ true _ _ _) _ b s = refl
+richer-keeps (Richer.sum_of_half _ _ true _ _ _ _) _ b s = refl
+richer-keeps (Richer.compare_constant wide value condition nzcv n) _ b s =
+    sp-cond (holds condition s) _ _ refl refl
+richer-keeps (Richer.compare_floats_if f condition nzcv n m) _ b s = sp-cond (holds condition s) _ _ refl refl
+richer-keeps r _ b s = refl
+
+-- What `keeps_sp` means.
+pub keeps-sp : (i : Instr) → keeps_sp i ≡ true → (b : ℕ → ℕ) (s : Registers) → (set_registers i b s).sp ≡ s.sp
+keeps-sp (Instr.ldr _ Index.unscaled _ _ _) _ b s = refl
+keeps-sp (Instr.ldr _ Index.post _ n _) h b s = rw (not-true _ h) refl
+keeps-sp (Instr.ldr _ Index.pre _ n _) h b s = rw (not-true _ h) refl
+keeps-sp (Instr.str _ Index.unscaled _ _ _) _ b s = refl
+keeps-sp (Instr.str _ Index.post _ n _) h b s = rw (not-true _ h) refl
+keeps-sp (Instr.str _ Index.pre _ n _) h b s = rw (not-true _ h) refl
+keeps-sp (Instr.richer r) h b s = richer-keeps r h b s
+keeps-sp (Instr.logic Logic.ands _ _ _) _ b s = refl
+keeps-sp (Instr.sum Sum.add _ _ _) _ b s = refl
+keeps-sp (Instr.ccmp n m condition nzcv) _ b s = sp-cond (Arm64.Execute.holds condition s) _ _ refl refl
+keeps-sp i _ b s = refl
+
+-- A run of the strict chip is a run of the lax one.
+pub loosen : {image : Image} {rights : Rights} {Then : Cpu Registers → Type 0} {now : Cpu Registers}
+    → Runs arm64_strict image rights Then now → Runs arm64_chip image rights Then now
+loosen (Runs.arrives here) = Runs.arrives here
+loosen (Runs.advances (i, next, allowed, _) after) = Runs.advances (i, next, allowed) (λ later step. loosen (after later step))
