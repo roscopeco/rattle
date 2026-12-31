@@ -7,9 +7,10 @@
 
 from Arm64.State use Registers
 from Arm64.Decode use Instr, Logic, decode
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from native.List use length
-from std.List use List
+from native.Bits use zero-bit_or
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from Rattle.arm64_join.specs.Kernel use Piece, Pieces, Resumes, macos_host, piece_length
 from Rattle.arm64_join.specs.Lemmas.AbstractBridge use AreBytes, At, Changes, shows_itself, still_bytes
@@ -19,7 +20,7 @@ from Rattle.arm64_join.specs.Lemmas.AbstractRuns use Runs, Performs, RunsFrom, S
 from Rattle.arm64_join.specs.Lemmas.Prepare use Safe, asks_limit, calls-host-ends, claims_deep, claims_shallow, host, ignores_pipes,
     runs_safely
 from Rattle.arm64_join.specs.Lemmas.StartRuns use
-    AtBlock, AtClaim, ClaimCheck, Entry, HasEntered, Pinned, claim-tail, picks_size, HasEntries, IgnoresPipesAt, IsOnStack, IsReady, RunsMainThen, Settings, Stack, claim_check,
+    AsksForLimitAt, AtBlock, AtClaim, ClaimCheck, asks_moves, Entry, HasEntered, Pinned, claim-tail, picks_size, HasEntries, IgnoresPipesAt, IsOnStack, IsReady, RunsMainThen, Settings, Stack, claim_check,
     filled_in, gets_ready, jumps_near, load_address, records_bounds, records_settings_then, runs_start, settings_address,
     with_bounds, with_settings
 from Rattle.arm64_theory.specs.Chip use arm64_strict
@@ -42,14 +43,31 @@ from Rattle.runtime.types use Limit, Signal
 from RattleFunction.Processor use Cpu, Image
 from RattleIntegers.Integer use pos
 from RattleBehavior.Behavior use overflowed
-from RattleThreads.Start use HasAnswer, gives_up, no_pages
+from RattleThreads.Start use HasAnswer, Prepares, gives_up, no_pages, prepares_more, rights_with
+from Rattle.arm64_theory.specs.Lemmas.Steps use HasWords, goes_one_way, may_run
+from Rattle.arm64_theory.specs.Chip use HasWord, cpu_of, machine_of
+from Arm64.Execute use execute
 from RattleThreads.Kernel use stack_limit
 from native.Bool use leb-eq-true_iff, ltb-eq-true_iff
 from RattleThreads.Machine use stack_above, with_bytes
 from RattleLanguage.Bytes use Range, in_range
 from std.Bool use Bool, and-eq-true_iff, false, false≢true, true, ◌||◌
 from std.Option use Option, get_or, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## The start's own words
+
+-- `sub x3, x1, #8` and `mov x14, x2`.
+pub sub-decodes : decode 0xD100_2023 ≡ some (Instr.sub_immediate 3 1 8)
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+sub-decodes = refl
+
+pub mov-decodes : decode 0xAA02_03EE ≡ some (Instr.logic Logic.orr 14 31 2)
+unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
+mov-decodes = refl
+
+pub two-words : {image : Image} {a w0 w1 : ℕ} → HasWords image a [ w0, w1 ] → HasWord image a w0 × HasWord image (a + 4) w1
+two-words (HasWords.then first (HasWords.then second _)) = (first, second)
 
 -- No address is in the empty range.
 pub empty-range : (a : ℕ) → in_range (range 0 0) a ≡ false
@@ -429,13 +447,82 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
                   ] claim_found inside)
                 after.registers (subst (λ x. Shows arm64_strict after.registers x core) next_is (shows_itself arm64_follows after))
 
--- ## The start's own words
+      -- ## The start
 
--- `sub x3, x1, #8` and `mov x14, x2`.
-pub sub-decodes : decode 0xD100_2023 ≡ some (Instr.sub_immediate 3 1 8)
-unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
-sub-decodes = refl
-
-pub mov-decodes : decode 0xAA02_03EE ≡ some (Instr.logic Logic.orr 14 31 2)
-unfolding decode Arm64.Decode.decode_more Arm64.Richer.decode_richer
-mov-decodes = refl
+      -- dyld's registers at the start: its two words put a word before the arguments' list in X3 and the environment's
+      -- in X14; then the moves to getrlimit's block.
+      pub begins : (reserve tables default : ℕ) (More : Fragment) (args env : List (ℕ × List ℕ)) (top : ℕ)
+          (entries : List Entry) (limit_at claim_at : ℕ) (deep : Bool) (from to : ℕ) (now : Cpu Registers)
+          → now.registers.pc ≡ from → from % 4 ≡ 0 → from + 8 < 2 ^ 47
+          → HasWords image from [ 0xD100_2023, 0xAA02_03EE ]
+          → (AsksForLimitAt limit_at ▹ AfterLimit default reserve tables claim_at More) at (from + 8) to
+          → pieces.at limit_at ≡ some (Piece.block Limit)
+          → pieces.at claim_at ≡ some (Piece.claim probe top 556 deep)
+          → (deep ≡ true → is_inside (range probe 8) room ≡ true)
+          → 8 ≤ now.registers.x 1 % 2 ^ 64
+          → ListAt R now.bytes (now.registers.x 1 % 2 ^ 64) args
+          → ListAt R now.bytes (now.registers.x 2 % 2 ^ 64) env
+          → (0 < now.registers.x 2 % 2 ^ 64) × (8 ≤ now.registers.x 2 % 2 ^ 64)
+          → ((a : ℕ) → probe + 4096 ≤ a → a < top → W a ≡ true)
+          → AllPass W (range (at.image.address bounds_symbol) 48)
+          → AllPass W (range (settings_address at.image) 24)
+          → HasEntries at.image R W now.bytes entries
+          → (now.registers.x 1 % 2 ^ 64 + 8 * length args < 2 ^ 47)
+            × (now.registers.x 2 % 2 ^ 64 + 8 * (length env + 1) < 2 ^ 47) × (inputs_size args env < 2 ^ 47)
+            × (top < 2 ^ 47) × (probe + reserve + 4112 < 2 ^ 47)
+          → ((a : ℕ) → R a ≡ true → in_range pages a ≡ false)
+          → ((a : ℕ) → in_range (range (settings_address at.image) 16) a ≡ true
+              → (loaded a ≡ true) × (loaded_writable a ≡ true))
+          → 0 < settings_address at.image
+          → AreBytes now.bytes
+          → HasImage image now.bytes
+          → ((answered : ℕ → ℕ) → HasAnswer (host {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes
+                image_loaded image_fixed) stack_limit (settings_address at.image) now.bytes answered
+              → (size : ℕ) (granted : ℕ → ℕ) (base : ℕ)
+              → (probe + reserve + 4112 ≤ base) × (base + inputs_size args env ≤ top)
+                × (top < base + inputs_size args env + 16) × (base % 16 ≡ 0)
+              → Entered (stack_of probe reserve base)
+                  (filled_in (load_address at.image) entries
+                    (with_settings (settings_address at.image) (settings_then tables size)
+                      (bounds_of (at.image.address bounds_symbol) base args env
+                        (copied_inputs args env base (with_bytes pages granted answered))))))
+          → Prepares (host {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed)
+              Then none now
+      begins reserve tables default More args env top entries limit_at claim_at deep from to now at_from aligned low words
+          code limit_found claim_found inside argv_big listed_a listed_e envs stack_w bounds_w settings_w listed small off
+          settings_ok positive are has entered =
+          let argv = now.registers.x 1 % 2 ^ 64 in
+          let envp = now.registers.x 2 % 2 ^ 64 in
+          let (hw0, hw1) = two-words words in
+          let hw0' : HasWord image now.registers.pc 0xD100_2023 = subst (λ x. HasWord image x 0xD100_2023) (sym at_from) hw0 in
+          let aligned0 : now.registers.pc % 4 ≡ 0 = rw at_from aligned in
+          let the_host = host {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed in
+          let Here = Prepares the_host Then none in
+          let rights = rights_with the_host none in
+          prepares_more (may_run {image = image} {rights = rights} {now = now} hw0' aligned0 sub-decodes refl tt) λ after1 step1.
+            subst⁻¹ Here (goes_one_way {image = image} {rights = rights} {now = now} hw0' aligned0 sub-decodes refl after1 step1) (
+              let cpu1 = cpu_of (execute (Instr.sub_immediate 3 1 8) (machine_of now)) in
+              let pc1 : cpu1.registers.pc ≡ from + 4 = omega only (at_from, low) in
+              let hw1' : HasWord image cpu1.registers.pc 0xAA02_03EE = subst (λ x. HasWord image x 0xAA02_03EE) (sym pc1) hw1 in
+              let aligned1 : cpu1.registers.pc % 4 ≡ 0 = omega only (pc1, aligned) in
+              prepares_more (may_run {image = image} {rights = rights} {now = cpu1} hw1' aligned1 mov-decodes refl tt) λ after2 step2.
+                subst⁻¹ Here (goes_one_way {image = image} {rights = rights} {now = cpu1} hw1' aligned1 mov-decodes refl after2 step2) (
+                  let cpu2 = cpu_of (execute (Instr.logic Logic.orr 14 31 2) (machine_of cpu1)) in
+                  let core2 = core_of arm64_strict cpu2 in
+                  let pc2 : cpu2.registers.pc ≡ from + 8 = omega only (pc1, low) in
+                  let rbx2 : core2.register Rbx ≡ argv - 8 = omega only argv_big in
+                  let r14_2 : core2.register R14 ≡ envp = omega only (zero-bit_or envp) in
+                  let runs = (asks_moves site limit_at (AfterLimit default reserve tables claim_at More) (λ _. false) (λ _. false)
+                      core2).from code in
+                  runs_safely {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed
+                    {readable = λ _. false} {writable = λ _. false}
+                    none (λ _ never. absurd (false≢true never)) (λ _ never. absurd (false≢true never)) (λ a _ _. empty-range a)
+                    runs are has
+                    (λ end last (block, rdi, rsi, same, rbx_l, r14_l) _ regs shows_l.
+                      let argv_at : argv - 8 + 8 ≡ argv = omega only argv_big in
+                      at_limit reserve tables default More args env (argv - 8) envp top entries limit_at claim_at deep end last regs
+                        limit_found claim_found inside block (rdi, rsi) shows_l (rbx_l ∙ rbx2, r14_l ∙ r14_2)
+                        (rw (same, argv_at) listed_a) (rw same listed_e) envs stack_w bounds_w settings_w (rw same listed)
+                        (omega only small, small.1, small.2, small.3, small.4) off settings_ok positive (rw same are)
+                        (rw same has) (rw same entered))
+                    cpu2.registers (subst (λ x. Shows arm64_strict cpu2.registers x core2) pc2 (shows_itself arm64_follows cpu2))))
