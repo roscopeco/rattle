@@ -1092,6 +1092,15 @@ Next, in this order:
        `IsPreparedIn`) and `Entered` of the memory in closed form, for any answer of getrlimit and any size.
      Next: a wrapper that instantiates the modules from `pin-start`, then `dyld-runs-as` taking these in place of its
      `Prepares` hypothesis, discharging those that `Starts`, `LoaderAgrees` and `runtime-laid` already give.
+     **Discharging, so far:** `start-image` (the image's three facts, from `ImageLoaded`), `off-granted` (the granted
+     pages within the room), `start_reads`/`start_writes` with `reads-loaded`, `reads-off-pages` and `writes-apart`
+     (R and W apart, from four premises that `Starts` and the loader give), `segments-apart`.
+     **Found: the model doesn't say enough of dyld's inputs.** `Launch.arguments` says in a comment that its strings
+     have no zero inside, but nothing states it, and the copy's loop needs it (a string's end is its first zero). And
+     `Starts` says the lists and strings are readable, but not where: the start may read only what threads' host
+     counts loaded, dyld's area above SP. Both hold of macOS (C strings; dyld puts `argv`, `envp` and their strings on
+     the first stack above SP). **Decided:** `Starts` states both, as facts of dyld's, and `../tests/start/check.py`
+     checks the second; then a lemma from `HoldsStrings` to `ListAt`.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
