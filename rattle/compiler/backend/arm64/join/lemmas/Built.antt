@@ -1309,3 +1309,54 @@ pub same-at : {masked full : Image} {binds : ℕ → Option Callee} {room : Rang
 same-at [] a p _ _ = tt
 same-at {pieces = pieces} ((at, q) ∷ pre) a p (laid, _, later) agree =
     (agree at q laid, same-at {pieces = pieces} pre a p later agree)
+
+-- ## What a piece's words say of it
+
+abbrev pub slot_host : ℕ → Option Host
+slot_host n =
+    cond (eqb n 1) (some Map) (cond (eqb n 2) (some Unmap) (cond (eqb n 3) (some Wait) (cond (eqb n 4) (some WaitAtMost)
+    (cond (eqb n 5) (some WakeOne) (cond (eqb n 6) (some WakeAll) (cond (eqb n 7) (some Yield) (cond (eqb n 8) (some Exit)
+    (cond (eqb n 9) (some Spawn) (cond (eqb n 10) (some Detach) (cond (eqb n 11) (some EndThread)
+    (cond (eqb n 12) (some Signal) (cond (eqb n 13) (some Write) (cond (eqb n 14) (some Limit)
+    (cond (eqb n 15) (some ThreadSelf) (cond (eqb n 16) (some StackTop) (cond (eqb n 17) (some StackSize) none))))))))))))))))
+
+pub slot-host : (h : Host) → slot_host (host_slot h) ≡ some h
+slot-host Map = refl
+slot-host Unmap = refl
+slot-host Wait = refl
+slot-host WaitAtMost = refl
+slot-host WakeOne = refl
+slot-host WakeAll = refl
+slot-host Yield = refl
+slot-host Exit = refl
+slot-host Spawn = refl
+slot-host Detach = refl
+slot-host EndThread = refl
+slot-host Signal = refl
+slot-host Write = refl
+slot-host Limit = refl
+slot-host ThreadSelf = refl
+slot-host StackTop = refl
+slot-host StackSize = refl
+
+pub slot-injective : (a b : Host) → host_slot a ≡ host_slot b → a ≡ b
+slot-injective a b same = some-injective _ _ (sym (slot-host a) ∙ ap slot_host same ∙ slot-host b)
+
+pub host-slot-small : (h : Host) → host_slot h ≤ 17
+host-slot-small Map = omega only tt
+host-slot-small Unmap = omega only tt
+host-slot-small Wait = omega only tt
+host-slot-small WaitAtMost = omega only tt
+host-slot-small WakeOne = omega only tt
+host-slot-small WakeAll = omega only tt
+host-slot-small Yield = omega only tt
+host-slot-small Exit = omega only tt
+host-slot-small Spawn = omega only tt
+host-slot-small Detach = omega only tt
+host-slot-small EndThread = omega only tt
+host-slot-small Signal = omega only tt
+host-slot-small Write = omega only tt
+host-slot-small Limit = omega only tt
+host-slot-small ThreadSelf = omega only tt
+host-slot-small StackTop = omega only tt
+host-slot-small StackSize = omega only tt
