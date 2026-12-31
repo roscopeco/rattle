@@ -990,6 +990,13 @@ Next, in this order:
      words. A third way to close that, found while looking: making the arm64 chip's `MayRun` ask that the next
      instruction keeps SP (which `IsSound` would then hand the join) breaks hosted, whose blocks' saves write SP on
      the same chip; it would need a stricter chip for threads alone, with `Follows` proved again for it.
+     **Decided: that stricter chip.** It states the very fact the join needs, of the words a run executes, and changes
+     no code: the generated code never writes SP (its stack is X4), only the pieces' saves do, and those run on the
+     lax chip in hosted. Theory builds every `MayRun` through `may_run` (`theory/lemmas/Steps.antt`), so its step
+     lemmas take a flag: `arm64_chip` stays the lax one for hosted, and threads' processor gets the strict one, whose
+     `MayRun` adds that the next instruction keeps SP (a computable `keeps_sp` on the model's instructions, with a
+     lemma that it means `set_registers` keeps SP). Each of theory's ~70 steps in its `Follows` proof gives that of
+     its instruction; then `IsSound` hands it to `ordinary-follows`, and `KeepsSp` goes.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
