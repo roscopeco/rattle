@@ -1101,6 +1101,15 @@ Next, in this order:
      counts loaded, dyld's area above SP. Both hold of macOS (C strings; dyld puts `argv`, `envp` and their strings on
      the first stack above SP). **Decided:** `Starts` states both, as facts of dyld's, and `../tests/start/check.py`
      checks the second; then a lemma from `HoldsStrings` to `ListAt`.
+     **Done:** `Starts.c_strings`, `inputs_above`, `inputs_fit` (the inputs take no more room than SP to the stack's
+     end: else aliased strings would leave their total unbounded) and `stack_low` (the stack ends below 2^47, which
+     a user address must); the test checks the last three (281 checks pass). `list-of` and `string-of` take
+     `HoldsStrings` to `ListAt`; `items-size` gives the walk's counts as the model's.
+     **Next: the pieces at the start's addresses.** `find_piece` returns a list's first entry at an address, so
+     the start's blocks and claim are found where `pin-start` puts them if any two entries at one address are the same
+     piece. Their contents should settle it: a block's first word is the save, a row's ENTER, a trap's no instruction,
+     and the claim starts with a ThreadSelf block, while two blocks at one address have the same slot word, so the same
+     host. That needs each entry's layout, not only each found one's (`EachLaid` has the found ones).
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
