@@ -388,6 +388,14 @@ ListIn bytes at (string ∷ rest) low high =
     (low ≤ at) × (at + 8 ≤ high) × (low ≤ load 8 at bytes) × (load 8 at bytes + length string + 1 ≤ high)
     × ListIn bytes (at + 8) rest low high
 
+-- The room that a list and its strings take: its words with the zero, and the strings with theirs.
+abbrev pub strings_room : List (List ℕ) → ℕ
+strings_room [] = 0
+strings_room (string ∷ rest) = length string + 1 + strings_room rest
+
+abbrev pub inputs_room : List (List ℕ) → ℕ
+inputs_room strings = 8 * (length strings + 1) + strings_room strings
+
 -- C's strings: none has a zero inside.
 abbrev pub AreCStrings : List (List ℕ) → Type 0
 AreCStrings [] = Unit
@@ -486,6 +494,8 @@ pub record Starts (file : File) (launch : Launch) (frame_room : ℕ) (p : Proces
   pub c_strings : AreCStrings launch.arguments × AreCStrings launch.environment
   pub inputs_above : ListIn p.bytes (p.registers.x 1 % 2 ^ 64) launch.arguments p.registers.sp p.stack_top
       × ListIn p.bytes (p.registers.x 2 % 2 ^ 64) launch.environment p.registers.sp p.stack_top
+  -- And they take no more room than there is from SP to the stack's end: the kernel copies each there once.
+  pub inputs_fit : inputs_room launch.arguments + inputs_room launch.environment ≤ p.stack_top - p.registers.sp
   pub returns_to_dyld : (p.system ((p.registers.x 30 % 2 ^ 64) / page_bytes) ≡ true) × (p.bound (p.registers.x 30 % 2 ^ 64) ≡ none)
   pub errno_apart : p.system (p.errno_at / page_bytes) ≡ true
   -- errno is a C `int`: 4-aligned, so its four bytes are on that page, and an address of the thread's.

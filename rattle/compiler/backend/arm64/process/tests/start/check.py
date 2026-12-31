@@ -207,6 +207,9 @@ check(top % PAGE == 0 and size % PAGE == 0 and size <= top and top - size < sp <
 check(not region(top - size - 1).IsReadable(), "nothing readable is just below it")
 # `inputs_above`: the lists and their strings lie on dyld's stack, from SP up, where threads' host counts them loaded.
 check(all(sp <= lo and hi <= top for lo, hi in touched), "the lists and their strings lie in [SP, the stack's end)")
+# `inputs_fit`: and they take no more room than there is from SP to the stack's end.
+room = sum(8 * (len(l) + 1) + sum(len(x.encode()) + 1 for x in l) for l in (arguments, listed))
+check(room <= top - sp, f"they take {room} bytes, no more than the {top - sp} from SP to the stack's end")
 check(top - size + 65536 <= sp, f"it reaches the first stack's room, 65536 bytes, below SP (`stack_deep`): {sp - (top - size)} bytes")
 check(after + slide <= top - size or top <= base + slide, "it is apart from the image")
 limit = __import__("resource").getrlimit(__import__("resource").RLIMIT_STACK)[0]
