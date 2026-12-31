@@ -15,10 +15,10 @@ from Rattle.assembler.specs.Loaded use IsUserAddress, Linked
 from Rattle.assembler.specs.Machine use Core, load, set_register, stored
 from Rattle.assembler.types use instruction-RelativeOp as RelativeOp
 from Rattle.assembler.types use
-    Above, Add, Alu, Cmp, Equal, Imm, Jump, JumpIf, Lea, Mov, R10, R12, R13, R14, R15, R8, R9, Rax, Rbx, Rcx, Rdi, Rdx, Reg, Rsi, Rsp
+    Above, Add, Alu, Cmp, Equal, Imm, Jump, JumpIf, Lea, Mov, Rbp, R10, R12, R13, R14, R15, R8, R9, Rax, Rbx, Rcx, Rdi, Rdx, Reg, Rsi, Rsp
 from Rattle.object.types use
     PointersEnd, PointersStart, Settings as SettingsSymbol, symbol-Marker as Markers, symbol-Symbol as Symbol, symbol-Symbol as Symbols
-from Rattle.runtime.specs.Routines use offset_from, CallsMain, FillsInPointer, FillsInPointers, IgnoresBrokenPipes, RunsMain
+from Rattle.runtime.specs.Routines use LoadsSettings, offset_from, CallsMain, FillsInPointer, FillsInPointers, IgnoresBrokenPipes, RunsMain
 from Rattle.runtime.specs.Macos use CallsHost
 from Rattle.runtime.specs.Launch use AsksForLimit, ClaimsStack, PicksSize, RecordsSettings, max_stack
 from Rattle.runtime.specs.Inputs use RecordsBounds, bounds_symbol
@@ -170,6 +170,10 @@ fills_in {task} {Rest} {s} entries listed afterwards = labeled_first λ next. la
 
 -- The settings, and the stack that the process claimed.
 
+-- A fragment from a known address: a run that stops there tells its continuation where it is.
+abbrev pub Pinned : ℕ → Fragment → Fragment
+Pinned a fragment at from to = (from ≡ a) × fragment at from to
+
 -- ## From the pointers to `signal`'s block
 
 -- The program's stack: its base, how much of it lies below its limit, and the first stack pointer.
@@ -191,15 +195,25 @@ IsOnStack it s =
     × IsStack it
 
 -- It is about to make the statics' tables.
-pub record HasEntered (site : Site) (main : Symbol) (Fills : Fragment) (stack : Stack)
+pub record HasEntered (site : Site) (Tail : Fragment) (stack : Stack)
     (wanted : ℕ → ℕ) (pc : ℕ) (s : Core) : Type 0 where
   pub to : ℕ
-  pub code : (Fills ▹ IgnoresBrokenPipes ▹ CallsMain main) site.at pc to
+  pub code : Tail site.at pc to
   pub on_stack : IsOnStack stack s
   pub has_bytes : s.bytes ≡ wanted
 
+-- `RunsMain`, up to what follows its moves: the statics' tables, and then `signal` and `main`.
+abbrev pub RunsMainThen : (reserve : ℤ) (Tail : Fragment) → Fragment
+RunsMainThen reserve Tail =
+    FillsInPointers
+    ▹ Is (Mov Rbx (Reg R13))
+    ▹ Is (Lea R15 (offset_from Rbx reserve))
+    ▹ Is (Mov Rbp (Imm (pos 0)))
+    ▹ Is (Mov R14 (Imm (pos 0)))
+    ▹ Tail
+
 pub runs_start :
-    (site : Site) (main : Symbol) (Fills : Fragment) (readable writable : ℕ → Bool) (s : Core)
+    (site : Site) (Tail : Fragment) (readable writable : ℕ → Bool) (s : Core)
     (entries : List Entry) (stack : Stack)
     → let linked = site.at.image in
       HasEntries linked readable writable s.bytes entries
@@ -210,11 +224,11 @@ pub runs_start :
             site = site;
             readable = readable;
             writable = writable;
-            Then = HasEntered site main Fills stack (filled_in (load_address linked) entries s.bytes);
+            Then = HasEntered site Tail stack (filled_in (load_address linked) entries s.bytes);
           })
-          (RunsMain main (pos stack.reserve) Fills)
+          (RunsMainThen (pos stack.reserve) Tail)
           s
-runs_start site _ _ _ _ _ entries stack listed has is_stack =
+runs_start site _ _ _ _ entries stack listed has is_stack =
     fills_in entries listed λ _ is_filled kept.
       let base = ap (λ words. get_or words 0 0) (kept ∙ has) in
       let top = ap (λ words. get_or words 1 0) (kept ∙ has) in
@@ -232,9 +246,10 @@ runs_start site _ _ _ _ _ entries stack listed has is_stack =
       }
 
 -- All that is left is to ignore `SIGPIPE`, and then to call `main`: `signal`'s block is next.
-pub record IsReady (site : Site) (main : Symbol) (stack : Stack) (wanted : ℕ → ℕ) (pc : ℕ) (s : Core) : Type 0 where
+pub record IsReady (site : Site) (main : Symbol) (stack : Stack) (a : ℕ) (wanted : ℕ → ℕ) (pc : ℕ) (s : Core) : Type 0 where
   pub next : ℕ
   pub to : ℕ
+  pub pinned : pc ≡ a
   pub block : CallsHost Signal site.at pc next
   pub code : CallsMain main site.at next to
   pub rdi : s.register Rdi ≡ 13
@@ -242,13 +257,17 @@ pub record IsReady (site : Site) (main : Symbol) (stack : Stack) (wanted : ℕ �
   pub on_stack : IsOnStack stack s
   pub has_bytes : s.bytes ≡ wanted
 
-pub gets_ready : (site : Site) (main : Symbol) (stack : Stack) (readable writable : ℕ → Bool) (s : Core)
+-- `IgnoresBrokenPipes`, with its block where the start's witness puts it.
+abbrev pub IgnoresPipesAt : ℕ → Fragment
+IgnoresPipesAt a = Is (Mov Rdi (Imm (pos 13))) ▹ Is (Mov Rsi (Imm (pos 1))) ▹ Pinned a (CallsHost Signal)
+
+pub gets_ready : (site : Site) (main : Symbol) (stack : Stack) (a : ℕ) (readable writable : ℕ → Bool) (s : Core)
     → IsOnStack stack s
     → Performs
-        (record { site = site; readable = readable; writable = writable; Then = IsReady site main stack s.bytes })
-        (IgnoresBrokenPipes ▹ CallsMain main)
+        (record { site = site; readable = readable; writable = writable; Then = IsReady site main stack a s.bytes })
+        (IgnoresPipesAt a ▹ CallsMain main)
         s
-gets_ready site _ _ _ _ _ on_stack =
+gets_ready site _ _ _ _ _ _ on_stack =
     regroups
     ◁ plainly
     ◁ regroups
@@ -257,7 +276,8 @@ gets_ready site _ _ _ _ _ on_stack =
       from = λ code. stops (record {
         next = _;
         to = _;
-        block = code.first;
+        pinned = code.first.0;
+        block = code.first.1;
         code = code.rest;
         rdi = refl;
         rsi = refl;
@@ -290,10 +310,10 @@ word_passes whole _ inside = record {
   is_low = omega only (inside, whole.is_low);
 }
 
-mod _ (site : Site) (main : Symbol) (Fills : Fragment) (reserve : ℕ) where
+mod _ (site : Site) (Rest : Fragment) where
   pub record HasRecorded (kept : List ℕ) (wanted : ℕ → ℕ) (pc : ℕ) (s : Core) : Type 0 where
     pub to : ℕ
-    pub code : RunsMain main (pos reserve) Fills site.at pc to
+    pub code : Rest site.at pc to
     pub keeps : kept_in s ≡ kept
     pub has_bytes : s.bytes ≡ wanted
 
@@ -307,7 +327,7 @@ mod _ (site : Site) (main : Symbol) (Fills : Fragment) (reserve : ℕ) where
             writable = writable;
             Then = HasRecorded (kept_in s) (with_settings (settings_address site.at.image) it s.bytes);
           })
-          (RecordsSettings it.table_size ▹ RunsMain main (pos reserve) Fills)
+          (RecordsSettings it.table_size ▹ Rest)
           s
   records_settings _ _ _ it may_write has =
       let at = settings_address site.at.image in
@@ -372,30 +392,36 @@ records_bounds {task} may_write next =
 -- ## Up to the limit's block, and from it to the claim
 
 -- A block of the host's is next, and then this code.
-pub record AtBlock (site : Site) (h : Host) (Rest : Fragment) (pc : ℕ) (s : Core) : Type 0 where
+pub record AtBlock (site : Site) (h : Host) (a : ℕ) (Rest : Fragment) (pc : ℕ) (s : Core) : Type 0 where
   pub next : ℕ
   pub to : ℕ
+  pub pinned : pc ≡ a
   pub block : CallsHost h site.at pc next
   pub rest : Rest site.at next to
 
-pub asks_moves : (site : Site) (Rest : Fragment) (readable writable : ℕ → Bool) (s : Core)
+-- `AsksForLimit`, with its block where the start's witness puts it.
+abbrev pub AsksForLimitAt : ℕ → Fragment
+AsksForLimitAt a = Is (Mov Rdi (Imm (pos 3))) ▹ LoadsSettings Rsi ▹ Pinned a (CallsHost Limit)
+
+pub asks_moves : (site : Site) (a : ℕ) (Rest : Fragment) (readable writable : ℕ → Bool) (s : Core)
     → Performs
         (record {
           site = site;
           readable = readable;
           writable = writable;
-          Then = λ pc t. AtBlock site Limit Rest pc t × (t.register Rdi ≡ 3)
+          Then = λ pc t. AtBlock site Limit a Rest pc t × (t.register Rdi ≡ 3)
             × (t.register Rsi ≡ settings_address site.at.image) × (t.bytes ≡ s.bytes);
         })
-        (AsksForLimit ▹ Rest)
+        (AsksForLimitAt a ▹ Rest)
         s
-asks_moves site Rest _ _ s =
+asks_moves site _ Rest _ _ s =
     regroups
     ◁ plainly
     ◁ regroups
     ◁ takes_address
     ◁ record {
-      from = λ code. stops (record { next = _; to = _; block = code.first; rest = code.rest }, refl, refl, refl);
+      from = λ code. stops (record { next = _; to = _; pinned = code.first.0; block = code.first.1; rest = code.rest },
+        refl, refl, refl);
     }
 
 -- The size that the start asks for: the default if macOS gave no limit (RAX not 0) or one above the most, else the
@@ -406,13 +432,14 @@ picked answer limit default =
     cond (ltb max_stack first) (min default max_stack) first
 
 -- The claim is next, and then this code.
-pub record AtClaim (site : Site) (reserve : ℤ) (failed : Label) (Rest : Fragment) (pc : ℕ) (s : Core) : Type 0 where
+pub record AtClaim (site : Site) (reserve : ℤ) (failed : Label) (a : ℕ) (Rest : Fragment) (pc : ℕ) (s : Core) : Type 0 where
   pub next : ℕ
   pub to : ℕ
+  pub pinned : pc ≡ a
   pub claim : ClaimsStack reserve failed site.at pc next
   pub rest : Rest site.at next to
 
-pub picks_size : (site : Site) (default : ℕ) (reserve : ℤ) (failed : Label) (Rest : Fragment)
+pub picks_size : (site : Site) (default : ℕ) (reserve : ℤ) (failed : Label) (a : ℕ) (Rest : Fragment)
     (readable writable : ℕ → Bool) (s : Core) (limit : ℕ)
     → AllPass readable (range (s.register Rsi) 8)
     → load 8 (s.register Rsi) s.bytes ≡ limit
@@ -422,12 +449,12 @@ pub picks_size : (site : Site) (default : ℕ) (reserve : ℤ) (failed : Label) 
           site = site;
           readable = readable;
           writable = writable;
-          Then = λ pc t. AtClaim site reserve failed Rest pc t
+          Then = λ pc t. AtClaim site reserve failed a Rest pc t
             × (t.register R12 ≡ picked (s.register Rax) limit default) × (t.bytes ≡ s.bytes);
         })
-        (PicksSize default ▹ ClaimsStack reserve failed ▹ Rest)
+        (PicksSize default ▹ Pinned a (ClaimsStack reserve failed) ▹ Rest)
         s
-picks_size site default reserve failed Rest _ _ s limit may is_limit low =
+picks_size site default reserve failed _ Rest _ _ s limit may is_limit low =
     regroups
     ◁ loads (s.register Rsi) (omega only low) may is_limit
     ◁ regroups
@@ -442,7 +469,8 @@ picks_size site default reserve failed Rest _ _ s limit may is_limit low =
     ◁ plainly
     ◁ selects _ refl refl
     ◁ record {
-      from = λ code. stops (record { next = _; to = _; claim = code.first; rest = code.rest }, refl, refl);
+      from = λ code. stops (record { next = _; to = _; pinned = code.first.0; claim = code.first.1; rest = code.rest },
+        refl, refl);
     }
 
 -- ## The claim's check, after its piece
