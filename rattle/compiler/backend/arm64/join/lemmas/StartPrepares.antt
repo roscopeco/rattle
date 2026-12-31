@@ -6,16 +6,22 @@
 -- what MIR begins with (`final`) are hypotheses.
 
 from Arm64.State use Registers
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
+from native.List use length
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
 from Rattle.arm64_join.specs.Kernel use Piece, Pieces, Resumes
 from Rattle.arm64_join.specs.Lemmas.AbstractBridge use AreBytes, At, Changes
-from Rattle.arm64_join.specs.Lemmas.AbstractRuns use Site
+from Rattle.arm64_join.specs.Lemmas.AbstractRuns use Performs, RunsFrom, Site, Task
 from Rattle.arm64_join.specs.Lemmas.Prepare use Safe, host, ignores_pipes, runs_safely
-from Rattle.arm64_join.specs.Lemmas.StartRuns use HasEntered, IgnoresPipesAt, IsOnStack, IsReady, Stack, gets_ready
+from Rattle.arm64_join.specs.Lemmas.StartRuns use HasEntered, IgnoresPipesAt, IsOnStack, IsReady, Stack, gets_ready, jumps_near
 from Rattle.arm64_theory.specs.Chip use arm64_strict
-from Rattle.assembler.specs.Assembler use Fragment, Placement, ◌▹◌
+from Rattle.assembler.specs.Assembler use Fragment, Label, Placement, RefersTo, label_address, ◌▹◌
+from Rattle.assembler.types use instruction-RelativeOp as RelativeOp
+from Rattle.assembler.specs.Loaded use IsUserAddress
+from Rattle.arm64_join.specs.Lemmas.InputRuns use inputs_size, inputs_words, strings_size
 from Rattle.assembler.specs.Follows use HasCode, HasImage, Shows
-from Rattle.assembler.specs.Machine use Core
+from Rattle.assembler.specs.Machine use Core, stored
 from Rattle.assembler.specs.Running use Abi
 from Rattle.object.types use symbol-Symbol as Symbol
 from Rattle.runtime.specs.Routines use CallsMain
@@ -99,3 +105,32 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
             ((gets_ready site main stack signal_at (λ _. false) (λ _. false) t on_stack).from entered.code.rest)
             are_t has_t
             λ end last ready _. at_signal stack t.bytes is_final end last ready
+
+  -- ## From the claim's check to the table runtime
+
+  abbrev pub Tail : Fragment
+  Tail = Fills ▹ IgnoresPipesAt signal_at ▹ CallsMain main
+
+  -- The six bounds that the copy leaves, as words: what `records_bounds` stores.
+  abbrev pub bounds_of : (b base : ℕ) (args env : List (ℕ × List ℕ)) (bytes : ℕ → ℕ) → ℕ → ℕ
+  bounds_of b base args env bytes =
+      stored 8 (b + 40) (base + inputs_words args env) (stored 8 (b + 32) (base + 8 * (length args + 1))
+        (stored 8 (b + 24) base (stored 8 (b + 16) (base + inputs_size args env)
+          (stored 8 (b + 8) (base + inputs_words args env + strings_size args)
+            (stored 8 b (base + inputs_words args env) bytes)))))
+
+  abbrev pub stack_of : (probe reserve base : ℕ) → Stack
+  stack_of probe reserve base = record { base = probe; reserve = reserve; top = base }
+
+  mod _ (R W : ℕ → Bool) (apart : (a : ℕ) → W a ≡ true → R a ≡ false) (failed : Label) (overflow_at end : ℕ)
+      (near : RefersTo RelativeOp.Jump overflow_at at (label_address at failed) end)
+      (overflow_low : IsUserAddress overflow_at) where
+    abbrev pub Stop : (pc : ℕ) → Core → Type 0
+    Stop pc t = ((stack : Stack) × (wanted : ℕ → ℕ) × Entered stack wanted × HasEntered site Tail stack wanted pc t)
+        ⊎ (pc ≡ overflow_at)
+
+    abbrev pub T1 : Task
+    T1 = record { site = site; readable = R; writable = W; Then = Stop }
+
+    pub fails : (t : Core) → RunsFrom T1 (label_address at failed) t
+    fails t = jumps_near {task = T1} near overflow_low (inr refl)

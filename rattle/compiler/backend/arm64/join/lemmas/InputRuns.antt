@@ -18,7 +18,7 @@ from Rattle.arm64_join.specs.Lemmas.AbstractRuns use
     Has, Performs, RunsFrom, Task, adds, ands, finds, selects, subtracts, branches, branches_to, does_nothing, jumps, labeled_first, loads, loads_part, marks, plainly, regroups, stores, stores_part, ◌◁◌
 from Rattle.runtime.specs.Routines use offset_from
 from Rattle.runtime.specs.Inputs use CopiesInputs, PassesList
-from Rattle.arm64_join.specs.Lemmas.StartRuns use Entry, IsListed
+from Rattle.arm64_join.specs.Lemmas.StartRuns use Entry, IsListed, Settings, with_bounds, with_settings
 from RattleIntegers.Integer use negsuc, pos
 from RattleLanguage.Bytes use range
 from native.List use get_or, length
@@ -761,3 +761,69 @@ listed-same {old = old} {new = new} base end (entry ∷ rest) address (may, hold
         load_cong 8 a a old new (λ i below. ap (◌% 256) (same (a + i) (pass.each (a + i) omega omega))) in
     (may, (kept address may.0 ∙ holds.0, kept (address + 16) may.1 ∙ holds.1), bounds,
       listed-same base end rest (address + 24) later same)
+
+-- ## What the rest of the start writes keeps what the walk reads
+
+pub part-pass : {writable : ℕ → Bool} {start size : ℕ} (sub k : ℕ)
+    → AllPass writable (range start size) → sub + k ≤ size → AllPass writable (range (start + sub) k)
+part-pass sub k whole fits = record {
+  each = λ a above below. whole.each a (omega only above) (omega only (below, fits));
+  is_low = omega only (whole.is_low, fits);
+}
+
+pub pass-at : {writable : ℕ → Bool} {start size : ℕ} (a k : ℕ)
+    → AllPass writable (range start size) → (start ≤ a) × (a + k ≤ start + size) → AllPass writable (range a k)
+pass-at a k whole fits = record {
+  each = λ x above below. whole.each x (omega only (above, fits)) (omega only (below, fits));
+  is_low = omega only (whole.is_low, fits);
+}
+
+pub head-pass : {writable : ℕ → Bool} {start size : ℕ} (k : ℕ)
+    → AllPass writable (range start size) → k ≤ size → AllPass writable (range start k)
+head-pass k whole fits = record {
+  each = λ a above below. whole.each a above (omega only (below, fits));
+  is_low = omega only (whole.is_low, fits);
+}
+
+pub bounds-agree : {readable writable : ℕ → Bool} (b : ℕ) (t : Core) (bytes : ℕ → ℕ)
+    → AllPass writable (range b 48)
+    → ((a : ℕ) → writable a ≡ true → readable a ≡ false)
+    → Agrees readable bytes (with_bounds b t bytes)
+bounds-agree b t bytes may apart =
+    let w0 = stored 8 b (t.register Rdx) bytes in
+    let w1 = stored 8 (b + 8) (t.register Rcx) w0 in
+    let w2 = stored 8 (b + 16) (t.register R8) w1 in
+    let w3 = stored 8 (b + 24) (t.register R9) w2 in
+    let w4 = stored 8 (b + 32) (t.register R10) w3 in
+    agrees-then (store-agrees 8 b _ bytes (head-pass 8 may omega) apart)
+      (agrees-then (store-agrees 8 (b + 8) _ w0 (part-pass 8 8 may omega) apart)
+        (agrees-then (store-agrees 8 (b + 16) _ w1 (part-pass 16 8 may omega) apart)
+          (agrees-then (store-agrees 8 (b + 24) _ w2 (part-pass 24 8 may omega) apart)
+            (agrees-then (store-agrees 8 (b + 32) _ w3 (part-pass 32 8 may omega) apart)
+              (store-agrees 8 (b + 40) _ w4 (part-pass 40 8 may omega) apart)))))
+
+pub settings-agree : {readable writable : ℕ → Bool} (address : ℕ) (it : Settings) (bytes : ℕ → ℕ)
+    → AllPass writable (range address 24)
+    → ((a : ℕ) → writable a ≡ true → readable a ≡ false)
+    → Agrees readable bytes (with_settings address it bytes)
+settings-agree address it bytes may apart =
+    let w0 = stored 8 address it.start bytes in
+    let w1 = stored 8 (address + 8) it.table_size w0 in
+    agrees-then (store-agrees 8 address _ bytes (head-pass 8 may omega) apart)
+      (agrees-then (store-agrees 8 (address + 8) _ w0 (part-pass 8 8 may omega) apart)
+        (store-agrees 8 (address + 16) _ w1 (part-pass 16 8 may omega) apart))
+
+pub copied-agree : {readable writable : ℕ → Bool} (args env : List (ℕ × List ℕ)) (base : ℕ) (bytes : ℕ → ℕ)
+    → AllPass writable (range base (inputs_size args env))
+    → ((a : ℕ) → writable a ≡ true → readable a ≡ false)
+    → Agrees readable bytes (copied_inputs args env base bytes)
+copied-agree args env base bytes may apart =
+    let wa = 8 * (length args + 1) in
+    let we = 8 * (length env + 1) in
+    let sa = strings_size args in
+    let se = strings_size env in
+    agrees-then
+      (copy-list-agrees base (base + inputs_words args env) args bytes (head-pass wa may omega)
+        (pass-at (base + inputs_words args env) sa may (omega, omega)) apart)
+      (copy-list-agrees (base + wa) (base + inputs_words args env + strings_size args) env _ (pass-at (base + wa) we may (omega, omega))
+        (pass-at (base + inputs_words args env + strings_size args) se may (omega, omega)) apart)
