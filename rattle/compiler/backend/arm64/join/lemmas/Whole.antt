@@ -22,7 +22,7 @@ from RattleBehavior.Behavior use HangingCalls
 from RattleFunction.Processor use Image
 from RattleInstances.Behavior use IsSafe, Source
 from RattleLanguage.Bytes use Range, in_range
-from RattleThreads.Machine use Host as Executable, Process as Middle
+from RattleThreads.Machine use Host as Executable, Process as Middle, Task
 from RattleThreads.Proofs.Theorem use threads_are_correct
 from RattleThreads.Start use IsStart, Layouts
 from RattleThreads.Theorem use IsLinked
@@ -60,6 +60,10 @@ from RattleLanguage.Bytes use end_of
 from native.List use get_or, length
 from Prim.Native.Nat use ◌*◌, ◌+◌, ◌<◌
 from std.Option use none, some
+from Arm64.State use Registers
+from native.Bool use eqb
+from std.Bool use cond
+from std.Path use ap, refl, sym
 from std.List use [], ◌∷◌
 
 pub started-runs-as : {abi : Abi arm64_strict} (pieces : Pieces) (image full : Image) (loaded loaded_writable : ℕ → Bool)
@@ -176,6 +180,29 @@ pub rebind : {image : Image} {binds binds' : ℕ → Option Callee} {t k : ℕ} 
 rebind same slot = subst (λ b. SlotBound _ b _ _ _) same slot
 
 -- And so the process that dyld starts runs as the source, with the full image the linked one's and dyld's table.
+-- threads' first process: the model's, with one task ready to run from dyld's registers, nothing mapped yet, and
+-- nothing asked.
+abbrev pub first_of : {abi : Abi arm64_strict} → Process → Middle (processor_of arm64_strict abi)
+first_of p = record {
+  tasks = λ id. cond (eqb id 0) (Task.ready p.registers) Task.absent;
+  task_count = 1;
+  memory = record { ram = p.bytes; buffers = λ _. [] };
+  mapped = λ _. false;
+  leaving = λ _. false;
+  stable = λ _ _. false;
+  trace = [];
+  ledger = record { asked = λ _. 0; refused_maps = λ _. 0; refused_threads = 0 };
+  is_set_up = false;
+  has_stack = false;
+  main_stack = record { start = 0; size = 0 };
+  ended = none;
+}
+
+-- A ready task's registers.
+abbrev pub registers_or : {abi : Abi arm64_strict} → Registers → Task (processor_of arm64_strict abi) → Registers
+registers_or _ (Task.ready r) = r
+registers_or d _ = d
+
 pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
     {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
     (placed : (i : ℕ) (d : Definition) → i < length object.definitions → get_or object.definitions i d ≡ d
@@ -183,9 +210,9 @@ pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → 
     (symbol_for : Routine → Option Symbol) (loaded loaded_writable : ℕ → Bool)
     (limit : ℕ) (room : Range) (binds : ℕ → Option Callee) (limits : ℕ × ℕ) (table_offset : ℕ) (p : Process)
     {source : Source} {layouts : Layouts (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) source} {file : File} {launch : Launch} {frame : ℕ}
-    (may_hang : HangingCalls) (A : Middle (processor_of arm64_strict abi))
+    (may_hang : HangingCalls)
     -- threads' side: the start, the link and the source.
-    → (start : IsStart (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) layouts A)
+    → (start : IsStart (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) layouts (first_of p))
     → ((place : layouts.Place) → IsLinked (layouts.build place))
     → IsSafe source
     -- The model's: dyld's start.
@@ -216,20 +243,17 @@ pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → 
     → loaded_writable ≡ loaded_writable_by starts.slide (drop_first starts.executable.segments)
     → frame ≤ frame_room_bound
     → ImageLoaded (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) (dyld_image mapped symbol_for p) p
-    → start.registers ≡ p.registers
-    → ((a : ℕ) → A.mapped a ≡ false)
-    → ((a : ℕ) → loaded a ≡ true → A.memory.ram a ≡ p.bytes a)
-    → ((h : ℕ → Bool) → A.ledger.refused_maps h ≡ 0) → A.ledger.refused_threads ≡ 0
-    → A.is_set_up ≡ false
     → room ≡ record { start = p.stack_top - p.stack_bytes; size = p.registers.sp - 32768 - (p.stack_top - p.stack_bytes) }
     → ((a : ℕ) → in_range (dyld_image mapped symbol_for p).code a ≡ true → loaded a ≡ true)
     → RunsAs source may_hang p
-dyld-runs-as {abi} mapped it placed symbol_for loaded loaded_writable limit room binds limits table_offset p may_hang A start linked
-    safe starts limit_is beyond at low binds_are high claim_near overflow_low outside after bound lim =
+dyld-runs-as {abi} mapped it placed symbol_for loaded loaded_writable limit room binds limits table_offset p may_hang start linked
+    safe starts limit_is beyond at low binds_are high claim_near overflow_low outside after bound lim is_loaded is_writable small
+    image_loaded =
     let slots = dyld-slots {image = image_of mapped symbol_for} {p = p}
         (subst (λ bs. BindsAll p starts.executable.base starts.slide bs) binds_are starts.binds) (table_at mapped) at low in
-    runtime-runs-as mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room binds limits may_hang p A
+    runtime-runs-as mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room binds limits may_hang p (first_of p)
       start linked safe starts limit_is
       (table-code {image = image_of mapped symbol_for} {linked = linked_of mapped} {start = table_at mapped} {count = length imports} {ram = p.bytes} (image_has_code mapped symbol_for) (table-apart mapped {count = length imports} beyond))
       (λ h. rebind bound (slots.hosts h)) (rebind bound slots.error) (λ row named below. rebind bound (slots.rows row named below))
-      high claim_near overflow_low outside after bound lim
+      high claim_near overflow_low outside after bound lim is_loaded is_writable small image_loaded
+      (sym (ap (registers_or p.registers) start.is_ready)) (λ _. refl) (λ _ _. refl) (λ _. refl) refl refl
