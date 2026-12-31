@@ -64,10 +64,10 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
     -- The image is loaded and fixed, and apart from the stack that the start claims.
     (image_loaded : (address n : ℕ) → image.bytes address ≡ some n → loaded address ≡ true)
     (image_fixed : (address n : ℕ) → image.bytes address ≡ some n → loaded_writable address ≡ false) where
-  abbrev host : Executable (processor_of arm64_strict abi)
+  abbrev pub host : Executable (processor_of arm64_strict abi)
   host = macos_host {abi = abi} pieces image loaded loaded_writable limit room
 
-  abbrev Safe : (given : Option Range) → Cpu Registers → Type 0
+  abbrev pub Safe : (given : Option Range) → Cpu Registers → Type 0
   Safe = Prepares host Then
 
   -- A run of the small machine, which reads and writes no more than threads lets the start, carries `Prepares`

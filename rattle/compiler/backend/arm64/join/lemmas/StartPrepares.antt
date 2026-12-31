@@ -1,0 +1,100 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The start's `Prepares`, put together from its runs on the small machine (`StartRuns.antt`, `InputRuns.antt`) and
+-- the pieces' steps (`Prepare.antt`). As in `runtime_theory`'s `Prepare.antt`, the table runtime's run (`fills`) and
+-- what MIR begins with (`final`) are hypotheses.
+
+from Arm64.State use Registers
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Rattle.arm64_join.specs.Kernel use Piece, Pieces, Resumes
+from Rattle.arm64_join.specs.Lemmas.AbstractBridge use AreBytes, At, Changes
+from Rattle.arm64_join.specs.Lemmas.AbstractRuns use Site
+from Rattle.arm64_join.specs.Lemmas.Prepare use Safe, host, ignores_pipes, runs_safely
+from Rattle.arm64_join.specs.Lemmas.StartRuns use HasEntered, IgnoresPipesAt, IsOnStack, IsReady, Stack, gets_ready
+from Rattle.arm64_theory.specs.Chip use arm64_strict
+from Rattle.assembler.specs.Assembler use Fragment, Placement, ◌▹◌
+from Rattle.assembler.specs.Follows use HasCode, HasImage, Shows
+from Rattle.assembler.specs.Machine use Core
+from Rattle.assembler.specs.Running use Abi
+from Rattle.object.types use symbol-Symbol as Symbol
+from Rattle.runtime.specs.Routines use CallsMain
+from Rattle.runtime.types use Signal
+from RattleFunction.Processor use Cpu, Image
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use Range, in_range
+from std.Bool use Bool, false, false≢true, true
+from std.Option use Option, get_or, none, some
+from std.Path use refl, subst, sym, ◌≡◌
+
+abbrev pub site_of : (image : Image) (at : Placement) → HasCode image at.image → Site
+site_of image at code = record { image = image; at = at; has_code = code }
+
+mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_writable : ℕ → Bool) (limit : ℕ)
+    (room : Range) (Then : Range → Cpu Registers → Type 0)
+    (has_bytes : (address n : ℕ) → image.bytes address ≡ some n → n < 256)
+    (image_loaded : (address n : ℕ) → image.bytes address ≡ some n → loaded address ≡ true)
+    (image_fixed : (address n : ℕ) → image.bytes address ≡ some n → loaded_writable address ≡ false)
+    (at : Placement) (code : HasCode image at.image) (main : Symbol) (Fills : Fragment) (stack : Stack) (pages : Range)
+    -- The stack is apart from the image.
+    (off_pages : (address n : ℕ) → image.bytes address ≡ some n → in_range pages address ≡ false)
+    -- What MIR may begin with: the memory once the tables are made.
+    (Final : (ℕ → ℕ) → Type 0)
+    -- What the table runtime starts from, and its run, to where MIR may begin.
+    (Entered : (ℕ → ℕ) → Type 0)
+    (fills : (from to : ℕ) (s : Core)
+      → Fills at from to
+      → IsOnStack stack s
+      → Entered s.bytes
+      → AreBytes s.bytes
+      → HasImage image s.bytes
+      → ((t : Core)
+          → IsOnStack stack t
+          → Final t.bytes
+          → AreBytes t.bytes
+          → HasImage image t.bytes
+          → At arm64_strict (Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded
+              image_fixed (some pages)) to t)
+      → At arm64_strict (Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded
+          image_fixed (some pages)) from s)
+    (signal_at : ℕ) (signal_found : pieces.at signal_at ≡ some (Piece.block Signal))
+    (final : (registers after : Registers) (s : Core) (wanted : ℕ → ℕ)
+      → Final wanted
+      → Shows arm64_strict registers signal_at s
+      → IsReady (site_of image at code) main stack signal_at wanted signal_at s
+      → Resumes (Piece.block Signal) registers (pos 0) after
+      → Then pages (record { registers = after; bytes = s.bytes })) where
+  abbrev site : Site
+  site = site_of image at code
+
+  abbrev Ready : Cpu Registers → Type 0
+  Ready = Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed (some pages)
+
+  -- signal's block, and then MIR begins.
+  pub at_signal : (wanted : ℕ → ℕ) → Final wanted → (pc : ℕ) (s : Core)
+      → IsReady site main stack signal_at wanted pc s → At arm64_strict Ready pc s
+  at_signal wanted is_final pc s ready registers shows =
+      let shows_at : Shows arm64_strict registers signal_at s = subst (λ x. Shows arm64_strict registers x s) ready.pinned shows in
+      ignores_pipes {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed
+        registers (subst (λ x. pieces.at x ≡ some (Piece.block Signal)) (sym ready.pinned) signal_found) shows
+        ready.rdi ready.rsi
+        λ after resumes. (refl,
+          final registers after s wanted is_final shows_at (subst (λ x. IsReady site main stack signal_at wanted x s) ready.pinned ready)
+            resumes)
+
+  -- From the statics' tables to signal's block.
+  pub after_entered : (wanted : ℕ → ℕ) → Entered wanted → (pc : ℕ) (s : Core)
+      → HasEntered site (Fills ▹ IgnoresPipesAt signal_at ▹ CallsMain main) stack wanted pc s
+      → AreBytes s.bytes
+      → HasImage image s.bytes
+      → At arm64_strict Ready pc s
+  after_entered wanted is_entered pc s entered are has_image =
+      fills pc entered.code.middle s entered.code.first entered.on_stack (subst Entered (sym entered.has_bytes) is_entered)
+        are has_image λ t on_stack is_final are_t has_t.
+          runs_safely {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed
+            {readable = λ _. false} {writable = λ _. false}
+            (some pages) (λ _ never. absurd (false≢true never)) (λ _ never. absurd (false≢true never))
+            (λ address n is. off_pages address n is)
+            ((gets_ready site main stack signal_at (λ _. false) (λ _. false) t on_stack).from entered.code.rest)
+            are_t has_t
+            λ end last ready _. at_signal t.bytes is_final end last ready
