@@ -1062,6 +1062,14 @@ Next, in this order:
      composition, with `CanFinish`'s `fills` and `is_prepared` taken as Linux's `Prepare` takes them.
      Obligations that these lemmas name: each start block is the piece that `find_piece` finds there; the environment's
      list is nonzero (dyld passes `envp`); the walk's reads (dyld's area) are apart from its writes (the claimed stack).
+     **Found while composing, blocking: the small machine can't run on threads' masked image.** Its `Site` needs
+     `HasCode image linked`, every byte of the linked text in the image, and the masked image lacks the pieces' bytes.
+     Running it on the full image instead would need, for every instruction the start runs, that it lies outside the
+     pieces: a positional fact about the whole layout. **Decided:** threads' image is the full one. The mask was there
+     so that threads can't run at a piece (`Laid.absent`, used by `quiet-piece`); the strict chip already can't, as
+     every piece's first word is a store that moves SP (a block's save, a row's ENTER, the claim's first block) or is
+     no instruction (the traps' words, `overflow-unknown`). So `Laid.absent` becomes `Laid.refuses`: at a piece, any
+     word that decodes doesn't keep SP; `quiet-piece` refutes `Runnable.keeps` with it.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
