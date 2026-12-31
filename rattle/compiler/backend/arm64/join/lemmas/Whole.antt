@@ -29,7 +29,9 @@ from RattleThreads.Buffers use Holds
 from RattleThreads.Machine use code_bytes, stack_above
 from Rattle.arm64_hosted.specs.Lemmas.Bridge use cond-split
 from native.Bool use leb-eq-true_iff, ltb-eq-true_iff
-from std.Bool use and-eq-true_iff
+from std.Bool use and-eq-true_iff, false≢true, not, ◌||◌
+from std.Path use ◌∙◌
+from Rattle.arm64_theory.specs.Lemmas.Strict use not-true
 from std.Logic use inl, inr, ◌⊎◌
 from Prim.Native.Nat use ◌/◌, ◌*◌
 from RattleFunction.Processor use Cpu, Rights
@@ -360,3 +362,63 @@ off-granted {abi} pieces image loaded loaded_writable limit room a apart =
           | inr above ↦ omega only (hi, above, lo)
         ]))
       (λ outside. outside)
+
+-- ## What the start reads and writes
+
+-- The start reads dyld's inputs above SP and what is loaded but not writable (the linker's list of pointers is its
+-- first section); it writes the granted pages and what is loaded writable (the bounds, the settings, the pointers'
+-- places).
+abbrev pub start_reads : (inputs loaded loaded_writable : ℕ → Bool) → ℕ → Bool
+start_reads inputs loaded loaded_writable a = inputs a || (loaded a && not (loaded_writable a))
+
+abbrev pub start_writes : (pages : ℕ → Bool) (loaded_writable : ℕ → Bool) → ℕ → Bool
+start_writes pages loaded_writable a = pages a || loaded_writable a
+
+mod _ (inputs segments loaded loaded_writable pages : ℕ → Bool) (low high : ℕ)
+    -- What is loaded: dyld's segments, and its inputs, which lie in [low, high).
+    (loaded_is : (a : ℕ) → loaded a ≡ (segments a || inputs a))
+    (writable_in : (a : ℕ) → loaded_writable a ≡ true → segments a ≡ true)
+    (inputs_in : (a : ℕ) → inputs a ≡ true → (low ≤ a) × (a < high))
+    -- The segments lie apart from dyld's stack, and the granted pages below the inputs, in dyld's stack.
+    (segments_apart : (a : ℕ) → segments a ≡ true → (a < low) ⊎ (high ≤ a))
+    (pages_in : (a : ℕ) → pages a ≡ true → (low ≤ a) × (a < high))
+    (pages_below : (a b : ℕ) → pages a ≡ true → inputs b ≡ true → a < b) where
+  or-split' : (b c : Bool) → (b || c) ≡ true → (b ≡ true) ⊎ (c ≡ true)
+  or-split' true _ _ = inl refl
+  or-split' false c h = inr h
+
+  pub reads-loaded : (a : ℕ) → start_reads inputs loaded loaded_writable a ≡ true → loaded a ≡ true
+  reads-loaded a reads = elim (or-split' _ _ reads) [
+    | inl is_input ↦ rw (loaded_is a, is_input) (cond-split (segments a) (λ yes. rw yes refl) (λ no. rw no refl))
+    | inr rest ↦ ((and-eq-true_iff _ _).0 rest).0
+  ]
+
+  pub reads-off-pages : (a : ℕ) → start_reads inputs loaded loaded_writable a ≡ true → pages a ≡ false
+  reads-off-pages a reads = cond-split (pages a)
+    (λ paged. absurd (elim (or-split' _ _ reads) [
+      | inl is_input ↦ omega only (pages_below a a paged is_input)
+      | inr rest ↦
+          let loaded_a = ((and-eq-true_iff _ _).0 rest).0 in
+          elim (or-split' _ _ (sym (loaded_is a) ∙ loaded_a)) [
+            | inl seg ↦ let within = pages_in a paged in elim (segments_apart a seg) [
+                | inl below ↦ omega only (below, within)
+                | inr above ↦ omega only (above, within)
+              ]
+            | inr is_input ↦ omega only (pages_below a a paged is_input)
+          ]
+    ]))
+    (λ no. no)
+
+  pub writes-apart : (a : ℕ) → start_writes pages loaded_writable a ≡ true → start_reads inputs loaded loaded_writable a ≡ false
+  writes-apart a writes = cond-split (start_reads inputs loaded loaded_writable a)
+    (λ reads. absurd (elim (or-split' _ _ writes) [
+      | inl paged ↦ false≢true (sym (reads-off-pages a reads) ∙ paged)
+      | inr writable ↦ elim (or-split' _ _ reads) [
+          | inl is_input ↦ let within = inputs_in a is_input in elim (segments_apart a (writable_in a writable)) [
+              | inl below ↦ omega only (below, within)
+              | inr above ↦ omega only (above, within)
+            ]
+          | inr rest ↦ false≢true (sym (not-true _ ((and-eq-true_iff _ _).0 rest).1) ∙ writable)
+        ]
+    ]))
+    (λ no. no)
