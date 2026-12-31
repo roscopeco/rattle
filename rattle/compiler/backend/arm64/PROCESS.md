@@ -1004,6 +1004,19 @@ Next, in this order:
      keeps_sp i) ≡ true`; every one of theory's steps meets it by computation, so `arm64_follows : Follows
      arm64_strict`. hosted keeps the lax chip for the pieces (its own `runs-word`), loosening theory's runs.
      `ordinary-follows` takes SP's keeping from `Runnable.keeps`, which is `IsSound`'s, and **`KeepsSp` is gone**.
+     **Since:** `table-apart` (the table after the layout's end is apart from the code), `first_of` (threads' first
+     process, made from the model's) and `first-start` (its `IsStart` but for what is left), `requests-not-run`
+     (`IsStart.requests_are_not_run` for the runtime's pieces). **`dyld-runs-as` now takes exactly:**
+     1. *The start:* the image's code in memory (`Holds p.bytes (code_bytes …)`), the loader's facts of what is loaded
+        and writable, the statics' placement and initial memory, and the start code's run (`Prepares`, 3d).
+     2. *The code generator and the source:* `IsLinked` at each place (`arm64_implements`, at macOS's layouts), and
+        `IsSafe`.
+     3. *The layout:* the table at or after the layout's end, where the file's is and below `2^47`; the file's binds
+        (`written-binds` and `executable_alone` give them); the room's top; the claim's `GivesUp` near, with its
+        label's and the overflow's heights; no piece covering or starting at the word after a row's piece.
+     4. *The loader:* `ImageLoaded`, and the code's range loaded.
+     5. *Definitions in disguise:* `binds`, `limits`, `limit`, `loaded`, `loaded_writable` and `room` are each fixed
+        by an equation; they are to be defined from `p` and `Starts` when the signature is reordered.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
