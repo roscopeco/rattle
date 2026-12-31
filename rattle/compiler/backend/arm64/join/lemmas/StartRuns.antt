@@ -537,3 +537,29 @@ pub jumps_near : {task : Task} {address from to : ℕ} {s : Core}
     → task.Then address s
     → RunsFrom task from s
 jumps_near {task} (_, is, target) low done = goes_on task.site.has_code is (rw target low) tt λ _. rw target (stops done)
+
+-- The settings, handing on the state they leave.
+pub records_settings_then : {task : Task} {Rest : Fragment} {s : Core} (it : Settings)
+    → AllPass task.writable (range (settings_address task.site.at.image) 24)
+    → (settings_address task.site.at.image + 128 ≡ it.start) × (s.register R12 ≡ it.stack_size)
+    → ((t : Core)
+        → t.bytes ≡ with_settings (settings_address task.site.at.image) it s.bytes
+        → kept_in t ≡ kept_in s
+        → (t.register Rbx ≡ s.register Rbx) × (t.register R14 ≡ s.register R14)
+        → Performs task Rest t)
+    → Performs task (RecordsSettings it.table_size ▹ Rest) s
+records_settings_then {task} it may_write has next =
+    let at = settings_address task.site.at.image in
+    let is_low = may_write.is_low in
+    regroups
+    ◁ takes_address
+    ◁ regroups
+    ◁ finds it.start (omega only (is_low, has.0))
+    ◁ regroups
+    ◁ plainly
+    ◁ regroups
+    ◁ stores at (omega only is_low) (word_passes may_write _ omega)
+    ◁ regroups
+    ◁ stores (at + 8) (omega only is_low) (word_passes may_write _ omega)
+    ◁ stores (at + 16) (omega only is_low) (word_passes may_write _ omega)
+    ◁ next _ (rw has.1 refl) refl (refl, refl)

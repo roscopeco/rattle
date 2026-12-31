@@ -63,6 +63,31 @@ mod _ (readable writable : ℕ → Bool)
       goes_on has_code is can (allows_more (access_of i s) allowed)
         λ result. reads_less implies (rest result)
 
+-- A run that reads and writes less, and ends where more holds, is one of the larger task too.
+mod _ (r1 w1 r2 w2 : ℕ → Bool)
+    (reads_more : (address : ℕ) → r1 address ≡ true → r2 address ≡ true)
+    (writes_more : (address : ℕ) → w1 address ≡ true → w2 address ≡ true) where
+  widen_allows : (access : Option Access) → Allows (plain r1 w1) access → Allows (plain r2 w2) access
+  widen_allows none _ = tt
+  widen_allows (some (Access.reads _)) allowed = record {
+    each = λ address above below. reads_more address (allowed.each address above below);
+    is_low = allowed.is_low;
+  }
+  widen_allows (some (Access.writes _)) allowed = record {
+    each = λ address above below. writes_more address (allowed.each address above below);
+    is_low = allowed.is_low;
+  }
+  widen_allows (some (Access.updates _)) allowed = absurd allowed
+
+  pub widens : {image : Image} {First Then : (pc : ℕ) → Core → Type 0} {pc : ℕ} {s : Core}
+      → ((end : ℕ) (last : Core) → First end last → Then end last)
+      → Runs image r1 w1 First pc s
+      → Runs image r2 w2 Then pc s
+  widens implies (stops done) = stops (implies _ _ done)
+  widens {s} implies (goes_on {i} has_code is can allowed rest) =
+      goes_on has_code is can (widen_allows (access_of i s) allowed)
+        λ result. widens implies (rest result)
+
 -- Application, so that a proof reads as one rule for each instruction.
 infixr 1 ◌◁◌
 abbrev pub ◌◁◌ : {A B : Type 0} → (A → B) → A → B
@@ -97,6 +122,17 @@ RunsFrom task = Runs task.site.image task.readable task.writable task.Then
 
 pub record Performs (task : Task) (Code : Fragment) (s : Core) : Type 0 where
   pub from : {from to : ℕ} → Code task.site.at from to → RunsFrom task from s
+
+-- So a larger task performs what a smaller one does, on the same site.
+pub widened : {site : Site} {r1 w1 r2 w2 : ℕ → Bool} {T1 T2 : (pc : ℕ) → Core → Type 0} {Code : Fragment} {s : Core}
+    → ((address : ℕ) → r1 address ≡ true → r2 address ≡ true)
+    → ((address : ℕ) → w1 address ≡ true → w2 address ≡ true)
+    → ((end : ℕ) (last : Core) → T1 end last → T2 end last)
+    → Performs (record { site = site; readable = r1; writable = w1; Then = T1 }) Code s
+    → Performs (record { site = site; readable = r2; writable = w2; Then = T2 }) Code s
+widened {r1 = r1} {w1 = w1} {r2 = r2} {w2 = w2} reads writes implies runs = record {
+  from = λ code. widens r1 w1 r2 w2 reads writes implies (runs.from code);
+}
 
 -- `Code` binds the label, and goes on from there as `Rest`.
 pub record Has (Code : Fragment) (label : Label) (Rest : Fragment) : Type 0 where
