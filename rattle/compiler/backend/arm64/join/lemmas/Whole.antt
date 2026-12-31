@@ -323,3 +323,16 @@ dyld-runs-as {abi} mapped it placed symbol_for loaded loaded_writable limit room
       (λ h. rebind bound (slots.hosts h)) (rebind bound slots.error) (λ row named below. rebind bound (slots.rows row named below))
       high claim_near overflow_low outside after bound lim is_loaded is_writable small image_loaded
       (sym (ap (registers_or p.registers) start.is_ready)) (λ _. refl) (λ _ _. refl) (λ _. refl) refl refl
+
+-- ## What the start's Prepare takes of the image, from what dyld loaded
+
+pub start-image : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
+    {file : File} {launch : Launch} {frame : ℕ} (p : Process) (starts : Starts file launch frame p)
+    → ImageLoaded host full p
+    → ((address n : ℕ) → full.bytes address ≡ some n → n < 256)
+      × ((address n : ℕ) → full.bytes address ≡ some n → host.is_loaded address ≡ true)
+      × ((address n : ℕ) → full.bytes address ≡ some n → host.is_loaded_writable address ≡ false)
+start-image p starts loaded =
+    ((λ a n found. let (same, _, _, _, _) = loaded.image a n found in rw (← same) (starts.holds_bytes a)),
+      (λ a n found. (loaded.image a n found).2),
+      (λ a n found. (loaded.image a n found).3))
