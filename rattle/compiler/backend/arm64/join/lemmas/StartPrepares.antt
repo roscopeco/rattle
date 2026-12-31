@@ -35,22 +35,22 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
     (has_bytes : (address n : ℕ) → image.bytes address ≡ some n → n < 256)
     (image_loaded : (address n : ℕ) → image.bytes address ≡ some n → loaded address ≡ true)
     (image_fixed : (address n : ℕ) → image.bytes address ≡ some n → loaded_writable address ≡ false)
-    (at : Placement) (code : HasCode image at.image) (main : Symbol) (Fills : Fragment) (stack : Stack) (pages : Range)
+    (at : Placement) (code : HasCode image at.image) (main : Symbol) (Fills : Fragment) (pages : Range)
     -- The stack is apart from the image.
     (off_pages : (address n : ℕ) → image.bytes address ≡ some n → in_range pages address ≡ false)
     -- What MIR may begin with: the memory once the tables are made.
-    (Final : (ℕ → ℕ) → Type 0)
+    (Final : Stack → (ℕ → ℕ) → Type 0)
     -- What the table runtime starts from, and its run, to where MIR may begin.
-    (Entered : (ℕ → ℕ) → Type 0)
-    (fills : (from to : ℕ) (s : Core)
+    (Entered : Stack → (ℕ → ℕ) → Type 0)
+    (fills : (stack : Stack) (from to : ℕ) (s : Core)
       → Fills at from to
       → IsOnStack stack s
-      → Entered s.bytes
+      → Entered stack s.bytes
       → AreBytes s.bytes
       → HasImage image s.bytes
       → ((t : Core)
           → IsOnStack stack t
-          → Final t.bytes
+          → Final stack t.bytes
           → AreBytes t.bytes
           → HasImage image t.bytes
           → At arm64_strict (Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded
@@ -58,8 +58,8 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
       → At arm64_strict (Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded
           image_fixed (some pages)) from s)
     (signal_at : ℕ) (signal_found : pieces.at signal_at ≡ some (Piece.block Signal))
-    (final : (registers after : Registers) (s : Core) (wanted : ℕ → ℕ)
-      → Final wanted
+    (final : (stack : Stack) (registers after : Registers) (s : Core) (wanted : ℕ → ℕ)
+      → Final stack wanted
       → Shows arm64_strict registers signal_at s
       → IsReady (site_of image at code) main stack signal_at wanted signal_at s
       → Resumes (Piece.block Signal) registers (pos 0) after
@@ -71,25 +71,26 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
   Ready = Safe {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed (some pages)
 
   -- signal's block, and then MIR begins.
-  pub at_signal : (wanted : ℕ → ℕ) → Final wanted → (pc : ℕ) (s : Core)
+  pub at_signal : (stack : Stack) (wanted : ℕ → ℕ) → Final stack wanted → (pc : ℕ) (s : Core)
       → IsReady site main stack signal_at wanted pc s → At arm64_strict Ready pc s
-  at_signal wanted is_final pc s ready registers shows =
+  at_signal stack wanted is_final pc s ready registers shows =
       let shows_at : Shows arm64_strict registers signal_at s = subst (λ x. Shows arm64_strict registers x s) ready.pinned shows in
       ignores_pipes {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed
         registers (subst (λ x. pieces.at x ≡ some (Piece.block Signal)) (sym ready.pinned) signal_found) shows
         ready.rdi ready.rsi
         λ after resumes. (refl,
-          final registers after s wanted is_final shows_at (subst (λ x. IsReady site main stack signal_at wanted x s) ready.pinned ready)
+          final stack registers after s wanted is_final shows_at (subst (λ x. IsReady site main stack signal_at wanted x s) ready.pinned ready)
             resumes)
 
   -- From the statics' tables to signal's block.
-  pub after_entered : (wanted : ℕ → ℕ) → Entered wanted → (pc : ℕ) (s : Core)
+  pub after_entered : (stack : Stack) (wanted : ℕ → ℕ) → Entered stack wanted → (pc : ℕ) (s : Core)
       → HasEntered site (Fills ▹ IgnoresPipesAt signal_at ▹ CallsMain main) stack wanted pc s
       → AreBytes s.bytes
       → HasImage image s.bytes
       → At arm64_strict Ready pc s
-  after_entered wanted is_entered pc s entered are has_image =
-      fills pc entered.code.middle s entered.code.first entered.on_stack (subst Entered (sym entered.has_bytes) is_entered)
+  after_entered stack wanted is_entered pc s entered are has_image =
+      fills stack pc entered.code.middle s entered.code.first entered.on_stack
+        (subst (Entered stack) (sym entered.has_bytes) is_entered)
         are has_image λ t on_stack is_final are_t has_t.
           runs_safely {abi = abi} pieces image loaded loaded_writable limit room Then has_bytes image_loaded image_fixed
             {readable = λ _. false} {writable = λ _. false}
@@ -97,4 +98,4 @@ mod _ {abi : Abi arm64_strict} (pieces : Pieces) (image : Image) (loaded loaded_
             (λ address n is. off_pages address n is)
             ((gets_ready site main stack signal_at (λ _. false) (λ _. false) t on_stack).from entered.code.rest)
             are_t has_t
-            λ end last ready _. at_signal t.bytes is_final end last ready
+            λ end last ready _. at_signal stack t.bytes is_final end last ready

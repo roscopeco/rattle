@@ -18,6 +18,7 @@ from Rattle.arm64_join.specs.Lemmas.AbstractRuns use
     Has, Performs, RunsFrom, Task, adds, ands, finds, selects, subtracts, branches, branches_to, does_nothing, jumps, labeled_first, loads, loads_part, marks, plainly, regroups, stores, stores_part, ◌◁◌
 from Rattle.runtime.specs.Routines use offset_from
 from Rattle.runtime.specs.Inputs use CopiesInputs, PassesList
+from Rattle.arm64_join.specs.Lemmas.StartRuns use Entry, IsListed
 from RattleIntegers.Integer use negsuc, pos
 from RattleLanguage.Bytes use range
 from native.List use get_or, length
@@ -747,3 +748,16 @@ copies_inputs {task} {Rest} failed reserve args env b e low top s listed_a liste
                                               r13 = ap (λ l. get_or l 2 0) kept7 ∙ ap (λ l. get_or l 2 0) kept5
                                                 ∙ ap (λ l. get_or l 2 0) kept3 ∙ ap (λ l. get_or l 2 0) kept1;
                                             })
+
+-- ## The linker's list of pointers, where the walk writes nothing
+
+pub listed-same : {readable writable : ℕ → Bool} {old new : ℕ → ℕ} (base end : ℕ) (entries : List Entry) (address : ℕ)
+    → IsListed readable writable old base end entries address
+    → Agrees readable old new
+    → IsListed readable writable new base end entries address
+listed-same base end [] address at_end _ = at_end
+listed-same {old = old} {new = new} base end (entry ∷ rest) address (may, holds, bounds, later) same =
+    let kept = λ (a : ℕ) (pass : AllPass _ (range a 8)).
+        load_cong 8 a a old new (λ i below. ap (◌% 256) (same (a + i) (pass.each (a + i) omega omega))) in
+    (may, (kept address may.0 ∙ holds.0, kept (address + 16) may.1 ∙ holds.1), bounds,
+      listed-same base end rest (address + 24) later same)
