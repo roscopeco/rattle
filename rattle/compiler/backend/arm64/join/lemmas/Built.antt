@@ -20,7 +20,7 @@ from Arm64.State use Registers
 from Rattle.arm64_theory.specs.Chip use arm64_strict
 from RattleLanguage.Bytes use Range, end_of, in_range
 from Prim.Native.Nat use ◌≤◌
-from native.Bool use eqb, leb, ltb, eqb-eq-true_iff, leb-eq-false_iff, leb-eq-true_iff, ltb-eq-true_iff
+from native.Bool use eqb, leb, ltb, eqb-eq-false_iff, eqb-eq-true_iff, leb-eq-false_iff, leb-eq-true_iff, ltb-eq-true_iff
 from std.Bool use and-eq-true_iff, cond, not, ◌&&◌, ◌||◌
 from std.Option use none, none-ne-some, some-injective
 from Rattle.arm64_hosted.specs.Lemmas.Code use ImageHolds
@@ -1283,3 +1283,25 @@ requests-not-run {full = full} list refused rights cpu (i, next, _, keeps) =
       | some piece ↦ λ found.
           absurd (false≢true (sym (refused cpu.registers.pc piece found next.word next.has_word i next.means) ∙ keeps))
     ] refl
+
+-- ## Finding a piece past those listed before it
+
+-- No entry of the list starts at the address.
+abbrev pub NoneAt : List (ℕ × Piece) → ℕ → Type 0
+NoneAt [] _ = Unit
+NoneAt ((at, _) ∷ rest) a = ((at ≡ a) → ⊥) × NoneAt rest a
+
+pub find-past : (pre : List (ℕ × Piece)) (a : ℕ) (p : Piece) (rest : List (ℕ × Piece))
+    → NoneAt pre a → find_piece (pre ++ ((a, p) ∷ rest)) a ≡ some p
+find-past [] a p rest _ = rw ((eqb-eq-true_iff a a).1 refl) refl
+find-past ((at, q) ∷ pre) a p rest (not_here, later) =
+    rw ((eqb-eq-false_iff at a).1 not_here) (find-past pre a p rest later)
+
+-- Where every entry before clashes with what is at the address, none starts there.
+pub none-at : {masked full : Image} {binds : ℕ → Option Callee} {room : Range} {pieces : Pieces}
+    (pre : List (ℕ × Piece)) (a : ℕ)
+    → AllLaid masked full binds room pieces pre
+    → ((pc : ℕ) (q : Piece) → PieceLaid masked full binds room pieces pc q → pc ≡ a → ⊥)
+    → NoneAt pre a
+none-at [] a _ _ = tt
+none-at {pieces = pieces} ((at, q) ∷ pre) a (laid, _, later) clash = (clash at q laid, none-at {pieces = pieces} pre a later clash)
