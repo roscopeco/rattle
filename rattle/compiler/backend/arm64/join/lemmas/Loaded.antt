@@ -351,7 +351,7 @@ pub image-loaded : {abi : Abi arm64_strict} {host : Executable (processor_of arm
         → (p.bytes a % 256 ≡ x) × (can_write p.pages a ≡ false) × (host.is_loaded a ≡ true) × (a < 2 ^ 47))
     -- The image's code range, the pieces' words with the rest, is the ELF's code.
     → ((a : ℕ) → in_range full.code a ≡ true → (t : ℕ) × (a ≡ B + t) × (T ≤ t) × (t < D))
-    -- threads' image is the full one without the pieces' words: part of it.
+    -- threads' image is part of the full one (for the runtime's pieces, the whole of it).
     → ((a x : ℕ) → host.image.bytes a ≡ some x → full.bytes a ≡ some x)
     → ((a : ℕ) → in_range host.image.code a ≡ true → in_range full.code a ≡ true)
     → ImageLoaded host full p

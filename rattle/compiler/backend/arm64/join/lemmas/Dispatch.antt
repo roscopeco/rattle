@@ -198,8 +198,8 @@ abbrev pub Refuses : Image → ℕ → Type 0
 Refuses image pc = (w : ℕ) → HasWord image pc w → (i : Instr) → decode w ≡ some i → keeps_sp i ≡ false
 
 -- For each place where `pieces` names a piece, what its lemma takes of the images: of the full image (`full`, the
--- loaded program), the piece's own words and slots; of threads' image (`masked`, the full one without the pieces'
--- words), the row's return word after it, and that the piece's first byte is not there.
+-- loaded program), the piece's own words and slots; of threads' image (`masked`, for the runtime the full one), the
+-- row's return word after it, and that threads' chip won't run at the piece (`refuses`).
 pub record Laid (pieces : Pieces) (masked full : Image) (binds : ℕ → Option Callee) (room : Range) : Type 0 where
   pub claims : (pc probe top length : ℕ) → pieces.at pc ≡ some (Piece.claim probe top length true)
       → ClaimLaid full binds room pc probe top length

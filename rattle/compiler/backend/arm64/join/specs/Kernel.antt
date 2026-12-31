@@ -145,7 +145,7 @@ macos_kernel pieces = record {
   Forks = λ _ _. ⊥;
 }
 
--- The host of threads' machine for a loaded process: its kernel, the abstract image (the code without the pieces' words),
+-- The host of threads' machine for a loaded process: its kernel, the image (for the runtime's pieces, the full one),
 -- MIR's table of macOS's calls, what dyld loaded, the stack's limit, and the room that the start may claim its stack from.
 abbrev pub macos_host : {abi : Abi arm64_strict} → Pieces → (image : Image) → (loaded loaded_writable : ℕ → Bool)
     → (stack_limit : ℕ) → (stack_room : Range) → Executable (processor_of arm64_strict abi)

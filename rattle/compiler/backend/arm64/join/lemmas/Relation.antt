@@ -126,7 +126,7 @@ pub record Matches {abi : Abi arm64_strict} (host : Executable (processor_of arm
   pub room : (a : ℕ) → p.registers.sp % 2 ^ 64 - 128 - p.frame_room ≤ a → a < p.registers.sp % 2 ^ 64
       → (can_write p.pages a ≡ true) × (can_read p.pages a ≡ true) × (p.system (a / page_bytes) ≡ false) × (a < 2 ^ 47)
   -- The full image (`full`, the loaded program, the pieces' words with it) is the process's code. threads' image is
-  -- it without the pieces' words: each of its bytes, and its code's range, is `full`'s.
+  -- part of it (for the runtime's pieces, the whole of it): each of its bytes, and its code's range, is `full`'s.
   pub masked : (a x : ℕ) → host.image.bytes a ≡ some x → full.bytes a ≡ some x
   pub masked_code : (a : ℕ) → in_range host.image.code a ≡ true → in_range full.code a ≡ true
   -- The image's code, the pieces' words with it, may be run, off the system's pages, unbound, below 2^47.

@@ -306,14 +306,17 @@ pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → 
 dyld-runs-as {abi} mapped it placed symbol_for loaded loaded_writable limit room binds limits table_offset p {layouts = layouts} may_hang placement statics initial prepares linked
     safe starts limit_is beyond at low binds_are high claim_near overflow_low outside after bound lim is_loaded is_writable small
     image_loaded =
+    let slots = dyld-slots {image = image_of mapped symbol_for} {p = p}
+        (subst (λ bs. BindsAll p starts.executable.base starts.slide bs) binds_are starts.binds) (table_at mapped) at low in
+    let code = table-code {image = image_of mapped symbol_for} {linked = linked_of mapped} {start = table_at mapped} {count = length imports} {ram = p.bytes} (image_has_code mapped symbol_for) (table-apart mapped {count = length imports} beyond) in
+    let laid = runtime-laid mapped it placed room code (λ h. rebind bound (slots.hosts h)) (rebind bound slots.error)
+        (λ row named below. rebind bound (slots.rows row named below)) high claim_near overflow_low outside after in
     let start : IsStart (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) layouts (first_of p) =
         first-start p starts.holds_bytes (start-code image_loaded) (start-fixed image_loaded)
           (λ a w. rw (is_loaded, writable-loaded _ _ a (rw is_writable at w)) refl)
           (requests-not-run {abi = abi} {full = dyld_image mapped symbol_for p} {loaded = loaded} {loaded_writable = loaded_writable}
-            {limit = limit} {room = room} (runtime_pieces mapped it placed room) (runtime-filled mapped it placed room))
+            {limit = limit} {room = room} (runtime_pieces mapped it placed room) (λ pc piece found. laid.refuses pc piece found))
           placement statics initial prepares in
-    let slots = dyld-slots {image = image_of mapped symbol_for} {p = p}
-        (subst (λ bs. BindsAll p starts.executable.base starts.slide bs) binds_are starts.binds) (table_at mapped) at low in
     runtime-runs-as mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room binds limits may_hang p (first_of p)
       start linked safe starts limit_is
       (table-code {image = image_of mapped symbol_for} {linked = linked_of mapped} {start = table_at mapped} {count = length imports} {ram = p.bytes} (image_has_code mapped symbol_for) (table-apart mapped {count = length imports} beyond))

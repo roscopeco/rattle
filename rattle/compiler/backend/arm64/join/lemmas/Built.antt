@@ -81,7 +81,7 @@ from RattleLemmas.Quantifiers use All
 from Prim.Native.Nat use suc
 from RattleBehavior.Budget use RuntimeConfig
 from Rattle.assembler.specs.Loaded use Linked
-from std.Bool use Bool, false, true
+from std.Bool use Bool, false, false≢true, true
 from Rattle.base.specs.Item use item_id
 from RattleLemmas.Text use codes
 from RattleTables.Table use IsIn
@@ -552,9 +552,10 @@ in_pieces ((at, piece) ∷ rest) a = (leb at a && ltb a (at + piece_length piece
 abbrev pub pieces_of : List (ℕ × Piece) → Pieces
 pieces_of list = record { at = find_piece list }
 
--- threads' image: the full one, without the pieces' bytes.
+-- threads' image: the full one. Threads' chip can't run at a piece, as its first word moves SP (`Laid.refuses`); the
+-- small machine, which the start's proof runs on, needs every byte of the linked code (`HasCode`).
 abbrev pub masked_of : Image → List (ℕ × Piece) → Image
-masked_of full list = record full { bytes = λ a. cond (in_pieces list a) none (full.bytes a) }
+masked_of full _ = full
 
 -- What `Laid` asks of a piece at `pc`.
 abbrev pub PieceLaid : (masked full : Image) (binds : ℕ → Option Callee) (room : Range) (pieces : Pieces) (pc : ℕ) → Piece
@@ -639,16 +640,9 @@ piece-refuses (Piece.claim _ _ _ true) laid = claim-refuses laid
 piece-refuses (Piece.claim _ _ _ false) laid = claim-refuses laid.claim
 piece-refuses (Piece.trap _) laid = trap-refuses laid
 
--- A word of the masked image is the full one's.
+-- A word of threads' image is the full one's: they are the same.
 pub unmasked-word : {full : Image} {list : List (ℕ × Piece)} {a w : ℕ} → HasWord (masked_of full list) a w → HasWord full a w
-unmasked-word {full} {list} {a} {w} hw = record {
-  is_word = hw.is_word;
-  byte = λ i below. cond-split (in_pieces list (a + i))
-    (λ inside. absurd (none-ne-some _
-      (subst (λ b. cond b none (full.bytes (a + i)) ≡ some (w / 256 ^ i % 256)) inside (hw.byte i below))))
-    (λ outside. subst (λ b. cond b none (full.bytes (a + i)) ≡ some (w / 256 ^ i % 256)) outside (hw.byte i below));
-  is_code = hw.is_code;
-}
+unmasked-word hw = hw
 
 -- So `Laid`.
 pub laid-of : {list : List (ℕ × Piece)} {full : Image} {binds : ℕ → Option Callee} {room : Range}
@@ -659,7 +653,7 @@ laid-of {list} {full} each = record {
   traps = λ pc status found. each.laid pc _ found;
   blocks = λ pc h found. each.laid pc _ found;
   rows = λ pc symbol fixed answer found. each.laid pc _ found;
-  refuses = λ pc piece found w has. piece-refuses {pieces = pieces_of list} piece (each.laid pc piece found) w (unmasked-word has);
+  refuses = λ pc piece found w has. piece-refuses {pieces = pieces_of list} piece (each.laid pc piece found) w (unmasked-word {list = list} has);
 }
 
 -- Each piece of the list is laid out, as the list finds it: where the first of those at its start is.
@@ -874,11 +868,7 @@ ninth-word {image} {a} (HasWords.then _ (HasWords.then _ (HasWords.then _ (HasWo
 -- A word of the full image that no piece covers is threads'.
 pub masked-word-of : {full : Image} {list : List (ℕ × Piece)} {a w : ℕ} → HasWord full a w
     → ((i : ℕ) → i < 4 → in_pieces list (a + i) ≡ false) → HasWord (masked_of full list) a w
-masked-word-of hw outside = record {
-  is_word = hw.is_word;
-  byte = λ i below. rw (outside i below) (hw.byte i below);
-  is_code = hw.is_code;
-}
+masked-word-of hw _ = hw
 
 -- A slot is below the table's length, which is small.
 pub index-below : (l : List (List ℕ)) (w : List ℕ) → index_of l w ≤ length l
@@ -1278,22 +1268,18 @@ runtime-filled mapped {reserve = reserve} {object = object} it placed room =
     filled-append _ _ (blocks-filled (runtime-blocks mapped it placed ++ report-blocks mapped it placed))
       (filled-append _ _ (rows-filled (row-routines mapped it placed)) (filled-append (claim_list claim.start room (pos reserve)) (traps_list mapped) claimed traps))
 
--- So where threads' machine may run an instruction, no piece starts: the masked image has no bytes there.
+-- So where threads' machine may run an instruction, no piece starts: its word there would move SP.
 pub requests-not-run : {abi : Abi arm64_strict} {full : Image} {loaded loaded_writable : ℕ → Bool} {limit : ℕ}
-    {room : Range} (list : List (ℕ × Piece)) → AllFilled list
+    {room : Range} (list : List (ℕ × Piece))
+    → ((pc : ℕ) (piece : Piece) → find_piece list pc ≡ some piece → Refuses full pc)
     → (rights : Rights) (cpu : Cpu Registers)
     → (processor_of arm64_strict abi).MayRun (masked_of full list) rights cpu
     → (macos_host {abi = abi} (pieces_of list) (masked_of full list) loaded loaded_writable limit room).kernel.service_at
         cpu.registers ≡ none
-requests-not-run {full = full} list filled rights cpu (i, next, _, _) =
+requests-not-run {full = full} list refused rights cpu (i, next, _, keeps) =
     elim (find_piece list cpu.registers.pc) as (λ o. find_piece list cpu.registers.pc ≡ o
         → bind o (λ piece. service_of piece cpu.registers) ≡ none) [
       | none ↦ λ _. refl
       | some piece ↦ λ found.
-          let inside = found-in list cpu.registers.pc piece found (found-filled list filled cpu.registers.pc piece found) in
-          let at : cpu.registers.pc + 0 ≡ cpu.registers.pc = omega tt in
-          let byte : (masked_of full list).bytes cpu.registers.pc ≡ some (next.word / 256 ^ 0 % 256) =
-              subst (λ a. (masked_of full list).bytes a ≡ some (next.word / 256 ^ 0 % 256)) at (next.has_word.byte 0 (omega tt)) in
-          let gone : (masked_of full list).bytes cpu.registers.pc ≡ none = rw inside refl in
-          absurd (none-ne-some _ (sym gone ∙ byte))
+          absurd (false≢true (sym (refused cpu.registers.pc piece found next.word next.has_word i next.means) ∙ keeps))
     ] refl
