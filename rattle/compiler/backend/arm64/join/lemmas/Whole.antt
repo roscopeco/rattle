@@ -24,7 +24,16 @@ from RattleInstances.Behavior use IsSafe, Source
 from RattleLanguage.Bytes use Range, in_range
 from RattleThreads.Machine use Host as Executable, Process as Middle, Task
 from RattleThreads.Proofs.Theorem use threads_are_correct
-from RattleThreads.Start use IsStart, Layouts
+from RattleThreads.Start use IsPreparedIn, IsStart, Layouts, Prepares
+from RattleThreads.Buffers use Holds
+from RattleThreads.Machine use code_bytes
+from RattleFunction.Processor use Cpu, Rights
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use done
+from RattleInstances.Behavior use as_loaded
+from RattleInstances.Program use initial_memory
+from RattleLanguage.Options use is_some
 from RattleThreads.Theorem use IsLinked
 from std.Bool use Bool, false, true
 from std.Option use Option
@@ -58,7 +67,7 @@ from RattleBehavior.Budget use RuntimeConfig
 from RattleTables.Table use IsIn
 from RattleLanguage.Bytes use end_of
 from native.List use get_or, length
-from Prim.Native.Nat use ◌*◌, ◌+◌, ◌<◌
+from Prim.Native.Nat use zero, ◌*◌, ◌+◌, ◌<◌
 from std.Option use none, some
 from Arm64.State use Registers
 from native.Bool use eqb
@@ -112,6 +121,73 @@ abbrev pub runtime_host : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : �
 runtime_host {abi} mapped it placed full loaded loaded_writable limit room =
     macos_host {abi = abi} (pieces_of (runtime_pieces mapped it placed room)) (masked_of full (runtime_pieces mapped it placed room))
       loaded loaded_writable limit room
+
+-- threads' first process: the model's, with one task ready to run from dyld's registers, nothing mapped yet, and
+-- nothing asked.
+abbrev pub first_task : {abi : Abi arm64_strict} → Registers → ℕ → Task (processor_of arm64_strict abi)
+first_task r zero = Task.ready r
+first_task _ (suc _) = Task.absent
+
+abbrev pub first_of : {abi : Abi arm64_strict} → Process → Middle (processor_of arm64_strict abi)
+first_of p = record {
+  tasks = first_task p.registers;
+  task_count = 1;
+  memory = record { ram = p.bytes; buffers = λ _. [] };
+  mapped = λ _. false;
+  leaving = λ _. false;
+  stable = λ _ _. false;
+  trace = [];
+  ledger = record { asked = λ _. 0; refused_maps = λ _. 0; refused_threads = 0 };
+  is_set_up = false;
+  has_stack = false;
+  main_stack = record { start = 0; size = 0 };
+  ended = none;
+}
+
+-- A ready task's registers.
+abbrev pub registers_or : {abi : Abi arm64_strict} → Registers → Task (processor_of arm64_strict abi) → Registers
+registers_or _ (Task.ready r) = r
+registers_or d _ = d
+
+-- threads' start from the model's first process: what holds by its making, given the image's code in memory, the
+-- loader's facts of what it loaded, that the pieces' starts are no instruction's, the statics' placement, and the
+-- start code's run (`Prepares`), which are what is left of the start.
+pub first-start : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {source : Source}
+    {layouts : Layouts host source} (p : Process)
+    → ((a : ℕ) → p.bytes a < 256)
+    → Holds p.bytes (code_bytes host.image)
+    → ((a : ℕ) → is_some (code_bytes host.image a) ≡ true → (host.is_loaded a ≡ true) × (host.is_loaded_writable a ≡ false))
+    → ((a : ℕ) → host.is_loaded_writable a ≡ true → host.is_loaded a ≡ true)
+    → ((rights : Rights) (cpu : Cpu (processor_of arm64_strict abi).Registers)
+        → (processor_of arm64_strict abi).MayRun host.image rights cpu → host.kernel.service_at cpu.registers ≡ none)
+    → (placement : Placement source.program.declarations.target) (statics : Memory)
+    → initial_memory (as_loaded source.config source.program) placement ≡ done statics
+    → Prepares host (IsPreparedIn host layouts) none (record { registers = p.registers; bytes = p.bytes })
+    → IsStart host layouts (first_of p)
+first-start p bytes code fixed writable not_run placement statics initial prepares = record {
+  registers = p.registers;
+  is_new = record {
+    one_task = refl;
+    no_others = λ n. refl;
+    no_other_stores = λ n. refl;
+    no_trace = refl;
+    is_running = refl;
+    asks_nothing = λ resource. refl;
+  };
+  is_ready = refl;
+  no_stores = refl;
+  has_no_stack = refl;
+  none_leaving = λ a. refl;
+  has_bytes = bytes;
+  has_code = code;
+  code_is_fixed = fixed;
+  writable_is_loaded = writable;
+  requests_are_not_run = not_run;
+  placement = placement;
+  statics = statics;
+  is_initial = initial;
+  prepares = prepares;
+}
 
 -- The same, for the runtime's own pieces where the linker put them, with `runtime-laid`'s hypotheses for `Laid`.
 pub runtime-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
@@ -180,28 +256,6 @@ pub rebind : {image : Image} {binds binds' : ℕ → Option Callee} {t k : ℕ} 
 rebind same slot = subst (λ b. SlotBound _ b _ _ _) same slot
 
 -- And so the process that dyld starts runs as the source, with the full image the linked one's and dyld's table.
--- threads' first process: the model's, with one task ready to run from dyld's registers, nothing mapped yet, and
--- nothing asked.
-abbrev pub first_of : {abi : Abi arm64_strict} → Process → Middle (processor_of arm64_strict abi)
-first_of p = record {
-  tasks = λ id. cond (eqb id 0) (Task.ready p.registers) Task.absent;
-  task_count = 1;
-  memory = record { ram = p.bytes; buffers = λ _. [] };
-  mapped = λ _. false;
-  leaving = λ _. false;
-  stable = λ _ _. false;
-  trace = [];
-  ledger = record { asked = λ _. 0; refused_maps = λ _. 0; refused_threads = 0 };
-  is_set_up = false;
-  has_stack = false;
-  main_stack = record { start = 0; size = 0 };
-  ended = none;
-}
-
--- A ready task's registers.
-abbrev pub registers_or : {abi : Abi arm64_strict} → Registers → Task (processor_of arm64_strict abi) → Registers
-registers_or _ (Task.ready r) = r
-registers_or d _ = d
 
 pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → Bool} {main : Symbol} {defaults : RuntimeConfig}
     {reserve : ℕ} {object : Object} (it : IsRuntime wanted main defaults reserve object)
