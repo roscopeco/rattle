@@ -1026,6 +1026,16 @@ Next, in this order:
      `asks_for_stack` (deep) or `gives_up` (shallow, by `fails_claim`), `RecordsSettings` and `FillsInPointers` and
      the tables' filling, and `IgnoresBrokenPipes`' block as `has_prepared` (`sets_up (range 0 0)`), after which
      `WithStack` hands over to the program's `IsPreparedIn`.
+     **Found, blocking `Prepares`:** the start copies the arguments and the environment into memory it maps
+     (`CopiesStrings`, with a `CallsMmap`) before it claims its stack, and `Prepares` has no `maps` step: before the
+     claim the start may only run instructions, ask sizes, claim, or give up. Nor may threads' machine read dyld's
+     strings, which are above SP, neither loaded nor claimed. Linux has neither problem: its kernel lays the strings
+     out as MIR's input statics are (`input_statics`: the strings, then the pointers, then six bounds) at the top of
+     the stack that the start claims. **Decided: do as Linux.** threads' host counts dyld's area above SP as loaded and
+     read-only (nothing writes there: libSystem's frames are below SP, and `LoaderAgrees.off_stack` holds); the start
+     counts the inputs, claims its stack, then copies them, in MIR's layout, to the top of the claimed stack, just
+     below `SP - 32 KiB`, moves X4 below them, and gives up if they don't fit (an ordinary jump to `GivesUp`, which
+     `Prepares.gives_up` allows). The claim's piece is unchanged; `CallsMmap` goes from the start.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
