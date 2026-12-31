@@ -11,6 +11,7 @@ from Rattle.arm64_join.specs.Lemmas.Begin use LoaderAgrees
 from Rattle.arm64_theory.specs.Chip use arm64_strict
 from Rattle.assembler.specs.Running use Abi, processor_of
 from RattleThreads.Machine use Host as Executable, code_bytes
+from RattleThreads.Buffers use Holds
 from RattleLanguage.Options use is_some
 from RattleLanguage.Bytes use in_range
 from Arm64.Execute use wrap
@@ -364,3 +365,31 @@ image-loaded {abi} {host} {full} p starts B T D pages image low loaded writable 
             (λ no. no) in
         (small ∙ byte, unwritten, loaded_a, not_writable, low_a);
     }
+
+-- threads' image's code, at an address, is the full image's there.
+pub masked-code-bytes : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image} {p : Process}
+    → ImageLoaded host full p → (a n : ℕ) → code_bytes host.image a ≡ some n → code_bytes full a ≡ some n
+masked-code-bytes {host = host} {full = full} loaded a n found =
+    elim (in_range host.image.code a) as (λ b. in_range host.image.code a ≡ b → code_bytes full a ≡ some n) [
+      | true ↦ λ inside.
+          let byte : host.image.bytes a ≡ some n = rw inside at found in
+          rw (loaded.masked_code a inside) (loaded.masked a n byte)
+      | false ↦ λ outside. absurd (none-ne-some _ (sym (rw outside refl) ∙ found))
+    ] refl
+
+-- So the start's facts of the code: memory holds threads' image's code, which is loaded and not writable.
+pub start-code : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image} {p : Process}
+    → ImageLoaded host full p → Holds p.bytes (code_bytes host.image)
+start-code loaded a n found = (loaded.code a n (masked-code-bytes loaded a n found)).1
+
+pub start-fixed : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image} {p : Process}
+    → ImageLoaded host full p → (a : ℕ) → is_some (code_bytes host.image a) ≡ true
+    → (host.is_loaded a ≡ true) × (host.is_loaded_writable a ≡ false)
+start-fixed {host = host} {full = full} loaded a some_code =
+    elim (code_bytes host.image a) as (λ o. code_bytes host.image a ≡ o → (host.is_loaded a ≡ true) × (host.is_loaded_writable a ≡ false)) [
+      | none ↦ λ gone. absurd (false≢true (sym (rw gone refl) ∙ some_code))
+      | some n ↦ λ found.
+          let full_code = masked-code-bytes loaded a n found in
+          let is_code : is_some (code_bytes full a) ≡ true = rw full_code refl in
+          (loaded.code_loaded a is_code, loaded.code_fixed a is_code)
+    ] refl
