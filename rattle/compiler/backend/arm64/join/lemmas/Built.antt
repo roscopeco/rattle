@@ -1379,3 +1379,33 @@ calls-slot-word {image} {at} {h} {pc} code c =
         omega only (save_ends, args_ends, sized, code-length save, code-length arguments) in
     subst (λ x. HasWord image x (0xF940_0170 + host_slot h * 1024)) at_is
       (elim has [ | HasWords.then first _ ↦ first ])
+
+-- At a block of a host the claim doesn't call, any piece is that block: a row starts with ENTER, a trap with no
+-- instruction, the claim with ThreadSelf's block, and another block's slot names its host.
+pub agree-block : {masked full : Image} {binds : ℕ → Option Callee} {room : Range} {pieces : Pieces}
+    (h : Host) (a : ℕ) → BlockLaid full binds h a → (host_slot h ≡ 15 → ⊥)
+    → (pc : ℕ) (q : Piece) → PieceLaid masked full binds room pieces pc q → pc ≡ a → q ≡ Piece.block h
+agree-block {full = full} h a laid not_self pc (Piece.block g) other same =
+    let mine = calls-slot-word laid.code laid.fragment in
+    let theirs = subst (λ x. HasWord full (x + 104) (0xF940_0170 + host_slot g * 1024)) same
+        (calls-slot-word other.code other.fragment) in
+    ap Piece.block (slot-injective g h (omega only (same_word theirs mine)))
+agree-block {full = full} h a laid _ pc (Piece.row _ _ _) other same =
+    let mine = calls-save-word laid.code laid.fragment in
+    let theirs = subst (λ x. HasWord full x 0xF81A_0FF0) same
+        (elim other.0.lay.saves [ | HasWords.then first _ ↦ first ]) in
+    absurd (omega only (same_word theirs mine))
+agree-block {full = full} h a laid not_self pc (Piece.claim _ _ _ true) other same =
+    let mine = calls-slot-word laid.code laid.fragment in
+    let theirs = subst (λ x. HasWord full (x + 104) (0xF940_0170 + host_slot ThreadSelf * 1024)) same
+        (calls-slot-word {h = ThreadSelf} other.code other.fragment.first) in
+    absurd (not_self (omega only (same_word theirs mine)))
+agree-block {full = full} h a laid not_self pc (Piece.claim _ _ _ false) other same =
+    let mine = calls-slot-word laid.code laid.fragment in
+    let theirs = subst (λ x. HasWord full (x + 104) (0xF940_0170 + host_slot ThreadSelf * 1024)) same
+        (calls-slot-word {h = ThreadSelf} other.claim.code other.claim.fragment.first) in
+    absurd (not_self (omega only (same_word theirs mine)))
+agree-block {full = full} h a laid _ pc (Piece.trap _) other same =
+    let mine = calls-save-word laid.code laid.fragment in
+    let theirs = subst (λ x. HasWord full x other.word) same other.has_word in
+    absurd (none-ne-some _ (sym other.unknown ∙ ap decode (same_word theirs mine) ∙ save-decodes))
