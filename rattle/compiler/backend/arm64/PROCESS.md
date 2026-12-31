@@ -1077,6 +1077,21 @@ Next, in this order:
      the address that the start's witness puts the block at; the start's witness gives the pinned one by `refl`, and the
      hypothesis that the piece is there names that address. The failed label's and the overflow's addresses are the
      placement's, so need no pin; `Fills` is a hypothesis that takes the witness, as in Linux's `CanFinish.fills`.
+     **Done (2026-12-31):** `join/lemmas/StartPrepares.antt` proves the start's `Prepares` from dyld's state (`begins`),
+     by stages: G the two words and the moves (`begins`), F the limit's block, the size and the claim (`at_limit`),
+     E the claim's grant (`at_claim`), C the check, the copy, the bounds, the settings and the pointers (`stage_c`),
+     D that run as `Prepares` (`after_check`), and the table runtime and signal's block (`after_entered`,
+     `at_signal`). `pin-start` gives `begins`' code from the start's witness. What `begins` takes, to discharge:
+     - from the layout: the start's blocks and claim are the pieces at their pinned addresses, and the overflow's
+       trap; the failed label's near jump (`runtime-laid`'s hypothesis already);
+     - from dyld (`Starts`): the lists in memory (`ListAt` of argv and envp, envp nonzero), the claim's room;
+     - from the link: the bounds and settings writable, the linker's pointer list (`HasEntries`), the settings low;
+     - the read set R (dyld's inputs, the pointer list) and write set W (the claimed stack, the bounds, the settings,
+       the pointers' places) apart from each other, from the granted pages and from the image;
+     - as Linux's `Prepare` takes them: `fills` (the table runtime's run), `final` (what MIR begins with, threads'
+       `IsPreparedIn`) and `Entered` of the memory in closed form, for any answer of getrlimit and any size.
+     Next: a wrapper that instantiates the modules from `pin-start`, then `dyld-runs-as` taking these in place of its
+     `Prepares` hypothesis, discharging those that `Starts`, `LoaderAgrees` and `runtime-laid` already give.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,
