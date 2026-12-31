@@ -33,7 +33,7 @@ from Rattle.arm64_join.specs.Lemmas.Built use SlotBound, find_piece, in_pieces, 
     row_start, runtime-fragment, runtime-laid, runtime_pieces, start-claim
 from Rattle.arm64_linking.specs.Mapped use Mapped
 from Rattle.arm64_linking.specs.Lemmas.Items use address_of, image_has_code, image_of, items, linked_of
-from Rattle.arm64_join.specs.Lemmas.Built use dyld-slots, table-code, with_table
+from Rattle.arm64_join.specs.Lemmas.Built use dyld-slots, table-apart, table-code, table_at, with_table
 from Rattle.arm64_macho_reads.specs.Lemmas.Chain use binds_from
 from Arm64Process.Loading use BindsAll
 from RattleFunction.Processor use Routine
@@ -166,10 +166,6 @@ runtime-runs-as {abi} mapped it placed full loaded loaded_writable limit room bi
       full loaded loaded_writable limit room binds limits may_hang p A start linked safe starts limit_is
       (runtime-laid mapped it placed room code slots error row_slots high claim_near overflow_low outside after)
 
--- The table's address in the linked image.
-abbrev pub table_at : Mapped → ℕ
-table_at mapped = (linked_of mapped).address (Symbol.Marker LocalsEnd)
-
 -- The full image: the linked one's constants, with dyld's table.
 abbrev pub dyld_image : (mapped : Mapped) → (Routine → Option Symbol) → Process → Image
 dyld_image mapped symbol_for p = with_table (image_of mapped symbol_for) (table_at mapped) (length imports) p.bytes
@@ -197,9 +193,9 @@ pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → 
     -- What the dispatch takes.
     → limit ≡ limits.0 % 2 ^ 64
     -- What `runtime-laid` takes: the linker's, dyld's, the room's, the assembler's and the layout's.
-    -- The link's and dyld's: the table is apart from the code, where the file's is, below 2^47, and bound as the file says.
-    → ((a n : ℕ) → (linked_of mapped).text a ≡ some n
-        → (leb (table_at mapped) a && ltb a (table_at mapped + 8 * length imports)) ≡ false)
+    -- The link's and dyld's: the table is after the image's items, where the file's is, below 2^47, and bound as the file
+    -- says.
+    → mapped.layout.end ≤ table_at mapped
     → table_at mapped ≡ starts.executable.base + starts.slide + table_offset
     → table_at mapped + 8 * length imports < 2 ^ 47
     → starts.executable.binds ≡ binds_from table_offset 0 imports
@@ -229,11 +225,11 @@ pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → 
     → ((a : ℕ) → in_range (dyld_image mapped symbol_for p).code a ≡ true → loaded a ≡ true)
     → RunsAs source may_hang p
 dyld-runs-as {abi} mapped it placed symbol_for loaded loaded_writable limit room binds limits table_offset p may_hang A start linked
-    safe starts limit_is apart at low binds_are high claim_near overflow_low outside after bound lim =
+    safe starts limit_is beyond at low binds_are high claim_near overflow_low outside after bound lim =
     let slots = dyld-slots {image = image_of mapped symbol_for} {p = p}
         (subst (λ bs. BindsAll p starts.executable.base starts.slide bs) binds_are starts.binds) (table_at mapped) at low in
     runtime-runs-as mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room binds limits may_hang p A
       start linked safe starts limit_is
-      (table-code {image = image_of mapped symbol_for} {linked = linked_of mapped} {start = table_at mapped} {count = length imports} {ram = p.bytes} (image_has_code mapped symbol_for) apart)
+      (table-code {image = image_of mapped symbol_for} {linked = linked_of mapped} {start = table_at mapped} {count = length imports} {ram = p.bytes} (image_has_code mapped symbol_for) (table-apart mapped {count = length imports} beyond))
       (λ h. rebind bound (slots.hosts h)) (rebind bound slots.error) (λ row named below. rebind bound (slots.rows row named below))
       high claim_near overflow_low outside after bound lim
