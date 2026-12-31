@@ -984,6 +984,12 @@ Next, in this order:
      decode: each distance as two half-words, each in the low 16 bits of a word whose top half is zero (`UDF`), joined
      by the loads; it costs a word and an instruction per reference, and changes the encoder's and the linker's proofs.
      Not yet chosen; it is the next soundness item after the layout's.
+     **Found, worse, and fixed:** `HasWord` has no alignment, so `KeepsSp` asked it of every 4-byte window, and one
+     that straddles two instructions can decode as anything: as stated it was false of almost any real image. It now
+     asks only of aligned words, which is all that `ordinary-follows` uses (`IsNext.is_aligned`). Left is the data
+     words. A third way to close that, found while looking: making the arm64 chip's `MayRun` ask that the next
+     instruction keeps SP (which `IsSound` would then hand the join) breaks hosted, whose blocks' saves write SP on
+     the same chip; it would need a stricter chip for threads alone, with `Follows` proved again for it.
      The dispatch's design (decided): a record `Laid host pieces`, the linker's obligation as `IsLinkedAt` is on
      Linux, with for each place where `pieces.at` names a piece the facts that its `-from` lemma still takes, but
      those of the process. They have two sources. The link's layout: where the runtime's code is (`HasCode`,

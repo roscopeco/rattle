@@ -198,7 +198,7 @@ ordinary-follows {abi} {host} {full} {p} {q} {A} matches quiet sound keeps_sp st
                   ∙ run.writing c (writes-allowed run.rights made c run.allows inside))))
                 (λ outside. outside) in
           let sp_kept : (execute i (machine_of p)).registers.sp ≡ p.registers.sp =
-              keeps_sp p.registers.pc run.next.word i run.next.has_word run.next.means p.bytes p.registers in
+              keeps_sp p.registers.pc run.next.word i run.next.is_aligned run.next.has_word run.next.means p.bytes p.registers in
           let matched : Matches host full (running_with p (execute i (machine_of p)).registers (execute i (machine_of p)).bytes) Y =
             record {
               alone = λ n.

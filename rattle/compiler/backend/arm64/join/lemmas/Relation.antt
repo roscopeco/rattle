@@ -161,9 +161,10 @@ pub record Matches {abi : Abi arm64_chip} (host : Executable (processor_of arm64
         × ((host.is_loaded_writable a || A.mapped a) ≡ false) × (a < 2 ^ 47)
 
 -- What the code generator is to give of the abstract image: no instruction of it writes SP, which only the pieces,
--- whose words the abstract image doesn't have, move. **An obligation**, like the linker's.
+-- whose words the abstract image doesn't have, move. Only aligned words count: an instruction is fetched only there.
+-- **An obligation**, like the linker's; `../PROCESS.md` says why it may not yet hold of the data words in code.
 abbrev pub KeepsSp : Image → Type 0
-KeepsSp image = (a w : ℕ) (i : Instr) → HasWord image a w → decode w ≡ some i
+KeepsSp image = (a w : ℕ) (i : Instr) → a % 4 ≡ 0 → HasWord image a w → decode w ≡ some i
     → (b : Bytes) (r : Registers) → (set_registers i b r).sp ≡ r.sp
 
 -- ## Where threads' machine runs an instruction, the process can fetch it

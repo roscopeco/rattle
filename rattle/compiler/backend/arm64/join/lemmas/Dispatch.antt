@@ -678,4 +678,4 @@ one-trap-laid base binds room code =
             let flag : true ≡ false = ap is_trap piece in
             absurd (false≢true (sym flag));
         absent = λ pc piece at. refl } in
-    (laid, λ a w i has decodes. absurd (none-ne-some _ (has.byte 0 (omega tt))))
+    (laid, λ a w i _ has decodes. absurd (none-ne-some _ (has.byte 0 (omega tt))))
