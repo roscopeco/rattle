@@ -381,6 +381,18 @@ pub data HoldsStrings (bytes : Bytes) (pages : Pages) : (at : ℕ) → List (Lis
       → HoldsStrings bytes pages (at + 8) rest
       → HoldsStrings bytes pages at (string ∷ rest)
 
+-- A list at `at` and its strings, each with its zero, lie in [low, high).
+abbrev pub ListIn : Bytes → (at : ℕ) → List (List ℕ) → (low high : ℕ) → Type 0
+ListIn bytes at [] low high = (low ≤ at) × (at + 8 ≤ high)
+ListIn bytes at (string ∷ rest) low high =
+    (low ≤ at) × (at + 8 ≤ high) × (low ≤ load 8 at bytes) × (load 8 at bytes + length string + 1 ≤ high)
+    × ListIn bytes (at + 8) rest low high
+
+-- C's strings: none has a zero inside.
+abbrev pub AreCStrings : List (List ℕ) → Type 0
+AreCStrings [] = Unit
+AreCStrings (string ∷ rest) = ((i : ℕ) → i < length string → 0 < get_or string i 0) × AreCStrings rest
+
 -- The rights of a segment once dyld has bound its pointers.
 abbrev pub rights_of : Segment → Rights
 rights_of it = record {
@@ -469,6 +481,11 @@ pub record Starts (file : File) (launch : Launch) (frame_room : ℕ) (p : Proces
   pub counts : p.registers.x 0 % 2 ^ 32 ≡ length launch.arguments
   pub arguments : HoldsStrings p.bytes p.pages (p.registers.x 1 % 2 ^ 64) launch.arguments
   pub environment : HoldsStrings p.bytes p.pages (p.registers.x 2 % 2 ^ 64) launch.environment
+  -- They are C's strings, and dyld puts the lists and the strings on its stack, from SP up. Tested by
+  -- `../tests/start/check.py`.
+  pub c_strings : AreCStrings launch.arguments × AreCStrings launch.environment
+  pub inputs_above : ListIn p.bytes (p.registers.x 1 % 2 ^ 64) launch.arguments p.registers.sp p.stack_top
+      × ListIn p.bytes (p.registers.x 2 % 2 ^ 64) launch.environment p.registers.sp p.stack_top
   pub returns_to_dyld : (p.system ((p.registers.x 30 % 2 ^ 64) / page_bytes) ≡ true) × (p.bound (p.registers.x 30 % 2 ^ 64) ≡ none)
   pub errno_apart : p.system (p.errno_at / page_bytes) ≡ true
   -- errno is a C `int`: 4-aligned, so its four bytes are on that page, and an address of the thread's.

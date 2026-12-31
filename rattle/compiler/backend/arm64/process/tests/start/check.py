@@ -156,16 +156,19 @@ for slot, name in binds:
     check(function in found, f"{name}'s slot holds the address of {name[1:]}, which lldb calls {symbol}")
 check(reg("x0") % 2**32 == len(arguments), f"X0 is the number of arguments, {reg('x0')}")
 
+touched = []  # each list's words and each string's bytes, with its zero, as [start, end)
 def strings_at(at):
     out = []
     while True:
         pointer = int.from_bytes(read(at, 8), "little")
+        touched.append((at, at + 8))
         if pointer == 0: return out
         text = bytearray()
         while True:
             b = read(pointer + len(text), 1)
             if b == b"\0": break
             text += b
+        touched.append((pointer, pointer + len(text) + 1))
         out.append(text.decode()); at += 8
 
 check(strings_at(reg("x1")) == arguments, "X1 lists the arguments")
@@ -202,6 +205,8 @@ check(stack.IsReadable() and stack.IsWritable(), f"dyld's stack, [{top - size:#x
 check(top % PAGE == 0 and size % PAGE == 0 and size <= top and top - size < sp < top and top <= 2**47,
       "its end and size are whole pages, SP is in it, and it ends at or below 2^47")
 check(not region(top - size - 1).IsReadable(), "nothing readable is just below it")
+# `inputs_above`: the lists and their strings lie on dyld's stack, from SP up, where threads' host counts them loaded.
+check(all(sp <= lo and hi <= top for lo, hi in touched), "the lists and their strings lie in [SP, the stack's end)")
 check(top - size + 65536 <= sp, f"it reaches the first stack's room, 65536 bytes, below SP (`stack_deep`): {sp - (top - size)} bytes")
 check(after + slide <= top - size or top <= base + slide, "it is apart from the image")
 limit = __import__("resource").getrlimit(__import__("resource").RLIMIT_STACK)[0]
