@@ -65,12 +65,12 @@ from native.Bool use eqb, eqb-eq-true_iff
 from std.Bool use and-eq-true_iff, ◌&&◌, ◌||◌
 from RattleLanguage.Bytes use range
 from std.Path use ap, subst, ◌∙◌
-from Arm64.Decode use decode
+from Arm64.Decode use Instr, decode
 from Prim.Native.Nat use ℕ, ◌%◌
 from RattleBehavior.Behavior use Status
 from RattleLanguage.Bytes use Range
 from RattleFunction.Processor use Image
-from Rattle.arm64_theory.specs.Chip use HasWord, arm64_strict
+from Rattle.arm64_theory.specs.Chip use HasWord, arm64_strict, keeps_sp
 from Rattle.assembler.specs.Running use Abi, processor_of
 from Rattle.arm64_join.specs.Kernel use Piece, Pieces, macos_host
 from Rattle.arm64_join.specs.Lemmas.Relation use Matches
@@ -193,6 +193,10 @@ pub record ShallowLaid (image : Image) (binds : ℕ → Option Callee) (room : R
         (room.start + Rattle.assembler.specs.Machine.immediate_word claim.reserve) + 4112))
     ≡ true
 
+-- Any word at the address that means an instruction is one that moves SP, which the strict chip doesn't run.
+abbrev pub Refuses : Image → ℕ → Type 0
+Refuses image pc = (w : ℕ) → HasWord image pc w → (i : Instr) → decode w ≡ some i → keeps_sp i ≡ false
+
 -- For each place where `pieces` names a piece, what its lemma takes of the images: of the full image (`full`, the
 -- loaded program), the piece's own words and slots; of threads' image (`masked`, the full one without the pieces'
 -- words), the row's return word after it, and that the piece's first byte is not there.
@@ -207,20 +211,18 @@ pub record Laid (pieces : Pieces) (masked full : Image) (binds : ℕ → Option 
       → pieces.at pc ≡ some (Piece.row symbol fixed answer)
       → RowLaid masked full binds symbol fixed answer pc
         × (pieces.at (pc + piece_length (Piece.row symbol fixed answer)) ≡ none)
-  -- Threads' image has none of the pieces' words.
-  pub absent : (pc : ℕ) (piece : Piece) → pieces.at pc ≡ some piece → masked.bytes pc ≡ none
+  -- Threads' chip won't run at a piece: its first word, if it means an instruction, moves SP.
+  pub refuses : (pc : ℕ) (piece : Piece) → pieces.at pc ≡ some piece → Refuses masked pc
 
 -- So where a piece is, its service is due: were none, threads' thread would run an instruction there, and the
 -- abstract image has no word to fetch.
 pub quiet-piece : {abi : Abi arm64_strict} {host : Executable (processor_of arm64_strict abi)} {full : Image}
     {A B : Middle (processor_of arm64_strict abi)} {p : Process}
     → Sound host A → Reach host A B → Matches host full p B → host.kernel.service_at p.registers ≡ none
-    → host.image.bytes p.registers.pc ≡ none → ⊥
-quiet-piece {abi} {host} {full} {A} {B} {p} sound reach matches quiet gone =
+    → Refuses host.image p.registers.pc → ⊥
+quiet-piece {abi} {host} {full} {A} {B} {p} sound reach matches quiet refused =
     let run : Runnable host p B = runnable {host = host} {p = p} {A = B} (ordinary-sound sound reach matches quiet) in
-    let byte = run.next.has_word.byte 0 (omega tt) in
-    let at : p.registers.pc + 0 ≡ p.registers.pc = omega tt in
-    none-ne-some _ (sym gone ∙ subst (λ x. host.image.bytes x ≡ some (run.next.word / 256 ^ 0 % 256)) at byte)
+    false≢true (sym (refused run.next.word run.next.has_word run.instruction run.next.means) ∙ run.keeps)
 
 abbrev pub is_trap : Piece → Bool
 is_trap (Piece.trap _) = true
@@ -321,7 +323,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_s, no) refl in
                           absurd (quiet-piece sound reach matches quiet
-                            (laid.absent p.registers.pc (Piece.block Signal) at_s)))
+                            (laid.refuses p.registers.pc (Piece.block Signal) at_s)))
                   | Wait ↦ λ at_w l.
                       let guard = eqb (p.registers.x 2 % 2 ^ 64) 4 && eqb (p.registers.x 10 % 2 ^ 64) 0 in
                       cond-split guard
@@ -341,7 +343,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                             ((eqb-eq-true_iff _ _).0 four_b) service step)
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_w, no) refl in
-                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Wait) at_w)))
+                          absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block Wait) at_w)))
                   | WakeOne ↦ λ at_k l.
                       let guard = eqb (p.registers.x 6 % 2 ^ 64) 4 && eqb (p.registers.x 2 % 2 ^ 64) 0 in
                       cond-split guard
@@ -360,7 +362,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                             service step)
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
-                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block WakeOne) at_k)))
+                          absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block WakeOne) at_k)))
                   | WakeAll ↦ λ at_k l.
                       let guard = eqb (p.registers.x 6 % 2 ^ 64) 4 && eqb (p.registers.x 2 % 2 ^ 64) 0 in
                       cond-split guard
@@ -379,7 +381,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                             service step)
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
-                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block WakeAll) at_k)))
+                          absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block WakeAll) at_k)))
                   | WaitAtMost ↦ λ at_k l.
                       let guard = eqb (p.registers.x 2 % 2 ^ 64) 4 && eqb (p.registers.x 10 % 2 ^ 64) 0 && eqb (p.registers.x 8 % 2 ^ 64) 32 in
                       cond-split guard
@@ -396,7 +398,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                             service step)
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
-                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block WaitAtMost) at_k)))
+                          absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block WaitAtMost) at_k)))
                   | Limit ↦ λ at_k l.
                       let place = p.registers.x 6 % 2 ^ 64 in
                       let sp = p.registers.sp % 2 ^ 64 in
@@ -442,25 +444,25 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                             ((eqb-eq-true_iff _ _).0 stack_b) limits16 below service step)
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
-                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Limit) at_k)))
+                          absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block Limit) at_k)))
                   | Spawn ↦ λ at_k _.
                       let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
-                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Spawn) at_k))
+                      absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block Spawn) at_k))
                   | Detach ↦ λ at_k _.
                       let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
-                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Detach) at_k))
+                      absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block Detach) at_k))
                   | EndThread ↦ λ at_k _.
                       let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
-                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block EndThread) at_k))
+                      absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block EndThread) at_k))
                   | ThreadSelf ↦ λ at_k _.
                       let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
-                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block ThreadSelf) at_k))
+                      absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block ThreadSelf) at_k))
                   | StackTop ↦ λ at_k _.
                       let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
-                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block StackTop) at_k))
+                      absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block StackTop) at_k))
                   | StackSize ↦ λ at_k _.
                       let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw at_k refl in
-                      absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block StackSize) at_k))
+                      absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block StackSize) at_k))
                   | Map ↦ λ at_k l.
                       let guard = ltb 0 (p.registers.x 6 % 2 ^ 64) && eqb (p.registers.x 2 % 2 ^ 64) 3
                           && eqb (p.registers.x 10 % 2 ^ 64) 0x1002 && eqb (p.registers.x 8 % 2 ^ 64 % 2 ^ 32) (2 ^ 32 - 1)
@@ -485,7 +487,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                             ((eqb-eq-true_iff _ _).0 descriptor_b) ((eqb-eq-true_iff _ _).0 offset_b) service step)
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
-                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Map) at_k)))
+                          absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block Map) at_k)))
                   | Write ↦ λ at_k l.
                       let guard = eqb (p.registers.x 7 % 2 ^ 64 % 2 ^ 32) 2 in
                       cond-split guard
@@ -521,7 +523,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                             loads two reading misses refl sound step)
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
-                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Write) at_k)))
+                          absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block Write) at_k)))
                   | Unmap ↦ λ at_k l.
                       let guard = eqb (p.registers.x 7 % 2 ^ 64 % page_bytes) 0 && ltb 0 (p.registers.x 6 % 2 ^ 64)
                           && eqb (p.registers.x 6 % 2 ^ 64 % page_bytes) 0 in
@@ -542,7 +544,7 @@ matched-from {abi} pieces image full loaded loaded_writable limit room A binds l
                             l.slot_low l.slot0_low service step)
                         (λ no.
                           let quiet : (macos_host {abi = abi} pieces image loaded loaded_writable limit room).kernel.service_at p.registers ≡ none = rw (at_k, no) refl in
-                          absurd (quiet-piece sound reach matches quiet (laid.absent p.registers.pc (Piece.block Unmap) at_k)))
+                          absurd (quiet-piece sound reach matches quiet (laid.refuses p.registers.pc (Piece.block Unmap) at_k)))
                 ] at_x l
             | Piece.row symbol fixed answer ↦ λ at_x.
                 elim answer as (λ a. pieces.at p.registers.pc ≡ some (Piece.row symbol fixed a)
@@ -676,5 +678,5 @@ one-trap-laid base binds room code =
             let piece : Piece.trap Status.panicked ≡ (Piece.row symbol fixed answer) = some-injective _ _ same in
             let flag : true ≡ false = ap is_trap piece in
             absurd (false≢true (sym flag));
-        absent = λ pc piece at. refl } in
+        refuses = λ pc piece at w has i decodes. absurd (none-ne-some _ (has.byte 0 (omega tt))) } in
     laid
