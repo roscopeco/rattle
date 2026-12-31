@@ -13,7 +13,7 @@ from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌-◌, ◌^◌, ◌≤◌
 from Rattle.arm64_join.specs.Internal use RunsAs
 from Rattle.arm64_join.specs.Kernel use Pieces, macos_host
 from Rattle.arm64_join.specs.Lemmas.Dispatch use Laid
-from Rattle.arm64_join.specs.Lemmas.Loaded use ImageLoaded, loaded_by, loaded_writable_by, start-code, start-fixed
+from Rattle.arm64_join.specs.Lemmas.Loaded use ImageLoaded, loaded_by, loaded_writable_by, start-code, start-fixed, writable-loaded
 from Rattle.arm64_join.specs.Lemmas.Parse use begin-matches
 from Rattle.arm64_join.specs.Lemmas.Track use runs-as
 from Rattle.arm64_theory.specs.Chip use arm64_strict
@@ -267,7 +267,6 @@ pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → 
     (may_hang : HangingCalls)
     -- threads' side: the start, the link and the source.
     -- threads' start, but for what holds by the first process's making.
-    → ((a : ℕ) → loaded_writable a ≡ true → loaded a ≡ true)
     → (placement : Placement source.program.declarations.target) (statics : Memory)
     → initial_memory (as_loaded source.config source.program) placement ≡ done statics
     → Prepares (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) (IsPreparedIn (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) layouts) none (record { registers = p.registers; bytes = p.bytes })
@@ -304,11 +303,12 @@ pub dyld-runs-as : {abi : Abi arm64_strict} (mapped : Mapped) {wanted : ℕ → 
     → room ≡ record { start = p.stack_top - p.stack_bytes; size = p.registers.sp - 32768 - (p.stack_top - p.stack_bytes) }
     → ((a : ℕ) → in_range (dyld_image mapped symbol_for p).code a ≡ true → loaded a ≡ true)
     → RunsAs source may_hang p
-dyld-runs-as {abi} mapped it placed symbol_for loaded loaded_writable limit room binds limits table_offset p {layouts = layouts} may_hang writable placement statics initial prepares linked
+dyld-runs-as {abi} mapped it placed symbol_for loaded loaded_writable limit room binds limits table_offset p {layouts = layouts} may_hang placement statics initial prepares linked
     safe starts limit_is beyond at low binds_are high claim_near overflow_low outside after bound lim is_loaded is_writable small
     image_loaded =
     let start : IsStart (runtime_host {abi = abi} mapped it placed (dyld_image mapped symbol_for p) loaded loaded_writable limit room) layouts (first_of p) =
-        first-start p starts.holds_bytes (start-code image_loaded) (start-fixed image_loaded) writable
+        first-start p starts.holds_bytes (start-code image_loaded) (start-fixed image_loaded)
+          (λ a w. rw is_loaded (writable-loaded _ _ a (rw is_writable at w)))
           (requests-not-run {abi = abi} {full = dyld_image mapped symbol_for p} {loaded = loaded} {loaded_writable = loaded_writable}
             {limit = limit} {room = room} (runtime_pieces mapped it placed room) (runtime-filled mapped it placed room))
           placement statics initial prepares in
